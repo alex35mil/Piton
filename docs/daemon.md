@@ -295,6 +295,10 @@ shows, in what order, and each one's options. An unknown or repeated name, or an
 the file. Settings > Appearance writes the whole list of the section in effect there, a widget with no option set as
 its name.
 
+The Limits widget shows only the windows reported for the current provider and account. For example, a weekly-only
+`openai-codex` report shows just Weekly. With ChatGPT sign-in on `openai`, [the response we checked](pi-findings.md#chatgpt-subscription-windows-pi-1100)
+had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](https://chatgpt.com/settings/usage) instead.
+
 `[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (`session_list`,
 `conversation`, `picker`, `prompt`, `inspector`, and inside `picker` each picker's own: `projects`, `tracker`,
 `workers`, `command_palette`; absent: the window), an optional `device`, an optional `override`,

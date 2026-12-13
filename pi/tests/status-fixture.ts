@@ -37,10 +37,12 @@ export function harness(provider: string | undefined) {
         start: () => emit("session_start", { reason: "startup" }),
         claudeMessage: (diagnostics: AssistantMessageDiagnostic[]) =>
             emit("message_end", { message: { role: "assistant", provider: "claude-code", diagnostics } }),
-        codexEvent: (data: unknown) =>
+        response: (status: number, headers: Record<string, string>) =>
+            handlers.get("after_provider_response")?.({ type: "after_provider_response", status, headers }, ctx),
+        stream: (provider: "openai" | "openai-codex", data: unknown) =>
             emit("provider_stream_event", {
-                provider: "openai-codex",
-                api: "openai-codex-responses",
+                provider,
+                api: `${provider}-responses`,
                 model: "m",
                 data,
             }),

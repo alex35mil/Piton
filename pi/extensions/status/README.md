@@ -14,7 +14,8 @@ Publishes Pi status entries (`ctx.ui.setStatus`) that editor integrations such a
 ## Rate-limit sources
 
 - **`claude-code`:** on `message_end`, the assistant message's latest `claude-code.rate-limit` diagnostic. Usage is `unifiedWindows.five_hour` / `seven_day` `utilization` × 100, and resets are their `resetsAt` (Unix seconds).
-- **`openai-codex`:** on `provider_stream_event`, the `codex.rate_limits` event. Usage is `rate_limits.primary` / `secondary` `used_percent`, and resets are their `reset_at`. This event shape, including the reset unit, hasn't been confirmed against a live session yet.
+- **`openai-codex`:** on `provider_stream_event`, read `rate_limits.primary` and `secondary` from `codex.rate_limits`. Each window's `window_minutes` identifies it: 300 for five hours, 10080 for weekly. Ignore missing or unknown durations. Keep each window's `used_percent` and optional `reset_at` (Unix seconds) together. A lone weekly primary produces only `wk` and its reset when present.
+- **`openai`:** [ChatGPT sign-in on Pi 1.10.0](../../../docs/pi-findings.md#chatgpt-subscription-windows-pi-1100) supplied no subscription windows in the response we checked. The status stays clear rather than using API throttling or another provider's report.
 
 ## Updates
 

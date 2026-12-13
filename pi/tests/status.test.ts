@@ -36,8 +36,8 @@ function codexEvent(primary: unknown, secondary: unknown) {
     return { type: "codex.rate_limits", rate_limits: { primary, secondary } }
 }
 
-function codexWindow(usedPercent: unknown, resetAt: unknown = undefined) {
-    return { used_percent: usedPercent, reset_at: resetAt }
+function codexWindow(minutes: unknown, usedPercent: unknown, resetAt: unknown = undefined) {
+    return { window_minutes: minutes, used_percent: usedPercent, reset_at: resetAt }
 }
 
 describe("status limits parsing", () => {
@@ -48,11 +48,20 @@ describe("status limits parsing", () => {
         })
     })
 
-    it("reads Codex used_percent and reset_at values", () => {
-        assert.deepEqual(codexLimits(codexEvent(codexWindow(25.6, H5_RESET), codexWindow(61, WK_RESET))), {
+    it("classifies Codex windows by duration in either order, keeping the matching resets", () => {
+        const fiveHour = codexWindow(300, 25.6, H5_RESET)
+        const weekly = codexWindow(10_080, 61, WK_RESET)
+        const both = {
             h5: { used: 26, resetsAt: H5_RESET },
             wk: { used: 61, resetsAt: WK_RESET },
-        })
+        }
+        assert.deepEqual(codexLimits(codexEvent(fiveHour, weekly)), both)
+        assert.deepEqual(codexLimits(codexEvent(weekly, fiveHour)), both)
+    })
+
+    it("never infers a Codex window from its slot when the duration is missing or unsupported", () => {
+        assert.equal(codexLimits(codexEvent({ used_percent: 20 }, codexWindow("10080", 10))), undefined)
+        assert.deepEqual(codexLimits(codexEvent(codexWindow(60, 30), codexWindow(300, 10))), { h5: { used: 10 } })
     })
 
     it("omits a missing or non-numeric reset time and keeps its percentage", () => {
@@ -60,7 +69,7 @@ describe("status limits parsing", () => {
             claudeLimits([claudeDiagnostic({ five_hour: claudeWindow(0.2), seven_day: claudeWindow(0.6, "soon") })]),
             { h5: { used: 20 }, wk: { used: 60 } },
         )
-        assert.deepEqual(codexLimits(codexEvent(codexWindow(10, null), codexWindow(40, WK_RESET))), {
+        assert.deepEqual(codexLimits(codexEvent(codexWindow(300, 10, null), codexWindow(10_080, 40, WK_RESET))), {
             h5: { used: 10 },
             wk: { used: 40, resetsAt: WK_RESET },
         })
@@ -73,14 +82,17 @@ describe("status limits parsing", () => {
             ]),
             { wk: { used: 60 } },
         )
-        assert.equal(codexLimits(codexEvent(codexWindow(null, H5_RESET), codexWindow("61", WK_RESET))), undefined)
+        assert.equal(
+            codexLimits(codexEvent(codexWindow(300, null, H5_RESET), codexWindow(10_080, "61", WK_RESET))),
+            undefined,
+        )
     })
 
     it("keeps a single reported window", () => {
         assert.deepEqual(claudeLimits([claudeDiagnostic({ seven_day: claudeWindow(0.61, WK_RESET) })]), {
             wk: { used: 61, resetsAt: WK_RESET },
         })
-        assert.deepEqual(codexLimits(codexEvent(codexWindow(26, H5_RESET), null)), {
+        assert.deepEqual(codexLimits(codexEvent(codexWindow(300, 26, H5_RESET), null)), {
             h5: { used: 26, resetsAt: H5_RESET },
         })
     })
@@ -167,19 +179,36 @@ describe("status extension", () => {
 
     it("publishes Codex limits while Codex is current and ignores unrelated events", () => {
         const h = harness("openai-codex")
-        h.codexEvent(codexEvent(codexWindow(26, H5_RESET), codexWindow(61, WK_RESET)))
+        h.stream("openai-codex", codexEvent(codexWindow(300, 26, H5_RESET), codexWindow(10_080, 61, WK_RESET)))
         const both = { h5: 26, h5Reset: H5_RESET, wk: 61, wkReset: WK_RESET }
         assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, both)
-        h.codexEvent({ type: "response.output_text.delta" })
+        h.stream("openai-codex", { type: "response.output_text.delta" })
         assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, both)
-        h.codexEvent(codexEvent(codexWindow(30, H5_RESET), null))
-        assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, { h5: 30, h5Reset: H5_RESET })
+        h.stream("openai-codex", codexEvent(codexWindow(10_080, 0, WK_RESET), null))
+        assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, { wk: 0, wkReset: WK_RESET })
+    })
+
+    it("does not show Codex usage or API throttling on openai", () => {
+        const h = harness("openai-codex")
+        h.stream("openai-codex", codexEvent(codexWindow(10_080, 15), null))
+        h.selectModel("openai")
+        assert.equal(h.statuses.get(LIMITS_STATUS), undefined)
+        h.response(200, { "x-ratelimit-remaining-tokens": "100", "x-ratelimit-limit-tokens": "500" })
+        h.stream("openai", { type: "response.completed", response: { usage: { total_tokens: 400 } } })
+        h.response(429, { "retry-after": "60", "x-ratelimit-remaining-requests": "0" })
+        h.stream("openai", {
+            type: "response.failed",
+            response: { error: { code: "subscription_sharing_usage_limit_exceeded" } },
+        })
+        assert.equal(h.statuses.get(LIMITS_STATUS), undefined)
+        h.selectModel("openai-codex")
+        assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, { wk: 15 })
     })
 
     it("leaves the status unchanged when a payload has neither window", () => {
         const h = harness("openai-codex")
-        h.codexEvent(codexEvent(codexWindow(26), codexWindow(61)))
-        h.codexEvent(codexEvent(null, null))
+        h.stream("openai-codex", codexEvent(codexWindow(300, 26), codexWindow(10_080, 61)))
+        h.stream("openai-codex", codexEvent(null, null))
         assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, { h5: 26, wk: 61 })
     })
 
@@ -197,7 +226,7 @@ describe("status extension", () => {
     it("keeps each provider's values and shows the current provider's on model_select", () => {
         const h = harness("claude-code")
         h.claudeMessage([claudeDiagnostic({ five_hour: claudeWindow(0.22), seven_day: claudeWindow(0.6) })])
-        h.codexEvent(codexEvent(codexWindow(10), codexWindow(40)))
+        h.stream("openai-codex", codexEvent(codexWindow(300, 10), codexWindow(10_080, 40)))
         assert.deepEqual(published(h.statuses.get(LIMITS_STATUS)).windows, { h5: 22, wk: 60 })
 
         h.selectModel("openai-codex")
