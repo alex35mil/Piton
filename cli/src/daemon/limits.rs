@@ -56,3 +56,37 @@ impl Store {
         Some((kept, named))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::session::scope;
+
+    #[test]
+    fn codex_usage_follows_the_agent_directory_and_never_the_openai_provider() {
+        let mut store = Store::default();
+        for (key, dir) in [(1, "/personal"), (2, "/work"), (3, "/personal")] {
+            store.launched(
+                key,
+                scope::scopes(&scope::Inputs {
+                    home: Path::new("/home"),
+                    workspace: Path::new("/project"),
+                    env: &crate::launch::Env::from([("PI_CODING_AGENT_DIR".into(), dir.into())]),
+                    origins: &Default::default(),
+                    rules: &[],
+                    secrets: &[],
+                }),
+            );
+        }
+        let weekly = Report::parse(r#"{"wk":0,"wkReset":1797751794,"provider":"openai-codex","at":1}"#).unwrap();
+        let both = Report::parse(r#"{"h5":26,"wk":61,"provider":"openai-codex","at":2}"#).unwrap();
+        assert!(store.report(1, weekly.clone()));
+        assert!(store.for_session(2, "openai-codex").is_none());
+        assert!(store.report(2, both.clone()));
+        assert_eq!(store.for_session(3, "openai-codex").unwrap().0.report, weekly);
+        assert_eq!(store.for_session(2, "openai-codex").unwrap().0.report, both);
+        assert!(store.for_session(1, "openai").is_none());
+    }
+}

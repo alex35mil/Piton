@@ -92,18 +92,23 @@ export function claudeLimits(diagnostics: readonly AssistantMessageDiagnostic[] 
 }
 
 /**
- * Limits from a Codex `codex.rate_limits` stream event. `used_percent` values are already percentages;
- * `reset_at` is passed through as reported.
+ * Codex can report a weekly window as primary with no secondary. Only the duration identifies
+ * the window; keep its percentage and reset (Unix seconds) together.
  */
 export function codexLimits(data: unknown): Limits | undefined {
     if (field(data, "type") !== CODEX_RATE_LIMITS_EVENT) return undefined
     const rateLimits = field(data, "rate_limits")
-    const codexWindow = (name: string): LimitWindow | undefined => {
-        const window = field(rateLimits, name)
+    let fiveHour: LimitWindow | undefined
+    let weekly: LimitWindow | undefined
+    for (const slot of ["primary", "secondary"]) {
+        const window = field(rateLimits, slot)
         const used = field(window, "used_percent")
-        return limitWindow(isFiniteNumber(used) ? used : undefined, field(window, "reset_at"))
+        if (!isFiniteNumber(used) || used < 0) continue
+        const minutes = field(window, "window_minutes")
+        if (minutes === 300) fiveHour = limitWindow(used, field(window, "reset_at"))
+        if (minutes === 10_080) weekly = limitWindow(used, field(window, "reset_at"))
     }
-    return limitsFrom(codexWindow("primary"), codexWindow("secondary"))
+    return limitsFrom(fiveHour, weekly)
 }
 
 /** Flat status text with only the present fields, in `h5`, `h5Reset`, `wk`, `wkReset`, `provider`, `at` order. */

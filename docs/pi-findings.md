@@ -156,6 +156,19 @@ queued message's images are on pi's agent queue, and an extension's queued custo
 - Clearing (`undefined`) sends the same record without `statusText` / `widgetLines`. Piton's replay keeps the latest
   per key and drops a key on a record without its value.
 
+## ChatGPT subscription windows (pi 1.10.0)
+
+Checked with one ephemeral `gpt-6.3-astra` turn per provider, filtering `after_provider_response` and
+`provider_stream_event` for rate-limit metadata without recording credentials or conversation content.
+
+- `openai-codex`: a `codex.rate_limits` event had `rate_limits.primary.window_minutes: 10080`,
+  `used_percent: 0`, a Unix-second `reset_at` and a null `secondary`. That's a weekly window in the first
+  slot, not a five-hour window. There was no HTTP response callback.
+- `openai` with ChatGPT sign-in: HTTP 200, but neither the response headers nor stream reported subscription
+  percentages or resets. Token counts and API throttles aren't subscription usage. Even a
+  `subscription_sharing_usage_limit_exceeded` error can be app-specific and doesn't establish a reset time
+  ([OpenAI’s guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)).
+
 ## Extension factories may be async
 
 - pi awaits each extension's factory before the next loads (`await factory(api)`, pi 1.5.2's loader), so an
