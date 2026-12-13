@@ -87,7 +87,7 @@
   "state": {
     "status": "needs_input",
     "workspace": "/Users/me/Projects/app",
-    "mode": "sandbox",
+    "runtime": "sandbox",
     "session_id": "01a1-session",
     "session_file": "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl",
     "session_name": null,

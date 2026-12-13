@@ -20,7 +20,7 @@ const SCRIPT: &str = include_str!("models.mjs");
 /// How long a list may take on its own: loading the user's extensions takes seconds.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// A model, as pi names it: `--model provider/id`, `set_model {provider, modelId}`.
+/// A model, as pi names it: `--provider provider --model id`, `set_model {provider, modelId}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelRef {
     pub provider: String,
@@ -28,7 +28,6 @@ pub struct ModelRef {
 }
 
 impl ModelRef {
-    #[cfg(test)]
     pub fn new(provider: &str, id: &str) -> Self {
         ModelRef {
             provider: provider.into(),
@@ -84,6 +83,27 @@ impl ThinkingLevel {
     }
 }
 
+/// Selection is kept as intent: following the model and following its thinking level are independent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Reviewer {
+    Follow {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thinking: Option<ThinkingLevel>,
+    },
+    Fixed {
+        model: Box<ModelRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thinking: Option<ThinkingLevel>,
+    },
+}
+
+impl Default for Reviewer {
+    fn default() -> Self {
+        Self::Follow { thinking: None }
+    }
+}
+
 /// The model and thinking level chosen for a new session: either may be left to pi's default. The model is boxed: a
 /// choice sits in every first run's state, and most have none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,27 +112,36 @@ pub struct ModelChoice {
     pub model: Option<Box<ModelRef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingLevel>,
+    #[serde(default)]
+    pub reviewer: Reviewer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub titles: Option<Box<str>>,
 }
 
 impl ModelChoice {
-    #[cfg(test)]
     pub fn new(model: Option<ModelRef>, thinking: Option<ThinkingLevel>) -> Self {
         ModelChoice {
             model: model.map(Box::new),
             thinking,
+            ..Self::default()
         }
     }
 
     /// Nothing chosen: pi's defaults.
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.thinking.is_none()
+        self == &Self::default()
     }
 
     /// pi's arguments for the choice: `--model` and `--thinking`, each only when chosen.
     pub fn args(&self) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(model) = &self.model {
-            args.extend(["--model".into(), model.pattern()]);
+            args.extend([
+                "--provider".into(),
+                model.provider.clone(),
+                "--model".into(),
+                model.id.clone(),
+            ]);
         }
         if let Some(thinking) = self.thinking {
             args.extend(["--thinking".into(), thinking.as_str().into()]);
@@ -128,6 +157,9 @@ pub struct ModelOption {
     pub id: String,
     pub name: String,
     pub thinking: Vec<ThinkingLevel>,
+    /// The SDK's default on launch. Live RPC lists instead use the session's current level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_thinking: Option<ThinkingLevel>,
 }
 
 /// What a session would start with when nothing is chosen: pi's default model (none when no model is usable) and
@@ -141,6 +173,8 @@ pub struct Defaults {
 /// The models a session can use, and what it starts with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelList {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub profiles: std::collections::BTreeMap<String, ModelChoice>,
     pub models: Vec<ModelOption>,
     pub default: Defaults,
 }
@@ -158,6 +192,7 @@ impl ModelOption {
             id,
             name,
             thinking: supported_levels(model),
+            default_thinking: None,
         })
     }
 }
@@ -213,7 +248,7 @@ impl From<LookupError> for ListError {
 pub struct Key {
     pub package: PathBuf,
     pub checkout: PathBuf,
-    pub mode: crate::launch::LaunchMode,
+    pub runtime: crate::launch::SessionRuntime,
     pub project_trusted: bool,
     pub env: u64,
 }
@@ -316,6 +351,7 @@ struct AnswerModel {
     id: String,
     name: String,
     thinking: Vec<String>,
+    default_thinking: ThinkingLevel,
 }
 
 #[derive(Deserialize)]
@@ -336,6 +372,7 @@ fn parse(stdout: &str) -> Result<ModelList, ListError> {
         .ok_or_else(|| unreadable("no answer line".into()))?;
     let answer: Answer = serde_json::from_str(answer.trim()).map_err(|e| unreadable(e.to_string()))?;
     Ok(ModelList {
+        profiles: Default::default(),
         models: answer
             .models
             .into_iter()
@@ -343,6 +380,7 @@ fn parse(stdout: &str) -> Result<ModelList, ListError> {
                 provider: m.provider,
                 id: m.id,
                 name: m.name,
+                default_thinking: Some(m.default_thinking),
                 thinking: m.thinking.iter().filter_map(|l| ThinkingLevel::parse(l)).collect(),
             })
             .collect(),
@@ -366,7 +404,14 @@ mod tests {
         );
         assert_eq!(
             both.args(),
-            ["--model", "anthropic/claude-sonnet-4", "--thinking", "high"]
+            [
+                "--provider",
+                "anthropic",
+                "--model",
+                "claude-sonnet-4",
+                "--thinking",
+                "high"
+            ]
         );
         let thinking = ModelChoice::new(None, Some(ThinkingLevel::Off));
         assert_eq!(thinking.args(), ["--thinking", "off"]);
@@ -394,7 +439,7 @@ mod tests {
     fn answers_parse() {
         let answer = |json: &str| format!("extension noise\n{MARKER}\n{json}\n");
         let list = parse(&answer(
-            r#"{"models":[{"provider":"faux","id":"faux-1","name":"Faux 1","thinking":["off","high","future"]}],
+            r#"{"models":[{"provider":"faux","id":"faux-1","name":"Faux 1","thinking":["off","high","future"],"default_thinking":"high"}],
                 "default":{"model":{"provider":"faux","id":"faux-1"},"thinking":"high"}}"#,
         ))
         .unwrap();
@@ -415,11 +460,12 @@ mod tests {
         let key = |env: u64| Key {
             package: "/pi".into(),
             checkout: dir.path().into(),
-            mode: crate::launch::LaunchMode::Host,
+            runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
             env,
         };
         let list = ModelList {
+            profiles: Default::default(),
             models: Vec::new(),
             default: Defaults {
                 model: None,
@@ -460,7 +506,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             agent.join("settings.json"),
-            serde_json::json!({"extensions": [faux], "defaultProvider": "faux", "defaultModel": "faux-1"}).to_string(),
+            serde_json::json!({"extensions": [faux], "defaultProvider": "faux", "defaultModel": "faux-1", "modelThinkingLevels": {"faux/faux-2":"high"}}).to_string(),
         )
         .unwrap();
         let mut env: crate::launch::Env = std::env::vars().collect();
@@ -482,7 +528,7 @@ mod tests {
         let key = Key {
             package,
             checkout: repo,
-            mode: crate::launch::LaunchMode::Host,
+            runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
             env: env_digest(&env),
         };
@@ -490,6 +536,11 @@ mod tests {
         assert!(
             list.models.iter().any(|m| m.provider == "faux" && m.id == "faux-1"),
             "{list:?}"
+        );
+        assert_eq!(list.default.thinking, ThinkingLevel::Off);
+        assert_eq!(
+            list.models.iter().find(|m| m.id == "faux-2").unwrap().default_thinking,
+            Some(ThinkingLevel::High)
         );
         assert_eq!(list.default.model.map(|m| m.pattern()).as_deref(), Some("faux/faux-1"));
     }

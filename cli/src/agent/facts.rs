@@ -10,13 +10,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{GrantFilter, Paths, Runtime};
+use crate::config::{GrantFilter, Paths, SessionRuntime};
 
 /// A session's view, as the daemon decided it at launch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
     /// Where the session's pi runs.
-    pub runtime: FactRuntime,
+    pub runtime: SessionRuntime,
+    #[serde(default)]
+    pub reviewer: crate::pi::models::Reviewer,
     /// Which of the repository's committed grants the session keeps: the launch's, so a later trust decision or commit
     /// doesn't widen a running session.
     pub grants: GrantFilter,
@@ -26,31 +28,6 @@ pub struct Facts {
     pub global: PathBuf,
     /// The session's workspace and what its checkout is.
     pub workspace: FactWorkspace,
-}
-
-/// A session's runtime, as `facts` names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FactRuntime {
-    Host,
-    Sandbox,
-}
-
-impl FactRuntime {
-    pub fn of(mode: crate::launch::LaunchMode) -> Self {
-        match mode {
-            crate::launch::LaunchMode::Host => FactRuntime::Host,
-            crate::launch::LaunchMode::Sandbox => FactRuntime::Sandbox,
-        }
-    }
-
-    /// The permission runtime it selects.
-    pub fn runtime(self) -> Runtime {
-        match self {
-            FactRuntime::Host => Runtime::Host,
-            FactRuntime::Sandbox => Runtime::Sandbox,
-        }
-    }
 }
 
 /// A session's workspace: the folder pi runs in, its checkout, and the checkout's relation.
@@ -166,10 +143,10 @@ impl View {
     }
 
     /// The runtime permissions resolve for when the caller doesn't name one: the session's, else the host.
-    pub fn runtime(&self) -> Runtime {
+    pub fn runtime(&self) -> SessionRuntime {
         match self {
-            View::Session(facts) => facts.runtime.runtime(),
-            View::NoSession => Runtime::Host,
+            View::Session(facts) => facts.runtime,
+            View::NoSession => SessionRuntime::Host,
         }
     }
 
@@ -274,7 +251,8 @@ mod tests {
 
     fn facts(global: &Path) -> Facts {
         Facts {
-            runtime: FactRuntime::Sandbox,
+            runtime: SessionRuntime::Sandbox,
+            reviewer: Default::default(),
             grants: GrantFilter::All,
             protected: super::super::Protected::new(&super::super::ProtectedFacts {
                 source: Path::new("/r"),
@@ -320,11 +298,11 @@ mod tests {
         let session = View::Session(Box::new(facts(Path::new("/session-global"))));
         assert_eq!(session.paths(None).global, Path::new("/session-global"));
         assert_eq!(session.paths(Some(Path::new("/flag"))).global, Path::new("/flag"));
-        assert_eq!(session.runtime(), Runtime::Sandbox);
+        assert_eq!(session.runtime(), SessionRuntime::Sandbox);
         assert_eq!(session.grants(), Some(&GrantFilter::All));
         assert!(session.protected().is_some());
         assert_eq!(View::NoSession.paths(None).global, Paths::current().global);
-        assert_eq!(View::NoSession.runtime(), Runtime::Host);
+        assert_eq!(View::NoSession.runtime(), SessionRuntime::Host);
         assert_eq!(View::NoSession.grants(), None);
         assert!(View::NoSession.protected().is_none());
     }

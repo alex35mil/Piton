@@ -159,8 +159,8 @@ export function agentRequest(socket, token, request, onSent) {
 
 /// Starts a host session in `workspace` (a checkout: the source or a clone) through the creation route, its first prompt
 /// `env`, and returns its key, pi's token, and the relay that sends as pi.
-export async function piSession(c, workspace) {
-    const session = await liveSession(c, workspace, { prompt: "env" });
+export async function piSession(c, workspace, checkout = "source") {
+    const session = await liveSession(c, workspace, { prompt: "env", checkout });
     assert.equal(session.state, "live", JSON.stringify(session));
     const key = session.key;
     await c.req("session.watch", { session: key });

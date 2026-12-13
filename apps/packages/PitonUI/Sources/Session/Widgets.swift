@@ -387,8 +387,8 @@ struct EnvironmentWidget: View {
 
     /// The extended form: where it runs and with what presets, the clients by name, and the proxy with its secrets.
     private var groups: [Group] {
-        let mode =
-            switch environment.mode {
+        let runtime =
+            switch environment.runtime {
             case .host:
                 Group(
                     symbol: "exclamationmark.shield", label: "Host", value: "outside the sandbox",
@@ -410,19 +410,19 @@ struct EnvironmentWidget: View {
                     symbol: "key.fill", label: "Credential proxy", value: "fnox",
                     items: secrets.map { Item(text: $0) })
             }
-        return [mode, clients, proxy]
+        return [runtime, clients, proxy]
     }
 
     private var tags: [Tag] {
-        let mode: Tag =
-            switch environment.mode {
+        let runtime: Tag =
+            switch environment.runtime {
             case .host:
                 Tag(
-                    id: "mode", symbol: "exclamationmark.shield", title: "Host", details: "Runs outside the sandbox",
+                    id: "runtime", symbol: "exclamationmark.shield", title: "Host", details: "Runs outside the sandbox",
                     tint: theme.warning.fg)
             case .sandbox(let profile, let presets):
                 Tag(
-                    id: "mode", symbol: "checkmark.shield", title: "Sandbox",
+                    id: "runtime", symbol: "checkmark.shield", title: "Sandbox",
                     details: (["profile: \(profile)"]
                         + (presets.isEmpty ? [] : ["presets: \(presets.joined(separator: ", "))"]))
                         .joined(separator: "\n"),
@@ -442,7 +442,7 @@ struct EnvironmentWidget: View {
                     id: "fnox", symbol: "key.fill", title: "fnox",
                     details: secrets.isEmpty ? "Credential proxy on" : secrets.joined(separator: "\n"), tint: nil)
             }
-        return [mode, clients, fnox]
+        return [runtime, clients, fnox]
     }
 }
 

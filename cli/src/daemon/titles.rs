@@ -1,20 +1,26 @@
-//! A session's title and its new worker's name, for the creation route: the title from the first prompt with the `[models]
-//! titles` model, run in the workspace's launch as its sessions run (`pi::title`); the worker's name by the one rule
+//! A session's title and its new worker's name, for the creation route: the title from the first prompt with the selected title model,
+//! run in the workspace's launch as its sessions run (`pi::title`); the worker's name by the one rule
 //! (`project::name`).
 
 use std::path::Path;
 
 use super::Daemon;
 use crate::{
-    launch::LaunchMode,
+    launch::SessionRuntime,
     pi::title::{self, Title, TitleError},
     project::name::{self, NameError, Naming, Slug},
 };
 
 impl Daemon {
-    /// The title for `prompt`, from a one-off pi run in `workspace`'s launch in `mode`: what the session it names will
+    /// The title for `prompt`, from a one-off pi run in `workspace`'s launch in `runtime`: what the session it names will
     /// launch with, under the trust the user decided (never a new question).
-    pub async fn title(&self, workspace: &Path, mode: LaunchMode, prompt: &str) -> Result<Title, TitleError> {
+    pub async fn title(
+        &self,
+        workspace: &Path,
+        runtime: SessionRuntime,
+        prompt: &str,
+        pattern: Option<&str>,
+    ) -> Result<Title, TitleError> {
         let config = self.config();
         let workspace_text = workspace.display().to_string();
         let trust = |workspace: &crate::project::Workspace| self.trust_state(workspace);
@@ -26,7 +32,7 @@ impl Daemon {
             providers: &self.providers,
         };
         let started = std::time::Instant::now();
-        let result = title::for_workspace(&context, workspace, mode, &trust, prompt).await;
+        let result = title::for_workspace(&context, workspace, runtime, &trust, prompt, pattern).await;
         match &result {
             Ok(_) => crate::log!("title in {workspace_text}: {}ms", started.elapsed().as_millis()),
             Err(e) => crate::log!("title in {workspace_text} failed: {e}"),

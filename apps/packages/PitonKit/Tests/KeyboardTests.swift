@@ -81,6 +81,25 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(KeymapContext.prompt.path == inBox)
 }
 
+@Test func checkoutAndRuntimeBelongOnlyToNewSessionPrompts() throws {
+    let existing = KeymapContext.forPrompt(.session(1))
+    let creating = KeymapContext.forPrompt(NewSession(project: "/p", checkout: .source, runtime: .sandbox).target)
+    #expect(existing == .prompt)
+    #expect(creating.path == existing.path + [.newSessionPrompt])
+    let shortcuts: [(String, AppAction)] = [("shift+command+c", .changeCheckout), ("shift+command+r", .changeRuntime)]
+    for device in [ClientDevice.mac, .ipad] {
+        let keymap = Keymap(file: [], device: device)
+        for (key, action) in shortcuts {
+            let sequence = try seq(key)
+            #expect(keymap.resolve(sequence, on: existing.path) == .unbound)
+            #expect(keymap.resolve(sequence, on: creating.path) == .action(action))
+            #expect(keymap.check(sequence, for: action, in: existing, device: nil) == .outsideContext)
+        }
+        #expect(keymap.resolve(try seq("shift+command+m"), on: creating.path) == .action(.changeModel))
+        #expect(keymap.resolve(try seq("shift+command+t"), on: creating.path) == .action(.changeThinking))
+    }
+}
+
 /// Esc closes the Inspector in its context, and only there; a kind inside it can take Esc in its own block.
 @Test func escClosesTheInspector() throws {
     let keymap = Keymap(file: [], device: .mac)

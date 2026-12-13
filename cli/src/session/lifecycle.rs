@@ -23,7 +23,7 @@ pub enum Run {
         file: Option<PathBuf>,
         /// The model and thinking level its launch passes to pi: the draft's, changed while the run is failed.
         #[serde(default, skip_serializing_if = "ModelChoice::is_empty")]
-        choice: ModelChoice,
+        choice: Box<ModelChoice>,
     },
     Resume {
         file: PathBuf,
@@ -41,7 +41,10 @@ impl Run {
 
     /// A first run with `choice` and no file yet.
     pub fn first(choice: ModelChoice) -> Run {
-        Run::First { file: None, choice }
+        Run::First {
+            file: None,
+            choice: Box::new(choice),
+        }
     }
 
     /// The same run on `file`, which pi named.
@@ -162,7 +165,7 @@ pub enum WorkerPlacement {
     Pending {
         status: PendingWorkerStatus,
         #[serde(default, skip_serializing_if = "ModelChoice::is_empty")]
-        choice: ModelChoice,
+        choice: Box<ModelChoice>,
     },
     /// The worker `<repo>.workers/<name>` exists.
     Active { name: String, lifecycle: Lifecycle },
@@ -367,7 +370,7 @@ impl Lifecycle {
             ) => Ok(Moved::To(Lifecycle::Failed {
                 run: Run::First {
                     file: file.clone(),
-                    choice,
+                    choice: Box::new(choice),
                 },
                 step: *step,
                 error: error.clone(),
@@ -446,7 +449,10 @@ impl PendingWorkerStatus {
     fn next(&self, choice: &ModelChoice, event: Event) -> Result<Next, TransitionError> {
         let pending = |status, choice: ModelChoice| {
             Ok(Next::State(Placement::Worker {
-                worker: WorkerPlacement::Pending { status, choice },
+                worker: WorkerPlacement::Pending {
+                    status,
+                    choice: Box::new(choice),
+                },
             }))
         };
         match (self, event) {
@@ -720,7 +726,7 @@ impl Placement {
             super::draft::NewCheckout::NewWorker => Placement::Worker {
                 worker: WorkerPlacement::Pending {
                     status: PendingWorkerStatus::Creating { step: first },
-                    choice,
+                    choice: Box::new(choice),
                 },
             },
         }
@@ -768,7 +774,7 @@ mod tests {
         Placement::Worker {
             worker: WorkerPlacement::Pending {
                 status,
-                choice: ModelChoice::default(),
+                choice: Box::default(),
             },
         }
     }
@@ -788,7 +794,7 @@ mod tests {
     fn first_run(file: Option<PathBuf>) -> Run {
         Run::First {
             file,
-            choice: ModelChoice::default(),
+            choice: Box::default(),
         }
     }
 
@@ -914,7 +920,7 @@ mod tests {
                     step: Step::Worker,
                     error: StepError::Launch { message: "x".into() },
                 },
-                choice: ModelChoice::default(),
+                choice: Box::default(),
             },
         };
         let worker = state(worker.next(Event::Choose(chosen.clone())));

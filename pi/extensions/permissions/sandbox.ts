@@ -34,7 +34,7 @@ import {
     type RanRuntime,
     type Rerun,
     type RunRequest,
-    type Runtime,
+    type SessionRuntime,
     type SessionChannel,
 } from "../__lib/agent.js"
 
@@ -215,7 +215,8 @@ export function unprefixed(resolved: string, prefix: string | undefined): string
 export async function registerSandboxBash(
     pi: ExtensionAPI,
     env: NodeJS.ProcessEnv = process.env,
-    runtime: (session: SessionChannel) => Promise<Runtime> = async (session) => (await sessionFacts(session)).runtime,
+    runtime: (session: SessionChannel) => Promise<SessionRuntime> = async (session) =>
+        (await sessionFacts(session)).runtime,
 ): Promise<boolean> {
     const session = channel(env)
     if (session.kind === "noSession") return false

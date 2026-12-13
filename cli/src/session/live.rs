@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::launch::LaunchMode;
+use crate::launch::SessionRuntime;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveInfo {
@@ -18,7 +18,7 @@ pub struct LiveInfo {
     /// What `workspace` is: a project's own checkout, or a worker of one. The apps group sessions by project.
     #[serde(rename = "checkout")]
     pub relation: crate::project::Relation,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
     pub status: SessionStatus,
     /// Unix milliseconds of its status's last change (or its launch): its last activity, for ordering by it.
     pub active_at: u64,

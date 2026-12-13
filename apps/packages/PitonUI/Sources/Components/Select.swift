@@ -5,6 +5,8 @@ struct SelectOption<Value: Hashable>: Identifiable {
     let value: Value
     let title: String
     var subtitle: String?
+    /// An inherited value may be highlighted even though choosing it pins an explicit value.
+    var highlighted: Bool?
 
     var id: String { subtitle.map { "\(title)\n\($0)" } ?? title }
 }
@@ -13,14 +15,15 @@ struct SelectOption<Value: Hashable>: Identifiable {
 /// failure shows in its place).
 enum SelectOptions<Value: Hashable> {
     case given([SelectOption<Value>])
+    /// One search policy for the entire select, not one decision per page.
+    case tabs([(String, [SelectOption<Value>])], search: PitonMenuList.MenuSearch)
     case loading
     case failed(String)
 }
 
 /// An open select's menu, as the window draws it (`ActionHandler.menu`, `.windowMenu`): the same `PitonMenuList` the
 /// picker's ⌘K opens, over everything, anchored to the control that opened it (`anchor`, in the window's space): above
-/// it (a prompt box's controls, at the window's bottom) or below it (a sidebar project header's `…`); or centered
-/// over the window when a key opened it.
+/// it (a prompt box's controls, at the window's bottom) or below it (a sidebar project header's `…`).
 @MainActor
 struct WindowMenu: Identifiable {
     /// Which side of its control a menu opens on.
@@ -29,13 +32,29 @@ struct WindowMenu: Identifiable {
     }
 
     let id = UUID()
-    let anchor: CGRect?
+    var anchor: CGRect
     var side: Side = .above
     let content: AnyView
+    let tabs: PitonMenuList.Tabs?
+
+    init(anchor: CGRect, side: Side = .above, content: AnyView) {
+        self.anchor = anchor
+        self.side = side
+        self.content = content
+        tabs = nil
+    }
+
+    init(anchor: CGRect, pages: [(String, [MenuEntry])], search: PitonMenuList.MenuSearch, close: @escaping () -> Void)
+    {
+        self.anchor = anchor
+        let tabs = PitonMenuList.Tabs(pages.map { $0.0 })
+        self.tabs = tabs
+        content = AnyView(TabbedSelectMenu(pages: pages, tabs: tabs, search: search, close: close))
+    }
 }
 
 /// Choose one of several values from a control showing the chosen one: Piton's select. Its options open in a
-/// `PitonMenuList` over everything (`WindowMenu`), the one the picker's ⌘K opens: searchable when long, ↑↓ and ↩, Esc
+/// `PitonMenuList` over everything (`WindowMenu`), the one the picker's ⌘K opens: ↑↓ and ↩, Esc
 /// closes. `label` is what the control shows (the chosen option's title, or a default's), with an optional leading
 /// symbol; `open` runs when it opens, to load the options. `opening` changes when a key asks to open it (the select's
 /// keymap action). Disabled (`.disabled(true)`), it shows its value and doesn't open.
@@ -70,17 +89,19 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     /// A select over fixed options, showing the chosen one's title.
-    init(selection: Binding<Value>, options: [(Value, String)], icon: PitonSymbol? = nil, role: Role? = nil) {
+    init(
+        selection: Binding<Value>, options: [(Value, String)], icon: PitonSymbol? = nil, role: Role? = nil,
+        opening: Int = 0
+    ) {
         let given = options.map { SelectOption(value: $0.0, title: $0.1) }
         self.init(
             selection: selection, options: .given(given),
-            label: given.first { $0.value == selection.wrappedValue }?.title ?? "", icon: icon, role: role)
+            label: given.first { $0.value == selection.wrappedValue }?.title ?? "", icon: icon, role: role,
+            opening: opening)
     }
 
     var body: some View {
-        Button {
-            show(anchored: true)
-        } label: {
+        Button(action: show) {
             HStack(spacing: theme.space.xs) {
                 // The symbol under its label, muted as the chevron is: the label is what's read.
                 if let icon { icon.view(size: theme.typography.points(.footnote)).opacity(0.7) }
@@ -98,14 +119,15 @@ struct PitonSelect<Value: Hashable>: View {
             $0.frame(in: .global)
         } action: {
             frame = $0
+            // Moving the trigger (e.g. the keyboard appeared) must not reset the tab or search.
+            if isShown { actions.menu?.anchor = $0 }
         }
         // The menu follows the options as they load.
-        .onChange(of: optionsID) { if isShown { show(anchored: shownAnchored) } }
-        .onChange(of: opening) { if isEnabled { show(anchored: false) } }
+        .onChange(of: optionsID) { if isShown { show() } }
+        .onChange(of: opening) { if isEnabled { show() } }
     }
 
     @State private var shownID: UUID?
-    @State private var shownAnchored = true
 
     private var isShown: Bool { shownID != nil && actions.menu?.id == shownID }
 
@@ -113,16 +135,18 @@ struct PitonSelect<Value: Hashable>: View {
     private var optionsID: String {
         switch options {
         case .given(let options): options.map(\.id).joined(separator: "\u{1}")
+        case .tabs(let tabs, let search):
+            "\(search):"
+                + tabs.map { name, rows in name + rows.map(\.id).joined(separator: "\u{1}") }.joined(separator: "\u{2}")
         case .loading: "loading"
         case .failed(let message): "failed:" + message
         }
     }
 
-    private func show(anchored: Bool) {
+    private func show() {
         if !isShown { open() }
-        let menu = WindowMenu(anchor: anchored ? frame : nil, content: AnyView(list))
+        let menu = makeMenu()
         shownID = menu.id
-        shownAnchored = anchored
         actions.menu = menu
     }
 
@@ -131,18 +155,23 @@ struct PitonSelect<Value: Hashable>: View {
         shownID = nil
     }
 
-    @ViewBuilder private var list: some View {
+    private func entries(_ options: [SelectOption<Value>]) -> [MenuEntry] {
+        options.map { option in
+            MenuEntry(
+                id: option.id, title: option.title, subtitle: option.subtitle,
+                chosen: option.highlighted ?? (option.value == selection), run: { selection = option.value })
+        }
+    }
+
+    private func makeMenu() -> WindowMenu {
         switch options {
         case .given(let options):
-            PitonMenuList(
-                entries: options.map { option in
-                    MenuEntry(
-                        id: option.id, title: option.title, subtitle: option.subtitle,
-                        chosen: option.value == selection, run: { selection = option.value })
-                },
-                title: title, close: { close() })
+            let list = PitonMenuList(entries: entries(options), title: title, height: .select, close: close)
+            return WindowMenu(anchor: frame, content: AnyView(list))
+        case .tabs(let tabs, let search):
+            return WindowMenu(anchor: frame, pages: tabs.map { ($0.0, entries($0.1)) }, search: search, close: close)
         case .loading:
-            VStack(alignment: .leading, spacing: theme.space.s) {
+            let loading = VStack(alignment: .leading, spacing: theme.space.s) {
                 if let title {
                     Text(title).font(theme.typography.content(.footnote)).foregroundStyle(theme.dim)
                 }
@@ -151,18 +180,32 @@ struct PitonSelect<Value: Hashable>: View {
             .padding(theme.space.m)
             .frame(width: 240)
             .pitonShape(.m, fill: theme.color("menu.background"))
+            return WindowMenu(anchor: frame, content: AnyView(loading))
         case .failed(let message):
-            Text(message)
+            let failure = Text(message)
                 .font(theme.typography.data(.caption))
                 .foregroundStyle(theme.danger.fg)
                 .padding(theme.space.m)
                 .frame(maxWidth: 320, alignment: .leading)
                 .pitonShape(.m, fill: theme.color("menu.background"))
+            return WindowMenu(anchor: frame, content: AnyView(failure))
         }
     }
 }
 
-/// The open menu over the window: above its control's frame (`anchor`), its leading edges lined up, or centered.
+/// Keep the menu and its search field mounted as the active page changes.
+private struct TabbedSelectMenu: View {
+    let pages: [(String, [MenuEntry])]
+    let tabs: PitonMenuList.Tabs
+    let search: PitonMenuList.MenuSearch
+    let close: () -> Void
+
+    var body: some View {
+        PitonMenuList(entries: pages[tabs.selection].1, tabs: tabs, search: search, height: .select, close: close)
+    }
+}
+
+/// The open menu over the window: beside its control's frame (`anchor`), with leading edges lined up.
 private struct WindowMenuLayer: View {
     let menu: WindowMenu
     /// The window's frame, in the same space as the anchor.
@@ -174,6 +217,7 @@ private struct WindowMenuLayer: View {
         ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
             menu.content
+                .environment(\.windowMenuRoom, room)
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) {
                     $0.size
@@ -185,25 +229,34 @@ private struct WindowMenuLayer: View {
         .frame(width: window.width, height: window.height, alignment: .topLeading)
     }
 
+    private let margin: CGFloat = 8
+    private let gap: CGFloat = 6
+
+    /// The space for the menu on its side of the control, excluding the gap and window margin.
+    private var room: CGFloat {
+        let space =
+            switch menu.side {
+            case .above: menu.anchor.minY - window.minY
+            case .below: window.maxY - menu.anchor.maxY
+            }
+        return max(0, space - gap - margin)
+    }
+
     /// Where the menu's top-leading corner goes, in the window.
     private var origin: CGPoint {
-        guard let anchor = menu.anchor else {
-            return CGPoint(x: (window.width - size.width) / 2, y: (window.height - size.height) / 2)
-        }
-        // Beside the control with a small gap, kept inside the window.
-        let x = min(max(anchor.minX - window.minX, 8), max(window.width - size.width - 8, 8))
+        let x = min(max(menu.anchor.minX - window.minX, margin), max(window.width - size.width - margin, margin))
         let y: CGFloat =
             switch menu.side {
-            case .above: max(anchor.minY - window.minY - size.height - 6, 8)
-            case .below: min(anchor.maxY - window.minY + 6, max(window.height - size.height - 8, 8))
+            case .above: max(menu.anchor.minY - window.minY - size.height - gap, margin)
+            case .below: min(menu.anchor.maxY - window.minY + gap, max(window.height - size.height - margin, margin))
             }
         return CGPoint(x: x, y: y)
     }
 }
 
 extension View {
-    /// Draws the window's open menu over this view (the window's root): above the control that opened it, or centered
-    /// when a key did. A click outside closes it; so do Esc and ⌘W (the modal stack).
+    /// Draws the window's open menu beside its control, whether clicked or invoked by key.
+    /// A click outside closes it; so do Esc and ⌘W (the modal stack).
     func windowMenu(_ menu: WindowMenu?, close: @escaping () -> Void) -> some View {
         overlay {
             if let menu {
@@ -211,9 +264,9 @@ extension View {
                     WindowMenuLayer(
                         menu: menu, window: window.frame(in: .global), close: close)
                 }
+                .modalDismissal(isPresented: true, id: menu.id, close: close)
                 .id(menu.id)
             }
         }
-        .modalDismissal(isPresented: menu != nil, close: close)
     }
 }

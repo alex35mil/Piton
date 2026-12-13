@@ -43,12 +43,13 @@ public final class NewSessionFlow {
         case trust(project: String, needed: TrustNeeded)
         case tracker(OpenedProject)
         /// The existing workers to pick from.
-        case workers(project: String, [ProjectWorker])
+        case workers(OpenedProject, [ProjectWorker])
     }
 
     /// What an action asks for, once the project is open.
     public enum Goal: Hashable, Sendable {
         case tracker
+        case defaults
         case prompt(CheckoutChoice)
         case existingWorker
     }
@@ -95,7 +96,7 @@ public final class NewSessionFlow {
     public var selected: String?
     public private(set) var opening = false
     public private(set) var error: String?
-    private var pendingGoal = Goal.prompt(.newWorker)
+    private var pendingGoal = Goal.defaults
     private let host: Host
     /// Opens the chosen prompt, while the flow is open (`closed` drops it).
     private let opener: (ChosenPrompt) -> Void
@@ -174,41 +175,41 @@ public final class NewSessionFlow {
         switch goal {
         case .tracker:
             steps.append(.tracker(opened))
-        case .prompt(let checkout):
-            open(.empty(NewSession(project: opened.path, checkout: checkout)))
+        case .defaults: open(.empty(opened.prompt(in: opened.defaults.checkout)))
+        case .prompt(let checkout): open(.empty(opened.prompt(in: checkout)))
         case .existingWorker:
             let workers = try await host.workers(opened.path)
             guard !closed else { return }
-            steps.append(.workers(project: opened.path, workers))
+            steps.append(.workers(opened, workers))
         }
     }
 
-    /// A tracker item chosen: its prompt, in a new worker, sent at once (Start) or after editing (Edit Prompt).
+    /// A tracker item chosen: its prompt, in the default checkout, sent at once (Start) or after editing (Edit Prompt).
     public func chose(item: TrackerItem, sending: ChosenPrompt.Sending) {
         guard case .tracker(let opened)? = step else { return }
         open(
             ChosenPrompt(
-                session: NewSession(project: opened.path, checkout: .newWorker, item: item.sessionItem),
+                session: opened.prompt(in: opened.defaults.checkout, item: item.sessionItem),
                 text: item.prompt, sending: sending))
     }
 
     /// On the tracker step, an empty prompt for the project in a new worker, instead of an item.
     public func emptyPrompt() {
         guard case .tracker(let opened)? = step else { return }
-        open(.empty(NewSession(project: opened.path, checkout: .newWorker)))
+        open(.empty(opened.prompt(in: .newWorker)))
     }
 
     /// On the tracker step, a new session in the worker an item already has (named by its folder): an empty prompt
     /// there, as one more session for that work.
     public func newSession(inWorker worker: String) {
         guard case .tracker(let opened)? = step else { return }
-        open(.empty(NewSession(project: opened.path, checkout: .worker(worker))))
+        open(.empty(opened.prompt(in: .worker(worker))))
     }
 
     /// An existing worker chosen: its prompt opens.
     public func chose(worker: ProjectWorker) {
         guard case .workers(let project, _)? = step else { return }
-        open(.empty(NewSession(project: project, checkout: .worker(worker.name))))
+        open(.empty(project.prompt(in: .worker(worker.name))))
     }
 
     /// Back a step; false on the root, which the flow's close leaves instead (Esc then closes it).

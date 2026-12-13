@@ -53,6 +53,7 @@ struct PitonPicker: View {
                 }
             }
             .onSubmit { model.submit() }
+            .tabNavigation { handler.pressInPicker($0) }
             .onKeyPress(.downArrow) {
                 model.move(1)
                 return .handled
@@ -340,9 +341,8 @@ struct PitonPicker: View {
                 },
                 title: open == .actions ? model.selected?.title : model.page.title,
                 search: .always,
-                // Anchored above the footer, it grows up: it may rise past the picker's top into the space over it
-                // (`overlay.offset`, below the window's toolbar), never under the toolbar.
-                room: height + theme.length("overlay.offset") - theme.space.xl - 2 * theme.space.s,
+                // The menu grows above the footer into the space over the picker, never under the toolbar.
+                height: .picker(height + theme.length("overlay.offset") - theme.space.xl - 2 * theme.space.s),
                 // As wide as its widest entry, within the theme's bounds and the picker: entries read in full.
                 width: .fitting(
                     min: Swift.min(theme.length("menu.width.min"), menuRoom),

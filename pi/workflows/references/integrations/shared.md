@@ -34,7 +34,7 @@ The tracker object comes first; the local entity is named from it. `start_task` 
 
 - **Uncertain create:** before any new create, look up the exact approved title on the tracker ([recovery](./recovery.md#uncertain-tracker-creation)). One match continues with the start; none allows a retry; several stop for the user.
 - **Initialization fails after a clear create:** never create again. Report the object and the failure, fix the cause, and start again with the same object.
-- **Board setup incomplete on resume:** read fresh membership, Status, Priority, and Phase, and apply what's missing. When Priority is unset, ask the user.
+- **Board setup on resume:** check membership, Status, Priority and Phase fresh. Repair gaps; ask about unset Priority only for Epics.
 
 ## Provider bodies
 

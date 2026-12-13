@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// A session in the session list, as a tile: in its normal form where it runs and its state, its title, then its item,
-/// mode, and clients, with the draft mark and last activity on the right; in its compact form one line
+/// runtime, and clients, with the draft mark and last activity on the right; in its compact form one line
 /// (`[layout] session_cards`). Where it runs is an uppercase label, like its state across from it. Selection is the
 /// tile's leading accent bar, nothing else.
 struct SessionCard: View {
@@ -44,7 +44,7 @@ struct SessionCard: View {
                 if let reference = session.item?.reference {
                     Text(reference)
                 }
-                LaunchModeMark(mode: session.mode)
+                RuntimeMark(runtime: session.runtime)
                 if let clients = session.live?.clients, clients > 0 {
                     ClientsMark(count: clients)
                 }
@@ -208,12 +208,12 @@ private struct DraftMark: View {
 }
 
 /// Where the session runs, shown only outside the sandbox (the default): host, in the warning color.
-private struct LaunchModeMark: View {
-    let mode: LaunchMode
+private struct RuntimeMark: View {
+    let runtime: SessionRuntime
     @Environment(\.theme) private var theme
 
     var body: some View {
-        switch mode {
+        switch runtime {
         case .sandbox: EmptyView()
         case .host:
             CardMark(systemName: "exclamationmark.shield")

@@ -9,6 +9,8 @@ struct PitonSegmented<Value: Hashable>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let inset: CGFloat = 2
+        let selectedCorner = max(0, theme.corner(.s) - inset)
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title in
                 let chosen = value == selection
@@ -24,7 +26,8 @@ struct PitonSegmented<Value: Hashable>: View {
                         .padding(.horizontal, theme.space.s)
                         .background {
                             if chosen {
-                                PitonShape(.s, in: theme).fill(theme.color("segmented.selected.background"))
+                                PitonShape(radius: selectedCorner, in: theme)
+                                    .fill(theme.color("segmented.selected.background"))
                             }
                         }
                         .contentShape(Rectangle())
@@ -33,7 +36,7 @@ struct PitonSegmented<Value: Hashable>: View {
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
-        .padding(2)
+        .padding(inset)
         .pitonShape(.s, fill: theme.color("segmented.background"))
         .opacity(isEnabled ? 1 : theme.control.disabled)
         .animation(.snappy(duration: 0.15), value: selection)

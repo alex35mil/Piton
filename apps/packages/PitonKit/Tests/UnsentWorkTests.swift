@@ -142,7 +142,7 @@ private let endpoint = Endpoint.remote(url: URL(string: "ws://127.0.0.1:1")!)
     _ = work.remove(image: "gone", from: "box")
     work.save(
         UnsavedDraft(
-            key: "n", target: NewSession(project: "/p", checkout: .source, mode: .host).target, text: "", at: 3))
+            key: "n", target: NewSession(project: "/p", checkout: .source, runtime: .host).target, text: "", at: 3))
     await writer.write(work, version: 1)
     let reader = UnsentWriter(.directory(root), endpoint: endpoint)
     #expect(await reader.load() == .work(work))

@@ -6,7 +6,7 @@
 // Run as `node --input-type=module -e <this script> -- <pi package folder> <workspace> <approve|no-approve>` (under
 // `-e`, the arguments start at `process.argv[1]`). Prints one JSON object on its own line after the marker line
 // `__PITON_MODELS__` (extensions may print while they load):
-//   { "models": [{ "provider", "id", "name", "thinking": [level, ...] }],
+//   { "models": [{ "provider", "id", "name", "thinking": [level, ...], "default_thinking": level }],
 //     "default": { "model": { "provider", "id" } | null, "thinking": level } }
 //
 // `models` is pi's available list: providers with credentials (a login in `auth.json`, a key in the environment, or
@@ -47,24 +47,26 @@ for (const { provider } of runtime.pendingNativeProviderRegistrations ?? []) {
 // the snapshot: `getAvailable()` runs a new pass and waits for it, so the answer never comes from a stale one.
 await models.refresh({ allowNetwork: false })
 const available = [...(await models.getAvailable())]
-const initial = await resolver.findInitialModel({
-    scopedModels: [],
+const preferences = {
     isContinuing: false,
     defaultProvider: settings.getDefaultProvider(),
     defaultModelId: settings.getDefaultModel(),
     defaultThinkingLevel: settings.getDefaultThinkingLevel(),
     modelThinkingLevels: settings.getAllModelThinkingLevels(),
     modelRuntime: models,
-})
+}
+const initial = await resolver.findInitialModel({ ...preferences, scopedModels: [] })
 const thinking = initial.model ? ai.clampThinkingLevel(initial.model, initial.thinkingLevel) : "off"
 
 const answer = {
-    models: available.map((model) => ({
+    models: await Promise.all(available.map(async (model) => ({
         provider: model.provider,
         id: model.id,
         name: model.name ?? model.id,
         thinking: ai.getSupportedThinkingLevels(model),
-    })),
+        default_thinking: ai.clampThinkingLevel(model,
+            (await resolver.findInitialModel({ ...preferences, scopedModels: [{ model }] })).thinkingLevel),
+    }))),
     default: {
         model: initial.model ? { provider: initial.model.provider, id: initial.model.id } : null,
         thinking,

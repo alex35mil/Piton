@@ -5,7 +5,7 @@
 ```sh
 mise run cli:build
 cli/target/debug/piton daemon                # foreground; ctrl-c stops every pi
-cli/target/debug/piton start ~/Projects/foo --prompt "later" --draft  # a draft the apps show, in the sandbox
+cli/target/debug/piton start ~/Projects/foo --prompt "later" --sandbox --draft  # a draft the apps show, in the sandbox
 cli/target/debug/piton start ~/Projects/foo --host --prompt "hello"   # started at once: title, launch, prompt
 cli/target/debug/piton start ~/Projects/foo --new-worker --title "Fix login" --prompt "hello"  # in a new worker
 cli/target/debug/piton start ~/Projects/foo.workers/fix-login --prompt "hi"  # in that existing worker
@@ -136,7 +136,7 @@ for tests). Inside a session, `piton` uses the session's (it asks the daemon). E
 - **`config.client.toml`:** the apps' preferences, grouped (`[appearance]`, `[layout]`, `[session]`, and `[keyboard]` for the keymap), each for every device or per
   device (below); the host serves each client the values for its device.
 - **`config.toml`** (and `config.local.toml`): the defaults every project inherits, the chain's farthest level. The
-  daemon reads its `[sandbox]` and `[workers]` for each launch, and its `[models]` (below) for its own model runs.
+  daemon reads `[sessions.defaults]` and `[models.profiles]` when starting a session, and `[sandbox]` and `[workers]` for launches.
 
 Unknown keys are refused. The daemon watches the files: a change applies to the next session at once, and the apps
 show `log`, `[env]`, and `[integrations]` changes as waiting for a restart (`piton service install`). An invalid edit keeps
@@ -300,7 +300,7 @@ The Limits widget shows only the windows reported for the current provider and a
 had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](https://chatgpt.com/settings/usage) instead.
 
 `[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (`session_list`,
-`conversation`, `picker`, `prompt`, `inspector`, and inside `picker` each picker's own: `projects`, `tracker`,
+`conversation`, `picker`, `prompt`, `new_session_prompt` inside `prompt`, `inspector`, and inside `picker` each picker's own: `projects`, `tracker`,
 `workers`, `command_palette`; absent: the window), an optional `device`, an optional `override`,
 and `bindings` from a key sequence to an action (`new_session` (⌘N), `new_session_from_tracker` (⌃N),
 `new_session_in_current_project` (⇧⌘N), `new_session_from_tracker_in_current_project` (⌃⇧N), `rename_session`, `stop_session`, `refresh_credentials`, `command_palette`, `switch_session`, `next_session`,
@@ -312,7 +312,7 @@ and `bindings` from a key sequence to an action (`new_session` (⌘N), `new_sess
 `copy_folder_name`; in `tracker`, a new item's `item_start_session` (↩) and `item_edit_prompt` (⌘↩), a started item's (a worker is
 for it) `item_switch_to_session` (↩) and `item_prompt_in_its_worker` (⌘↩), both kinds' `item_open_page`,
 `item_copy_link`, `item_open_board_page`, and `item_copy_board_link`, and the page's `tracker_prompt_in_new_worker`, `tracker_next_tab`
-(→), and `tracker_previous_tab` (←); `worker_prompt_here` (↩) in `workers`; `palette_run_command` (↩) in `command_palette`; in
+(⇥ or →), and `tracker_previous_tab` (⇧⇥ or ←) while the tabs are visible; `worker_prompt_here` (↩) in `workers`; `palette_run_command` (↩) in `command_palette`; in
 `conversation` (so from its prompt box too), the conversation's `scroll_lines_up` and
 `scroll_lines_down` (15 lines, ⌥⌘↑ and ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓),
 `scroll_to_first_response` and `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom`
@@ -320,6 +320,8 @@ for it) `item_switch_to_session` (↩) and `item_prompt_in_its_worker` (⌘↩),
 `change_model` (⇧⌘M), `change_thinking` (⇧⌘T), `attach_images` (⇧⌘A), `focus_images` (⇧⌘I), `steer` (↩: sends,
 steering while the agent works), `follow_up` (⌥↩: sends, as a follow-up while it works), `edit_queued` (↑: in an empty box, opens the
 queued message closest to it), and `cancel_edit` (Esc: while a queued message is open in the box, leaves it as it was);
+in `new_session_prompt`, `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R). A new session's prompt inherits
+`prompt` bindings too. Live sessions and retries have only the shared prompt bindings;
 in `inspector`, `close_inspector` (Esc: back to the session; ⌘W closes it too, and can't be rebound),
 `toggle_inspector_view` (⇥: a diagram's drawing or source), and `copy_inspected` (⌘C on the Mac, the Edit menu's, so
 not a binding: copies what the Inspector shows unless text is selected, which ⌘C copies as usual; bind it to another
@@ -513,18 +515,61 @@ requires only pi and lists the integrations with their state.
 
 ### Models
 
-`[models]` in `config.toml`, at any level of the chain (a global default, a project's override), names the model each
-of Piton's own model runs uses. Each value is a pi model pattern, passed to `pi --model` as written: `provider/id`,
-a bare pattern, and an optional `:<thinking>` suffix. Unset: pi's default model. Write the provider: a bare pattern
-like `haiku` takes pi's first match, which can be another provider's model.
+The apps and `piton start` use the same new-session defaults. Set them in the global `config.toml`, then
+override just the keys that differ in a parent folder or project. Without configuration you get a new worker
+and the sandbox. An explicit checkout or runtime wins: `--source` or `--new-worker`, `--host` or `--sandbox`.
+A worker path selects that worker unless you explicitly choose another checkout. The same applies to `--draft`.
 
 ```toml
-[models]
-titles = "claude-code/haiku"   # a new session's title, from its first prompt
+[sessions.defaults]
+checkout = "new_worker"   # or "source"
+runtime = "sandbox"       # or "host" in your own files
+models = "openai"
+
+[models.profiles.openai]
+main = "openai-codex/gpt-6.3-astra:high"
+reviewer = "@main"
+titles = "openai-codex/gpt-6-luna:off"
+
+[models.profiles.mixed]
+main = "claude-code/opus:high"
+reviewer = "openai-codex/gpt-6.3-astra:xhigh"
+titles = "claude-code/haiku:off"
 ```
 
-A run loads only the extension that provides its model, so an extension provider (`claude-code` from
-pi-claude-code) works and nothing else of yours loads. It runs where the project's sessions run: the same mode,
+For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
+`.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a
+profile, **instead of** `models = "openai"` write:
+
+```toml
+[sessions.defaults.models]
+main = "openai-codex/gpt-6.3-astra:high"
+reviewer = "@main:xhigh"
+```
+
+The nearest `models` replaces the whole selection. Profile definitions merge by name, not by role. Each role is
+optional. Main and fixed reviewer choices take `provider/id` and an optional `:thinking` level. Main and titles
+default to pi's own selection. Titles also accepts a bare pi model pattern; qualify it to avoid another provider's
+first match. Settings shows the resolved global title model read-only: edit the selection in configuration,
+since moving just the title setting could shadow the main and reviewer models. An omitted reviewer or `@main` follows the session's **current** model and thinking at each review.
+`@main:high` pins only the level. A fixed reviewer without a level uses pi's default. A review tool's explicit
+model wins for that call. The read-only reviewer can use standard pi providers and the enabled Claude Code
+bridge, not arbitrary extension providers. Piton does not write pi's settings.
+
+Model and Thinking have Main and Reviewer tabs. Type a model name on Main and switch to Reviewer to keep
+filtering by the same text. Thinking has no search. In both dropdowns ⇥ and ⇧⇥ cycle tabs. → and ← also switch
+tabs when the field is empty, otherwise they move the caret. Esc and ⌘W close the dropdown.
+The model dropdown's Profiles tab applies a complete profile to a new prompt. Drafts keep their choices;
+changing defaults doesn't retarget them or change an existing session. A live reviewer edit applies next review, not during a report correction.
+If title generation fails, use the model dropdown's Titles tab to change the saved title model before retrying.
+
+A repository's committed `config.toml` can set checkout or sandbox, never host. Its model selections and profiles
+are grants subject to repository trust. Only your global, parent-folder or local files may default to host.
+A repository's `config.local.toml` must be untracked and not linked (including its `.piton` directory) to set
+host, models, profiles or trust reconfirmation.
+
+A title run loads only the extension that provides its model, so an extension provider (`claude-code` from
+pi-claude-code) works and nothing else of yours loads. It runs where the project's sessions run: the same runtime,
 environment, credential proxy, and sandbox, and the project trust you decided. Nobody is asked about a host the
 sandbox's network doesn't allow: the run's connection is refused and logged. A title that fails or doesn't finish
 within 30 s (launch, provider lookup, and the model's answer together) is an error the app shows; there's no
@@ -674,7 +719,7 @@ A sandboxed pi works with no configuration. The sandbox is built in layers:
 3. **Your entries** in `[sandbox]`, in any `config.toml` of the chain: one map per resource.
 
 The nearest file's value wins per entry, and the most specific matching entry decides, so any entry can close what a
-profile or a broader entry opens (`"*" = "deny"` closes `standard`'s network). Host mode is the no-sandbox option.
+profile or a broader entry opens (`"*" = "deny"` closes `standard`'s network). The host runtime runs without a sandbox.
 
 **Two layers, separate.** `[tools.permissions]` rules decide whether the agent may make a call (run it, ask first, or refuse)
 before it runs; the sandbox decides what a running process may touch. Neither changes the other. The whole pi process
@@ -813,7 +858,7 @@ allow_tcp_listening = true
 "*" = "allow"
 
 # yolo: standard, plus every Unix socket (except the ones in credential folders), Git's control files, and launching
-# apps: close to host mode
+# apps: close to the host runtime
 allow_git_control_files = true
 allow_launching_apps = true
 [sandbox.network.unix_socket_connections]
@@ -1237,7 +1282,7 @@ Known limits:
 A repository's committed `.piton/config.toml` is written by whoever commits to it. Its **restrictions always apply**:
 `"deny"` entries, `false` switches, `silence`, and tool-permission `ask`, `deny`, and `default_mode = "ask"`/`"deny"`.
 Its **grants apply only once you trust the repository**: `"read"`, `"write"`, and `"allow"` entries, `true` switches,
-presets, `profile`, `[[sandbox.commands]]`, and tool-permission `allow`, `default_mode = "allow"`, and
+presets, `profile`, `[[sandbox.commands]]`, model selections and profiles, and tool-permission `allow`, `default_mode = "allow"`, and
 `skill_grants = true`. Parent folders' files, the global files, and every `config.local.toml` are your own and never
 gated.
 
@@ -1313,7 +1358,7 @@ the daemon without restarting sessions, until the switch expires or the daemon r
 ```sh
 mise run cli:test                                 # every group this environment can run, then what it skipped
 mise run cli:test:unit                            # unit tests + e2e that need no daemon socket
-mise run cli:test:sockets                         # e2e against the debug daemon's socket (pi in host mode)
+mise run cli:test:sockets                         # e2e against the debug daemon's socket (pi on the host)
 mise run cli:test:host                            # e2e that run pi in the real sandbox (host only)
 cd cli && node tests/probe/probe.mjs <scenario>      # pi RPC probes, see pi-findings.md
 ```
@@ -1321,7 +1366,7 @@ cd cli && node tests/probe/probe.mjs <scenario>      # pi RPC probes, see pi-fin
 The groups and how a run reports what it skipped are in [development.md](development.md#test-groups).
 
 The e2e tests use pi's faux provider through `cli/tests/fixtures/faux-extension.ts`, so they need no credentials, and
-a scratch configuration, never yours. Most run pi in host mode. The `cli:test:host` suites need the host:
+a scratch configuration, never yours. Most run pi on the host. The `cli:test:host` suites need the host:
 `environment-host.mjs` (mise runs in the launch's sandbox), `worker-host.mjs` (a worker's sandboxed session, and the
 source update's hooks in the source's sandbox), and three that run pi in the real sandbox, sharing
 `cli/tests/e2e/sandboxed.mjs`: `blocks.mjs` (the block question, reruns, saved grants), `network.mjs` (`strict`'s

@@ -78,12 +78,12 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         );
     }
     let launch::Process { program, args, env } =
-        launch::process(spec.mode, argv, &spec.env, spec.proxy.as_ref(), extra, &helper)?;
+        launch::process(spec.runtime, argv, &spec.env, spec.proxy.as_ref(), extra, &helper)?;
     // Argument values can contain provider credentials; only structural metadata belongs in persistent logs.
     crate::debug!(
         "session {}: launching {:?} with {} arguments",
         spec.key,
-        spec.mode,
+        spec.runtime,
         args.len() + 1
     );
     let program = &program;
@@ -107,7 +107,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         key: spec.key,
         relation: spec.workspace.relation.clone(),
         workspace: spec.workspace.path.clone(),
-        mode: spec.mode,
+        runtime: spec.runtime,
         id: None,
         file: match &spec.session {
             SessionArg::New(_) => None,
@@ -197,7 +197,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         next_stream: 1,
         context: crate::session::context::Parts {
             environment: crate::session::context::Environment {
-                mode: spec.context_mode.clone(),
+                runtime: spec.context_runtime.clone(),
                 clients: Vec::new(),
                 fnox: match &spec.proxy {
                     Some(proxy) => crate::session::context::Fnox::On {

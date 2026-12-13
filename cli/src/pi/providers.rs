@@ -25,8 +25,8 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// The model a pattern names, and the extension that provides it (`None`: built into pi, or from `models.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Found {
-    /// `provider/id`, with the pattern's `:<thinking>` when it had one: what `pi --model` gets.
-    pub model: String,
+    /// Resolved provider and id (including any thinking suffix), passed as separate arguments.
+    pub model: super::models::ModelRef,
     pub extension: Option<PathBuf>,
 }
 
@@ -37,7 +37,7 @@ pub enum LookupError {
     #[error("{message}")]
     UnknownModel { pattern: Option<String>, message: String },
     /// No pattern, and pi's settings name no default model.
-    #[error("pi has no default model: set one in pi, or a model in [models]")]
+    #[error("pi has no default model: set one in pi, or select a title model in sessions.defaults.models")]
     NoDefaultModel,
     /// pi's package folder wasn't found from the `pi` this launch runs.
     #[error("pi's package folder wasn't found from {launcher}")]
@@ -50,18 +50,23 @@ pub enum LookupError {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Reply {
-    Found { model: String, extension: Option<PathBuf> },
-    UnknownModel { message: String },
+    Found {
+        model: super::models::ModelRef,
+        extension: Option<PathBuf>,
+    },
+    UnknownModel {
+        message: String,
+    },
     NoDefaultModel,
 }
 
-/// What a lookup is for: the same inputs give the same answer while the watched files don't change. The mode is part
+/// What a lookup is for: the same inputs give the same answer while the watched files don't change. The runtime is part
 /// of it: an extension may load differently in the sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub package: PathBuf,
     pub checkout: PathBuf,
-    pub mode: crate::launch::LaunchMode,
+    pub runtime: crate::launch::SessionRuntime,
     pub project_trusted: bool,
     pub pattern: Option<String>,
 }
@@ -212,17 +217,19 @@ mod tests {
         let answer = |json: &str| format!("extension noise\n{MARKER}\n{json}\n");
         assert_eq!(
             parse(
-                &answer(r#"{"kind":"found","model":"claude-code/haiku","extension":"/e/index.ts"}"#),
+                &answer(
+                    r#"{"kind":"found","model":{"provider":"claude-code","id":"haiku"},"extension":"/e/index.ts"}"#
+                ),
                 Some("x")
             ),
             Ok(Found {
-                model: "claude-code/haiku".into(),
+                model: crate::pi::models::ModelRef::new("claude-code", "haiku"),
                 extension: Some("/e/index.ts".into())
             })
         );
         assert_eq!(
             parse(
-                &answer(r#"{"kind":"found","model":"openai/gpt","extension":null}"#),
+                &answer(r#"{"kind":"found","model":{"provider":"openai","id":"gpt"},"extension":null}"#),
                 None
             )
             .unwrap()
@@ -285,14 +292,14 @@ mod tests {
         let look = |pattern: Option<&str>| Key {
             package: package.clone(),
             checkout: repo.clone(),
-            mode: crate::launch::LaunchMode::Host,
+            runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
             pattern: pattern.map(str::to_string),
         };
         let found = lookup(&launch, &tokens, "pi", &look(Some("faux/faux-1")))
             .await
             .unwrap();
-        assert_eq!(found.model, "faux/faux-1");
+        assert_eq!(found.model.pattern(), "faux/faux-1");
         assert_eq!(found.extension.as_deref(), Some(faux.as_path()));
         let default = lookup(&launch, &tokens, "pi", &look(None)).await.unwrap();
         assert_eq!(default, found);
@@ -316,13 +323,13 @@ mod tests {
         let key = Key {
             package: "/pi".into(),
             checkout: dir.path().join("repo"),
-            mode: crate::launch::LaunchMode::Sandbox,
+            runtime: crate::launch::SessionRuntime::Sandbox,
             project_trusted: false,
             pattern: Some("p".into()),
         };
         let cache = Cache::default();
         let found = Ok(Found {
-            model: "a/b".into(),
+            model: crate::pi::models::ModelRef::new("a", "b"),
             extension: None,
         });
         cache.put(key.clone(), &files, &found);
@@ -333,7 +340,7 @@ mod tests {
         };
         assert_eq!(cache.get(&other, &files), None);
         let host = Key {
-            mode: crate::launch::LaunchMode::Host,
+            runtime: crate::launch::SessionRuntime::Host,
             ..key.clone()
         };
         assert_eq!(cache.get(&host, &files), None, "a sandboxed lookup isn't a host one");

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Daemon, route::RouteError};
 use crate::{
-    launch::LaunchMode,
+    launch::SessionRuntime,
     session::{
         CheckoutOf, Draft, DraftKey, DraftTarget, NewCheckout, SessionKey,
         attachments::{AttachError, ImageId, ImageType},
@@ -48,14 +48,14 @@ impl Drafts {
 pub enum TargetRequest {
     NewSession {
         project: std::path::PathBuf,
-        checkout: NewCheckout,
+        checkout: Option<NewCheckout>,
         #[serde(default)]
-        mode: Option<LaunchMode>,
+        runtime: Option<SessionRuntime>,
         #[serde(default)]
         item: Option<crate::relations::TrackerItem>,
-        /// The model and thinking level; left out, pi's defaults.
+        /// A resolved snapshot. Omitted choices take the project defaults.
         #[serde(default)]
-        choice: crate::pi::models::ModelChoice,
+        choice: Option<Box<crate::pi::models::ModelChoice>>,
     },
     Session {
         session: SessionKey,
@@ -72,18 +72,18 @@ pub struct Saved {
 type Result<T> = std::result::Result<T, RouteError>;
 
 impl Daemon {
-    /// Where a new session's models are listed, and in which mode: its existing worker, or the project's source
+    /// Where a new session's models are listed, and in which runtime: its existing worker, or the project's source
     /// checkout (a new worker is cloned from it).
     pub(super) fn models_workspace(
         &self,
         request: TargetRequest,
         caller: super::Caller,
-    ) -> Result<(std::path::PathBuf, LaunchMode)> {
+    ) -> Result<(std::path::PathBuf, SessionRuntime)> {
         match self.draft_target(request, caller)? {
             DraftTarget::NewSession {
                 project,
                 checkout,
-                mode,
+                runtime,
                 ..
             } => {
                 let workspace = match checkout {
@@ -94,7 +94,7 @@ impl Daemon {
                             message: format!("{} has no workers", project.display()),
                         })?,
                 };
-                Ok((workspace, mode))
+                Ok((workspace, runtime))
             }
             DraftTarget::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
@@ -111,16 +111,30 @@ impl Daemon {
             TargetRequest::NewSession {
                 project,
                 checkout,
-                mode,
+                runtime,
                 item,
                 choice,
             } => {
                 let (project, picked) = self.project_of(&project, caller)?;
-                let checkout = match (checkout, picked) {
-                    (NewCheckout::Source, CheckoutOf::Worker { name }) => NewCheckout::Worker { name },
-                    (NewCheckout::Source, CheckoutOf::Source) => NewCheckout::Source,
-                    (NewCheckout::NewWorker, _) => NewCheckout::NewWorker,
-                    (NewCheckout::Worker { name }, _) => {
+                let (checkout, runtime, choice) = match (checkout, runtime, choice) {
+                    (Some(checkout), Some(runtime), Some(choice)) => (checkout, runtime, choice),
+                    (checkout, runtime, choice) => {
+                        let defaults = self.session_defaults(&project)?;
+                        let checkout = checkout.unwrap_or(match picked {
+                            CheckoutOf::Worker { name } => NewCheckout::Worker { name },
+                            CheckoutOf::Source => defaults.checkout,
+                        });
+                        (
+                            checkout,
+                            runtime.unwrap_or(defaults.runtime),
+                            choice.unwrap_or_else(|| Box::new(defaults.choice)),
+                        )
+                    }
+                };
+                let checkout = match checkout {
+                    NewCheckout::Source => NewCheckout::Source,
+                    NewCheckout::NewWorker => NewCheckout::NewWorker,
+                    NewCheckout::Worker { name } => {
                         let path = crate::project::workers_dir(&project).map(|dir| dir.join(&name));
                         match path.map(|p| self.worker_info(&p)) {
                             Some(Ok(_)) => NewCheckout::Worker { name },
@@ -140,7 +154,7 @@ impl Daemon {
                 Ok(DraftTarget::NewSession {
                     project,
                     checkout,
-                    mode: mode.unwrap_or(LaunchMode::Sandbox),
+                    runtime,
                     item,
                     choice,
                 })

@@ -179,7 +179,7 @@ struct PromptBox<Leading: View>: View {
         .onChange(of: note) { _, now in if now == nil { closedNote = nil } }
         .contentShape(Rectangle())
         // Its keys (⇧⌘M, ⇧⌘T, ⇧⌘A, ⇧⌘I by default) while focus is in it.
-        .keymapContext(.prompt)
+        .keymapContext(.forPrompt(draft.target))
         // ↩ and ⌥↩ (the keymap's `steer` and `follow_up`) while focus is in it.
         .onChange(of: actions.promptRequests.send) { _, request in
             if focused { submit(request.mode) }
@@ -297,7 +297,8 @@ struct PromptBox<Leading: View>: View {
             .onChange(of: actions.focused) { _, context in
                 switch context {
                 case .sessionList: takeFocus()
-                case .app, .conversation, .prompt, .picker, .inspector, .projects, .tracker, .workers, .commandPalette:
+                case .app, .conversation, .prompt, .newSessionPrompt, .picker, .inspector, .projects, .tracker,
+                    .workers, .commandPalette:
                     break
                 }
             }

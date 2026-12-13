@@ -38,7 +38,7 @@ import Testing
     #expect(context.limits?.fiveHour == .reset(at: 1_793_359_800))
     #expect(context.limits?.weekly == .used(percent: 81, resetsAt: 1_793_588_400, zone: .warning))
     #expect(context.limits?.scope != nil)
-    #expect(context.environment.mode == .sandbox(profile: "standard", presets: ["swift", "rust"]))
+    #expect(context.environment.runtime == .sandbox(profile: "standard", presets: ["swift", "rust"]))
     #expect(
         context.environment.clients == [
             .app(device: "mac", name: "Studio"), .app(device: "iphone", name: nil), .attached,
@@ -46,7 +46,7 @@ import Testing
     #expect(context.environment.fnox == .on(secrets: ["CLAUDE_CODE_OAUTH_TOKEN"]))
     #expect(context.problems.first?.role == "forge")
     #expect(empty.context.work == nil && empty.context.limits == nil && empty.context.problems.isEmpty)
-    #expect(empty.context.environment.mode == .host)
+    #expect(empty.context.environment.runtime == .host)
 }
 
 /// A session's context with only `work` and `diff` set, as the daemon sends it.
@@ -54,7 +54,7 @@ private func context(work: JSON = .null, diff: JSON = .null) throws -> SessionCo
     try JSON.object([
         "work": work, "diff": diff,
         "environment": .object([
-            "mode": .object(["kind": .string("host")]), "clients": .array([]),
+            "runtime": .object(["kind": .string("host")]), "clients": .array([]),
             "fnox": .object(["state": .string("off")]),
         ]),
     ]).decode(SessionContext.self)

@@ -134,7 +134,10 @@ impl Daemon {
                     crate::project::Relation::Source => shared.workspace.clone(),
                     crate::project::Relation::Worker { source, .. } => source.clone(),
                 };
-                match self.join_file(&project, std::path::Path::new(path), shared.mode).await {
+                match self
+                    .join_file(&project, std::path::Path::new(path), shared.runtime)
+                    .await
+                {
                     Ok(target) if target.key == current.key => Intercept::Forward,
                     Ok(target) => Intercept::MoveTo(target),
                     Err(e) => Intercept::Reject(e.to_string()),

@@ -343,7 +343,7 @@ pub fn permissions(
         checkout: source.to_path_buf(),
         relation: Relation::Source,
     };
-    let resolved = crate::config::resolve(&workspace, paths, crate::config::Runtime::Host, filter)
+    let resolved = crate::config::resolve(&workspace, paths, crate::config::SessionRuntime::Host, filter)
         .map_err(|e| WorkerRefusal::InvalidConfiguration { message: e.to_string() })?;
     let workers = resolved
         .workers

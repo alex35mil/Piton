@@ -218,16 +218,34 @@ private func run(_ model: SessionModel, _ index: Int) throws -> ToolRun {
     #expect(model.entries.isEmpty)
 }
 
-/// A turn ends with its last agent message with something of its own: before the next user message, or at the end. A turn
-/// with only tool calls has none. Its copy shows on the run's line right after it (the turn's footer), else on the
-/// message. While a run is on, the latest turn isn't settled and offers none.
-@Test func turnCopiesSitOnEachSettledTurnsFooter() throws {
-    let entries = try conversation([
-        try user(1), try agent(2, text: "looking"), try tool(3), try agent(4, text: "done"), try runLine(5),
-        try user(6), try tool(7), try user(8), try agent(9, text: "a"), try notice(10),
-    ]).entries
-    #expect(entries.turnCopies(running: false) == [5: TurnCopy(message: 4), 9: TurnCopy(message: 9)])
-    #expect(entries.turnCopies(running: true) == [5: TurnCopy(message: 4)])
+@Test func steeringDoesNotMakeAnInterimReplyCopyable() throws {
+    let steer = try JSON.object([
+        "type": .string("user"), "id": .integer(4), "timestamp": .null, "content": .string("instead"),
+        "delivery": .string("steer"),
+    ]).decode(Item.self)
+    let start = [try user(1), try agent(2, text: "checking"), try tool(3)]
+    var model = try conversation(start)
+    try model.apply(.append(steer))
+    #expect(model.turnCopies.isEmpty)
+    try model.apply(.append(try agent(5, text: "answer")))
+    #expect(model.turnCopies.isEmpty)
+    try model.apply(.append(try runLine(6)))
+    #expect(model.turnCopies == [6: TurnCopy(message: 5)])
+
+    // Rebuilt history may not say that the user message was a steer.
+    let restored = try conversation(start + [try user(4), try agent(5, text: "answer"), try runLine(6)])
+    #expect(restored.turnCopies == model.turnCopies)
+}
+
+@Test func onlyRunFootersWithFinalTextOfferCopy() throws {
+    let model = try conversation([
+        try user(1), try agent(2, text: "answer"), try notice(3), try runLine(4),
+        try user(5), try agent(6, text: "checking"), try tool(7), try runLine(8),
+        try user(9), try agent(10, text: "looking"), try user(11), try runLine(12),
+        try user(13), try agent(14, text: "working"), try agent(15, error: "failed"), try runLine(16),
+        try user(17), try agent(18, text: "not settled yet"),
+    ])
+    #expect(model.turnCopies == [4: TurnCopy(message: 2)])
 }
 
 private func runLine(_ id: ItemID) throws -> Item {

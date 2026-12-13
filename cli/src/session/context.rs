@@ -261,7 +261,7 @@ pub struct LimitsUse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct Environment {
-    pub mode: Mode,
+    pub runtime: RuntimeDetails,
     /// The clients attached, by kind.
     pub clients: Vec<ClientKind>,
     pub fnox: Fnox,
@@ -269,7 +269,7 @@ pub struct Environment {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Mode {
+pub enum RuntimeDetails {
     #[default]
     Host,
     Sandbox {
@@ -319,7 +319,7 @@ pub struct Facts {
     pub problems: Vec<Problem>,
 }
 
-/// What the session task assembles a context from: its own state (stats, watchers, mode) and what the daemon handed it.
+/// What the session task assembles a context from: its own state (stats, watchers, runtime) and what the daemon handed it.
 #[derive(Debug, Clone, Default)]
 pub struct Parts {
     pub facts: Facts,
@@ -411,7 +411,7 @@ mod tests {
         let json = serde_json::to_value(SessionContext::default()).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"environment": {"mode": {"kind": "host"}, "clients": [], "fnox": {"state": "off"}}})
+            serde_json::json!({"environment": {"runtime": {"kind": "host"}, "clients": [], "fnox": {"state": "off"}}})
         );
     }
 }

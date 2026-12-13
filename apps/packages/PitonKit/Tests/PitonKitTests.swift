@@ -49,7 +49,7 @@ private let decoder = JSONDecoder()
     #expect(line.text == "Aborted")
     let state = try #require(snapshot.state)
     #expect(state.status == .needsInput)
-    #expect(state.mode == .sandbox)
+    #expect(state.runtime == .sandbox)
     #expect(state.title == "run it")
     // pi's model with the levels it supports (`minimal` turned off by its map), and the session's level.
     #expect(state.model?.ref == ModelRef(provider: "anthropic", id: "claude-sonnet-4"))
@@ -382,7 +382,8 @@ private let decoder = JSONDecoder()
         -> SessionEntry
     {
         var fields: [String: JSON] = [
-            "key": .integer(Int64(key)), "project": .string(project), "mode": .string("sandbox"),
+            "key": .integer(Int64(key)), "project": .string(project), "runtime": .string("sandbox"),
+            "reviewer": .object(["kind": .string("follow")]),
             "updated_at": .integer(Int64(key)),
             "checkout": worker.map { .object(["kind": .string("worker"), "name": .string($0)]) }
                 ?? .object(["kind": .string("source")]),
@@ -408,7 +409,7 @@ private let decoder = JSONDecoder()
                 "key": .string("d1"), "text": .string("later"), "updated_at": .integer(9),
                 "target": .object([
                     "kind": .string("new_session"), "project": .string("/p/new"),
-                    "checkout": .object(["kind": .string("new_worker")]), "mode": .string("sandbox"),
+                    "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
                 ]),
             ]).decode(Draft.self)
         ])
@@ -488,7 +489,7 @@ private let decoder = JSONDecoder()
             "key": .string(key), "text": .string("later"), "updated_at": .integer(at),
             "target": .object([
                 "kind": .string("new_session"), "project": .string("/p/new"),
-                "checkout": .object(["kind": .string("new_worker")]), "mode": .string("sandbox"),
+                "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
             ]),
         ]).decode(Draft.self)
     }
@@ -541,7 +542,7 @@ private let decoder = JSONDecoder()
     #expect(
         list.drafts[0].target
             == NewSession(
-                project: "/Users/me/Projects/app", checkout: .newWorker, mode: .sandbox,
+                project: "/Users/me/Projects/app", checkout: .newWorker, runtime: .sandbox,
                 item: SessionItem(id: "github:me/app#12", reference: "#12", title: "Fix login")
             ).target)
     // A draft's images are listed with it.
@@ -661,7 +662,7 @@ private let decoder = JSONDecoder()
     #expect(Request.draftDetach(key: "d1", image: "i1").json(id: "a")["image"]?.string == "i1")
     #expect(Request.draftImage(key: "d1", image: "i1").json(id: "a")["type"]?.string == "draft.image")
     let target = NewSession(
-        project: "/p/app", checkout: .worker("fix"), mode: .host,
+        project: "/p/app", checkout: .worker("fix"), runtime: .host,
         item: SessionItem(id: "github:o/r#1", reference: "#1", title: "T")
     ).target
     let save = Request.draftSave(key: "d1", target: target, text: "go", at: 5).json(id: "s")
@@ -670,9 +671,13 @@ private let decoder = JSONDecoder()
     #expect(save["at"] == .integer(5))
     #expect(save["target"]?["kind"]?.string == "new_session")
     #expect(save["target"]?["checkout"] == .object(["kind": .string("worker"), "name": .string("fix")]))
-    #expect(save["target"]?["mode"]?.string == "host")
+    #expect(save["target"]?["runtime"]?.string == "host")
     #expect(save["target"]?["item"]?["reference"]?.string == "#1")
-    #expect(save["target"]?["choice"] == nil, "nothing chosen: pi's defaults")
+    #expect(save["target"]?["choice"]?["reviewer"]?["kind"]?.string == "follow")
+    let reviewer = Reviewer.fixed(ModelRef(provider: "faux", id: "review"), .high)
+    let update = Request.sessionSetReviewer(7, reviewer).json(id: "review")
+    #expect(update["reviewer"]?["model"]?["id"]?.string == "review")
+    #expect(update["reviewer"]?["thinking"]?.string == "high")
     // A chosen model and level travel with the target, and back.
     var chosen = NewSession(project: "/p/app")
     chosen.choice = ModelChoice(model: ModelRef(provider: "faux", id: "faux-2"), thinking: .low)
@@ -682,7 +687,8 @@ private let decoder = JSONDecoder()
     #expect(
         try JSON.object([
             "kind": .string("new_session"), "project": .string("/p/app"),
-            "checkout": .object(["kind": .string("new_worker")]), "mode": .string("sandbox"), "choice": choice ?? .null,
+            "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
+            "choice": choice ?? .null,
         ]).decode(DraftTarget.self) == chosen.target)
     // Model requests: listing for a session or a target, a failed run's choice, a live session's model and level.
     #expect(Request.modelsList(.session(3)).json(id: "m")["session"] == .integer(3))
@@ -704,9 +710,10 @@ private let decoder = JSONDecoder()
     #expect(Request.credentialsRefresh(.all, wait: false).json(id: "c")["secrets"] == .object(["kind": .string("all")]))
     #expect(Request.credentialsList.json(id: "c")["type"]?.string == "credentials.list")
     #expect(Request.credentialsCancel.json(id: "c")["type"]?.string == "credentials.cancel")
-    let create = Request.sessionCreate(draft: "d1").json(id: "c")
+    let create = Request.sessionCreate(draft: "d1", expected: chosen.target).json(id: "c")
     #expect(create["type"]?.string == "session.create")
     #expect(create["draft"]?.string == "d1")
+    #expect(create["expected"] == chosen.target.json)
     #expect(Request.projectOpen(project: "/p").json(id: "o")["type"]?.string == "project.open")
     #expect(
         Request.draftRetarget(key: "d1", target: NewSession(project: "/p").target).json(id: "r")["target"]?[

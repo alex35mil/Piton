@@ -350,6 +350,8 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
         (.tracker, .new, "command+return", .itemEditPrompt),
         (.tracker, .started, "return", .itemSwitchToSession),
         (.tracker, .started, "command+return", .itemPromptInItsWorker),
+        (.tracker, .new, "tab", .trackerNextTab),
+        (.tracker, .started, "shift+tab", .trackerPreviousTab),
         (.tracker, .new, "right", .trackerNextTab),
         (.tracker, .started, "left", .trackerPreviousTab),
         (.workers, nil, "return", .workerPromptHere),

@@ -1010,9 +1010,9 @@ public final class Store {
 
     /// Creates the session a saved new-session draft is for: its outcome (a session, or the repository's trust question
     /// first), or nil when it failed (`lastError` says why).
-    public func createSession(draft: String) async -> CreateOutcome? {
+    public func createSession(draft: String, expected: DraftTarget) async -> CreateOutcome? {
         do {
-            return try await require().create(draft: draft)
+            return try await require().create(draft: draft, expected: expected)
         } catch {
             lastError = String(describing: error)
             return nil
@@ -1064,6 +1064,10 @@ public final class Store {
     }
 
     /// The thinking level a live session uses from its next turn.
+    public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async -> Bool {
+        await attempt { try await self.require().setReviewer(session, reviewer) }
+    }
+
     public func setThinking(_ session: SessionKey, _ level: ThinkingLevel) async -> Bool {
         await attempt { try await self.require().setThinking(session, level) }
     }

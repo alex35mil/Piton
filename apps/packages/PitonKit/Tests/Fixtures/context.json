@@ -127,7 +127,7 @@
         "scope": "CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml"
       },
       "environment": {
-        "mode": {
+        "runtime": {
           "kind": "sandbox",
           "profile": "standard",
           "presets": [
@@ -170,7 +170,7 @@
     "session": 8,
     "context": {
       "environment": {
-        "mode": {
+        "runtime": {
           "kind": "host"
         },
         "clients": [],

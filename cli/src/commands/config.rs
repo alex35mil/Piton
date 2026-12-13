@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::ConfigAction;
 use crate::{
     agent::facts::View,
-    config::{ConfigError, Paths, Resolved, Runtime},
+    config::{ConfigError, Paths, Resolved, SessionRuntime},
 };
 
 /// Version of `piton config resolve --json`. Clients refuse a version they don't know.
@@ -87,8 +87,8 @@ pub fn run(action: &ConfigAction, config_home: Option<&Path>) -> ExitCode {
         } => {
             let runtime = match runtime.as_deref() {
                 None => Ok(view.runtime()),
-                Some("host") => Ok(Runtime::Host),
-                Some("sandbox") => Ok(Runtime::Sandbox),
+                Some("host") => Ok(SessionRuntime::Host),
+                Some("sandbox") => Ok(SessionRuntime::Sandbox),
                 Some(other) => Err(format!("unknown runtime {other:?}: host or sandbox")),
             };
             let runtime = match runtime {
@@ -320,7 +320,12 @@ fn state_db(paths: &Paths) -> PathBuf {
     crate::config::DaemonConfig::new(&host, paths.clone()).state_db()
 }
 
-fn resolve(view: &View, paths: &Paths, workspace: Option<&Path>, runtime: Runtime) -> Result<Resolved, ErrorBody> {
+fn resolve(
+    view: &View,
+    paths: &Paths,
+    workspace: Option<&Path>,
+    runtime: SessionRuntime,
+) -> Result<Resolved, ErrorBody> {
     let path = workspace
         .map(Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok())
@@ -512,8 +517,13 @@ mod tests {
             checkout: repo.clone(),
             relation: Relation::Source,
         };
-        let resolved =
-            crate::config::resolve(&workspace, &paths, Runtime::Sandbox, &crate::config::GrantFilter::All).unwrap();
+        let resolved = crate::config::resolve(
+            &workspace,
+            &paths,
+            SessionRuntime::Sandbox,
+            &crate::config::GrantFilter::All,
+        )
+        .unwrap();
         let json = serde_json::to_value(Output {
             format: RESOLVE_FORMAT,
             resolved: &resolved,

@@ -95,6 +95,38 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(!actions.pressInPicker(KeyChord(.n, [.command])), "the window's")
 }
 
+@MainActor
+@Test func trackerTabKeysOnlySwitchVisibleTabs() {
+    let actions = handler()
+    var current = "priority"
+    func page() -> PickerPage {
+        PickerPage(
+            context: .tracker, title: "Tracker", sections: [],
+            menu: [PickerAction(.changeProject) {}],
+            tabs: PickerTabs(
+                [PickerTab(id: "priority", title: "Priority"), PickerTab(id: "recent", title: "Recent")],
+                current: current, switched: { current = $0 }))
+    }
+    let model = PickerModel(page(), keymap: actions.keymap)
+    let id = UUID()
+    actions.modals.push(id) {}
+    actions.register(picker: model, id: id, close: {})
+    #expect(actions.pressInPicker(KeyChord(.tab)) && current == "recent")
+    model.update(page())
+    model.query = "fix"
+    #expect(model.tabs == nil)
+    for chord in [KeyChord(.left), KeyChord(.right), KeyChord(.tab), KeyChord(.tab, [.shift])] {
+        #expect(!actions.pressInPicker(chord))
+    }
+    #expect(current == "recent" && model.query == "fix")
+    model.query = ""
+    #expect(model.tabs?.current == "recent")
+    #expect(model.open(.picker))
+    #expect(!actions.pressInPicker(KeyChord(.tab, [.shift])))
+    #expect(actions.pressInPicker(KeyChord(.w, [.command])) && model.menu == nil)
+    #expect(actions.pressInPicker(KeyChord(.tab, [.shift])) && current == "priority")
+}
+
 /// A project row's ↩ is Choose Project, titled with where the trigger goes; the other ways to start follow, without
 /// the one ↩ already is.
 @MainActor

@@ -58,6 +58,12 @@ enum Cmd {
         /// Run it in a new worker of the project.
         #[usage(long)]
         new_worker: bool,
+        /// Use the sandbox regardless of the project default.
+        #[usage(long)]
+        sandbox: bool,
+        /// Use the source checkout regardless of the project default.
+        #[usage(long)]
+        source: bool,
         /// The session's title (default: generated from the first prompt).
         #[usage(long)]
         title: Option<String>,
@@ -597,6 +603,8 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
             workspace,
             host,
             new_worker,
+            sandbox,
+            source,
             title,
             prompt,
             draft,
@@ -605,8 +613,24 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
                 &config,
                 workspace,
                 sessions::Start {
-                    host,
-                    new_worker,
+                    runtime: match (host, sandbox) {
+                        (true, true) => {
+                            eprintln!("piton: choose --host or --sandbox, not both");
+                            return ExitCode::from(2);
+                        }
+                        (true, false) => Some(crate::launch::SessionRuntime::Host),
+                        (false, true) => Some(crate::launch::SessionRuntime::Sandbox),
+                        (false, false) => None,
+                    },
+                    checkout: match (new_worker, source) {
+                        (true, true) => {
+                            eprintln!("piton: choose --new-worker or --source, not both");
+                            return ExitCode::from(2);
+                        }
+                        (true, false) => Some(crate::session::NewCheckout::NewWorker),
+                        (false, true) => Some(crate::session::NewCheckout::Source),
+                        (false, false) => None,
+                    },
                     title,
                     prompt,
                     draft,

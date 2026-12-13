@@ -119,6 +119,8 @@ fn empty_map(_: &DaemonConfig) -> Value {
     json!({})
 }
 
+const TITLES: &str = "sessions.defaults.models.titles";
+
 pub static CATALOG: &[Entry] = &[
     host("keep_awake", Bool, Live, |c| json!(c.keep_awake)),
     host("roots", TextList, Live, empty),
@@ -271,8 +273,11 @@ pub static CATALOG: &[Entry] = &[
     project("workers.permissions.create_by_agent", WORKER_PERMISSION, ask),
     project("workers.permissions.delete_by_agent", WORKER_PERMISSION, ask),
     project("workers.permissions.protected_files_update", WORKER_PERMISSION, ask),
-    // Unset (`null`): pi's default model.
-    project("models.titles", Text, null),
+    // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
+    Entry {
+        editable: false,
+        ..project(TITLES, Text, null)
+    },
 ];
 
 /// The text font override's key: a token's key is quoted.
@@ -407,6 +412,15 @@ impl Snapshot {
     /// values and says why; the others update.
     pub fn reload(&mut self, paths: &Paths) {
         let GlobalConfig { host, client, project } = crate::config::global(paths);
+        // A named selection gets its titles from the winning profile, not the file selecting it.
+        let title_profile =
+            project
+                .as_ref()
+                .ok()
+                .and_then(|p| match p.sessions.as_ref().ok()?.defaults.models.as_ref()? {
+                    crate::config::tables::sessions::Selection::Named(name) => Some(name.clone()),
+                    crate::config::tables::sessions::Selection::Inline(_) => None,
+                });
         let defaults = DaemonConfig::defaults(paths.clone());
         // A release build ignores the host file's `socket`: the row keeps the file's value and says so.
         let socket_note = host
@@ -446,8 +460,16 @@ impl Snapshot {
                         let current = lookup(&value, entry.key)
                             .cloned()
                             .unwrap_or_else(|| (entry.default)(&defaults));
+                        let origin = match entry.key {
+                            TITLES if current.is_null() => None,
+                            TITLES => match &title_profile {
+                                Some(name) => placements.placement(&["models", "profiles", name]),
+                                None => placements.of("sessions.defaults.models"),
+                            },
+                            key => placements.of(key),
+                        };
                         self.values.insert(id, current);
-                        self.placements.insert(id, placements.of(entry.key));
+                        self.placements.insert(id, origin);
                     }
                 }
                 (Err(error), _) | (_, Err(error)) => errors.push(error),
@@ -622,10 +644,15 @@ fn file_value<T: Serialize>(file: &T) -> Value {
 /// The global `config.toml`'s tables the apps show, in the file's shape.
 fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Result<Value, String> {
     let project = project.map_err(|e| e.to_string())?;
+    let titles = crate::daemon::SessionDefaults::resolve(&project)
+        .map_err(|e| e.to_string())?
+        .choice
+        .titles;
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
-    let models = project.models.map_err(|e| e.to_string())?;
-    Ok(json!({"sandbox": file_value(&sandbox), "workers": file_value(&workers), "models": file_value(&models)}))
+    Ok(
+        json!({"sandbox": file_value(&sandbox), "workers": file_value(&workers), "sessions": {"defaults": {"models": {"titles": titles}}}}),
+    )
 }
 
 fn lookup<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
@@ -1378,32 +1405,38 @@ mod tests {
         ));
     }
 
-    /// `models.titles` is shown unset (pi's default) until the global `config.toml` sets it, and a pattern pi can't
-    /// take never reaches the file.
     #[test]
-    fn the_titles_model_is_a_global_setting() {
+    fn titles_display_the_resolved_selection_and_cannot_move_independently() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
-        let titles = |s: &Snapshot| {
-            info(&s.info(Device::Mac), Scope::Project, "models.titles")
-                .value
-                .clone()
-        };
-        let mut snapshot = Snapshot::new(&paths, &no_tools());
-        assert_eq!(titles(&snapshot), Value::Null);
-        let set = |value: Value| {
-            write(
-                &paths,
-                &validate(Scope::Project, "models.titles", &value, file(None)).unwrap(),
-            )
-        };
-        set(json!("claude-code/haiku")).unwrap();
-        snapshot.reload(&paths);
-        assert_eq!(titles(&snapshot), json!("claude-code/haiku"));
-        assert!(set(json!("--help")).is_err());
-        let text = std::fs::read_to_string(paths.global.join("config.toml")).unwrap();
-        assert!(text.contains("titles = \"claude-code/haiku\""), "{text}");
+        let key = TITLES;
+        let inline = "[sessions.defaults.models]\nmain='a/b'\ntitles='a/title'";
+        let named = "[sessions.defaults]\nmodels='work'";
+        let profile = "[models.profiles.work]\nmain='a/b'\ntitles='a/title'";
+        let shared = format!("{named}\n{profile}");
+        for (global, local, origin, title) in [
+            (inline, "", Some(Sharing::Shared), json!("a/title")),
+            (&shared, "", Some(Sharing::Shared), json!("a/title")),
+            (profile, named, Some(Sharing::Shared), json!("a/title")),
+            (named, profile, Some(Sharing::Local), json!("a/title")),
+            (&shared, inline, Some(Sharing::Local), json!("a/title")),
+            (inline, &shared, Some(Sharing::Local), json!("a/title")),
+            (inline, "[sessions.defaults.models]\nmain='x/y'", None, Value::Null),
+            (&shared, "[models.profiles.work]\nmain='x/y'", None, Value::Null),
+        ] {
+            std::fs::write(paths.global.join("config.toml"), global).unwrap();
+            std::fs::write(paths.global.join("config.local.toml"), local).unwrap();
+            let snapshot = Snapshot::new(&paths, &no_tools());
+            let list = snapshot.info(Device::Mac);
+            let shown = info(&list, Scope::Project, key);
+            assert_eq!(shown.value, title);
+            assert_eq!(placement(shown), origin);
+            assert!(!shown.editable);
+            for local in [None, Some(true), Some(false)] {
+                assert!(validate(Scope::Project, key, &json!("a/new"), file(local)).is_err());
+            }
+        }
     }
 
     /// The column width is set per device under `[layout]`; a width outside its range never reaches the file.

@@ -56,6 +56,17 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
     public let name: String
     public let workflows: WorkflowsState
     public let tracker: TrackerAvailability
+    public let defaults: Defaults
+
+    public struct Defaults: Decodable, Sendable, Hashable {
+        public let checkout: CheckoutChoice
+        public let runtime: SessionRuntime
+        public let choice: ModelChoice
+    }
+
+    public func prompt(in checkout: CheckoutChoice, item: SessionItem? = nil) -> NewSession {
+        NewSession(project: path, checkout: checkout, runtime: defaults.runtime, item: item, choice: defaults.choice)
+    }
 }
 
 public enum WorkflowsState: String, Decodable, Sendable {
@@ -232,18 +243,19 @@ public enum CheckoutChoice: Sendable, Hashable, Codable {
 public struct NewSession: Sendable, Hashable {
     public var project: String
     public var checkout: CheckoutChoice
-    public var mode: LaunchMode
+    public var runtime: SessionRuntime
     public var item: SessionItem?
     /// The model and thinking level it launches with; unchosen ones are pi's defaults.
     public var choice: ModelChoice
 
     public init(
-        project: String, checkout: CheckoutChoice = .newWorker, mode: LaunchMode = .sandbox, item: SessionItem? = nil,
+        project: String, checkout: CheckoutChoice = .newWorker, runtime: SessionRuntime = .sandbox,
+        item: SessionItem? = nil,
         choice: ModelChoice = .defaults
     ) {
         self.project = project
         self.checkout = checkout
-        self.mode = mode
+        self.runtime = runtime
         self.item = item
         self.choice = choice
     }

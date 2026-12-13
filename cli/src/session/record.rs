@@ -9,7 +9,7 @@ use super::{
     SessionKey,
     lifecycle::{Lifecycle, PendingWorkerStatus, Placement, Run, Step, StepError, WorkerPlacement},
 };
-use crate::{launch::LaunchMode, relations::TrackerItem};
+use crate::{launch::SessionRuntime, relations::TrackerItem};
 
 /// A session as the daemon keeps it.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +17,8 @@ pub struct Record {
     pub key: SessionKey,
     /// The project: its source checkout, canonical.
     pub project: PathBuf,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
+    pub reviewer: crate::pi::models::Reviewer,
     pub title: Option<String>,
     /// The tracker item it was created for: it names the new worker and becomes its item.
     pub item: Option<TrackerItem>,
@@ -122,7 +123,8 @@ pub struct SessionEntry {
     /// The folder pi runs in; absent until a new worker is created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
+    pub reviewer: crate::pi::models::Reviewer,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// Its current item: the latest it took up, else the one it was created for.
@@ -220,7 +222,8 @@ impl SessionEntry {
             project: record.project.clone(),
             checkout,
             workspace: record.workspace(),
-            mode: record.mode,
+            runtime: record.runtime,
+            reviewer: record.reviewer.clone(),
             title: record.title.clone(),
             item: current.or_else(|| record.item.clone()),
             state,
@@ -262,7 +265,8 @@ mod tests {
         Record {
             key: 1,
             project: "/p/app".into(),
-            mode: LaunchMode::Sandbox,
+            runtime: SessionRuntime::Sandbox,
+            reviewer: Default::default(),
             title: None,
             item: None,
             placement,

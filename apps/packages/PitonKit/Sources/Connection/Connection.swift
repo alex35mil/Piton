@@ -340,8 +340,8 @@ public actor Connection {
     }
 
     /// Creates a session from a saved new-session draft, or says the repository needs the user's trust first.
-    public func create(draft: String) async throws -> CreateOutcome {
-        let reply = try await send(.sessionCreate(draft: draft))
+    public func create(draft: String, expected: DraftTarget) async throws -> CreateOutcome {
+        let reply = try await send(.sessionCreate(draft: draft, expected: expected))
         if let needed = reply["trust_needed"] {
             return .trustNeeded(try decode(needed, as: TrustNeeded.self))
         }
@@ -350,14 +350,19 @@ public actor Connection {
 
     /// Creates a host session in `project` and sends `prompt` at once: what tests that need a running pi use. The title
     /// comes from an item so the title model isn't needed.
-    public func start(project: String, mode: LaunchMode = .host, title: String = "test", prompt: String) async throws
+    public func start(project: String, runtime: SessionRuntime = .host, title: String = "test", prompt: String)
+        async throws
         -> CreateOutcome
     {
         let key = UUID().uuidString
         let item = SessionItem(id: "linear:issue:test-\(key)", reference: nil, title: title)
-        let target = NewSession(project: project, checkout: .source, mode: mode, item: item).target
-        _ = try await saveDraft(key: key, target: target, text: prompt, at: UInt64(Date().timeIntervalSince1970 * 1000))
-        return try await create(draft: key)
+        let target = NewSession(project: project, checkout: .source, runtime: runtime, item: item).target
+        guard
+            let saved = try await saveDraft(
+                key: key, target: target, text: prompt, at: UInt64(Date().timeIntervalSince1970 * 1000))
+        else { throw RequestError.badReply("missing saved draft") }
+        // The host canonicalizes the checkout path. This helper creates a fresh key, never an existing draft.
+        return try await create(draft: key, expected: saved.target)
     }
 
     public func retry(_ session: SessionKey, approve: String? = nil) async throws {
@@ -389,6 +394,10 @@ public actor Connection {
 
     public func choose(_ session: SessionKey, _ choice: ModelChoice) async throws {
         try await send(.sessionChoose(session, choice))
+    }
+
+    public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async throws {
+        try await send(.sessionSetReviewer(session, reviewer))
     }
 
     public func setModel(_ session: SessionKey, _ model: ModelRef) async throws {

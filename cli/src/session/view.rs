@@ -40,7 +40,7 @@ use super::{
     tool_call::{self, ToolAction, ToolKind},
     tool_view::ToolView,
 };
-use crate::{launch::LaunchMode, session::SessionStatus};
+use crate::{launch::SessionRuntime, session::SessionStatus};
 
 /// Snapshot and conversation-history window bounds, in entries (`entries.rs`: a run of tool calls is one).
 pub const DEFAULT_WINDOW: usize = 50;
@@ -303,7 +303,7 @@ pub enum Change {
 pub struct ViewState {
     pub status: SessionStatus,
     pub workspace: PathBuf,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
     pub session_id: Option<String>,
     pub session_file: Option<String>,
     pub session_name: Option<String>,
@@ -425,7 +425,7 @@ pub struct StateInput {
     /// A run or a compaction is active: what the queue's Send Now is refused for, so what `sendable` says.
     pub working: bool,
     pub workspace: PathBuf,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
     pub session_id: Option<String>,
     pub session_file: Option<String>,
     pub dialogs: Vec<Value>,
@@ -743,7 +743,7 @@ impl View {
         let state = ViewState {
             status: input.status,
             workspace: input.workspace,
-            mode: input.mode,
+            runtime: input.runtime,
             session_id: input.session_id,
             session_file: input.session_file,
             session_name: self.session_name.clone(),
@@ -820,6 +820,7 @@ impl View {
             .map(|models| models.iter().filter_map(ModelOption::from_pi).collect())
             .unwrap_or_default();
         json!(ModelList {
+            profiles: Default::default(),
             models,
             default: Defaults {
                 model: self.model.as_ref().map(|m| ModelRef {
@@ -2002,7 +2003,7 @@ mod tests {
             status: SessionStatus::Working,
             working: true,
             workspace: "/w".into(),
-            mode: LaunchMode::Host,
+            runtime: SessionRuntime::Host,
             session_id: None,
             session_file: None,
             dialogs: Vec::new(),
@@ -2627,7 +2628,7 @@ mod tests {
                 status: SessionStatus::Idle,
                 working: false,
                 workspace: "/w".into(),
-                mode: LaunchMode::Host,
+                runtime: SessionRuntime::Host,
                 session_id: None,
                 session_file: None,
                 dialogs: Vec::new(),
@@ -2976,7 +2977,7 @@ mod tests {
     #[test]
     fn fixtures() {
         use crate::{
-            launch::LaunchMode,
+            launch::SessionRuntime,
             session::{LiveInfo, SessionStatus},
         };
         // A fixed view id and clock, so the fixtures don't change with the time.
@@ -2987,7 +2988,7 @@ mod tests {
             status,
             working: false,
             workspace: "/Users/me/Projects/app".into(),
-            mode: LaunchMode::Sandbox,
+            runtime: SessionRuntime::Sandbox,
             session_id: Some("01a1-session".into()),
             session_file: Some("/Users/me/.config/pi/agent/sessions/--app--/s.jsonl".into()),
             dialogs,
@@ -3095,7 +3096,7 @@ mod tests {
                 source: "/Users/me/Projects/app".into(),
                 name: "fix-login".into(),
             },
-            mode: LaunchMode::Sandbox,
+            runtime: SessionRuntime::Sandbox,
             status: SessionStatus::Working,
             active_at: 1_700_000_000_000,
             clients: 2,
@@ -3110,9 +3111,10 @@ mod tests {
             };
             let file = || std::path::PathBuf::from("/s.jsonl");
             let record = |key, placement| Record {
+                reviewer: Default::default(),
                 key,
                 project: "/Users/me/Projects/app".into(),
-                mode: LaunchMode::Sandbox,
+                runtime: SessionRuntime::Sandbox,
                 title: Some("Fix login".into()),
                 item: None,
                 placement,
@@ -3392,7 +3394,7 @@ mod tests {
                         scope: Some("CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml".into()),
                     }),
                     environment: Environment {
-                        mode: Mode::Sandbox {
+                        runtime: RuntimeDetails::Sandbox {
                             profile: "standard".into(),
                             presets: vec!["swift".into(), "rust".into()],
                         },
@@ -3436,7 +3438,7 @@ mod tests {
                     target: crate::session::DraftTarget::NewSession {
                         project: "/Users/me/Projects/app".into(),
                         checkout: crate::session::NewCheckout::NewWorker,
-                        mode: LaunchMode::Sandbox,
+                        runtime: SessionRuntime::Sandbox,
                         item: Some(crate::relations::TrackerItem {
                             id: "github:me/app#12".parse().unwrap(),
                             reference: Some("#12".into()),
@@ -3480,6 +3482,7 @@ mod tests {
                 json!([
                     crate::daemon::ProjectOpen::Ready {
                         project: crate::daemon::OpenedProject {
+                            defaults: Default::default(),
                             path: "/Users/me/Projects/app".into(),
                             name: "app".into(),
                             workflows: crate::daemon::WorkflowsState::Ready,
@@ -3488,6 +3491,7 @@ mod tests {
                     },
                     crate::daemon::ProjectOpen::Ready {
                         project: crate::daemon::OpenedProject {
+                            defaults: Default::default(),
                             path: "/Users/me/Projects/new".into(),
                             name: "new".into(),
                             workflows: crate::daemon::WorkflowsState::NotSetUp,

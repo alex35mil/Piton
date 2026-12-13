@@ -203,48 +203,25 @@ extension [ConversationEntry] {
         }?.id
     }
 
-    /// Where each settled turn offers a copy of its last agent message with text (`turnEnds`), keyed by the entry that
-    /// shows it: the run's line right after the message, when there is one (the turn's footer: the copy beside "Cooked in
-    /// 1m 3s"), else the message itself. While a run is on (`running`), the latest turn isn't settled and offers none: its
-    /// last message so far may not be its last.
-    func turnCopies(running: Bool) -> [ItemID: TurnCopy] {
-        let ends = turnEnds
-        // While a run is on, the turn after the last user message is open: nothing from there on.
-        let settledEnd: Int =
-            running
-            ? (lastIndex { entry in
-                switch entry {
-                case .user: true
-                case .assistant, .tools, .summary, .notice, .run, .other: false
-                }
-            } ?? 0) : count
+    /// Only a run's end can offer Copy Response. A steer, another tool call or a silent final message
+    /// rules out earlier text, even in restored history where the user message has no delivery tag.
+    var turnCopies: [ItemID: TurnCopy] {
         var copies: [ItemID: TurnCopy] = [:]
-        for index in 0..<settledEnd {
-            guard case .assistant(let message) = self[index], ends.contains(message.id), message.markdown != nil else {
-                continue
+        var reply: TurnCopy?
+        for entry in self {
+            switch entry {
+            case .assistant(let message):
+                reply = message.markdown.map { _ in TurnCopy(message: message.id) }
+            case .user, .tools:
+                reply = nil
+            case .run(let run):
+                copies[run.id] = reply
+                reply = nil
+            case .notice, .summary, .other:
+                break
             }
-            let shownOn =
-                if index + 1 < count, case .run(let run) = self[index + 1] { run.id } else { message.id }
-            copies[shownOn] = TurnCopy(message: message.id)
         }
         return copies
-    }
-
-    /// The agent messages that end a turn: each the last agent message (with something of its own) before the next user
-    /// message, or before the end.
-    var turnEnds: Set<ItemID> {
-        var ends: Set<ItemID> = []
-        var open = true
-        for entry in reversed() {
-            switch entry {
-            case .user: open = true
-            case .assistant(let message):
-                if open { ends.insert(message.id) }
-                open = false
-            case .tools, .summary, .notice, .run, .other: break
-            }
-        }
-        return ends
     }
 
     /// The agent's responses in the latest turn, oldest first: the agent messages after the last user message. A silent

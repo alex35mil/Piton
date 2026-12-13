@@ -360,7 +360,7 @@ const tests = {
 const keychainExposed = {
     async "keychain exposed: sandboxed launches and the source's Git for workers are refused"(ctx) {
         const c = viewClient(ctx, "mac");
-        const reply = await liveSession(c, ctx.ws, { mode: "sandbox" });
+        const reply = await liveSession(c, ctx.ws, { runtime: "sandbox" });
         assert.match(reply.error, /the sandbox can read your keychain/);
         c.close();
         // Creating a worker runs the source's Git in a launch's sandbox: refused the same way, before any Git runs.

@@ -6,9 +6,8 @@ import SwiftUI
 /// redraw.
 struct EntryView: View {
     let entry: ConversationEntry
-    /// The turn's copy this entry shows (`SessionModel.turnCopies`): on the run's line after the turn's last agent
-    /// message, else on that message. Every input is a value or a reference, never a closure, so an entry that didn't
-    /// change isn't drawn again while another streams.
+    /// Only a run footer gets a copy of its final response. Keep the id, not a closure, so an entry
+    /// that didn't change isn't drawn again while another streams.
     var turnCopy: TurnCopy?
     let store: Store
     let session: SessionKey
@@ -23,7 +22,6 @@ struct EntryView: View {
         case .assistant(let message):
             AssistantView(
                 timestamp: message.item.timestamp, markdown: message.markdown,
-                copy: turnCopy.map { copy in TurnCopyButton(copy: copy) { message.item.text } },
                 error: message.item.error, highlighter: CodeHighlighter(store))
         case .tools(let run):
             ToolRunView(run: run, store: store, session: session, images: images)
@@ -283,15 +281,12 @@ struct SummaryView: View {
 }
 
 /// An assistant message's header and text. Thinking is never shown, and nothing in it animates: what the run is doing
-/// shows at the conversation's end (`ActiveRunView`). The message that ends a turn offers a copy of its text: on the
-/// run's line after it (the turn's footer), else under it, when no line follows (a run the core has no line for).
+/// shows at the conversation's end (`ActiveRunView`).
 struct AssistantView: View {
     @Environment(\.theme) private var theme
     let timestamp: Int64?
     /// The message's text, nil when it has none.
     let markdown: MarkdownDocument?
-    /// The turn's copy, when it shows on this message (no run line follows it).
-    let copy: TurnCopyButton?
     let error: String?
     let highlighter: CodeHighlighter
 
@@ -305,10 +300,6 @@ struct AssistantView: View {
             }
             if let markdown {
                 PitonMarkdown(document: markdown, highlighter: highlighter)
-            }
-            if let copy {
-                // Under its text, at its start: the end of what it says.
-                copy
             }
             if let error {
                 PitonBanner(error, role: .danger, style: .row)

@@ -6,7 +6,7 @@ use super::control::{control, report};
 use crate::{
     config::DaemonConfig,
     daemon::{ControlRequest, ControlResponse, DraftTargetRequest, SessionCreate},
-    launch::LaunchMode,
+    launch::SessionRuntime,
     session::{LiveInfo, NewCheckout},
 };
 
@@ -22,8 +22,8 @@ pub async fn ls(config: &DaemonConfig, json: bool) -> ExitCode {
 
 /// What `piton start` asks for.
 pub struct Start {
-    pub host: bool,
-    pub new_worker: bool,
+    pub runtime: Option<SessionRuntime>,
+    pub checkout: Option<NewCheckout>,
     pub title: Option<String>,
     pub prompt: String,
     /// Save the prompt as a draft instead of starting the session.
@@ -32,8 +32,8 @@ pub struct Start {
 
 pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Start) -> ExitCode {
     let Start {
-        host,
-        new_worker,
+        runtime,
+        checkout,
         title,
         prompt,
         draft,
@@ -45,18 +45,12 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
             return ExitCode::from(2);
         }
     };
-    let mode = if host { LaunchMode::Host } else { LaunchMode::Sandbox };
-    // The workspace names its project and checkout: a worker's path is that worker.
-    let checkout = match new_worker {
-        true => NewCheckout::NewWorker,
-        false => NewCheckout::Source,
-    };
     let target = || DraftTargetRequest::NewSession {
         project: workspace.clone(),
         checkout: checkout.clone(),
-        mode: Some(mode),
+        runtime,
         item: None,
-        choice: Default::default(),
+        choice: None,
     };
     if draft {
         return match control(
@@ -101,7 +95,7 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
                 "started {} in {} ({:?})",
                 session.key,
                 session.workspace.as_deref().unwrap_or(&session.project).display(),
-                session.mode
+                session.runtime
             );
             ExitCode::SUCCESS
         }
@@ -135,7 +129,7 @@ fn print_sessions(sessions: &[LiveInfo], json: bool) {
             "{:>4}  {:<11} {:<8} clients={}  {}  {}",
             s.key,
             format!("{:?}", s.status).to_lowercase(),
-            format!("{:?}", s.mode).to_lowercase(),
+            format!("{:?}", s.runtime).to_lowercase(),
             s.clients,
             s.workspace.display(),
             s.id.as_deref().unwrap_or("-"),

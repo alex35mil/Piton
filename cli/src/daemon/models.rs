@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::Daemon;
 use crate::{
-    launch::{self, LaunchMode, oneoff},
+    launch::{self, SessionRuntime, oneoff},
     pi::models::{self, ListError, ModelList},
 };
 
@@ -20,12 +20,22 @@ pub enum ModelsError {
 }
 
 impl Daemon {
+    /// A failed first prompt can leave pi running, but its current level isn't a launch default.
+    /// Only a live conversation uses that pi's catalog and current selection.
+    pub fn live_model_source(&self, key: crate::session::SessionKey) -> Option<crate::session::SessionHandle> {
+        use crate::session::Lifecycle;
+        match self.records.get(key)?.placement.lifecycle()? {
+            Lifecycle::Live { .. } => self.session(key),
+            Lifecycle::Creating { .. } | Lifecycle::Failed { .. } | Lifecycle::Stopped { .. } => None,
+        }
+    }
+
     /// The models for a session that isn't live: a failed first run's project, in its workspace when its worker exists
     /// (else the project's), with its saved choice as what it starts with when it has one.
     pub async fn session_models(&self, key: crate::session::SessionKey) -> Result<ModelList, ModelsError> {
         let record = self.records.get(key).ok_or(super::RouteError::Unknown { key })?;
         let workspace = record.workspace().unwrap_or_else(|| record.project.clone());
-        Ok(self.list_models(&workspace, record.mode).await?)
+        Ok(self.list_models(&workspace, record.runtime).await?)
     }
 
     /// The models for a new session's target, checked as a draft's is.
@@ -34,17 +44,21 @@ impl Daemon {
         target: super::DraftTargetRequest,
         caller: super::Caller,
     ) -> Result<ModelList, ModelsError> {
-        let (workspace, mode) = self.models_workspace(target, caller)?;
-        Ok(self.list_models(&workspace, mode).await?)
+        let (workspace, runtime) = self.models_workspace(target, caller)?;
+        let source = crate::launch::resolve_workspace(&workspace)
+            .map_err(|e| super::RouteError::Project { message: e.to_string() })?;
+        let mut list = self.list_models(&workspace, runtime).await?;
+        list.profiles = self.session_defaults(source.source())?.profiles;
+        Ok(list)
     }
 
-    /// The models a session in `workspace` in `mode` can use, and what it starts with.
-    pub async fn list_models(&self, workspace: &Path, mode: LaunchMode) -> Result<ModelList, ListError> {
+    /// The models a session in `workspace` in `runtime` can use, and what it starts with.
+    pub async fn list_models(&self, workspace: &Path, runtime: SessionRuntime) -> Result<ModelList, ListError> {
         let failed = |e: launch::LaunchError| ListError::Failed { message: e.to_string() };
         let config = self.config();
-        match mode {
-            LaunchMode::Sandbox => launch::check_workspace_links(workspace).map_err(failed)?,
-            LaunchMode::Host => {}
+        match runtime {
+            SessionRuntime::Sandbox => launch::check_workspace_links(workspace).map_err(failed)?,
+            SessionRuntime::Host => {}
         }
         let workspace = launch::resolve_workspace(workspace).map_err(failed)?;
         let state = self.trust_state(&workspace).map_err(failed)?;
@@ -55,7 +69,7 @@ impl Daemon {
             &launch_config,
             &self.base_env,
             &workspace.path,
-            mode,
+            runtime,
         )
         .await
         .map_err(failed)?;
@@ -64,7 +78,7 @@ impl Daemon {
         let key = models::Key {
             package: crate::pi::providers::package(pi_program, run.env())?,
             checkout: workspace.checkout.clone(),
-            mode,
+            runtime,
             project_trusted: state.pi_trusts(),
             env: models::env_digest(run.env()),
         };

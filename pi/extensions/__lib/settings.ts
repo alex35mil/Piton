@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
-import type { Runtime } from "./runtime.js"
+import type { SessionRuntime } from "./runtime.js"
 
 export const BIN_ENV = "PITON_BIN"
 /** The `piton config resolve` output version this client understands. */
@@ -50,7 +50,7 @@ export interface ResolvedMcp {
     autoEnableCodemode?: boolean
 }
 
-export type PermissionScope = "shared" | Runtime
+export type PermissionScope = "shared" | SessionRuntime
 /** Which file of a level's pair: `config.toml` (shared) or `config.local.toml` (this machine's). */
 export type Sharing = "shared" | "local"
 
@@ -129,7 +129,7 @@ export interface ResolvedSettings {
     global: string
     /** The user's home folder (from the user database), for `~` in path values. */
     home: string
-    runtime: Runtime
+    runtime: SessionRuntime
     /** `[tools]`: the merged permission rules, and each permission table of the runtime that sets something, in merge order. */
     tools: Section<{ permissions: { merged: ResolvedPermissions; sources: ResolvedPermissionSource[] } }>
     /** Every level's servers. */
@@ -195,7 +195,7 @@ export function pitonBinary(env: NodeJS.ProcessEnv = process.env): string {
  * {@link section}); this throws only when nothing can be resolved: the binary is missing, the workspace is invalid, a
  * level folder exists but can't be listed, or the session's facts can't be read.
  */
-export function resolveSettings(cwd: string, runtime?: Runtime): ResolvedSettings {
+export function resolveSettings(cwd: string, runtime?: SessionRuntime): ResolvedSettings {
     const workspace = path.resolve(cwd)
     const key = `${runtime ?? "current"}\0${workspace}`
     const cached = cache.get(key)

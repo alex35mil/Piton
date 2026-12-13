@@ -15,7 +15,7 @@ mod model;
 
 /// The tables' schemas, for code that reads a resolved table (the tracker reader).
 pub mod tables {
-    pub use super::model::tables::{forge, integration, tracker};
+    pub use super::model::tables::{forge, integration, sessions, tracker};
 }
 mod read;
 mod write;
@@ -66,7 +66,7 @@ pub use self::{
         },
         parse::validate_table,
         resolve::{
-            LaunchConfig, Resolved, ResolvedMcp, Role, RoleOff, Runtime, TrustInputs, launch_levels, resolve,
+            LaunchConfig, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustInputs, launch_levels, resolve,
             resolve_launch, resolve_workflows, trust_inputs,
         },
     },

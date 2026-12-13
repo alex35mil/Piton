@@ -52,11 +52,20 @@ public final class PromptDraft {
 
     private let save: @MainActor (String, DraftTarget, String, UInt64) async throws -> Draft?
     private let now: @MainActor () -> UInt64
+    private let sendTarget: @MainActor (String, DraftTarget) async -> Bool
+
+    /// Text saves never replace a draft's target. Serialize target changes separately, including edits
+    /// while the first text save or image upload is creating the draft.
+    private enum TargetSync {
+        case confirmed, pending, sending
+    }
+    private var targetSync = TargetSync.confirmed
 
     /// A box for `target` under `key`, showing `existing` (the host's draft text) when the host has it.
     public init(
         target: DraftTarget, key: String = UUID().uuidString, existing: String? = nil,
         save: @escaping @MainActor (String, DraftTarget, String, UInt64) async throws -> Draft?,
+        sendTarget: @escaping @MainActor (String, DraftTarget) async -> Bool,
         now: @escaping @MainActor () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
     ) {
         self.target = target
@@ -64,6 +73,7 @@ public final class PromptDraft {
         self.text = existing ?? ""
         self.state = .synced(onHost: existing != nil)
         self.save = save
+        self.sendTarget = sendTarget
         self.now = now
     }
 
@@ -72,7 +82,8 @@ public final class PromptDraft {
     {
         self.init(
             target: target, key: key, existing: existing,
-            save: { key, target, text, at in try await store.saveDraft(key: key, target: target, text: text, at: at) })
+            save: { key, target, text, at in try await store.saveDraft(key: key, target: target, text: text, at: at) },
+            sendTarget: { key, target in await store.retargetDraft(key: key, target: target) })
     }
 
     /// Whether the host has a draft under this key, as far as the box knows.
@@ -109,6 +120,17 @@ public final class PromptDraft {
     /// Saves the text typed since the last save, or asks the save in flight to save it once it returns.
     @discardableResult
     public func commit() async -> CommitOutcome {
+        let result = await saveText()
+        switch result {
+        case .saved:
+            let synced = await commitTarget()
+            guard case .synced = state else { return .pending }
+            return synced
+        case .pending, .refused, .lost: return result
+        }
+    }
+
+    private func saveText() async -> CommitOutcome {
         var onHost: Bool
         switch state {
         case .synced:
@@ -149,6 +171,7 @@ public final class PromptDraft {
             refusal = nil
             lost = false
             onHost = kept != nil
+            if let kept { followTarget(kept.target) }
             // Another device's newer text won: show it, and drop what was typed meanwhile here.
             if let kept, kept.updatedAt > at {
                 text = kept.text
@@ -217,6 +240,7 @@ public final class PromptDraft {
     /// The draft exists on the host now, made by another change than a text save (an image attached): a retarget is
     /// sent from now on, and the text saves into it.
     public func created() {
+        Task { await commitTarget() }
         switch state {
         case .synced: state = .synced(onHost: true)
         case .edited: state = .edited(onHost: true)
@@ -230,11 +254,50 @@ public final class PromptDraft {
         refusal = nil
     }
 
-    /// Changes what a new session's draft is for; `send` tells the host when a draft exists there.
-    public func retarget(_ target: DraftTarget, send: (String, DraftTarget) async -> Bool) async {
-        self.target = target
-        if onHost {
-            _ = await send(key, target)
+    /// A text-only save must never restore this device's stale checkout, runtime or model choices.
+    /// Only an explicit local choice takes precedence over a target received from the host.
+    public func followTarget(_ saved: DraftTarget) {
+        switch targetSync {
+        case .confirmed:
+            if case .newSession = saved, case .newSession = target { target = saved }
+        case .pending, .sending: break
         }
+    }
+
+    private func requireTarget() {
+        switch targetSync {
+        case .confirmed, .pending: targetSync = .pending
+        case .sending: break  // The sender checks the latest target before returning.
+        }
+    }
+
+    /// Update synchronously with the controls, before a submit or attachment can capture the prior choice.
+    public func retarget(_ target: DraftTarget) {
+        self.target = target
+        requireTarget()
+    }
+
+    @discardableResult
+    public func commitTarget() async -> CommitOutcome {
+        while onHost {
+            switch targetSync {
+            case .confirmed: return .saved
+            case .sending: return .pending
+            case .pending:
+                let sending = target
+                targetSync = .sending
+                let accepted = await sendTarget(key, sending)
+                guard target == sending else {
+                    targetSync = .pending
+                    continue
+                }
+                guard accepted else {
+                    targetSync = .pending
+                    return .refused(DraftRefusal(message: "Couldn't save session choices. Try again."))
+                }
+                targetSync = .confirmed
+            }
+        }
+        return .saved
     }
 }

@@ -47,7 +47,8 @@ struct NewSessionView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: theme.space.m) {
                 SessionHeader(
-                    project: project, checkout: checkoutLabel, mode: prompt.session.mode, item: prompt.session.item
+                    project: project, checkout: checkoutLabel, runtime: prompt.session.runtime,
+                    item: prompt.session.item
                 )
                 if busy {
                     Text(SessionStep.title.status)
@@ -82,7 +83,7 @@ struct NewSessionView: View {
                     apply(session)
                 }
                 placement
-                mode
+                runtime
             }
             .padding(.horizontal)
             .inConversationColumn()
@@ -104,11 +105,16 @@ struct NewSessionView: View {
         // The host's copy of this prompt: submitted elsewhere, it's that session now; deleted or emptied elsewhere, the
         // box empties and keeps its project and choices.
         .onChange(of: hostState) { _, state in follow(state) }
+        .onChange(of: draft.target) { _, target in
+            guard case .newSession(let saved) = target else { return }
+            prompt.session = saved
+            images.target = target
+        }
     }
 
     /// What the host has for this prompt's key.
     private enum HostState: Equatable {
-        case draft(text: String, images: [DraftImage])
+        case draft(text: String, images: [DraftImage], target: DraftTarget)
         /// Submitted (here or on another device): the session it created.
         case session(SessionKey)
         case none
@@ -116,7 +122,7 @@ struct NewSessionView: View {
 
     private var hostState: HostState {
         if let saved = store.drafts.first(where: { $0.key == draft.key }) {
-            return .draft(text: saved.text, images: saved.images)
+            return .draft(text: saved.text, images: saved.images, target: saved.target)
         }
         if let session = store.sessions.first(where: { $0.draft?.key == draft.key }) { return .session(session.key) }
         return .none
@@ -124,7 +130,8 @@ struct NewSessionView: View {
 
     private func follow(_ state: HostState) {
         switch state {
-        case .draft(let text, let saved):
+        case .draft(let text, let saved, let target):
+            draft.followTarget(target)
             draft.follow(text)
             images.follow(saved)
         case .session(let key): created(key)
@@ -150,22 +157,22 @@ struct NewSessionView: View {
             selection: Binding(get: { prompt.session.checkout }, set: { retarget($0) }),
             options: [(CheckoutChoice.newWorker, "New worker"), (.source, "Source")]
                 + workers.map { (CheckoutChoice.worker($0.name), $0.name) },
-            icon: .system("arrow.triangle.branch"))
+            icon: .system("arrow.triangle.branch"), opening: actions.promptRequests.checkout)
     }
 
     /// Sandbox or host; host in the warning color, the one control that isn't neutral: it's a choice to notice.
-    private var mode: some View {
+    private var runtime: some View {
         PitonSelect(
             selection: Binding(
-                get: { prompt.session.mode },
-                set: { mode in
+                get: { prompt.session.runtime },
+                set: { runtime in
                     var session = prompt.session
-                    session.mode = mode
+                    session.runtime = runtime
                     apply(session)
                 }),
-            options: [(LaunchMode.sandbox, "Sandbox"), (.host, "Host")],
-            icon: .system(prompt.session.mode == .sandbox ? "lock.shield" : "exclamationmark.shield"),
-            role: prompt.session.mode == .sandbox ? nil : .warning)
+            options: [(SessionRuntime.sandbox, "Sandbox"), (.host, "Host")],
+            icon: .system(prompt.session.runtime == .sandbox ? "lock.shield" : "exclamationmark.shield"),
+            role: prompt.session.runtime == .sandbox ? nil : .warning, opening: actions.promptRequests.runtime)
     }
 
     private func retarget(_ checkout: CheckoutChoice) {
@@ -179,8 +186,9 @@ struct NewSessionView: View {
         let target = session.target
         // An image added from now on creates the draft for the new choices.
         images.target = target
+        draft.retarget(target)
         Task {
-            await draft.retarget(target) { key, target in await store.retargetDraft(key: key, target: target) }
+            if case .refused(let refusal) = await draft.commitTarget() { error = store.lastError ?? refusal.message }
         }
     }
 
@@ -198,9 +206,10 @@ struct NewSessionView: View {
         draft.edit(text)
         // A draft with images exists on the host already; with only images, there's no text to save.
         // The session is made from the host's copy: only a save that reached it goes on.
+        let expected = prompt.session.target
         switch await draft.commit() {
         case .saved:
-            await create()
+            await create(expected)
         case .refused(let refusal):
             error = refusal.message
         case .lost:
@@ -211,7 +220,7 @@ struct NewSessionView: View {
     }
 
     /// The project's trust question, over everything; trusted (or declined), the session is created.
-    private func ask(_ needed: TrustNeeded) {
+    private func ask(_ needed: TrustNeeded, expected: DraftTarget) {
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }
@@ -219,7 +228,7 @@ struct NewSessionView: View {
                 busy = true
                 defer { busy = false }
                 if await store.decideTrust(workspace: project, decision, grants: needed.grants) {
-                    await create()
+                    await create(expected)
                 } else {
                     error = store.lastError
                 }
@@ -227,10 +236,14 @@ struct NewSessionView: View {
         }
     }
 
-    private func create() async {
-        switch await store.createSession(draft: draft.key) {
+    private func create(_ expected: DraftTarget) async {
+        guard draft.target == expected else {
+            error = "Session choices changed. Check them before sending again."
+            return
+        }
+        switch await store.createSession(draft: draft.key, expected: expected) {
         case .created(let entry)?: created(entry.key)
-        case .trustNeeded(let needed)?: ask(needed)
+        case .trustNeeded(let needed)?: ask(needed, expected: expected)
         case nil: error = store.lastError
         }
     }

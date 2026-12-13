@@ -6,7 +6,7 @@
 // Run as `node --input-type=module -e <this script> -- <pi package folder> <workspace> <approve|no-approve> [pattern]`
 // (under `-e`, the arguments start at `process.argv[1]`). Without a pattern, pi's default model from settings. Prints
 // one JSON object on its own line after the marker line `__PITON_PROVIDERS__` (extensions may print while they load):
-//   { "kind": "found", "model": "provider/id", "extension": "<file>" | null }
+//   { "kind": "found", "model": { "provider", "id" }, "extension": "<file>" | null }
 //   { "kind": "unknown_model", "message": "..." }
 //   { "kind": "no_default_model" }
 //
@@ -41,15 +41,22 @@ const print = (value) => {
     process.exit(0)
 }
 
-let wanted = pattern
-if (!wanted) {
-    const provider = settings.getDefaultProvider()
-    const model = settings.getDefaultModel()
-    if (!provider || !model) print({ kind: "no_default_model" })
-    wanted = `${provider}/${model}`
+let cliProvider
+let cliModel = pattern
+if (!pattern) {
+    cliProvider = settings.getDefaultProvider()
+    cliModel = settings.getDefaultModel()
+    if (!cliProvider || !cliModel) print({ kind: "no_default_model" })
+} else if (pattern.includes("/")) {
+    // pi permits slashes in provider IDs. Match the longest registered prefix.
+    cliProvider = models.getProviders().map(p => p.id)
+        .filter(id => pattern.toLowerCase().startsWith(id.toLowerCase() + "/"))
+        .sort((a, b) => b.length - a.length)[0] ?? pattern.split("/", 1)[0]
+    cliModel = pattern.slice(cliProvider.length + 1)
 }
-const selection = sdk.resolveCliModel({ cliModel: wanted, modelRuntime: models })
-if (selection.error || !selection.model) print({ kind: "unknown_model", message: selection.error ?? `no model matches ${wanted}` })
+const selection = sdk.resolveCliModel({ cliProvider, cliModel, modelRuntime: models })
+if (selection.error || !selection.model || (cliProvider && selection.model.provider.toLowerCase() !== cliProvider.toLowerCase()))
+    print({ kind: "unknown_model", message: selection.error ?? `no model matches ${cliModel} from ${cliProvider}` })
 const model = selection.model
 const thinking = selection.thinkingLevel ? `:${selection.thinkingLevel}` : ""
-print({ kind: "found", model: `${model.provider}/${model.id}${thinking}`, extension: owners.get(model.provider) ?? null })
+print({ kind: "found", model: { provider: model.provider, id: model.id + thinking }, extension: owners.get(model.provider) ?? null })

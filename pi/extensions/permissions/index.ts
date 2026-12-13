@@ -43,7 +43,7 @@
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent"
 
 import { MCP_TOOL_CATALOG_EVENT, type McpToolCatalog } from "../__lib/mcp.js"
-import { currentRuntime, type Runtime } from "../__lib/runtime.js"
+import { currentRuntime, type SessionRuntime } from "../__lib/runtime.js"
 import { isProtected, protectedHint, type DeniedChange } from "../__lib/protected.js"
 import {
     camelKeys,
@@ -83,7 +83,7 @@ export const EXTENSION = "permissions"
 
 interface ResolvedPermissions {
     settings: PermissionSettings
-    runtime: Runtime
+    runtime: SessionRuntime
     // Files that exist and were merged, in merge order.
     files: { level: LevelKind; scope: PermissionScope; sharing: Sharing; path: string }[]
 }
@@ -388,7 +388,7 @@ export interface PermissionSource {
  * The resolved permissions for `cwd` in `runtime` (default: the current one, the session's): the merged settings, each
  * file that contributed, and the runtime they're for.
  */
-export function inspectPersistentPermissions(cwd: string, runtime?: Runtime) {
+export function inspectPersistentPermissions(cwd: string, runtime?: SessionRuntime) {
     const settings = resolveSettings(cwd, runtime)
     const resolved = section(settings.tools).permissions
     const sources: PermissionSource[] = resolved.sources.map((source) => ({

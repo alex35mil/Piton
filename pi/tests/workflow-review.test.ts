@@ -62,9 +62,17 @@ function runResult(finalOutput: string, exitCode = 0): ReviewAgentRunResult {
 async function runRound(directory: string, outputs: ReviewAgentRunResult[]) {
     const calls: ReviewAgentRunOptions[] = []
     const sessionDirs: string[] = []
+    let selections = 0
     const run = executeReviewRound(
         {
-            environment: { defaultProvider: undefined, defaultModel: undefined, claudeCode: { kind: "unavailable" } },
+            environment: {
+                main: { provider: "zai", id: "glm-4.7", thinking: "high" },
+                reviewer: async () =>
+                    ++selections === 1
+                        ? { kind: "follow" }
+                        : { kind: "fixed", model: { provider: "openai-codex", id: "gpt-5.3-codex" } },
+                claudeCode: { kind: "unavailable" },
+            },
             cwd: directory,
             directory,
             prompt: "Review.",
@@ -619,6 +627,8 @@ describe("workflow reviewer isolation", () => {
                 [false, true],
             )
             assert.equal(calls[0].session.directory, calls[1].session.directory)
+            assert.equal(calls[0].launch.provider, "zai")
+            assert.equal(calls[0].launch, calls[1].launch)
             assert.match(calls[1].prompt, /missing severity/)
             assert.ok(calls[1].prompt.includes(invalid))
             assert.equal(calls[1].jsonlPath, calls[0].jsonlPath)
@@ -816,7 +826,7 @@ describe("workflow reviewer isolation", () => {
             const args = buildReviewerArgs(
                 "Deliverable Reviewer",
                 "/tmp/prompt.md",
-                { kind: "standard", model: undefined },
+                { kind: "standard", provider: "zai", model: "glm-4.7" },
                 { directory: "/tmp/session", resume: false },
                 toolset,
             )
@@ -1514,9 +1524,18 @@ describe("standalone review", () => {
     it("returns rendered findings with its validated report, and keeps no round files", async () => {
         const { root } = repository()
         const pi = { getSettings: () => ({}), getCommands: () => [] } as never
-        const ctx = { cwd: root, modelRegistry: { getRegisteredNativeProvider: () => undefined } as never }
+        const ctx = {
+            cwd: root,
+            model: undefined,
+            thinkingLevel: "off" as const,
+            modelRegistry: { getRegisteredNativeProvider: () => undefined } as never,
+        }
         let directory = ""
         try {
+            await assert.rejects(
+                runStandaloneReview(pi, ctx, { target: { kind: "uncommitted" }, model: "extension-only/test" }),
+                /Unsupported reviewer provider extension-only.*standard model/,
+            )
             const { text, report } = await runStandaloneReview(
                 pi,
                 ctx,

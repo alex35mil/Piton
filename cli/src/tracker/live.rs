@@ -90,7 +90,7 @@ pub fn names(context: &Context<'_>, workspace: &std::path::Path) -> Option<Names
     let resolved = crate::config::resolve(
         &workspace,
         &context.config.paths,
-        crate::config::Runtime::Host,
+        crate::config::SessionRuntime::Host,
         &trust.filter(),
     )
     .ok()?;

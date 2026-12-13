@@ -563,7 +563,8 @@ private struct LiveBox: View {
                 delete: { message in delete(message) })
         ) {
             ModelControls(
-                store: store, source: .live(session), choice: .defaults,
+                store: store, source: .live(session),
+                choice: store.sessions.first { $0.key == session }?.choice ?? .defaults,
                 current: (model?.state?.model, model?.state?.thinkingLevel)
             ) { choice in change(choice) }
         }
@@ -607,7 +608,9 @@ private struct LiveBox: View {
     private func change(_ choice: ModelChoice) {
         let current = model?.state
         Task {
-            if let ref = choice.model, ref != current?.model?.ref {
+            if choice.reviewer != store.sessions.first(where: { $0.key == session })?.choice.reviewer {
+                _ = await store.setReviewer(session, choice.reviewer)
+            } else if let ref = choice.model, ref != current?.model?.ref {
                 _ = await store.setModel(session, ref)
             } else if let level = choice.thinking, level != current?.thinkingLevel {
                 _ = await store.setThinking(session, level)

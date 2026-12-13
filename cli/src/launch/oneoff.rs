@@ -9,7 +9,7 @@ use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use tokio::{io::AsyncWriteExt, process::Command};
 
-use super::{Env, LaunchError, LaunchMode, Prepared, fnox, sandbox};
+use super::{Env, LaunchError, Prepared, SessionRuntime, fnox, sandbox};
 use crate::{
     agent::Tokens,
     config::DaemonConfig,
@@ -18,7 +18,7 @@ use crate::{
 
 /// A prepared launch, ready for one-off runs in its workspace.
 pub struct Launch {
-    mode: LaunchMode,
+    runtime: SessionRuntime,
     env: Env,
     proxy: Option<fnox::Proxy>,
     /// The sandbox, for a sandboxed launch.
@@ -52,7 +52,7 @@ impl Launch {
         let state_dir = config.state_dir();
         match prepared {
             Prepared::Host { env, proxy, .. } => Self {
-                mode: LaunchMode::Host,
+                runtime: SessionRuntime::Host,
                 env,
                 proxy,
                 policy: None,
@@ -82,7 +82,7 @@ impl Launch {
                     sandbox::Network::Open { .. } | sandbox::Network::Direct { .. } => None,
                 };
                 Self {
-                    mode: LaunchMode::Sandbox,
+                    runtime: SessionRuntime::Sandbox,
                     env,
                     proxy,
                     policy: Some(resolution.policy),
@@ -140,7 +140,7 @@ impl Launch {
             })?;
             extra.insert(sandbox::POLICY_ENV.into(), encoded);
         }
-        let process = super::process(self.mode, argv, &env, self.proxy.as_ref(), extra, &helper)?;
+        let process = super::process(self.runtime, argv, &env, self.proxy.as_ref(), extra, &helper)?;
         let mut child = Command::new(&process.program)
             .args(&process.args)
             .current_dir(cwd)

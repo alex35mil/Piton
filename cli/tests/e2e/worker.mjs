@@ -5,7 +5,7 @@
 // what runs in the source's sandbox, need the host: worker-host.mjs.
 import { execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
@@ -249,7 +249,12 @@ await runTests({
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
         await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
-        const { key, token, relay } = await piSession(c, worker);
+        const draft = await cli(ctx, ["start", worker, "--draft", "--prompt", "here"]);
+        assert.equal(draft.code, 0, draft.err);
+        const saved = (await c.req("sessions.list")).drafts[0];
+        assert.deepEqual(saved.target.checkout, { kind: "worker", name: basename(worker) });
+        await c.req("draft.save", { draft: saved.key, target: saved.target, text: "", at: Date.now() + 1000 });
+        const { key, token, relay } = await piSession(c, ctx.source, { worker: basename(worker) });
         const deleting = agentRequest(relay, token, { type: "worker_delete", path: worker });
         const dialog = await c.dialog();
         assert.match(dialog.title, /This session runs in it/);

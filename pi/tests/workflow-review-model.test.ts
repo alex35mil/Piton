@@ -71,8 +71,8 @@ function fixture() {
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR
     process.env.PI_CODING_AGENT_DIR = agentDir
     const environment: ReviewerEnvironment = {
-        defaultProvider: "openai-codex",
-        defaultModel: "gpt-5.3-codex",
+        main: { provider: "openai-codex", id: "gpt-5.3-codex", thinking: "high" },
+        reviewer: async () => ({ kind: "follow" }),
         claudeCode: { kind: "loaded", provider: provider(), extensionPath },
     }
     return {
@@ -88,8 +88,8 @@ function fixture() {
     }
 }
 const unavailable: ReviewerEnvironment = {
-    defaultProvider: undefined,
-    defaultModel: undefined,
+    main: undefined,
+    reviewer: async () => ({ kind: "follow" }),
     claudeCode: { kind: "unavailable" },
 }
 
@@ -128,7 +128,7 @@ async function loadedEnvironment(root: string, agentDir: string, packageRoot: st
     let environment: ReviewerEnvironment | undefined
     const capture: ExtensionFactory = (pi) => {
         pi.on("session_start", (_event, ctx) => {
-            environment = reviewerEnvironment(pi, ctx.modelRegistry)
+            environment = reviewerEnvironment(pi, ctx)
         })
     }
     const settingsManager = SettingsManager.inMemory({
@@ -177,29 +177,38 @@ async function loadedEnvironment(root: string, agentDir: string, packageRoot: st
 }
 
 describe("reviewer provider loading", () => {
-    it("preserves the configured/automatic standard default without inheriting a parent selection", async () => {
-        assert.deepEqual(await resolveReviewerLaunch(unavailable, undefined), { kind: "standard", model: undefined })
+    it("follows the live model, pins thinking and accepts an independent reviewer or a per-call override", async () => {
         const h = fixture()
         try {
-            assert.deepEqual(await resolveReviewerLaunch(h.environment, undefined), {
-                kind: "standard",
-                model: undefined,
-            })
+            await assert.rejects(resolveReviewerLaunch(unavailable, undefined), /No active/)
+            const env = h.environment
+            assert.equal((await resolveReviewerLaunch(env, undefined)).model, "gpt-5.3-codex:high")
+            env.reviewer = async () => ({ kind: "follow", thinking: "low" })
+            assert.equal((await resolveReviewerLaunch(env, undefined)).model, "gpt-5.3-codex:low")
+            env.main = { provider: "extension-only", id: "test", thinking: "off" }
+            await assert.rejects(resolveReviewerLaunch(env, undefined), /Unsupported reviewer provider extension-only/)
+            env.reviewer = async () => ({ kind: "fixed", model: { provider: "zai", id: "glm-4.7" } })
+            assert.equal((await resolveReviewerLaunch(env, undefined)).model, "glm-4.7")
+            assert.equal((await resolveReviewerLaunch(env, "openai-codex/gpt-5.3-codex")).model, "gpt-5.3-codex")
         } finally {
             h.cleanup()
         }
     })
 
-    it("pins a configured Claude Code default and keeps explicit isolation flags", async () => {
+    it("pins an independent Claude Code reviewer and keeps explicit isolation flags", async () => {
         const h = fixture()
         try {
             const launch = await resolveReviewerLaunch(
-                { ...h.environment, defaultProvider: "claude-code", defaultModel: fixtureModel.id },
+                {
+                    ...h.environment,
+                    reviewer: async () => ({ kind: "fixed", model: { provider: "claude-code", id: fixtureModel.id } }),
+                },
                 undefined,
             )
             assert.deepEqual(launch, {
                 kind: "claude-code",
-                model: "claude-code/review-fixture",
+                provider: "claude-code",
+                model: "review-fixture",
                 extensionPath: h.extensionPath,
             })
             const args = buildReviewerArgs(
@@ -227,7 +236,8 @@ describe("reviewer provider loading", () => {
                 ["--continue"],
             )
             assert.equal(args.filter((value) => value === "--extension").length, 3)
-            assert.equal(args[args.indexOf("--model") + 1], "claude-code/review-fixture")
+            assert.equal(args[args.indexOf("--provider") + 1], "claude-code")
+            assert.equal(args[args.indexOf("--model") + 1], "review-fixture")
         } finally {
             h.cleanup()
         }
@@ -239,11 +249,15 @@ describe("reviewer provider loading", () => {
             for (const selection of ["claude-code/review-fixture", "review-fixture:high"]) {
                 const launch = await resolveReviewerLaunch(h.environment, selection)
                 assert.equal(launch.kind, "claude-code")
-                assert.equal(launch.model, selection)
+                assert.equal(launch.model, selection.replace(/^claude-code\//, ""))
             }
             for (const selection of ["openai-codex/gpt-5.3-codex", "zai/glm-4.7"]) {
                 const launch = await resolveReviewerLaunch(h.environment, selection)
-                assert.deepEqual(launch, { kind: "standard", model: selection })
+                assert.deepEqual(launch, {
+                    kind: "standard",
+                    provider: selection.split("/")[0],
+                    model: selection.split("/")[1],
+                })
                 assert.equal(
                     buildReviewerArgs(
                         "review",
@@ -267,7 +281,10 @@ describe("reviewer provider loading", () => {
         )
         await assert.rejects(
             resolveReviewerLaunch(
-                { ...unavailable, defaultProvider: "claude-code", defaultModel: fixtureModel.id },
+                {
+                    ...unavailable,
+                    reviewer: async () => ({ kind: "fixed", model: { provider: "claude-code", id: fixtureModel.id } }),
+                },
                 undefined,
             ),
             /provider is unavailable/,
@@ -277,11 +294,58 @@ describe("reviewer provider loading", () => {
             fs.rmSync(h.extensionPath)
             await assert.rejects(
                 resolveReviewerLaunch(
-                    { ...h.environment, defaultProvider: "claude-code", defaultModel: fixtureModel.id },
+                    {
+                        ...h.environment,
+                        reviewer: async () => ({
+                            kind: "fixed",
+                            model: { provider: "claude-code", id: fixtureModel.id },
+                        }),
+                    },
                     undefined,
                 ),
                 /entry point is unavailable/,
             )
+        } finally {
+            h.cleanup()
+        }
+    })
+
+    it("never shortens a typed provider with a slash to a standard provider", async () => {
+        const h = fixture()
+        try {
+            const env = h.environment
+            env.main = { provider: "openai/private", id: "test", thinking: "off" }
+            await assert.rejects(resolveReviewerLaunch(env, undefined), /Unsupported reviewer provider openai\/private/)
+            env.reviewer = async () => ({ kind: "fixed", model: { provider: "openai/private", id: "test" } })
+            await assert.rejects(resolveReviewerLaunch(env, undefined), /Unsupported reviewer provider openai\/private/)
+        } finally {
+            h.cleanup()
+        }
+    })
+
+    it("keeps the chosen provider when another authenticated provider has the qualified id", async () => {
+        const h = fixture()
+        try {
+            const model = getBuiltinModels("zai")[0]!
+            fs.writeFileSync(
+                path.join(h.agentDir, "models.json"),
+                JSON.stringify({
+                    providers: {
+                        gateway: {
+                            baseUrl: "https://example.invalid",
+                            api: "openai-completions",
+                            apiKey: "fixture",
+                            models: [{ id: "zai/" + model.id }],
+                        },
+                    },
+                }),
+            )
+            h.environment.main = { provider: "zai", id: model.id, thinking: "off" }
+            const launch = await resolveReviewerLaunch(h.environment, undefined)
+            assert.equal(launch.provider, "zai")
+            const args = buildReviewerArgs("review", "prompt.md", launch, { directory: h.root, resume: false }, "files")
+            assert.equal(args[args.indexOf("--provider") + 1], "zai")
+            assert.equal(args[args.indexOf("--model") + 1], model.id + ":off")
         } finally {
             h.cleanup()
         }
@@ -359,7 +423,7 @@ describe("reviewer provider loading", () => {
             writePermissions("global", { defaultMode: "deny", allow: ["read"] })
             process.argv[1] = fs.realpathSync(path.resolve("node_modules/.bin/pi"))
             const result = await runReviewAgent({
-                environment: { ...h.environment, defaultProvider: "claude-code", defaultModel: fixtureModel.id },
+                launch: await resolveReviewerLaunch(h.environment, "claude-code/" + fixtureModel.id),
                 cwd: h.root,
                 prompt: "Return the structured review report.",
                 session: { directory: fs.mkdtempSync(path.join(h.root, "session-")), resume: false },

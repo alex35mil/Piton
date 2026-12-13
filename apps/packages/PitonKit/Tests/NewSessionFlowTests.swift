@@ -10,6 +10,10 @@ private func opened(_ path: String) throws -> ProjectOpen {
         "project": .object([
             "path": .string(path), "name": .string(URL(fileURLWithPath: path).lastPathComponent),
             "workflows": .string("ready"), "tracker": .string("available"),
+            "defaults": .object([
+                "checkout": .object(["kind": .string("source")]), "runtime": .string("host"),
+                "choice": .object(["reviewer": .object(["kind": .string("follow"), "thinking": .string("high")])]),
+            ]),
         ]),
     ]).decode(ProjectOpen.self)
 }
@@ -60,6 +64,10 @@ private func steps(
     #expect(!toTracker.back(), "on the projects, back is the flow's close")
 
     let prompting = steps({ try opened($0) }, log)
+    await prompting.go(.defaults)
+    #expect(log.prompts.last?.0.checkout == .source)
+    #expect(log.prompts.last?.0.runtime == .host)
+    #expect(log.prompts.last?.0.choice.reviewer == .follow(.high))
     await prompting.go(.prompt(.source))
     #expect(log.prompts.last?.0.checkout == .source && log.prompts.last?.1 == "")
     await prompting.go(.prompt(.newWorker))
@@ -167,7 +175,7 @@ private func steps(
     ]).decode(TrackerItem.self)
     flow.chose(item: item, sending: .now)
     let (session, text) = try #require(log.prompts.last)
-    #expect(session.checkout == .newWorker)
+    #expect(session.checkout == .source && session.runtime == .host)
     #expect(session.item?.reference == "#12")
     #expect(text == "#12 Fix login ", "the host's prompt, as is")
     #expect(log.chosen.last?.sending == .now, "Start sends it at once")
