@@ -90,7 +90,7 @@ private func ticking() -> @MainActor () -> UInt64 {
     let stale = NewSession(project: "/p", checkout: .source, runtime: .host)
     var remote = stale
     remote.runtime = .sandbox
-    remote.choice = ModelChoice(model: ModelRef(provider: "other", id: "model"), reviewer: .follow(.high))
+    remote.choice = ModelChoice(model: .exact(ModelRef(provider: "other", id: "model")), reviewer: .follow(.high))
     let draft = PromptDraft(
         target: stale.target, key: "k", existing: "old",
         save: { key, _, text, at in

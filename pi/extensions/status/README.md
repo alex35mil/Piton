@@ -4,6 +4,8 @@ Publishes Pi status entries (`ctx.ui.setStatus`) that editor integrations such a
 
 ## Status keys
 
+- **`piton:providers`** is private to the daemon. At session start it lists provider names before credential filtering. The daemon uses it to check the first prompt’s destination and identify configured choices in the model picker. It does not forward this status to editors.
+
 - **`status:runtime`** is `host` or `sandbox`, set on `session_start` from the session's runtime (see the [permissions runtime](../permissions/README.md#runtime)). It's cleared while the daemon can't be asked; the permissions extension reports that error.
 - **`status:limits`** is the current model provider's rate-limit usage as flat JSON, for example `{"h5":26,"h5Reset":1793359800,"wk":61,"wkReset":1793588400,"provider":"claude-code","at":1793350000000}`. It's cleared while the current provider has reported nothing.
   - `h5` and `wk` are the 5-hour and weekly usage in whole percent.

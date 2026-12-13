@@ -877,9 +877,12 @@ mod tests {
             let table = r.models.unwrap();
             table.profiles["work"].choice(&["models", "profiles", "work"]).unwrap()
         };
-        assert_eq!(selected(&GrantFilter::None).model.unwrap().provider, "a");
+        assert_eq!(
+            serde_json::to_value(selected(&GrantFilter::None).model).unwrap(),
+            "a/first"
+        );
         let trusted = selected(&GrantFilter::All);
-        assert_eq!(trusted.model.unwrap().id, "second");
+        assert_eq!(serde_json::to_value(trusted.model).unwrap(), "b/second");
         assert_eq!(trusted.reviewer, crate::pi::models::Reviewer::default());
         write(&shared, "[sessions.defaults]\nruntime='host'");
         assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.is_err());

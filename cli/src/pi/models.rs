@@ -1,6 +1,6 @@
 //! Which model a session runs with: a model by provider and id ([`ModelRef`]), a thinking level ([`ThinkingLevel`]),
 //! and the models a workspace's new session can use, with the model and level pi would start it with
-//! ([`ModelList`]). A live session's list is its pi's (`get_available_models`); before a session runs, `models.mjs` asks
+//! ([`ModelList`]). A live session's list is its pi's (`get_available_models`); before a session runs, `providers.mjs` asks
 //! pi's SDK in the workspace's launch, as `providers` does, and the answer is cached until a file that decides it
 //! changes.
 
@@ -14,8 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use super::providers::{self, LookupError};
 use crate::launch::oneoff;
-
-const SCRIPT: &str = include_str!("models.mjs");
 
 /// How long a list may take on its own: loading the user's extensions takes seconds.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -83,6 +81,89 @@ impl ThinkingLevel {
     }
 }
 
+/// A configured name stays whole until pi knows the providers. A picker choice already names one
+/// provider and one id, either of which can contain slashes. Never turn it back into a pattern.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ModelSelection {
+    Exact(ModelRef),
+    Pattern(ModelPattern),
+}
+
+/// A qualified main or reviewer name without its separate thinking suffix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ModelPattern(String);
+
+impl TryFrom<String> for ModelPattern {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let (first, rest) = value.split_once('/').ok_or("expected provider/id")?;
+        if first.is_empty()
+            || first.starts_with(['@', '-'])
+            || first.contains(':')
+            || rest.is_empty()
+            || value.contains('\0')
+            || value.contains(char::is_whitespace)
+        {
+            return Err("expected provider/id");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl ModelSelection {
+    /// Only names with several possible boundaries need discovery, then confirmation after startup.
+    pub fn provider_pattern(&self) -> Option<&ModelPattern> {
+        match self {
+            Self::Exact(_) => None,
+            Self::Pattern(pattern) => pattern.0.match_indices('/').nth(1).map(|_| pattern),
+        }
+    }
+
+    pub async fn resolve(
+        &self,
+        discover: impl AsyncFnOnce(&str) -> Result<ModelRef, crate::launch::LaunchError>,
+    ) -> Result<ModelRef, crate::launch::LaunchError> {
+        if let Some(pattern) = self.provider_pattern() {
+            return discover(&pattern.0).await;
+        }
+        match self {
+            Self::Exact(reference) => Ok(reference.clone()),
+            Self::Pattern(ModelPattern(name)) => {
+                let (provider, id) = name.split_once('/').expect("validated qualified pattern");
+                Ok(ModelRef::new(provider, id))
+            }
+        }
+    }
+}
+
+impl ModelPattern {
+    /// Startup may have installed a package the offline lookup could not see. Require Pi's
+    /// actual selection to match its longest provider prefix, even if that provider lacks auth.
+    pub fn verify_provider(&self, live: &ModelList) -> Result<(), ProviderMismatch> {
+        let name = self.0.to_lowercase();
+        let expected = live
+            .providers
+            .iter()
+            .filter(|id| name.starts_with(&format!("{}/", id.to_lowercase())))
+            .max_by_key(|id| id.len());
+        match (&live.default.model, expected) {
+            (Some(model), Some(id)) if model.provider == *id => Ok(()),
+            (Some(_) | None, Some(_) | None) => Err(ProviderMismatch {
+                pattern: self.0.clone(),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Couldn't confirm the provider for {pattern} after pi started. Pick the exact model and retry.")]
+pub struct ProviderMismatch {
+    pattern: String,
+}
+
 /// Selection is kept as intent: following the model and following its thinking level are independent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -92,7 +173,7 @@ pub enum Reviewer {
         thinking: Option<ThinkingLevel>,
     },
     Fixed {
-        model: Box<ModelRef>,
+        model: Box<ModelSelection>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thinking: Option<ThinkingLevel>,
     },
@@ -109,7 +190,7 @@ impl Default for Reviewer {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<Box<ModelRef>>,
+    pub model: Option<Box<ModelSelection>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingLevel>,
     #[serde(default)]
@@ -119,9 +200,10 @@ pub struct ModelChoice {
 }
 
 impl ModelChoice {
+    #[cfg(test)]
     pub fn new(model: Option<ModelRef>, thinking: Option<ThinkingLevel>) -> Self {
         ModelChoice {
-            model: model.map(Box::new),
+            model: model.map(|model| Box::new(ModelSelection::Exact(model))),
             thinking,
             ..Self::default()
         }
@@ -131,7 +213,16 @@ impl ModelChoice {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
+}
 
+/// What goes on pi's command line after resolving a configured selection.
+#[derive(Debug, Clone, Default)]
+pub struct MainModel {
+    pub model: Option<ModelRef>,
+    pub thinking: Option<ThinkingLevel>,
+}
+
+impl MainModel {
     /// pi's arguments for the choice: `--model` and `--thinking`, each only when chosen.
     pub fn args(&self) -> Vec<String> {
         let mut args = Vec::new();
@@ -175,6 +266,8 @@ pub struct Defaults {
 pub struct ModelList {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profiles: std::collections::BTreeMap<String, ModelChoice>,
+    /// Provider names before credential filtering. An unavailable longer prefix still owns its name.
+    pub providers: Vec<String>,
     pub models: Vec<ModelOption>,
     pub default: Defaults,
 }
@@ -247,17 +340,18 @@ impl From<LookupError> for ListError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub package: PathBuf,
-    pub checkout: PathBuf,
+    pub workspace: PathBuf,
     pub runtime: crate::launch::SessionRuntime,
     pub project_trusted: bool,
-    pub env: u64,
+    pub launch: u64,
 }
 
-/// A digest of a launch's environment, for [`Key`]: never stored or shown.
-pub fn env_digest(env: &crate::launch::Env) -> u64 {
+/// Include extension flags without retaining the session's arguments or environment in the cache.
+pub fn launch_digest(env: &crate::launch::Env, args: &[String]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     env.hash(&mut hasher);
+    args.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -300,30 +394,32 @@ impl Cache {
     }
 }
 
-/// Lists the models in `launch`, in `key`'s checkout.
+/// Lists the models in `launch`, in `key`'s workspace.
 pub async fn list(
     launch: &oneoff::Launch,
     tokens: &std::sync::Arc<crate::agent::Tokens>,
-    pi_command: &str,
+    args: &[String],
     key: &Key,
 ) -> Result<ModelList, ListError> {
     let failed = |message: String| ListError::Failed { message };
     let argv = vec![
-        providers::node(pi_command, launch.env())?,
+        providers::node(&args[0], launch.env())?,
         "--input-type=module".into(),
         "-e".into(),
-        SCRIPT.into(),
+        providers::SCRIPT.into(),
         "--".into(),
         key.package.to_string_lossy().into_owned(),
-        key.checkout.to_string_lossy().into_owned(),
+        key.workspace.to_string_lossy().into_owned(),
         match key.project_trusted {
             true => "approve",
             false => "no-approve",
         }
         .into(),
+        "list".into(),
     ];
+    let input = serde_json::to_string(&args[1..]).expect("pi arguments are strings");
     let out = launch
-        .run(tokens, argv, &key.checkout, "", TIMEOUT)
+        .run(tokens, argv, &key.workspace, &input, TIMEOUT)
         .await
         .map_err(|e| failed(e.to_string()))?;
     if !out.status.success() {
@@ -337,10 +433,11 @@ pub async fn list(
 /// The line before the answer: anything above it is what extensions printed while they loaded.
 const MARKER: &str = "__PITON_MODELS__";
 
-/// The answer as `models.mjs` prints it: levels as pi names them, so a level this build doesn't know is dropped, not a
+/// The answer as `providers.mjs` prints it: levels as pi names them, so a level this build doesn't know is dropped, not a
 /// failure.
 #[derive(Deserialize)]
 struct Answer {
+    providers: Vec<String>,
     models: Vec<AnswerModel>,
     default: AnswerDefault,
 }
@@ -373,6 +470,7 @@ fn parse(stdout: &str) -> Result<ModelList, ListError> {
     let answer: Answer = serde_json::from_str(answer.trim()).map_err(|e| unreadable(e.to_string()))?;
     Ok(ModelList {
         profiles: Default::default(),
+        providers: answer.providers,
         models: answer
             .models
             .into_iter()
@@ -397,11 +495,11 @@ mod tests {
 
     #[test]
     fn a_choice_passes_only_what_was_chosen() {
-        assert!(ModelChoice::default().args().is_empty());
-        let both = ModelChoice::new(
-            Some(ModelRef::new("anthropic", "claude-sonnet-4")),
-            Some(ThinkingLevel::High),
-        );
+        assert!(MainModel::default().args().is_empty());
+        let both = MainModel {
+            model: Some(ModelRef::new("anthropic", "claude-sonnet-4")),
+            thinking: Some(ThinkingLevel::High),
+        };
         assert_eq!(
             both.args(),
             [
@@ -413,7 +511,10 @@ mod tests {
                 "high"
             ]
         );
-        let thinking = ModelChoice::new(None, Some(ThinkingLevel::Off));
+        let thinking = MainModel {
+            model: None,
+            thinking: Some(ThinkingLevel::Off),
+        };
         assert_eq!(thinking.args(), ["--thinking", "off"]);
     }
 
@@ -439,14 +540,17 @@ mod tests {
     fn answers_parse() {
         let answer = |json: &str| format!("extension noise\n{MARKER}\n{json}\n");
         let list = parse(&answer(
-            r#"{"models":[{"provider":"faux","id":"faux-1","name":"Faux 1","thinking":["off","high","future"],"default_thinking":"high"}],
+            r#"{"providers":["faux"],"models":[{"provider":"faux","id":"faux-1","name":"Faux 1","thinking":["off","high","future"],"default_thinking":"high"}],
                 "default":{"model":{"provider":"faux","id":"faux-1"},"thinking":"high"}}"#,
         ))
         .unwrap();
         assert_eq!(list.models[0].thinking, [ThinkingLevel::Off, ThinkingLevel::High]);
         assert_eq!(list.default.thinking, ThinkingLevel::High);
         assert_eq!(list.default.model.unwrap().pattern(), "faux/faux-1");
-        let none = parse(&answer(r#"{"models":[],"default":{"model":null,"thinking":"off"}}"#)).unwrap();
+        let none = parse(&answer(
+            r#"{"providers":[],"models":[],"default":{"model":null,"thinking":"off"}}"#,
+        ))
+        .unwrap();
         assert!(none.models.is_empty() && none.default.model.is_none());
         assert!(matches!(parse("garbage"), Err(ListError::Failed { .. })));
     }
@@ -459,12 +563,13 @@ mod tests {
         let files = watched(&agent, dir.path());
         let key = |env: u64| Key {
             package: "/pi".into(),
-            checkout: dir.path().into(),
+            workspace: dir.path().into(),
             runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
-            env,
+            launch: env,
         };
         let list = ModelList {
+            providers: Vec::new(),
             profiles: Default::default(),
             models: Vec::new(),
             default: Defaults {
@@ -497,7 +602,7 @@ mod tests {
         std::fs::create_dir_all(&agent).unwrap();
         std::fs::create_dir_all(&repo).unwrap();
         // A copy of its own: pi caches a compiled extension by path, and a cold one shows the registration race
-        // `models.mjs` waits out.
+        // `providers.mjs` waits out.
         let faux = dir.path().join("faux-extension.ts");
         std::fs::copy(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/faux-extension.ts"),
@@ -517,7 +622,7 @@ mod tests {
         };
         let launch = oneoff::Launch::new(
             &crate::config::DaemonConfig::for_tests(),
-            crate::launch::Prepared::Host {
+            &crate::launch::Prepared::Host {
                 env: env.clone(),
                 origins: Default::default(),
                 proxy: None,
@@ -527,12 +632,12 @@ mod tests {
         let tokens = std::sync::Arc::new(crate::agent::Tokens::default());
         let key = Key {
             package,
-            checkout: repo,
+            workspace: repo,
             runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
-            env: env_digest(&env),
+            launch: launch_digest(&env, &["pi".into()]),
         };
-        let list = list(&launch, &tokens, "pi", &key).await.unwrap();
+        let list = list(&launch, &tokens, &["pi".into()], &key).await.unwrap();
         assert!(
             list.models.iter().any(|m| m.provider == "faux" && m.id == "faux-1"),
             "{list:?}"

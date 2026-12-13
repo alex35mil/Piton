@@ -65,7 +65,7 @@ async fn within(
         runtime,
     )
     .await?;
-    let run = oneoff::Launch::new(config, prepared, &launch_config.levels);
+    let run = oneoff::Launch::new(config, &prepared, &launch_config.levels);
     let pi = &config.pi.command;
     let pi_program = pi.first().map(String::as_str).unwrap_or("pi");
     let project_trusted = state.pi_trusts();
@@ -259,7 +259,7 @@ mod tests {
         .into();
         let launch = oneoff::Launch::new(
             &crate::config::DaemonConfig::for_tests(),
-            crate::launch::Prepared::Host {
+            &crate::launch::Prepared::Host {
                 env,
                 origins: Default::default(),
                 proxy: None,

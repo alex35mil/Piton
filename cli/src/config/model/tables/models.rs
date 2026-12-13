@@ -9,7 +9,7 @@ use crate::{
         GrantEntry, GrantFilter, Grants,
         model::key::{Issue, Key},
     },
-    pi::models::{ModelChoice, ModelRef, Reviewer, ThinkingLevel},
+    pi::models::{ModelChoice, ModelPattern, ModelSelection, Reviewer, ThinkingLevel},
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -44,12 +44,9 @@ fn selection(value: &str) -> Result<(&str, Option<ThinkingLevel>), &'static str>
     }
 }
 
-fn fixed(name: &str) -> Result<ModelRef, &'static str> {
-    let (provider, id) = name.split_once('/').ok_or("expected provider/id")?;
-    if provider.is_empty() || provider.starts_with('@') || id.is_empty() || provider.contains(':') {
-        return Err("expected provider/id");
-    }
-    Ok(ModelRef::new(provider, id))
+fn fixed(name: &str) -> Result<Box<ModelSelection>, &'static str> {
+    let pattern = ModelPattern::try_from(name.to_owned())?;
+    Ok(Box::new(ModelSelection::Pattern(pattern)))
 }
 
 impl Profile {
@@ -62,14 +59,15 @@ impl Profile {
         let mut choice = ModelChoice::default();
         if let Some(value) = &self.main {
             let (name, level) = selection(value).map_err(|e| error("main", e))?;
-            choice = ModelChoice::new(Some(fixed(name).map_err(|e| error("main", e))?), level);
+            choice.model = Some(fixed(name).map_err(|e| error("main", e))?);
+            choice.thinking = level;
         }
         if let Some(value) = &self.reviewer {
             let (name, thinking) = selection(value).map_err(|e| error("reviewer", e))?;
             choice.reviewer = match name {
                 "@main" => Reviewer::Follow { thinking },
                 _ => Reviewer::Fixed {
-                    model: Box::new(fixed(name).map_err(|e| error("reviewer", e))?),
+                    model: fixed(name).map_err(|e| error("reviewer", e))?,
                     thinking,
                 },
             };

@@ -11,6 +11,7 @@
 import type { AssistantMessageDiagnostic } from "@earendil-works/pi-ai"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 
+import { channel } from "../__lib/agent.ts"
 import { currentRuntime } from "../__lib/runtime.ts"
 
 export const RUNTIME_STATUS = "status:runtime"
@@ -55,6 +56,13 @@ export default function (pi: ExtensionAPI, now: () => number = Date.now) {
 
     pi.on("session_start", async (_event, ctx) => {
         publishLimits(ctx, ctx.model?.provider)
+        // Only the daemon consumes this status. Include providers without credentials: their
+        // names still determine how Pi splits a qualified name before its first prompt.
+        if (channel().kind === "session") {
+            const providers = new Set(ctx.modelRegistry.getAll().map((model) => model.provider))
+            for (const id of ctx.modelRegistry.getRegisteredProviderIds()) providers.add(id)
+            ctx.ui.setStatus("piton:providers", JSON.stringify([...providers]))
+        }
         // The session's runtime, asked of the daemon; when it can't be asked, the entry stays clear.
         const runtime = await currentRuntime().catch(() => undefined)
         ctx.ui.setStatus(RUNTIME_STATUS, runtime)

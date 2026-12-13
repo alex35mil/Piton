@@ -202,8 +202,7 @@ export async function buildStandaloneReviewPrompt(root: string, input: Standalon
  * report too, which the tool declares as its view.
  */
 export async function runStandaloneReview(
-    pi: Pick<ExtensionAPI, "getCommands">,
-    ctx: { cwd: string } & Parameters<typeof reviewerEnvironment>[1],
+    ctx: Parameters<typeof reviewerEnvironment>[0],
     input: StandaloneReviewInput,
     options: {
         signal?: AbortSignal
@@ -216,7 +215,7 @@ export async function runStandaloneReview(
     const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-standalone-review-"))
     try {
         const { report } = await (options.execute ?? executeReviewRound)({
-            environment: reviewerEnvironment(pi, ctx),
+            environment: reviewerEnvironment(ctx, root),
             cwd: root,
             directory,
             additionalFiles: [],
@@ -256,7 +255,7 @@ export function registerStandaloneReview(pi: ExtensionAPI): void {
         parameters: StandaloneReviewSchema,
         async execute(_id, params, signal, onUpdate, ctx) {
             const input = parse(StandaloneReviewValidator, params)
-            const { text, report } = await runStandaloneReview(pi, ctx, input, {
+            const { text, report } = await runStandaloneReview(ctx, input, {
                 signal,
                 onUpdate: (update) => onUpdate?.({ content: [{ type: "text", text: update }], details: undefined }),
             })

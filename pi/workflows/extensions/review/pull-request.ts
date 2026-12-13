@@ -243,7 +243,7 @@ export function registerPullRequestReview(pi: ExtensionAPI): void {
             const input = parse(ReviewPullRequestValidator, params)
             const prepared = await preparePullRequestReview(ctx.cwd, input, tools)
             const { report } = await executeReviewRound({
-                environment: reviewerEnvironment(pi, ctx),
+                environment: reviewerEnvironment(ctx, prepared.root),
                 cwd: prepared.root,
                 directory: prepared.directory,
                 additionalFiles: [

@@ -548,13 +548,20 @@ reviewer = "@main:xhigh"
 ```
 
 The nearest `models` replaces the whole selection. Profile definitions merge by name, not by role. Each role is
-optional. Main and fixed reviewer choices take `provider/id` and an optional `:thinking` level. Main and titles
-default to pi's own selection. Titles also accepts a bare pi model pattern; qualify it to avoid another provider's
+optional. Main and fixed reviewer choices take `provider/id` and an optional `:thinking` level. If a provider name or model ID contains `/`,
+Piton matches the longest enabled provider name. Picking a model in the app selects that exact provider and model.
+If Pi loads another provider during startup and the name now means something different, Piton stops before
+sending the first prompt. Pick the exact model and retry.
+Main and titles default to pi's own selection. Titles also accepts a bare pi model pattern; qualify it to avoid another provider's
 first match. Settings shows the resolved global title model read-only: edit the selection in configuration,
 since moving just the title setting could shadow the main and reviewer models. An omitted reviewer or `@main` follows the session's **current** model and thinking at each review.
 `@main:high` pins only the level. A fixed reviewer without a level uses pi's default. A review tool's explicit
-model wins for that call. The read-only reviewer can use standard pi providers and the enabled Claude Code
-bridge, not arbitrary extension providers. Piton does not write pi's settings.
+model wins for that call. A reviewer can use standard providers and enabled extension providers, including
+Claude Code. Piton uses the same lookup as titles to find the file that registered the selected provider.
+Only that provider extension joins the reviewer's read-only tooling. The file must register the provider
+on its own at startup. If it is missing or multiple files register the provider, choose another reviewer
+or fix the extension settings and reload pi. If the provider would send the review to a different address
+after sign-in, Piton stops the review. Piton does not write pi's settings.
 
 Model and Thinking have Main and Reviewer tabs. Type a model name on Main and switch to Reviewer to keep
 filtering by the same text. Thinking has no search. In both dropdowns ⇥ and ⇧⇥ cycle tabs. → and ← also switch

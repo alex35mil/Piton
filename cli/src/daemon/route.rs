@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Daemon;
 use crate::{
-    launch::{LaunchError, SessionArg, SessionRuntime},
+    launch::{LaunchError, SessionRuntime},
     project::{
         WorkerRefusal,
         name::Naming,
@@ -1152,7 +1152,19 @@ impl Daemon {
         {
             let apply = async {
                 if let Some(model) = choice.model.as_deref() {
-                    Self::first_command(&handle, ViewCommand::SetModel(model.clone())).await?;
+                    let model = model
+                        .resolve(async |pattern| {
+                            let workspace = first.workspace().ok_or_else(|| LaunchError::NotADirectory {
+                                path: first.project.clone(),
+                            })?;
+                            self.prepare_session(&workspace, first.runtime)
+                                .await?
+                                .main_model(&self.agent_tokens, pattern)
+                                .await
+                        })
+                        .await
+                        .map_err(|e| StepError::Launch { message: e.to_string() })?;
+                    Self::first_command(&handle, ViewCommand::SetModel(model)).await?;
                 }
                 if let Some(level) = choice.thinking {
                     Self::first_command(&handle, ViewCommand::SetThinking(level)).await?;
@@ -1335,25 +1347,15 @@ impl Daemon {
         let handle = match self.session(record.key) {
             Some(handle) => handle,
             None => {
-                // A first run launches with its choice, also on the file pi saved before it failed; a resume keeps
-                // the file's.
-                let choice = match run {
-                    Run::First { choice, .. } => choice.as_ref().clone(),
-                    Run::Resume { .. } => crate::pi::models::ModelChoice::default(),
-                };
-                let session = match run.file() {
-                    Some(file) => {
-                        if let Some(live) = self.live_with_file(&file.to_string_lossy(), record.key) {
-                            return Err(StepError::FileInUse { session: live.key });
-                        }
-                        SessionArg::Resume(file.clone(), choice)
-                    }
-                    None => SessionArg::New(choice),
-                };
+                if let Some(file) = run.file()
+                    && let Some(live) = self.live_with_file(&file.to_string_lossy(), record.key)
+                {
+                    return Err(StepError::FileInUse { session: live.key });
+                }
                 // pi's session is named with the session's title on every launch, so a rename made while it was
                 // stopped holds.
                 match self
-                    .launch_in(&workspace, record.runtime, session, record.key, record.title.clone())
+                    .launch_in(&workspace, record.runtime, run, record.key, record.title.clone())
                     .await
                 {
                     Ok(handle) => handle,
@@ -1395,6 +1397,20 @@ impl Daemon {
         let handle = self.session(record.key).ok_or_else(|| StepError::Prompt {
             message: "pi isn't running".into(),
         })?;
+        if let Some(pattern) = record
+            .placement
+            .choice()
+            .and_then(|choice| choice.model.as_deref())
+            .and_then(crate::pi::models::ModelSelection::provider_pattern)
+        {
+            let reply = Self::first_command(&handle, ViewCommand::Models).await?;
+            let live = serde_json::from_value(reply).map_err(|e| StepError::Prompt {
+                message: format!("Reading pi's models: {e}"),
+            })?;
+            pattern
+                .verify_provider(&live)
+                .map_err(|e| StepError::Prompt { message: e.to_string() })?;
+        }
         Self::first_command(
             &handle,
             ViewCommand::Send {
@@ -1405,9 +1421,13 @@ impl Daemon {
             },
         )
         .await
+        .map(|_| ())
     }
 
-    async fn first_command(handle: &SessionHandle, command: ViewCommand) -> std::result::Result<(), StepError> {
+    async fn first_command(
+        handle: &SessionHandle,
+        command: ViewCommand,
+    ) -> std::result::Result<serde_json::Value, StepError> {
         let (reply, rx) = tokio::sync::oneshot::channel();
         let command = SessionCmd::View {
             watcher: 0,
@@ -1418,7 +1438,7 @@ impl Daemon {
             message: "pi ended".into(),
         })?;
         match rx.await {
-            Ok(Ok(_)) => Ok(()),
+            Ok(Ok(value)) => Ok(value),
             Ok(Err(message)) => Err(StepError::Prompt { message }),
             Err(_) => Err(StepError::Prompt {
                 message: "pi ended before answering".into(),

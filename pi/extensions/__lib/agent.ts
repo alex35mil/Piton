@@ -126,7 +126,7 @@ export type FactRelation = { kind: "source" } | { kind: "worker"; source: string
  */
 export type Reviewer =
     | { kind: "follow"; thinking?: string }
-    | { kind: "fixed"; model: { provider: string; id: string }; thinking?: string }
+    | { kind: "fixed"; model: string | { provider: string; id: string }; thinking?: string }
 
 export interface Facts {
     reviewer: Reviewer

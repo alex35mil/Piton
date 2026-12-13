@@ -525,13 +525,27 @@ agent directory):
   `-e <pi-claude-code>/src/index.ts` (explicit paths still load) brings the provider back with nothing else: a
   `claude-code/haiku` title in about 1.7 s.
 - pi's SDK loads the extensions without a session: `new DefaultResourceLoader({ cwd, agentDir, settingsManager })`,
-  `reload({ resolveProjectTrust })`, then `getExtensions().runtime`. Its `pendingProviderRegistrations` (`{ name,
+  `reload()`, then `getExtensions().runtime`. Its `pendingProviderRegistrations` (`{ name,
   config, extensionPath }`) and `pendingNativeProviderRegistrations` (`{ provider, extensionPath }`) name the file
-  behind each provider. These fields aren't documented API: re-run `cli/src/pi/providers.mjs` (its test) after an
+  behind each provider. These fields aren't documented API: re-run the title and reviewer tests for `pi/extensions/__lib/providers.mjs` after an
   upgrade. Loading the user's 17 extensions takes about 2.5 s.
 - `resolveCliModel({ cliModel, modelRuntime })` resolves a pattern as `--model` does, after the providers are
   registered on a `ModelRuntime`. A bare pattern takes the first match: `haiku` is `amazon-bedrock/…haiku…`, not
   `claude-code/…`.
+
+## Reviewer providers
+
+With pi 1.10.0 (`pi/tests/workflow-review-model.test.ts` and the SDK's `core/extensions/runner.js`):
+binding applies named then native registrations and clears both pending lists. The live registry exposes
+the IDs and registrations but not their source paths. A separate, sessionless loader can recover those
+paths under the same project trust and extension filters. Pi resolves local `-e` paths against the process
+startup directory using `dist/utils/paths.js`, not a resumed session's directory. With trust already decided,
+skip the preliminary trust pass: it can run global packages disabled by project settings. With `--no-extensions`, explicit files still
+load, and `--tools` excludes extra tools a provider registers. `--offline` skips missing package installs.
+The JSON runner binds extensions before prompting. A failed provider override can leave a built-in model
+available, so the child verifies the registration, model and endpoint at `session_start` and exits on mismatch.
+Pi's `ModelRuntime.prepareRequest` uses the authentication result's `baseUrl` ahead of the catalog URL.
+`ModelRegistry.getApiKeyAndHeaders` exposes that override. The reviewer compares hashes, not URLs or credentials.
 
 ## Models and thinking levels
 
@@ -542,6 +556,10 @@ faux extension, whose `faux-2` reasons), and in pi's source (`dist/core/agent-se
 - Reviewers follow the invoking extension context's `model` and `thinkingLevel`, not pi's startup settings.
   Piton reads reviewer intent from the agent channel for each invocation. See
   [reviewer selection](../pi/extensions/review/README.md#configuration) and `pi/tests/workflow-review-model.test.ts`.
+- An offline lookup can miss a package that normal startup installs. The status extension publishes
+  `piton:providers` from `modelRegistry.getAll()` plus registered IDs on session start. In the CLI's
+  overlapping-provider tests, this arrives before the first prompt. For names with several slashes,
+  Piton verifies the live provider against those names before prompting, including on retry.
 - RPC `set_model {provider, modelId}` and `set_thinking_level {level}` change the session from its next turn and
   append `model_change` and `thinking_level_change` entries to its file. They never pass `persist`, so pi's settings
   aren't written (the e2e suite compares `settings.json` before and after).
@@ -551,6 +569,10 @@ faux extension, whose `faux-2` reasons), and in pi's source (`dist/core/agent-se
 - `get_available_models` answers `{models}`, pi's model objects. A model's levels are `getSupportedThinkingLevels`
   (pi-ai): `off` alone without `reasoning`; else `off` to `high` minus those its `thinkingLevelMap` sets to `null`,
   and `xhigh` and `max` only when the map names them.
+- Pi 1.10.0's `core/model-resolver.js` permits slashes in provider names and matches registered prefixes
+  longest first. With both `fixture` and `fixture/team`, `fixture/team/reason` can also be a literal model ID
+  on a gateway. Resolve the provider first, then constrain `resolveCliModel` to it. See the overlapping
+  provider cases in `cli/tests/e2e/view.mjs` and `pi/tests/workflow-review-model.test.ts`.
 - `--provider provider --model id --thinking level` at launch: passing the provider separately pins it even
   when another authenticated provider lists the literal id `provider/id`. An unqualified `--model` pattern can
   instead resolve to that other provider. The last `--model` wins, so the choice can follow `[pi]` args. On
@@ -560,7 +582,7 @@ faux extension, whose `faux-2` reasons), and in pi's source (`dist/core/agent-se
   The prompt uses `findInitialModel` scoped to each model, clamped to that model's supported levels.
 - `ModelRuntime.registerNativeProvider` starts an availability pass without waiting for it, and only the latest pass
   may write the snapshot: right after the extensions register, `getAvailableSnapshot()` can miss their providers (seen
-  with a cold faux extension). `await getAvailable()` runs a pass and waits for it. `models.mjs` imports
+  with a cold faux extension). `await getAvailable()` runs a pass and waits for it. `providers.mjs` imports
   `findInitialModel` from `dist/core/model-resolver.js` (not exported from the package): re-run its test after an
   upgrade.
 

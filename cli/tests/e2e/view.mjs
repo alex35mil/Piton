@@ -12,7 +12,8 @@ import { liveSession, newSession, pitonArgs, testEnv, writeConfig } from "./conf
 const root = resolve(import.meta.dirname, "../..");
 const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
-const queueExt = join(root, "../pi/extensions/queue/index.ts");
+const rootPackage = join(root, "../pi");
+const queueExt = join(rootPackage, "extensions/queue/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The conversation's messages, without each run's closing line (`run`: "Cooked in 1m 3s").
 const messages = (items) => items.filter((i) => i.type !== "run");
@@ -73,7 +74,9 @@ function setup(options = {}) {
             socket,
             log: join(dir, "piton.log"),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
-            pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []), "--model", "faux/faux-1"] },
+            pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []),
+                ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
+                "--model", "faux/faux-1"] },
             env: { login_shell: false },
             // fnox off: no test resolves the user's secrets (the tracker test's credential lookup stops at the environment).
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
@@ -81,7 +84,7 @@ function setup(options = {}) {
         },
         host: { ...(options.roots === false ? {} : { roots: [root] }) },
     });
-    return { dir, root, ws, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40" }) };
+    return { dir, root, ws, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
 }
 
 async function startDaemon(ctx) {
@@ -421,8 +424,8 @@ const tests = {
         mkdirSync(join(ctx.ws, ".piton"));
         writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\ncheckout="source"\nruntime="host"\nmodels="team"\n[models.profiles.team]\nmain="faux/faux-2:low"\nreviewer="@main:high"\n');
         const configured = (await c.req("project.open", { project: ctx.ws })).project.defaults;
-        assert.deepEqual([configured.checkout.kind, configured.runtime, configured.choice.model.id, configured.choice.reviewer.thinking],
-            ["source", "host", "faux-2", "high"]);
+        assert.deepEqual([configured.checkout.kind, configured.runtime, configured.choice.model, configured.choice.reviewer.thinking],
+            ["source", "host", "faux/faux-2", "high"]);
         c.close();
     },
 
@@ -776,6 +779,106 @@ const tests = {
         await d.req("session.watch", { session: key, from: { view, seq: 999999 } });
         await d.wait((m) => m.type === "snapshot");
         for (const client of [other, b, fresh, c, d]) client.close();
+    },
+
+    "models: fail before sending when startup adds a longer provider name": {
+        setup: { overlap: "startup" },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            const target = { ...newSession(ctx.ws), choice: { model: "fixture/team/reason" } };
+            const listed = await c.req("models.list", { target });
+            assert.ok(listed.providers.includes("fixture") && !listed.providers.includes("fixture/team"));
+            const { session } = await c.req("session.create", { target, title: "Startup", text: "Must not be sent" });
+            let entry;
+            for (let i = 0; i < 200 && !["failed", "live"].includes(entry?.state); i++) {
+                entry = (await c.req("sessions.list")).sessions.find(s => s.key === session.key);
+                await sleep(50);
+            }
+            assert.deepEqual([entry.state, entry.step], ["failed", "prompt"], JSON.stringify(entry));
+            assert.match(entry.message, /confirm the provider/);
+            await c.req("session.watch", { session: session.key });
+            await c.wait(m => m.type === "snapshot" && m.session === session.key);
+            assert.equal(messages(c.model(session.key).items).some(m => m.type === "user"), false);
+            c.close();
+        },
+    },
+
+    "models: draft catalog and launch both exclude disabled longer provider prefixes": {
+        setup: { overlap: "short" },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            const global = join(ctx.dir, "global.ts");
+            const marker = join(ctx.dir, "loaded");
+            writeFileSync(global, `import { writeFileSync } from "node:fs"
+                export default function(pi) {
+                    writeFileSync(${JSON.stringify(marker)}, "loaded")
+                    pi.registerProvider("fixture/team", {baseUrl:"https://example.invalid",api:"openai-completions",
+                        apiKey:"fixture",models:[{id:"reason",name:"Excluded"}]})
+                }`);
+            writeFileSync(join(ctx.env.PI_CODING_AGENT_DIR, "settings.json"), JSON.stringify({ extensions: [global] }));
+            const target = { ...newSession(ctx.ws), choice: { model: "fixture/team/reason" } };
+            const listed = await c.req("models.list", { target });
+            assert.ok(listed.models.some(m => m.provider === "fixture" && m.id === "team/reason"));
+            assert.ok(!listed.providers.includes("fixture/team"));
+            const { session } = await c.req("session.create", { target, title: "Filtered", text: "hi" });
+            await waitLive(c, session.key);
+            const live = await c.req("models.list", { session: session.key });
+            assert.deepEqual(live.default.model, { provider: "fixture", id: "team/reason" });
+            assert.equal(existsSync(marker), false);
+            c.close();
+        },
+    },
+
+    "models: profile names and explicit picks with identical text can select different providers": {
+        setup: { overlap: "both" },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            // The providers come only from the session's -e, not automatic extension discovery.
+            writeFileSync(join(ctx.env.PI_CODING_AGENT_DIR, "settings.json"), "{}");
+            mkdirSync(join(ctx.ws, ".piton"));
+            writeFileSync(join(ctx.ws, ".piton/config.local.toml"),
+                '[sessions.defaults.models]\nmain="fixture/team/reason:low"\nreviewer="fixture/team/reason:high"\n');
+            const { choice } = (await c.req("project.open", { project: ctx.ws })).project.defaults;
+            assert.equal(choice.model, "fixture/team/reason");
+            assert.deepEqual(choice.reviewer, { kind: "fixed", model: choice.model, thinking: "high" });
+            const picked = { provider: "fixture", id: "team/reason" };
+            for (const [model, expected] of [[choice.model, { provider: "fixture/team", id: "reason" }], [picked, picked]]) {
+                const target = { ...newSession(ctx.ws), choice: { ...choice, model } };
+                const { session } = await c.req("session.create", { target, title: "Overlap", text: "env" });
+                await waitLive(c, session.key);
+                await c.req("session.watch", { session: session.key });
+                const view = () => c.model(session.key);
+                await c.wait(() => view().items.some(i => i.type === "tool" && i.status === "done"), 20000);
+                const { provider, id } = view().state.model;
+                assert.deepEqual({ provider, id }, expected);
+                assert.equal(view().state.thinking_level, "low");
+                const tool = view().items.find(i => i.type === "tool");
+                const output = await c.req("session.tool_output", { session: session.key, call_id: tool.call_id });
+                const { token, relay } = JSON.parse(output.content[0].text);
+                assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewer, choice.reviewer);
+            }
+
+            // A refused prompt leaves pi alive: a retry sets its model by RPC, not launch arguments.
+            writeFileSync(join(ctx.env.PI_CODING_AGENT_DIR, "models.json"), JSON.stringify({
+                providers: { unconfigured: { baseUrl: "http://127.0.0.1:1", api: "openai-completions",
+                    apiKey: "$PITON_TEST_MISSING_KEY", models: [{ id: "test" }] } },
+            }));
+            const target = { ...newSession(ctx.ws), choice: { model: { provider: "unconfigured", id: "test" } } };
+            const { session } = await c.req("session.create", { target, title: "Retry", text: "hi" });
+            let entry;
+            for (let i = 0; i < 200 && entry?.state !== "failed"; i++) {
+                entry = (await c.req("sessions.list")).sessions.find(s => s.key === session.key);
+                await sleep(50);
+            }
+            assert.deepEqual([entry.state, entry.step], ["failed", "prompt"]);
+            await c.req("session.choose", { session: session.key, ...choice });
+            await c.req("session.retry", { session: session.key });
+            await waitLive(c, session.key);
+            await c.req("session.watch", { session: session.key });
+            await c.wait(() => c.model(session.key).state?.model?.provider === "fixture/team" &&
+                c.model(session.key).state?.thinking_level === "low", 20000);
+            c.close();
+        },
     },
 
     async "models: listed for a new session, chosen at its launch, switched while live, never in pi's settings"(ctx) {
@@ -1632,8 +1735,8 @@ const tests = {
         }
         assert.equal(cli.state, "live");
         const saved = (await c.req("sessions.list")).drafts[0].target;
-        assert.deepEqual([saved.checkout.kind, saved.runtime, saved.choice.model.id, saved.choice.reviewer.thinking],
-            ["source", "host", "faux-2", "high"]);
+        assert.deepEqual([saved.checkout.kind, saved.runtime, saved.choice.model, saved.choice.reviewer.thinking],
+            ["source", "host", "faux/faux-2", "high"]);
         const opposite = await start([ctx.ws, "--new-worker", "--sandbox", "--prompt", "override", "--draft"]);
         assert.equal(opposite.code, 0, opposite.err);
         const override = (await c.req("sessions.list")).drafts.find(d => d.text === "override");

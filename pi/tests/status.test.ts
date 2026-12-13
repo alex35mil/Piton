@@ -139,6 +139,7 @@ describe("status extension", () => {
         try {
             const unreachable = harness("claude-code")
             await unreachable.start()
+            assert.deepEqual(JSON.parse(unreachable.statuses.get("piton:providers")!), ["fixture", "fixture/team"])
             assert.ok(unreachable.statuses.has(RUNTIME_STATUS))
             assert.equal(unreachable.statuses.get(RUNTIME_STATUS), undefined)
         } finally {

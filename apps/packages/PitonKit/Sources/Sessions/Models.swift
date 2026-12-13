@@ -11,6 +11,43 @@ public struct ModelRef: Sendable, Hashable, Codable {
     }
 }
 
+/// A configured name stays intact. Only a picker row identifies a provider and model separately.
+public enum ModelSelection: Sendable, Hashable, Codable {
+    case pattern(String)
+    case exact(ModelRef)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let pattern = try? c.decode(String.self) {
+            self = .pattern(pattern)
+        } else {
+            self = .exact(try c.decode(ModelRef.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .pattern(let pattern): try c.encode(pattern)
+        case .exact(let ref): try c.encode(ref)
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .pattern(let pattern): pattern
+        case .exact(let ref): ref.id
+        }
+    }
+
+    public var qualifiedName: String {
+        switch self {
+        case .pattern(let pattern): pattern
+        case .exact(let ref): "\(ref.provider)/\(ref.id)"
+        }
+    }
+}
+
 /// pi's thinking levels, lowest first. `xhigh` and `max` exist only on models that support them.
 public enum ThinkingLevel: String, Sendable, Hashable, Codable, CaseIterable {
     case off
@@ -25,7 +62,7 @@ public enum ThinkingLevel: String, Sendable, Hashable, Codable, CaseIterable {
 /// A follower uses the live level unless pinned. A fixed model without a level uses pi's default.
 public enum Reviewer: Sendable, Hashable, Codable {
     case follow(ThinkingLevel?)
-    case fixed(ModelRef, ThinkingLevel?)
+    case fixed(ModelSelection, ThinkingLevel?)
 
     private enum Keys: String, CodingKey { case kind, model, thinking }
     private enum Kind: String, Codable { case follow, fixed }
@@ -35,7 +72,7 @@ public enum Reviewer: Sendable, Hashable, Codable {
         let level = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinking)
         switch try c.decode(Kind.self, forKey: .kind) {
         case .follow: self = .follow(level)
-        case .fixed: self = .fixed(try c.decode(ModelRef.self, forKey: .model), level)
+        case .fixed: self = .fixed(try c.decode(ModelSelection.self, forKey: .model), level)
         }
     }
 
@@ -55,14 +92,15 @@ public enum Reviewer: Sendable, Hashable, Codable {
 
 /// The model and thinking level chosen for a session's launch: either may be left to pi's default.
 public struct ModelChoice: Sendable, Hashable, Codable {
-    public var model: ModelRef?
+    public var model: ModelSelection?
     public var thinking: ThinkingLevel?
 
     public var reviewer: Reviewer
     public var titles: String?
 
     public init(
-        model: ModelRef? = nil, thinking: ThinkingLevel? = nil, reviewer: Reviewer = .follow(nil), titles: String? = nil
+        model: ModelSelection? = nil, thinking: ThinkingLevel? = nil, reviewer: Reviewer = .follow(nil),
+        titles: String? = nil
     ) {
         self.reviewer = reviewer
         self.titles = titles
@@ -130,6 +168,7 @@ public struct ModelOption: Sendable, Hashable, Codable, Identifiable {
 
 /// The models a session can use, and what it starts with when nothing is chosen.
 public struct ModelList: Sendable, Hashable, Decodable {
+    private let providers: [String]
     public let models: [ModelOption]
     public let defaults: Defaults
     public let profiles: [String: ModelChoice]
@@ -145,20 +184,22 @@ public struct ModelList: Sendable, Hashable, Decodable {
         }
     }
 
-    public init(models: [ModelOption], defaults: Defaults) {
+    public init(providers: [String], models: [ModelOption], defaults: Defaults) {
+        self.providers = providers
         self.models = models
         self.defaults = defaults
         profiles = [:]
     }
 
     private enum Keys: String, CodingKey {
-        case models
+        case providers, models
         case defaults = "default"
         case profiles
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
+        providers = try c.decode([String].self, forKey: .providers)
         models = try c.decode([ModelOption].self, forKey: .models)
         defaults = try c.decode(Defaults.self, forKey: .defaults)
         profiles = try c.decodeIfPresent([String: ModelChoice].self, forKey: .profiles) ?? [:]
@@ -169,10 +210,27 @@ public struct ModelList: Sendable, Hashable, Decodable {
         return models.first { $0.ref == ref }
     }
 
+    /// Display only. A thinking edit must not turn a configured name into a picker selection.
+    public func option(for selection: ModelSelection) -> ModelOption? {
+        switch selection {
+        case .exact(let ref): return option(ref)
+        case .pattern(let pattern):
+            let name = pattern.lowercased()
+            let provider = providers.filter { name.hasPrefix($0.lowercased() + "/") }
+                .max { $0.count < $1.count }
+            return models.first { $0.provider == provider && "\($0.provider)/\($0.id)".lowercased() == name }
+        }
+    }
+
     /// What a session launches with for `choice`: the chosen model (else pi's default) and level (else pi's default),
     /// the level within what that model supports.
     public func effective(_ choice: ModelChoice) -> (model: ModelOption?, thinking: ThinkingLevel) {
-        let model = option(choice.model ?? defaults.model)
+        let model: ModelOption?
+        if let selection = choice.model {
+            model = option(for: selection)
+        } else {
+            model = option(defaults.model)
+        }
         let wanted =
             choice.thinking ?? (choice.model == nil ? defaults.thinking : model?.defaultThinking ?? defaults.thinking)
         return (model, model.map { Self.clamp(wanted, to: $0.thinking) } ?? wanted)
