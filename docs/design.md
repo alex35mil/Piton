@@ -247,7 +247,7 @@ through fnox's proxy, which the helper reports over `agent.sock` with a one-time
 session or a run (`agent::channel::Launch`).
 
 **Model runs** (`pi/`): Piton's own uses of a model (a session's title, `pi/title.rs`) take the model from the draft's
-resolved `titles` choice, unset meaning pi's default. `pi/providers.mjs` resolves the pattern with pi's own SDK, in
+resolved `titles` choice, unset meaning pi's default. `pi/extensions/__lib/providers.mjs` resolves the pattern with pi's own SDK, in
 the one-off launch (it runs the user's extension code): it loads the user's extensions as pi would in the workspace,
 with no session (no `session_start`, no MCP connection), reads which extension registered each provider, and resolves
 the pattern with pi's resolver. The run then loads only that extension (`pi --print --no-session --no-tools
@@ -616,20 +616,32 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   the apps, a checkout, trust: `trust_needed` creates nothing), saves the record at its first step, and the draft
   becomes the session's: its prompt until it's sent. The title is the request's, else the item's. The draft's
   `choice` goes with the first run (`Run::First`, or a pending worker until it's created) to its launch.
-- **Models** (`pi/models.rs`): a first run's `choice` (`{model?: {provider, id}, thinking?, reviewer, titles?}`)
+- **Models** (`pi/models.rs`): a first run's `choice` (`{model?, thinking?, reviewer, titles?}`)
   launches pi with `--provider provider --model id` and `--thinking level`, also on the file a failed first run's pi
   saved (pi takes `--model` over the file's own); a stopped session's resume passes neither and keeps its file's. A
   failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
   still alive after refusing the first prompt, the retry applies model and thinking by RPC first. A live
   session changes its pi's with `session.set_model` and `session.set_thinking` (pi's `set_model` and
   `set_thinking_level`, which record the change in the session's file and never in pi's settings) from its next turn.
+  Main and fixed reviewer `model` values are either the configured name (string, thinking separate) or an
+  exact app selection (`{provider, id}`). A configured name with several slashes needs Pi's longest registered
+  provider prefix. For main, the shared provider probe runs with the launch's trust, environment and extension
+  flags before launch or retry. The status extension sends `piton:providers` privately to the session task at
+  startup. Before the first prompt, compare the running model with the longest matching prefix in that list:
+  a package might have loaded since the offline probe. Stop on disagreement or missing information.
+  A single slash already has only one possible split. Never reparse an exact pick.
   `reviewer` is `{kind: "follow", thinking?}` or `{kind: "fixed", model, thinking?}`. The record keeps it after
   launch. Every review reads the current selection over the agent channel and follows the invoking pi context
-  unless overridden. A report correction keeps that same provider, model and thinking. Multiple reviewers are future work: extend this selection, not the first-run lifecycle.
+  unless overridden. For extension providers a separate process runs the shared title lookup in the invoking
+  workspace using its trust and extension flags. It returns one entry file, not credentials. The reviewer starts
+  with automatic extension loading off. It verifies registration and the selected model and request destination
+  (including any URL from authentication) before sending the prompt.
+  A correction keeps the same launch. Multiple reviewers are future work: extend this selection, not the first-run lifecycle.
   `models.list` lists what a session can use: a live session's from its pi (`get_available_models`); otherwise
-  `models.mjs` loads the project's extensions through pi's SDK where its sessions run (as the provider lookup does)
+  the same `providers.mjs` probe loads extensions with the launch's trust and extension flags
   and answers pi's available models (providers with credentials, extension providers included) and the model and
-  level pi would start with. That answer is cached per pi installation, checkout, runtime, trust, and launch
+  level pi would start with. Both lists include provider names before credential filtering so a signed-out provider
+  keeps its name in configured choices. The probe result is cached per pi installation, workspace, runtime, trust, arguments and launch
   environment, until a file that can change it changes: pi's settings, packages, extensions, `models.json`, the
   project's `.pi/` settings and extensions, and `auth.json` (its modification time; the daemon never reads it). A new
   worker's models are its project's. Each model carries the levels it supports, as pi's `getSupportedThinkingLevels`
@@ -984,7 +996,7 @@ arrive out of request order.
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
 | `session.rename {session, title}` | `{}`; any state |
-| `models.list {session}` or `{target}` | `{models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
+| `models.list {session}` or `{target}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a failed first run's model choices, for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |

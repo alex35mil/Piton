@@ -72,6 +72,16 @@ use crate::{
     session::{self, Hooks, LaunchSpec, SessionHandle, SessionKey, StopReason, lock},
 };
 
+/// One snapshot for both provider discovery and the session it will start.
+struct SessionLaunch {
+    config: Arc<DaemonConfig>,
+    workspace: Workspace,
+    prepared: launch::Prepared,
+    launch_config: crate::config::LaunchConfig,
+    package: launch::package::PackageLoad,
+    trust: crate::trust::TrustState,
+}
+
 pub struct Daemon {
     /// The configuration in effect: replaced when the global files change. Each launch, session, and request takes
     /// the current one; keys that need a restart are read once at start from `started`.
@@ -542,22 +552,21 @@ impl Daemon {
         while stops.join_next().await.is_some() {}
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one launch's parts, each decided by the caller"
-    )]
     fn launch(
         self: &Arc<Self>,
-        workspace: Workspace,
+        launch: SessionLaunch,
         session: SessionArg,
         key: SessionKey,
         name: Option<String>,
-        prepared: launch::Prepared,
-        launch_config: crate::config::LaunchConfig,
-        package: launch::package::PackageLoad,
-        trust: &crate::trust::TrustState,
     ) -> Result<SessionHandle, LaunchError> {
-        let config = self.config();
+        let SessionLaunch {
+            config,
+            workspace,
+            prepared,
+            launch_config,
+            package,
+            trust,
+        } = launch;
         let (runtime, mut env, origins, mut policy, proxy, mut commands, warnings, agent_dirs, sockets) = match prepared
         {
             launch::Prepared::Host { env, origins, proxy } => {
@@ -821,7 +830,7 @@ impl Daemon {
         };
         let workspace_text = format!("{}{relation}", spec.workspace.path.display());
         let reported = spec.launch_token.is_some();
-        let handle = match session::spawn(self.config(), spec, hooks) {
+        let handle = match session::spawn(config, spec, hooks) {
             Ok(handle) => handle,
             Err(e) => {
                 self.agent_tokens.forget(key);
@@ -852,14 +861,37 @@ impl Daemon {
 
     /// Launches the pi of session `key` in `workspace`, its pi session named `name` (the session's title). A repository
     /// whose trust the user hasn't decided refuses with [`LaunchError::TrustNeeded`], so the client asks.
-    pub async fn launch_in(
+    async fn launch_in(
         self: &Arc<Self>,
         workspace: &Path,
         runtime: SessionRuntime,
-        session: SessionArg,
+        run: &session::Run,
         key: SessionKey,
         name: Option<String>,
     ) -> Result<SessionHandle, LaunchError> {
+        let launch = self.prepare_session(workspace, runtime).await?;
+        let main = match run {
+            session::Run::First { choice, .. } => crate::pi::models::MainModel {
+                model: match choice.model.as_deref() {
+                    Some(selection) => Some(
+                        selection
+                            .resolve(async |pattern| launch.main_model(&self.agent_tokens, pattern).await)
+                            .await?,
+                    ),
+                    None => None,
+                },
+                thinking: choice.thinking,
+            },
+            session::Run::Resume { .. } => crate::pi::models::MainModel::default(),
+        };
+        let session = match run.file() {
+            Some(file) => SessionArg::Resume(file.clone(), main),
+            None => SessionArg::New(main),
+        };
+        self.launch(launch, session, key, name)
+    }
+
+    async fn prepare_session(&self, workspace: &Path, runtime: SessionRuntime) -> Result<SessionLaunch, LaunchError> {
         match runtime {
             SessionRuntime::Sandbox => {
                 launch::check_workspace_links(workspace).inspect_err(|e| crate::log!("launch refused: {e}"))?;
@@ -904,7 +936,14 @@ impl Daemon {
         )
         .await
         .inspect_err(|e| crate::log!("launch refused: {e}"))?;
-        self.launch(workspace, session, key, name, prepared, launch_config, package, &state)
+        Ok(SessionLaunch {
+            config,
+            workspace,
+            prepared,
+            launch_config,
+            package,
+            trust: state,
+        })
     }
 
     /// A workspace's trust, from its configuration and the user's recorded decision.

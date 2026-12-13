@@ -71,7 +71,11 @@ async function runRound(directory: string, outputs: ReviewAgentRunResult[]) {
                     ++selections === 1
                         ? { kind: "follow" }
                         : { kind: "fixed", model: { provider: "openai-codex", id: "gpt-5.3-codex" } },
-                claudeCode: { kind: "unavailable" },
+                cwd: directory,
+                projectTrusted: false,
+                reviewCwd: directory,
+                registrations: new Map(),
+                registry: { getApiKeyAndHeaders: async () => ({ ok: false as const, error: "Unexpected extension" }) },
             },
             cwd: directory,
             directory,
@@ -826,7 +830,7 @@ describe("workflow reviewer isolation", () => {
             const args = buildReviewerArgs(
                 "Deliverable Reviewer",
                 "/tmp/prompt.md",
-                { kind: "standard", provider: "zai", model: "glm-4.7" },
+                { kind: "standard", provider: "zai", model: "glm-4.7", projectTrusted: false },
                 { directory: "/tmp/session", resume: false },
                 toolset,
             )
@@ -1523,21 +1527,20 @@ describe("standalone review", () => {
 
     it("returns rendered findings with its validated report, and keeps no round files", async () => {
         const { root } = repository()
-        const pi = { getSettings: () => ({}), getCommands: () => [] } as never
         const ctx = {
             cwd: root,
             model: undefined,
             thinkingLevel: "off" as const,
-            modelRegistry: { getRegisteredNativeProvider: () => undefined } as never,
+            isProjectTrusted: () => false,
+            modelRegistry: { getRegisteredProviderIds: () => [] } as never,
         }
         let directory = ""
         try {
             await assert.rejects(
-                runStandaloneReview(pi, ctx, { target: { kind: "uncommitted" }, model: "extension-only/test" }),
-                /Unsupported reviewer provider extension-only.*standard model/,
+                runStandaloneReview(ctx, { target: { kind: "uncommitted" }, model: "extension-only/test" }),
+                /provider is unavailable: extension-only/,
             )
             const { text, report } = await runStandaloneReview(
-                pi,
                 ctx,
                 { target: { kind: "uncommitted" } },
                 {
@@ -1564,7 +1567,6 @@ describe("standalone review", () => {
 
             await assert.rejects(
                 runStandaloneReview(
-                    pi,
                     ctx,
                     { target: { kind: "uncommitted" } },
                     {

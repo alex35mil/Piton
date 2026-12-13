@@ -10,7 +10,7 @@ import Testing
         from: Data(
             """
             {
-              "models":[{"provider":"p","id":"a","name":"A","thinking":["off","high"],"default_thinking":"high"}],
+              "providers":["p"], "models":[{"provider":"p","id":"a","name":"A","thinking":["off","high"],"default_thinking":"high"}],
               "default":{"model":{"provider":"p","id":"a"},"thinking":"high"},
               "profiles":{"work":{"model":{"provider":"p","id":"a"},"thinking":"off","reviewer":{"kind":"follow","thinking":"high"},"titles":"p/title"}}
             }
@@ -29,12 +29,14 @@ import Testing
     #expect(models.map { $0.0 } == ["Main", "Reviewer", "Profiles"])
     #expect(levels.map { $0.0 } == ["Main", "Reviewer"])
     #expect(models[0].1[0].highlighted == true)
-    #expect(models[0].1[0].value.model == list.defaults.model)
+    #expect(models[0].1[0].value.model == .exact(list.models[0].ref))
     #expect(levels[0].1[1].highlighted == true)
     #expect(levels[0].1[1].value.thinking == .high)
     let work = models[2].1[0].value
     #expect(
-        work == ModelChoice(model: list.defaults.model, thinking: .off, reviewer: .follow(.high), titles: "p/title"))
+        work
+            == ModelChoice(
+                model: .exact(list.models[0].ref), thinking: .off, reviewer: .follow(.high), titles: "p/title"))
     guard case .tabs(let profiles, .always) = menu(work).models else {
         Issue.record("missing model tabs")
         return
@@ -45,7 +47,7 @@ import Testing
         return
     }
     let pinned = fixedLevels[1].1[2].value
-    #expect(pinned.reviewer == .fixed(list.models[0].ref, .high))
+    #expect(pinned.reviewer == .fixed(.exact(list.models[0].ref), .high))
     #expect(pinned.titles == work.titles && pinned.thinking == work.thinking)
     guard case .tabs(let edited, .always) = menu(pinned).models else {
         Issue.record("missing model tabs")
@@ -53,4 +55,36 @@ import Testing
     }
     #expect(edited[1].1[0].value.reviewer == .follow(nil))
     #expect(levels[1].1[2].value.reviewer == .follow(.high))
+}
+
+@Test func configuredNamesSurviveThinkingEditsAndPicksKeepProviderBoundaries() throws {
+    let short = ModelOption(provider: "p", id: "team/a", name: "Short", thinking: [.off])
+    let long = ModelOption(provider: "p/team", id: "a", name: "Long", thinking: [.off, .high])
+    let list = ModelList(
+        providers: ["p", "p/team"], models: [short, long], defaults: .init(model: nil, thinking: .off))
+    let input = #"{"model":"p/team/a","reviewer":{"kind":"fixed","model":"P/team/a","thinking":"high"}}"#
+    let choice = try JSONDecoder().decode(ModelChoice.self, from: Data(input.utf8))
+    let effective = list.effective(choice)
+    #expect(effective.model == long)
+    let signedOut = ModelList(providers: ["p", "p/team"], models: [short], defaults: list.defaults)
+    #expect(signedOut.effective(choice).model == nil)
+    let excluded = ModelList(providers: ["p"], models: [short], defaults: list.defaults)
+    #expect(excluded.effective(choice).model == short)
+    let menu = ModelMenu(
+        source: .draft(NewSession(project: "/p").target), choice: choice, list: list,
+        model: effective.model, thinking: effective.thinking)
+    guard case .tabs(let models, _) = menu.models, case .tabs(let levels, _) = menu.levels else {
+        Issue.record("missing model or thinking tabs")
+        return
+    }
+    #expect(levels[0].1[1].value.model == .pattern("p/team/a"))
+    #expect(levels[1].1[1].value.reviewer == .fixed(.pattern("P/team/a"), .off))
+    #expect(models[1].1[2].highlighted == true)
+    #expect(models[1].1[2].value.reviewer == .fixed(.exact(long.ref), .high))
+    #expect(models[1].1[1].value.reviewer == .fixed(.exact(short.ref), nil))
+    let picked = models[0].1[0].value
+    #expect(list.effective(picked).model == short)
+    let roundTrip = try JSONDecoder().decode(ModelChoice.self, from: JSONEncoder().encode(picked))
+    #expect(roundTrip.model == .exact(short.ref))
+    #expect(roundTrip.reviewer == choice.reviewer)
 }

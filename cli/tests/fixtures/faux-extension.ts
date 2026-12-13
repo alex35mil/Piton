@@ -154,6 +154,21 @@ export default async function (pi: ExtensionAPI) {
     refill();
 
     pi.registerProvider(faux.provider);
+    if (process.env.PITON_FAUX_OVERLAP) {
+        for (const [provider, id] of [["fixture", "team/reason"], ["fixture/team", "reason"]] as const) {
+            if (provider === "fixture/team") {
+                if (process.env.PITON_FAUX_OVERLAP === "short") continue;
+                // Simulate an enabled package installed during normal startup after offline discovery.
+                if (process.env.PITON_FAUX_OVERLAP === "startup" && !process.argv.includes("--mode")) continue;
+            }
+            const variant = fauxProvider({
+                provider,
+                models: [{ id, name: provider, contextWindow: 100000, maxTokens: 4096, reasoning: true }],
+            });
+            variant.setResponses(Array.from({ length: 10 }, () => reply));
+            pi.registerProvider(variant.provider);
+        }
+    }
 
     // A slow turn boundary: pi has already taken a queued message from its agent queue when `turn_start` runs, and
     // reports it delivered only at its `message_start` (docs/pi-findings.md, "Editing the queue").

@@ -101,6 +101,19 @@ impl SessionTask {
             self.route_response(kind == "response", record);
             return;
         }
+        // Private catalog for checking a configured name. Don't forward it to editors or replay it.
+        if kind == "extension_ui_request"
+            && record.get("method").and_then(Value::as_str) == Some("setStatus")
+            && record.get("statusKey").and_then(Value::as_str) == Some("piton:providers")
+        {
+            let providers = record
+                .get("statusText")
+                .and_then(Value::as_str)
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_default();
+            self.view.set_providers(providers);
+            return;
+        }
         if kind == "queue_update" {
             // pi's queue holds only what the queue extension handed it at a boundary, for a moment: the queue clients see
             // is the daemon's (`handover.rs`).

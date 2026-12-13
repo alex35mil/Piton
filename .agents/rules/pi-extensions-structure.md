@@ -16,6 +16,8 @@ paths:
 - **Shared code** used by several extensions, or by the workflows, lives in `__lib/`, one file per concept (`__lib/agent.ts`
   is the channel to the daemon, `__lib/settings.ts` piton's resolved configuration). Code used by one extension stays
   in that extension's folder.
+- **Provider discovery** (`__lib/providers.mjs`) runs as a standalone Node probe for reviewers and is embedded by
+  the CLI for model lists, titles and main model selection. Use the invoking Pi installation’s SDK, not package-local imports.
 - **Boundary:** nothing here imports from `pi/workflows/` (`pi/tests/package-boundaries.test.ts`). The workflows may
   import from here.
 - **Tests** live in `pi/tests/`, named after the extension (`permissions-bash.test.ts`).

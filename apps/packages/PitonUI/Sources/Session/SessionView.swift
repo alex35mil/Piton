@@ -610,7 +610,7 @@ private struct LiveBox: View {
         Task {
             if choice.reviewer != store.sessions.first(where: { $0.key == session })?.choice.reviewer {
                 _ = await store.setReviewer(session, choice.reviewer)
-            } else if let ref = choice.model, ref != current?.model?.ref {
+            } else if case .exact(let ref) = choice.model, ref != current?.model?.ref {
                 _ = await store.setModel(session, ref)
             } else if let level = choice.thinking, level != current?.thinkingLevel {
                 _ = await store.setThinking(session, level)

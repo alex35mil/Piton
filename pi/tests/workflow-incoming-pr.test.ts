@@ -45,7 +45,11 @@ const mcpTools = workflowMcpCatalog("contributions")
 const isolatedReviewerEnvironment = {
     main: { provider: "zai", id: "glm-4.7", thinking: "high" },
     reviewer: async () => ({ kind: "follow" }) as const,
-    claudeCode: { kind: "unavailable" },
+    cwd: process.cwd(),
+    projectTrusted: false,
+    reviewCwd: process.cwd(),
+    registrations: new Map(),
+    registry: { getApiKeyAndHeaders: async () => ({ ok: false as const, error: "Unexpected extension" }) },
 } as const
 
 const forge = {

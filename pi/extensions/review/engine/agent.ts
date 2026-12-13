@@ -6,11 +6,13 @@ import { fileURLToPath } from "node:url"
 
 import { parseReviewReport, renderReviewDocument } from "./findings.js"
 import type { ReviewerLaunch } from "./model.js"
+import { DESTINATION_ENV } from "./provider-guard.js"
 
 // The package's general extensions, from this file's place: `extensions/review/engine/`.
 const EXTENSIONS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const RULES_EXTENSION_PATH = path.join(EXTENSIONS_ROOT, "rules/index.ts")
 const PERMISSIONS_EXTENSION_PATH = path.join(EXTENSIONS_ROOT, "permissions/index.ts")
+const PROVIDER_GUARD_PATH = fileURLToPath(new URL("./provider-guard.ts", import.meta.url))
 const GIT_READ_EXTENSION_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "git-read.ts")
 
 /**
@@ -67,7 +69,7 @@ export async function runReviewAgent(options: ReviewAgentRunOptions): Promise<Re
     const invocation = getPiInvocation(args)
     const child = spawn(invocation.command, invocation.args, {
         cwd: options.cwd,
-        env: process.env,
+        env: launch.kind === "extension" ? { ...process.env, [DESTINATION_ENV]: launch.destination } : process.env,
         stdio: ["ignore", "pipe", "pipe"],
     })
     const abort = () => child.kill("SIGTERM")
@@ -174,6 +176,8 @@ export function buildReviewerArgs(
         "--session-dir",
         session.directory,
         ...(session.resume ? ["--continue"] : []),
+        "--offline",
+        launch.projectTrusted ? "--approve" : "--no-approve",
         "--no-extensions",
         "--extension",
         RULES_EXTENSION_PATH,
@@ -187,7 +191,13 @@ export function buildReviewerArgs(
         "--name",
         agentName,
     ]
-    if (launch.kind === "claude-code") args.push("--extension", launch.extensionPath)
+    switch (launch.kind) {
+        case "standard":
+            break
+        case "extension":
+            args.push("--extension", launch.extensionPath, "--extension", PROVIDER_GUARD_PATH)
+            break
+    }
     args.push("--provider", launch.provider, "--model", launch.model)
     args.push(`@${promptPath}`)
     return args

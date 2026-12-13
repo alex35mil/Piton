@@ -47,7 +47,8 @@ struct ModelControls: View {
     var body: some View {
         HStack(spacing: theme.space.xs) {
             PitonSelect(
-                selection: selection, options: modelOptions, label: model?.name ?? choice.model?.id ?? "Default model",
+                selection: selection, options: modelOptions,
+                label: model?.name ?? choice.model?.label ?? "Default model",
                 icon: .robot,
                 title: "Model", opening: actions.promptRequests.model, open: load)
             PitonSelect(
@@ -145,7 +146,7 @@ struct ModelMenu {
                 candidate.name, subtitle: "\(candidate.provider)/\(candidate.id)",
                 highlighted: model?.ref == candidate.ref
             ) {
-                $0.model = candidate.ref
+                $0.model = .exact(candidate.ref)
             }
         }
         var reviewers = [
@@ -153,10 +154,19 @@ struct ModelMenu {
                 if case .fixed = $0.reviewer { $0.reviewer = .follow(nil) }
             }
         ]
+        let reviewer: ModelOption?
+        switch choice.reviewer {
+        case .follow: reviewer = nil
+        case .fixed(let selection, _): reviewer = list.option(for: selection)
+        }
         reviewers += list.models.map { candidate in
-            option(candidate.name, subtitle: "\(candidate.provider)/\(candidate.id)") {
-                if case .fixed(let current, _) = $0.reviewer, current == candidate.ref { return }
-                $0.reviewer = .fixed(candidate.ref, nil)
+            let selected = reviewer?.ref == candidate.ref
+            return option(candidate.name, subtitle: "\(candidate.provider)/\(candidate.id)", highlighted: selected) {
+                if selected, case .fixed(_, let level) = $0.reviewer {
+                    $0.reviewer = .fixed(.exact(candidate.ref), level)
+                } else {
+                    $0.reviewer = .fixed(.exact(candidate.ref), nil)
+                }
             }
         }
         var pages = [("Main", main), ("Reviewer", reviewers)]
@@ -164,7 +174,7 @@ struct ModelMenu {
         case .draft:
             guard !list.profiles.isEmpty else { break }
             let profiles = list.profiles.sorted { $0.key < $1.key }.map { name, profile in
-                SelectOption(value: profile, title: name, subtitle: profile.model.map { "\($0.provider)/\($0.id)" })
+                SelectOption(value: profile, title: name, subtitle: profile.model?.qualifiedName)
             }
             pages.append(("Profiles", profiles))
         case .firstRun(_, let state):
@@ -198,7 +208,7 @@ struct ModelMenu {
         case .fixed(let ref, _):
             reviewer =
                 [option("Pi Default") { $0.reviewer = .fixed(ref, nil) }]
-                + (list.option(ref)?.thinking ?? []).map { level in
+                + (list.option(for: ref)?.thinking ?? []).map { level in
                     option(Self.title(level)) { $0.reviewer = .fixed(ref, level) }
                 }
         }

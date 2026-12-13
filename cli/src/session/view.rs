@@ -462,6 +462,7 @@ pub struct View {
     /// Records received while a `get_entries` is in flight.
     pending_reset: Option<Vec<(String, Map<String, Value>)>>,
     session_name: Option<String>,
+    providers: Vec<String>,
     model: Option<crate::pi::models::ModelOption>,
     thinking_level: Option<crate::pi::models::ThinkingLevel>,
     /// The messages Piton holds until pi's boundaries (`queue.rs`).
@@ -516,6 +517,7 @@ impl View {
             reset_seq: 0,
             pending_reset: None,
             session_name: None,
+            providers: Vec::new(),
             model: None,
             thinking_level: None,
             queue: MessageQueue::default(),
@@ -797,6 +799,11 @@ impl View {
         None
     }
 
+    /// Private startup status, including names that aren't in pi's authenticated model list.
+    pub(super) fn set_providers(&mut self, providers: Vec<String>) {
+        self.providers = providers;
+    }
+
     /// The provider of the session's current model, once pi said it.
     pub fn provider(&self) -> Option<&str> {
         self.model.as_ref().map(|model| model.provider.as_str())
@@ -820,6 +827,7 @@ impl View {
             .map(|models| models.iter().filter_map(ModelOption::from_pi).collect())
             .unwrap_or_default();
         json!(ModelList {
+            providers: self.providers.clone(),
             profiles: Default::default(),
             models,
             default: Defaults {

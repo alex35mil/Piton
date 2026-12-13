@@ -10,6 +10,32 @@ use crate::{
     pi::models::{self, ListError, ModelList},
 };
 
+impl super::SessionLaunch {
+    /// Resolve against the very same workspace, extension flags, environment and trust as the main session.
+    pub(super) async fn main_model(
+        &self,
+        tokens: &std::sync::Arc<crate::agent::Tokens>,
+        pattern: &str,
+    ) -> Result<models::ModelRef, launch::LaunchError> {
+        let run = oneoff::Launch::new(&self.config, &self.prepared, &self.launch_config.levels);
+        let args = launch::command_line(
+            &self.config,
+            &launch::SessionArg::New(Default::default()),
+            self.trust.pi_trusts(),
+            &self.package,
+        );
+        Ok(crate::pi::providers::main_model(
+            &run,
+            tokens,
+            &self.workspace.path,
+            self.trust.pi_trusts(),
+            &args,
+            pattern,
+        )
+        .await?)
+    }
+}
+
 /// Why `models.list` has no list.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelsError {
@@ -73,14 +99,21 @@ impl Daemon {
         )
         .await
         .map_err(failed)?;
-        let run = oneoff::Launch::new(&config, prepared, &launch_config.levels);
-        let pi_program = config.pi.command.first().map(String::as_str).unwrap_or("pi");
+        let run = oneoff::Launch::new(&config, &prepared, &launch_config.levels);
+        let package = launch::package_load(&config, &workspace).map_err(failed)?;
+        let args = launch::command_line(
+            &config,
+            &launch::SessionArg::New(Default::default()),
+            state.pi_trusts(),
+            &package,
+        );
+        let pi_program = &args[0];
         let key = models::Key {
             package: crate::pi::providers::package(pi_program, run.env())?,
-            checkout: workspace.checkout.clone(),
+            workspace: workspace.path.clone(),
             runtime,
             project_trusted: state.pi_trusts(),
-            env: models::env_digest(run.env()),
+            launch: models::launch_digest(run.env(), &args),
         };
         let agent_dir = launch::sandbox::agent_dir(
             run.env()
@@ -95,7 +128,7 @@ impl Daemon {
             return Ok(list);
         }
         let started = std::time::Instant::now();
-        let list = models::list(&run, &self.agent_tokens, pi_program, &key).await;
+        let list = models::list(&run, &self.agent_tokens, &args, &key).await;
         match &list {
             Ok(list) => {
                 crate::log!(

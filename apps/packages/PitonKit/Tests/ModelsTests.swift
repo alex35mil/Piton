@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// A model list as `models.list` replies: a level a newer pi adds is dropped, not a failure.
 @Test func decodesAModelList() throws {
     let list = try JSON.object([
+        "providers": .array([.string("faux")]),
         "models": .array([
             .object([
                 "provider": .string("faux"), "id": .string("faux-1"), "name": .string("Faux 1"),
@@ -26,12 +27,13 @@ import UniformTypeIdentifiers
     ]).decode(ModelList.self)
     #expect(list.models.map(\.id) == ["faux-1", "faux-2"])
     #expect(list.models[1].thinking == [.off, .low, .high])
-    #expect(list.effective(ModelChoice(model: list.models[1].ref)).thinking == .high)
-    #expect(list.effective(ModelChoice(model: list.models[1].ref, thinking: .off)).thinking == .off)
+    #expect(list.effective(ModelChoice(model: .exact(list.models[1].ref))).thinking == .high)
+    #expect(list.effective(ModelChoice(model: .exact(list.models[1].ref), thinking: .off)).thinking == .off)
     #expect(!list.models[0].reasons && list.models[1].reasons)
     #expect(list.defaults.model == ModelRef(provider: "faux", id: "faux-1"))
     let none = try JSON.object([
-        "models": .array([]), "default": .object(["model": .null, "thinking": .string("medium")]),
+        "providers": .array([]), "models": .array([]),
+        "default": .object(["model": .null, "thinking": .string("medium")]),
     ]).decode(ModelList.self)
     #expect(none.defaults.model == nil && none.defaults.thinking == .medium)
 }
@@ -50,13 +52,15 @@ import UniformTypeIdentifiers
 @Test func theEffectiveChoiceFollowsTheModel() {
     let plain = ModelOption(provider: "faux", id: "faux-1", name: "Faux 1", thinking: [.off])
     let reasons = ModelOption(provider: "faux", id: "faux-2", name: "Faux 2", thinking: [.off, .low, .medium, .high])
-    let list = ModelList(models: [plain, reasons], defaults: .init(model: reasons.ref, thinking: .medium))
+    let list = ModelList(
+        providers: [plain.provider, reasons.provider], models: [plain, reasons],
+        defaults: .init(model: reasons.ref, thinking: .medium))
     #expect(list.effective(.defaults) == (reasons, .medium))
     #expect(list.effective(ModelChoice(thinking: .high)) == (reasons, .high))
-    #expect(list.effective(ModelChoice(model: plain.ref)) == (plain, .off), "a plain model doesn't think")
+    #expect(list.effective(ModelChoice(model: .exact(plain.ref))) == (plain, .off), "a plain model doesn't think")
     #expect(list.effective(ModelChoice(thinking: .minimal)).thinking == .low, "up to the nearest supported level")
     #expect(list.effective(ModelChoice(thinking: .max)).thinking == .high, "else down")
-    #expect(list.effective(ModelChoice(model: ModelRef(provider: "gone", id: "x"))).model == nil)
+    #expect(list.effective(ModelChoice(model: .exact(ModelRef(provider: "gone", id: "x")))).model == nil)
 }
 
 /// The images row's selection by keyboard: ← → move it, ⇧← ⇧→ extend it, ⌘A takes all, and removing what's selected

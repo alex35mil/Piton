@@ -67,6 +67,8 @@ pub enum LaunchError {
     /// Without the pi package a session would run without the permissions extension.
     #[error(transparent)]
     Package(#[from] package::PackageError),
+    #[error(transparent)]
+    Model(#[from] crate::pi::providers::LookupError),
 }
 
 /// Which session pi starts with: a new one, or a saved one. A first run's model and thinking level (`New`, or `Resume`
@@ -74,8 +76,8 @@ pub enum LaunchError {
 /// session's resume passes none and keeps the file's.
 #[derive(Debug, Clone)]
 pub enum SessionArg {
-    New(crate::pi::models::ModelChoice),
-    Resume(PathBuf, crate::pi::models::ModelChoice),
+    New(crate::pi::models::MainModel),
+    Resume(PathBuf, crate::pi::models::MainModel),
 }
 
 /// Captures the user's shell environment once (launchd's is minimal): a non-interactive login shell, which runs
@@ -964,10 +966,10 @@ mod tests {
     fn a_new_session_starts_with_its_choice() {
         let config = DaemonConfig::for_tests();
         let package = package::PackageLoad::for_tests("/p", false);
-        let choice = crate::pi::models::ModelChoice::new(
-            Some(crate::pi::models::ModelRef::new("anthropic", "claude-sonnet-4")),
-            Some(crate::pi::models::ThinkingLevel::Low),
-        );
+        let choice = crate::pi::models::MainModel {
+            model: Some(crate::pi::models::ModelRef::new("anthropic", "claude-sonnet-4")),
+            thinking: Some(crate::pi::models::ThinkingLevel::Low),
+        };
         let argv = command_line(&config, &SessionArg::New(choice), false, &package);
         assert_eq!(
             argv[argv.len() - 6..],

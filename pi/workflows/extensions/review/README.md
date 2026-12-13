@@ -1,6 +1,6 @@
 # Workflow reviews
 
-Task, Epic and incoming PR reviews use the [shared reviewer selection](../../../extensions/review/README.md#configuration). A tool override applies only to that call.
+Task, Epic and incoming PR reviews use the [shared reviewer selection](../../../extensions/review/README.md#configuration). A tool override applies only to that call. Extension providers are discovered in the invoking session’s workspace, not an incoming PR’s source snapshot.
 
 Registers the native deferred `review_task`, `review_epic`, `record_review_response`, `review_pull_request`, and `record_pull_request_review_response`. See [tool discovery](../../references/tools.md). Every review runs on the general review engine in [`pi/extensions/review/engine/`](../../../extensions/review/README.md): this extension builds the prompts from workflow artifacts, decides where each round lives and which pass runs, and records responses. The standalone `review` tool is the general extension's.
 

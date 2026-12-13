@@ -14,6 +14,10 @@ export function harness(provider: string | undefined) {
     const statuses = new Map<string, string | undefined>()
     const ctx = {
         model: provider === undefined ? undefined : { provider },
+        modelRegistry: {
+            getAll: () => [{ provider: "fixture" }, { provider: "fixture" }],
+            getRegisteredProviderIds: () => ["fixture/team"],
+        },
         ui: { setStatus: (key: string, text: string | undefined) => statuses.set(key, text) },
     }
     // The extension's clock: each report arrives at `clock.now`, which tests move forward.

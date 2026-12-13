@@ -48,13 +48,13 @@ pub enum RunError {
 impl Launch {
     /// The launch `prepared` for `workspace`: its catalog of pi's own hosts read with pi's environment, as a session's
     /// is.
-    pub fn new(config: &DaemonConfig, prepared: Prepared, levels: &[std::path::PathBuf]) -> Self {
+    pub fn new(config: &DaemonConfig, prepared: &Prepared, levels: &[std::path::PathBuf]) -> Self {
         let state_dir = config.state_dir();
         match prepared {
             Prepared::Host { env, proxy, .. } => Self {
                 runtime: SessionRuntime::Host,
-                env,
-                proxy,
+                env: env.clone(),
+                proxy: proxy.clone(),
                 policy: None,
                 catalog: None,
                 state_dir,
@@ -62,14 +62,14 @@ impl Launch {
             Prepared::Sandbox(sandboxed) => {
                 let super::Sandboxed {
                     env, resolution, proxy, ..
-                } = *sandboxed;
+                } = sandboxed.as_ref();
                 let catalog = match &resolution.policy.network {
                     sandbox::Network::Filtered { .. } => {
                         let builtin = config
                             .pi
                             .command
                             .first()
-                            .map(|pi| crate::pi::catalog::builtin_for(pi, &env))
+                            .map(|pi| crate::pi::catalog::builtin_for(pi, env))
                             .unwrap_or_else(|| Ok(crate::pi::catalog::Builtin::default()))
                             .unwrap_or_else(|e| {
                                 crate::log!("one-off run: pi's built-in hosts aren't trusted (refused instead): {e}");
@@ -83,9 +83,9 @@ impl Launch {
                 };
                 Self {
                     runtime: SessionRuntime::Sandbox,
-                    env,
-                    proxy,
-                    policy: Some(resolution.policy),
+                    env: env.clone(),
+                    proxy: proxy.clone(),
+                    policy: Some(resolution.policy.clone()),
                     catalog,
                     state_dir,
                 }

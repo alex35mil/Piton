@@ -552,7 +552,7 @@ private let decoder = JSONDecoder()
     #expect(sessions[1].choice == .defaults)
     #expect(
         sessions[2].choice
-            == ModelChoice(model: ModelRef(provider: "anthropic", id: "claude-sonnet-4"), thinking: .high))
+            == ModelChoice(model: .exact(ModelRef(provider: "anthropic", id: "claude-sonnet-4")), thinking: .high))
     #expect(sessions[1].workspace == nil)
     #expect(sessions[1].item == SessionItem(id: "github:me/app#12", reference: "#12", title: "Fix login"))
     // The daemon's groups: session 8 (#12) under its Epic #10, whose own session is 7.
@@ -674,13 +674,13 @@ private let decoder = JSONDecoder()
     #expect(save["target"]?["runtime"]?.string == "host")
     #expect(save["target"]?["item"]?["reference"]?.string == "#1")
     #expect(save["target"]?["choice"]?["reviewer"]?["kind"]?.string == "follow")
-    let reviewer = Reviewer.fixed(ModelRef(provider: "faux", id: "review"), .high)
+    let reviewer = Reviewer.fixed(.exact(ModelRef(provider: "faux", id: "review")), .high)
     let update = Request.sessionSetReviewer(7, reviewer).json(id: "review")
     #expect(update["reviewer"]?["model"]?["id"]?.string == "review")
     #expect(update["reviewer"]?["thinking"]?.string == "high")
     // A chosen model and level travel with the target, and back.
     var chosen = NewSession(project: "/p/app")
-    chosen.choice = ModelChoice(model: ModelRef(provider: "faux", id: "faux-2"), thinking: .low)
+    chosen.choice = ModelChoice(model: .exact(ModelRef(provider: "faux", id: "faux-2")), thinking: .low)
     let choice = Request.draftRetarget(key: "d1", target: chosen.target).json(id: "r")["target"]?["choice"]
     #expect(choice?["model"]?["id"]?.string == "faux-2")
     #expect(choice?["thinking"]?.string == "low")

@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::launch::oneoff;
 
-const SCRIPT: &str = include_str!("providers.mjs");
+pub(super) const SCRIPT: &str = include_str!("../../../pi/extensions/__lib/providers.mjs");
 
 /// How long a lookup may take on its own (loading the user's extensions); a caller's deadline ends it sooner.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -156,6 +156,53 @@ pub async fn lookup(
     pi_command: &str,
     key: &Key,
 ) -> Result<Found, LookupError> {
+    probe(
+        launch,
+        tokens,
+        pi_command,
+        &key.package,
+        &key.checkout,
+        key.project_trusted,
+        Request::Title(key.pattern.as_deref()),
+    )
+    .await
+}
+
+pub async fn main_model(
+    launch: &oneoff::Launch,
+    tokens: &std::sync::Arc<crate::agent::Tokens>,
+    workspace: &Path,
+    project_trusted: bool,
+    args: &[String],
+    pattern: &str,
+) -> Result<super::models::ModelRef, LookupError> {
+    let command = &args[0];
+    let package = package(command, launch.env())?;
+    let request = Request::Main {
+        pattern,
+        args: &args[1..],
+    };
+    Ok(
+        probe(launch, tokens, command, &package, workspace, project_trusted, request)
+            .await?
+            .model,
+    )
+}
+
+enum Request<'a> {
+    Title(Option<&'a str>),
+    Main { pattern: &'a str, args: &'a [String] },
+}
+
+async fn probe(
+    launch: &oneoff::Launch,
+    tokens: &std::sync::Arc<crate::agent::Tokens>,
+    pi_command: &str,
+    package: &Path,
+    workspace: &Path,
+    project_trusted: bool,
+    request: Request<'_>,
+) -> Result<Found, LookupError> {
     let failed = |message: String| LookupError::Failed { message };
     let mut argv = vec![
         node(pi_command, launch.env())?,
@@ -163,17 +210,30 @@ pub async fn lookup(
         "-e".into(),
         SCRIPT.into(),
         "--".into(),
-        key.package.to_string_lossy().into_owned(),
-        key.checkout.to_string_lossy().into_owned(),
-        match key.project_trusted {
+        package.to_string_lossy().into_owned(),
+        workspace.to_string_lossy().into_owned(),
+        match project_trusted {
             true => "approve",
             false => "no-approve",
         }
         .into(),
     ];
-    argv.extend(key.pattern.clone());
+    let (pattern, input) = match request {
+        Request::Title(pattern) => {
+            argv.push("title".into());
+            (pattern, String::new())
+        }
+        Request::Main { pattern, args } => {
+            argv.push("main".into());
+            (
+                Some(pattern),
+                serde_json::to_string(args).expect("pi arguments are strings"),
+            )
+        }
+    };
+    argv.extend(pattern.map(str::to_owned));
     let out = launch
-        .run(tokens, argv, &key.checkout, "", TIMEOUT)
+        .run(tokens, argv, workspace, &input, TIMEOUT)
         .await
         .map_err(|e| failed(e.to_string()))?;
     if !out.status.success() {
@@ -181,7 +241,7 @@ pub async fn lookup(
         let line = stderr.lines().find(|l| l.contains("Error")).unwrap_or(stderr);
         return Err(failed(line.to_string()));
     }
-    parse(&out.stdout, key.pattern.as_deref())
+    parse(&out.stdout, pattern)
 }
 
 /// The line before the answer: anything above it is what extensions printed while they loaded.
@@ -281,7 +341,7 @@ mod tests {
         };
         let launch = oneoff::Launch::new(
             &crate::config::DaemonConfig::for_tests(),
-            crate::launch::Prepared::Host {
+            &crate::launch::Prepared::Host {
                 env,
                 origins: Default::default(),
                 proxy: None,

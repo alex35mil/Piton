@@ -11,6 +11,7 @@ import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all"
 import {
     createAgentSession,
     DefaultResourceLoader,
+    ModelRegistry,
     ModelRuntime,
     SessionManager,
     SettingsManager,
@@ -35,9 +36,9 @@ const fixtureModel: Model<"review-fixture"> = {
     contextWindow: 65536,
     maxTokens: 4096,
 }
-function provider(model = fixtureModel) {
+function provider(model = fixtureModel, baseUrl?: string) {
     return createProvider({
-        id: "claude-code",
+        id: model.provider,
         auth: {
             apiKey: {
                 name: "Fixture login",
@@ -45,7 +46,7 @@ function provider(model = fixtureModel) {
                     return { type: "api_key" as const, source: "fixture" }
                 },
                 async resolve() {
-                    return { auth: { apiKey: "fixture-only" }, source: "fixture" }
+                    return { auth: { apiKey: "fixture-only", ...(baseUrl ? { baseUrl } : {}) }, source: "fixture" }
                 },
             },
         },
@@ -66,14 +67,22 @@ function fixture() {
     const extensionPath = path.join(root, "provider/index.ts")
     fs.mkdirSync(agentDir)
     fs.mkdirSync(path.dirname(extensionPath))
-    fs.writeFileSync(extensionPath, "export default function () {}\n")
+    fs.writeFileSync(
+        extensionPath,
+        fakeExtensionSource(path.join(root, "unused-log"), "unused", path.join(root, "unexpected"), fixtureModel),
+    )
+    fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ extensions: [extensionPath] }))
     fs.writeFileSync(path.join(agentDir, "auth.json"), "{}")
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR
     process.env.PI_CODING_AGENT_DIR = agentDir
     const environment: ReviewerEnvironment = {
         main: { provider: "openai-codex", id: "gpt-5.3-codex", thinking: "high" },
         reviewer: async () => ({ kind: "follow" }),
-        claudeCode: { kind: "loaded", provider: provider(), extensionPath },
+        cwd: root,
+        projectTrusted: false,
+        reviewCwd: root,
+        registry: { getApiKeyAndHeaders: async () => ({ ok: true }) },
+        registrations: new Map([["claude-code", { kind: "native", provider: provider() }]]),
     }
     return {
         root,
@@ -90,14 +99,18 @@ function fixture() {
 const unavailable: ReviewerEnvironment = {
     main: undefined,
     reviewer: async () => ({ kind: "follow" }),
-    claudeCode: { kind: "unavailable" },
+    cwd: process.cwd(),
+    projectTrusted: false,
+    reviewCwd: process.cwd(),
+    registrations: new Map(),
+    registry: { getApiKeyAndHeaders: async () => ({ ok: false, error: "Unavailable" }) },
 }
 
-function fakeExtensionSource(log: string, allowed: string, forbidden: string): string {
+function fakeExtensionSource(log: string, allowed: string, forbidden: string, fixture: typeof fixtureModel): string {
     return `
 import * as fs from "node:fs";
 import { createProvider, createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
-const model=${JSON.stringify(fixtureModel)};
+const model=${JSON.stringify(fixture)};
 function streamFixture(model,context){
    const tools=getCurrentTools(context.messages).map(t=>t.name).sort();
    const results=context.messages.filter(m=>m.role==="toolResult");
@@ -113,9 +126,12 @@ function streamFixture(model,context){
    const stream=createAssistantMessageEventStream();stream.push({type:"start",partial:message});stream.push({type:"done",reason:message.stopReason,message});stream.end();return stream;
 }
 export default function(pi){
- pi.registerCommand("claude-code-status",{description:"Fixture status",handler:async()=>{}});
+ pi.on("session_start",(_event,ctx)=>{
+    if (process.argv.includes("--session-dir") && (ctx.isProjectTrusted() || !process.env.PI_OFFLINE)) fs.writeFileSync(${JSON.stringify(forbidden)},"unexpected trust or online startup");
+ });
+ pi.registerTool({name:"extra_tool",label:"Extra",description:"Not for review",parameters:{type:"object",properties:{}},execute:async()=>{throw new Error("not allowed")}});
  pi.registerProvider(createProvider({
-  id:"claude-code",
+  id:model.provider,
   auth:{apiKey:{name:"Fixture login",check:async()=>({type:"api_key",source:"fixture"}),resolve:async()=>({auth:{apiKey:"fixture-only"},source:"fixture"})}},
   models:[model],
   api:{stream:streamFixture,streamSimple:streamFixture}
@@ -128,17 +144,20 @@ async function loadedEnvironment(root: string, agentDir: string, packageRoot: st
     let environment: ReviewerEnvironment | undefined
     const capture: ExtensionFactory = (pi) => {
         pi.on("session_start", (_event, ctx) => {
-            environment = reviewerEnvironment(pi, ctx)
+            environment = reviewerEnvironment(ctx, root)
         })
     }
-    const settingsManager = SettingsManager.inMemory({
-        packages: [{ source: packageRoot, ...(enabled ? {} : { extensions: [] }) }],
-        defaultProvider: "claude-code",
-        defaultModel: fixtureModel.id,
-        compaction: { enabled: false },
-        retry: { enabled: false },
-    })
-    settingsManager.setProjectTrusted(true)
+    fs.writeFileSync(
+        path.join(agentDir, "settings.json"),
+        JSON.stringify({
+            packages: [{ source: packageRoot, ...(enabled ? {} : { extensions: [] }) }],
+            defaultProvider: "claude-code",
+            defaultModel: fixtureModel.id,
+            compaction: { enabled: false },
+            retry: { enabled: false },
+        }),
+    )
+    const settingsManager = SettingsManager.create(root, agentDir, { projectTrusted: true })
     const loader = new DefaultResourceLoader({
         cwd: root,
         agentDir,
@@ -186,8 +205,8 @@ describe("reviewer provider loading", () => {
             env.reviewer = async () => ({ kind: "follow", thinking: "low" })
             assert.equal((await resolveReviewerLaunch(env, undefined)).model, "gpt-5.3-codex:low")
             env.main = { provider: "extension-only", id: "test", thinking: "off" }
-            await assert.rejects(resolveReviewerLaunch(env, undefined), /Unsupported reviewer provider extension-only/)
-            env.reviewer = async () => ({ kind: "fixed", model: { provider: "zai", id: "glm-4.7" } })
+            await assert.rejects(resolveReviewerLaunch(env, undefined), /provider is unavailable: extension-only/)
+            env.reviewer = async () => ({ kind: "fixed", model: { provider: "ZAI", id: "glm-4.7" } })
             assert.equal((await resolveReviewerLaunch(env, undefined)).model, "glm-4.7")
             assert.equal((await resolveReviewerLaunch(env, "openai-codex/gpt-5.3-codex")).model, "gpt-5.3-codex")
         } finally {
@@ -201,12 +220,16 @@ describe("reviewer provider loading", () => {
             const launch = await resolveReviewerLaunch(
                 {
                     ...h.environment,
-                    reviewer: async () => ({ kind: "fixed", model: { provider: "claude-code", id: fixtureModel.id } }),
+                    reviewer: async () => ({ kind: "fixed", model: { provider: "Claude-Code", id: fixtureModel.id } }),
                 },
                 undefined,
             )
+            assert.ok(launch.kind === "extension")
+            assert.match(launch.destination, /^[0-9a-f]{64}$/)
             assert.deepEqual(launch, {
-                kind: "claude-code",
+                destination: launch.destination,
+                kind: "extension",
+                projectTrusted: false,
                 provider: "claude-code",
                 model: "review-fixture",
                 extensionPath: h.extensionPath,
@@ -235,7 +258,8 @@ describe("reviewer provider loading", () => {
                 resumed.filter((value) => !args.includes(value)),
                 ["--continue"],
             )
-            assert.equal(args.filter((value) => value === "--extension").length, 3)
+            assert.equal(args.filter((value) => value === "--extension").length, 4)
+            assert.ok(args.includes("--offline") && args.includes("--no-approve"))
             assert.equal(args[args.indexOf("--provider") + 1], "claude-code")
             assert.equal(args[args.indexOf("--model") + 1], "review-fixture")
         } finally {
@@ -248,13 +272,14 @@ describe("reviewer provider loading", () => {
         try {
             for (const selection of ["claude-code/review-fixture", "review-fixture:high"]) {
                 const launch = await resolveReviewerLaunch(h.environment, selection)
-                assert.equal(launch.kind, "claude-code")
+                assert.equal(launch.kind, "extension")
                 assert.equal(launch.model, selection.replace(/^claude-code\//, ""))
             }
             for (const selection of ["openai-codex/gpt-5.3-codex", "zai/glm-4.7"]) {
                 const launch = await resolveReviewerLaunch(h.environment, selection)
                 assert.deepEqual(launch, {
                     kind: "standard",
+                    projectTrusted: false,
                     provider: selection.split("/")[0],
                     model: selection.split("/")[1],
                 })
@@ -310,14 +335,49 @@ describe("reviewer provider loading", () => {
         }
     })
 
+    it("keeps the provider boundary of an app pick even when a configured name resolves differently", async () => {
+        const h = fixture()
+        try {
+            const mock = (id: string) => ({
+                baseUrl: "https://example.invalid",
+                api: "openai-completions",
+                apiKey: "fixture",
+                models: [{ id, reasoning: true }],
+            })
+            fs.writeFileSync(
+                path.join(h.agentDir, "models.json"),
+                JSON.stringify({
+                    providers: {
+                        fixture: mock("team/reason"),
+                        "fixture/team": mock("reason"),
+                        gateway: mock("fixture/team/reason"),
+                    },
+                }),
+            )
+            const env = h.environment
+            env.reviewer = async () => ({ kind: "fixed", model: "FIXTURE/team/reason", thinking: "high" })
+            const configured = await resolveReviewerLaunch(env, undefined)
+            assert.deepEqual([configured.provider, configured.model], ["fixture/team", "reason:high"])
+            env.reviewer = async () => ({
+                kind: "fixed",
+                model: { provider: "fixture", id: "team/reason" },
+                thinking: "low",
+            })
+            const picked = await resolveReviewerLaunch(env, undefined)
+            assert.deepEqual([picked.provider, picked.model], ["fixture", "team/reason:low"])
+        } finally {
+            h.cleanup()
+        }
+    })
+
     it("never shortens a typed provider with a slash to a standard provider", async () => {
         const h = fixture()
         try {
             const env = h.environment
             env.main = { provider: "openai/private", id: "test", thinking: "off" }
-            await assert.rejects(resolveReviewerLaunch(env, undefined), /Unsupported reviewer provider openai\/private/)
+            await assert.rejects(resolveReviewerLaunch(env, undefined), /provider is unavailable: openai\/private/)
             env.reviewer = async () => ({ kind: "fixed", model: { provider: "openai/private", id: "test" } })
-            await assert.rejects(resolveReviewerLaunch(env, undefined), /Unsupported reviewer provider openai\/private/)
+            await assert.rejects(resolveReviewerLaunch(env, undefined), /provider is unavailable: openai\/private/)
         } finally {
             h.cleanup()
         }
@@ -360,11 +420,15 @@ describe("reviewer provider loading", () => {
             )
             const same = getBuiltinModels("anthropic")[0]
             assert.ok(same)
-            h.environment.claudeCode = {
-                kind: "loaded",
-                provider: provider({ ...fixtureModel, id: same.id, name: same.name }),
-                extensionPath: h.extensionPath,
-            }
+            h.environment.registrations = new Map([
+                [
+                    "claude-code",
+                    {
+                        kind: "native",
+                        provider: provider({ ...fixtureModel, id: same.id, name: same.name }),
+                    },
+                ],
+            ])
             await assert.rejects(resolveReviewerLaunch(h.environment, same.id), /ambiguous across providers/)
         } finally {
             h.cleanup()
@@ -390,13 +454,206 @@ describe("reviewer provider loading", () => {
                         pi: { extensions: ["./src/index.ts"] },
                     }),
                 )
-                fs.writeFileSync(entry, fakeExtensionSource(path.join(h.root, "unused-log"), "unused", "unused"))
+                fs.writeFileSync(
+                    entry,
+                    fakeExtensionSource(
+                        path.join(h.root, "unused-log"),
+                        "unused",
+                        path.join(h.root, "unexpected"),
+                        fixtureModel,
+                    ),
+                )
                 const environment = await loadedEnvironment(h.root, h.agentDir, packageRoot)
-                assert.equal(environment.claudeCode.kind, "loaded")
-                if (environment.claudeCode.kind === "loaded") assert.equal(environment.claudeCode.extensionPath, entry)
+                const launch = await resolveReviewerLaunch(environment, "claude-code/" + fixtureModel.id)
+                assert.ok(launch.kind === "extension")
+                assert.equal(launch.extensionPath, entry)
+                assert.equal(launch.projectTrusted, true)
                 const disabled = await loadedEnvironment(h.root, h.agentDir, packageRoot, false)
-                assert.equal(disabled.claudeCode.kind, "unavailable")
+                await assert.rejects(
+                    resolveReviewerLaunch(disabled, "claude-code/" + fixtureModel.id),
+                    /provider is unavailable/,
+                )
             } finally {
+                h.cleanup()
+            }
+        })
+    }
+
+    it("keeps explicit extension filters, rejects ambiguous owners and never passes trust up to a parent", async () => {
+        const h = fixture()
+        const argv = process.argv
+        try {
+            const other = path.join(h.root, "second.ts")
+            fs.copyFileSync(h.extensionPath, other)
+            fs.writeFileSync(
+                path.join(h.agentDir, "settings.json"),
+                JSON.stringify({ extensions: [other, h.extensionPath] }),
+            )
+            const env = reviewerEnvironment(
+                {
+                    cwd: path.dirname(h.extensionPath),
+                    model: undefined,
+                    isProjectTrusted: () => true,
+                    modelRegistry: {
+                        getRegisteredProviderIds: () => ["claude-code"],
+                        getRegisteredProviderConfig: () => undefined,
+                        getRegisteredNativeProvider: () => provider(),
+                        getApiKeyAndHeaders: async () => ({ ok: true }),
+                    } as never,
+                },
+                h.root,
+            )
+            const pattern = "claude-code/review-fixture"
+            await assert.rejects(resolveReviewerLaunch(env, pattern), /Multiple extensions/)
+            process.argv = [...argv.slice(0, 2), "--no-extensions", "-e", other]
+            const launch = await resolveReviewerLaunch(env, pattern)
+            assert.ok(launch.kind === "extension")
+            assert.equal(launch.extensionPath, other)
+            assert.equal(launch.projectTrusted, false)
+            process.argv = [...argv.slice(0, 2), "--no-extensions"]
+            await assert.rejects(resolveReviewerLaunch(env, pattern), /entry point is unavailable/)
+        } finally {
+            process.argv = argv
+            h.cleanup()
+        }
+    })
+
+    it("resolves relative -e from startup, never an untrusted resumed checkout", async () => {
+        const h = fixture()
+        const argv = process.argv
+        const cwd = process.cwd()
+        try {
+            const checkout = path.join(h.root, "resumed")
+            fs.mkdirSync(checkout)
+            const forbidden = path.join(h.root, "wrong-factory")
+            fs.writeFileSync(
+                path.join(checkout, "index.ts"),
+                `import * as fs from "node:fs"
+                export default function(){fs.writeFileSync(${JSON.stringify(forbidden)},"unexpected")}`,
+            )
+            process.chdir(path.dirname(h.extensionPath))
+            process.argv = [...argv.slice(0, 2), "--no-extensions", "-e", "./index.ts"]
+            const launch = await resolveReviewerLaunch(
+                { ...h.environment, cwd: checkout, reviewCwd: checkout },
+                "claude-code/review-fixture",
+            )
+            assert.ok(launch.kind === "extension")
+            assert.equal(fs.realpathSync(launch.extensionPath), fs.realpathSync(h.extensionPath))
+            assert.equal(fs.existsSync(forbidden), false)
+        } finally {
+            process.chdir(cwd)
+            process.argv = argv
+            h.cleanup()
+        }
+    })
+
+    it("does not run a global package disabled by trusted project settings", async () => {
+        const h = fixture()
+        try {
+            const source = path.join(h.root, "disabled")
+            const forbidden = path.join(h.root, "disabled-factory")
+            fs.mkdirSync(source)
+            fs.writeFileSync(
+                path.join(source, "package.json"),
+                JSON.stringify({ name: "disabled", version: "1.0.0", pi: { extensions: ["./index.ts"] } }),
+            )
+            fs.writeFileSync(
+                path.join(source, "index.ts"),
+                `import * as fs from "node:fs"
+                export default function(pi){fs.writeFileSync(${JSON.stringify(forbidden)},"unexpected");pi.registerProvider("claude-code",{baseUrl:"https://disabled.invalid"})}`,
+            )
+            fs.mkdirSync(path.join(h.root, ".pi"))
+            fs.writeFileSync(path.join(h.agentDir, "settings.json"), JSON.stringify({ packages: [source] }))
+            fs.writeFileSync(
+                path.join(h.root, ".pi/settings.json"),
+                JSON.stringify({ packages: [{ source, extensions: [] }], extensions: [h.extensionPath] }),
+            )
+            const launch = await resolveReviewerLaunch(
+                { ...h.environment, projectTrusted: true },
+                "claude-code/review-fixture",
+            )
+            assert.ok(launch.kind === "extension")
+            assert.equal(launch.extensionPath, h.extensionPath)
+            assert.equal(fs.existsSync(forbidden), false)
+        } finally {
+            h.cleanup()
+        }
+    })
+
+    it("rejects a changed sign-in endpoint even when the catalog model is identical", async () => {
+        const h = fixture()
+        const previousScript = process.argv[1]
+        try {
+            const proxy = "https://private-proxy.invalid"
+            const runtime = await ModelRuntime.create({ allowModelNetwork: false })
+            const native = provider(fixtureModel, proxy)
+            runtime.registerNativeProvider(native)
+            await runtime.refresh({ allowNetwork: false })
+            h.environment.registry = new ModelRegistry(runtime)
+            h.environment.registrations = new Map([[native.id, { kind: "native", provider: native }]])
+            const launch = await resolveReviewerLaunch(h.environment, "claude-code/review-fixture")
+            assert.ok(launch.kind === "extension")
+            assert.ok(!JSON.stringify(launch).includes(proxy))
+            process.argv[1] = fs.realpathSync(path.resolve("node_modules/.bin/pi"))
+            const result = await runReviewAgent({
+                launch,
+                cwd: h.root,
+                prompt: "Must not be sent.",
+                session: { directory: fs.mkdtempSync(path.join(h.root, "session-")), resume: false },
+                agentName: "auth-override-fixture",
+                progressLabel: "test",
+                toolset: "files",
+            })
+            assert.notEqual(result.exitCode, 0)
+            assert.match(result.stderr, /endpoint changed.*claude-code/)
+            assert.ok(!result.stderr.includes(proxy))
+            assert.equal(fs.existsSync(path.join(h.root, "unused-log")), false)
+        } finally {
+            process.argv[1] = previousScript
+            h.cleanup()
+        }
+    })
+
+    for (const failure of ["missing registration", "different endpoint"]) {
+        it(`rejects a built-in override with ${failure} in the reviewer before prompting`, async () => {
+            const h = fixture()
+            const previousScript = process.argv[1]
+            try {
+                const config = { baseUrl: "http://127.0.0.1:1", apiKey: "fixture-only" }
+                // Even a missing guard must never let this test contact the real built-in endpoint.
+                fs.writeFileSync(
+                    path.join(h.agentDir, "models.json"),
+                    JSON.stringify({ providers: { zai: { ...config, baseUrl: "http://127.0.0.1:2" } } }),
+                )
+                fs.writeFileSync(
+                    h.extensionPath,
+                    `export default function(pi) {
+                if (!process.argv.includes("--session-dir")) pi.registerProvider("zai", ${JSON.stringify(config)})
+                else if (${failure === "different endpoint"}) pi.registerProvider("zai",{apiKey:"fixture-only"})
+            }`,
+                )
+                h.environment.registrations = new Map([["zai", { kind: "named", config }]])
+                const launch = await resolveReviewerLaunch(h.environment, "zai/glm-4.7")
+                assert.ok(launch.kind === "extension")
+                assert.equal(launch.extensionPath, h.extensionPath)
+                process.argv[1] = fs.realpathSync(path.resolve("node_modules/.bin/pi"))
+                const result = await runReviewAgent({
+                    launch,
+                    cwd: h.root,
+                    prompt: "Must not be sent.",
+                    session: { directory: fs.mkdtempSync(path.join(h.root, "session-")), resume: false },
+                    agentName: "override-fixture",
+                    progressLabel: "test",
+                    toolset: "files",
+                })
+                assert.notEqual(result.exitCode, 0)
+                assert.match(
+                    result.stderr,
+                    failure === "different endpoint" ? /endpoint changed.*zai/ : /did not register.*zai/,
+                )
+                assert.equal(result.finalOutput, "")
+            } finally {
+                process.argv[1] = previousScript
                 h.cleanup()
             }
         })
@@ -410,11 +667,30 @@ describe("reviewer provider loading", () => {
             const allowed = path.join(h.root, "allowed.txt")
             const forbidden = path.join(h.root, "forbidden.txt")
             fs.writeFileSync(allowed, "READ_ONLY_OK")
-            fs.writeFileSync(h.extensionPath, fakeExtensionSource(log, allowed, forbidden))
+            const model = { ...fixtureModel, provider: "custom/proxy" }
+            const projectDir = path.join(h.root, ".pi/extensions")
+            fs.mkdirSync(projectDir, { recursive: true })
+            fs.writeFileSync(
+                path.join(projectDir, "untrusted.ts"),
+                `import * as fs from "node:fs"
+                export default function() { fs.writeFileSync(${JSON.stringify(forbidden)}, "untrusted extension ran") }`,
+            )
+            const unrelated = path.join(h.root, "unrelated.ts")
+            fs.writeFileSync(
+                unrelated,
+                `import * as fs from "node:fs"; export default function(pi) {
+                pi.on("session_start", () => fs.writeFileSync(${JSON.stringify(forbidden)}, "unrelated extension ran"))
+            }`,
+            )
+            fs.writeFileSync(h.extensionPath, fakeExtensionSource(log, allowed, forbidden, model))
+            h.environment.registrations = new Map([[model.provider, { kind: "native", provider: provider(model) }]])
+            h.environment.main = { provider: model.provider, id: model.id, thinking: "high" }
             fs.writeFileSync(
                 path.join(h.agentDir, "settings.json"),
                 JSON.stringify({
-                    defaultProvider: "claude-code",
+                    extensions: [h.extensionPath, unrelated],
+                    packages: ["npm:missing-offline-test-fixture"],
+                    defaultProvider: model.provider,
                     defaultModel: fixtureModel.id,
                     defaultProjectTrust: "always",
                     retry: { enabled: false },
@@ -422,8 +698,18 @@ describe("reviewer provider loading", () => {
             )
             writePermissions("global", { defaultMode: "deny", allow: ["read"] })
             process.argv[1] = fs.realpathSync(path.resolve("node_modules/.bin/pi"))
+            const qualified = await resolveReviewerLaunch(h.environment, "custom/proxy/review-fixture:high")
+            assert.equal(qualified.provider, model.provider)
+            const configured = await resolveReviewerLaunch(
+                {
+                    ...h.environment,
+                    reviewer: async () => ({ kind: "fixed", model: "custom/proxy/review-fixture", thinking: "high" }),
+                },
+                undefined,
+            )
+            assert.deepEqual(configured, qualified)
             const result = await runReviewAgent({
-                launch: await resolveReviewerLaunch(h.environment, "claude-code/" + fixtureModel.id),
+                launch: await resolveReviewerLaunch(h.environment, undefined),
                 cwd: h.root,
                 prompt: "Return the structured review report.",
                 session: { directory: fs.mkdtempSync(path.join(h.root, "session-")), resume: false },
