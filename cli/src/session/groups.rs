@@ -189,7 +189,8 @@ mod tests {
         let record = Record {
             key,
             project: project.into(),
-            mode: crate::launch::LaunchMode::Sandbox,
+            runtime: crate::launch::SessionRuntime::Sandbox,
+            reviewer: Default::default(),
             title: None,
             item: item.map(|id| TrackerItem {
                 id: id.parse().unwrap(),

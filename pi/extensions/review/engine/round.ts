@@ -11,6 +11,7 @@ import {
     type ReviewAgentRunOptions,
     type ReviewAgentRunResult,
 } from "./agent.js"
+import { resolveReviewerLaunch, ReviewerSelectionError, type ReviewerEnvironment } from "./model.js"
 import { fence } from "./prompt.js"
 import { withView } from "../../__lib/tool-view.js"
 import {
@@ -33,7 +34,9 @@ const EntityResponsesValidator = compile(
     Type.Object({ responses: Type.Array(ReviewResponseSchema) }, { additionalProperties: false }),
 )
 
-export interface ReviewRoundOptions extends Omit<ReviewAgentRunOptions, "jsonlPath" | "session"> {
+export interface ReviewRoundOptions extends Omit<ReviewAgentRunOptions, "jsonlPath" | "session" | "launch"> {
+    environment: ReviewerEnvironment
+    model?: string
     directory: string
     additionalFiles: string[]
 }
@@ -43,6 +46,7 @@ type ReviewRunner = (options: ReviewAgentRunOptions) => Promise<ReviewAgentRunRe
 interface ParsedRun {
     result: ReviewAgentRunResult
     report?: ReviewReport
+    selectionError?: ReviewerSelectionError
     reportError?: Error
 }
 
@@ -90,17 +94,28 @@ export async function executeReviewRound(
     let first: ParsedRun
     let correction: ParsedRun | undefined
     try {
-        first = await runParsed(runner, { ...options, jsonlPath, session: { directory: sessionDir, resume: false } })
+        // Correction continues the same private conversation; never resolve a second reviewer for it.
+        const launch = await resolveReviewerLaunch(options.environment, options.model, options.signal)
+        first = await runParsed(runner, {
+            ...options,
+            launch,
+            jsonlPath,
+            session: { directory: sessionDir, resume: false },
+        })
         if (first.reportError && !options.signal?.aborted) {
             const prompt = reviewCorrectionPrompt(first.reportError.message, first.result.finalOutput)
             await fs.promises.appendFile(requestPath, `\n\n---\n\n${prompt}`, "utf-8")
             correction = await runParsed(runner, {
                 ...options,
+                launch,
                 prompt,
                 jsonlPath,
                 session: { directory: sessionDir, resume: true },
             })
         }
+    } catch (error) {
+        if (!(error instanceof ReviewerSelectionError)) throw error
+        first = { selectionError: error, result: { exitCode: 1, finalOutput: "", stderr: error.message, events: [] } }
     } finally {
         await fs.promises.rm(sessionDir, { recursive: true, force: true })
     }
@@ -153,6 +168,10 @@ export async function executeReviewRound(
         result.exitCode !== 0
             ? `Review agent exited with code ${result.exitCode}${correction ? " during the report correction" : ""}.`
             : `Review agent returned an invalid structured report${correction ? " after one correction" : ""}: ${reportError?.message ?? "missing report"}.`
+    if (first.selectionError)
+        throw new ReviewerSelectionError(`${first.selectionError.message}\n\n${artifactText}`, {
+            cause: first.selectionError,
+        })
     throw new Error(`${failure}${unvalidated}\n\n${artifactText}`)
 }
 

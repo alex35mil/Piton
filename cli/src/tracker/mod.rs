@@ -336,7 +336,7 @@ pub fn role_servers(context: &Context<'_>, workspace: &std::path::Path) -> Resul
     let resolved = crate::config::resolve(
         &workspace,
         &context.config.paths,
-        crate::config::Runtime::Host,
+        crate::config::SessionRuntime::Host,
         &trust.filter(),
     )?;
     match resolved.workflows? {
@@ -378,7 +378,7 @@ async fn target(
         let resolved = crate::config::resolve(
             &workspace,
             &context.config.paths,
-            crate::config::Runtime::Host,
+            crate::config::SessionRuntime::Host,
             &trust.filter(),
         )?;
         Ok::<_, TrackerError>((workspace, trust, resolved))

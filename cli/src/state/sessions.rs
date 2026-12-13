@@ -8,7 +8,7 @@ use rusqlite::params;
 
 use super::{StateError, db::State, sqlite};
 use crate::{
-    launch::LaunchMode,
+    launch::SessionRuntime,
     relations::TrackerItem,
     session::{Draft, DraftKey, Placement, Record, SessionKey},
 };
@@ -31,7 +31,7 @@ pub struct RecentProject {
     pub last_used: u64,
 }
 
-const COLUMNS: &str = "key, project, mode, title, item, placement, created_at, updated_at, message_at";
+const COLUMNS: &str = "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer";
 
 impl State {
     fn encoding(&self, reason: String) -> StateError {
@@ -51,20 +51,21 @@ impl State {
         self.conn()
             .execute(
                 &format!(
-                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-                     ON CONFLICT (key) DO UPDATE SET project = ?2, mode = ?3, title = ?4, item = ?5, placement = ?6, \
-                     created_at = ?7, updated_at = ?8, message_at = ?9"
+                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                     ON CONFLICT (key) DO UPDATE SET project = ?2, runtime = ?3, title = ?4, item = ?5, placement = ?6, \
+                     created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10"
                 ),
                 params![
                     record.key as i64,
                     record.project.to_string_lossy(),
-                    mode_name(record.mode),
+                    runtime_name(record.runtime),
                     record.title,
                     item,
                     self.json(&record.placement)?,
                     record.created_at as i64,
                     record.updated_at as i64,
                     record.message_at.map(|t| t as i64),
+                    self.json(&record.reviewer)?,
                 ],
             )
             .map_err(|source| sqlite(self.path(), source))?;
@@ -206,16 +207,17 @@ impl State {
             .map(|item| serde_json::from_str(&item))
             .transpose()
             .map_err(|e| self.encoding(format!("session item: {e}")))?;
-        let mode = match row.mode.as_str() {
-            "sandbox" => LaunchMode::Sandbox,
-            "host" => LaunchMode::Host,
-            other => return Err(self.encoding(format!("session mode {other:?}"))),
+        let runtime = match row.runtime.as_str() {
+            "sandbox" => SessionRuntime::Sandbox,
+            "host" => SessionRuntime::Host,
+            other => return Err(self.encoding(format!("session runtime {other:?}"))),
         };
         Ok(Record {
             key: row.key as SessionKey,
             project: PathBuf::from(row.project),
-            mode,
+            runtime,
             title: row.title,
+            reviewer: serde_json::from_str(&row.reviewer).map_err(|e| self.encoding(e.to_string()))?,
             item,
             placement,
             created_at: row.created_at as u64,
@@ -225,10 +227,10 @@ impl State {
     }
 }
 
-fn mode_name(mode: LaunchMode) -> &'static str {
-    match mode {
-        LaunchMode::Sandbox => "sandbox",
-        LaunchMode::Host => "host",
+fn runtime_name(runtime: SessionRuntime) -> &'static str {
+    match runtime {
+        SessionRuntime::Sandbox => "sandbox",
+        SessionRuntime::Host => "host",
     }
 }
 
@@ -236,13 +238,14 @@ fn mode_name(mode: LaunchMode) -> &'static str {
 struct Row {
     key: i64,
     project: String,
-    mode: String,
+    runtime: String,
     title: Option<String>,
     item: Option<String>,
     placement: String,
     created_at: i64,
     updated_at: i64,
     message_at: Option<i64>,
+    reviewer: String,
 }
 
 impl Row {
@@ -250,13 +253,14 @@ impl Row {
         Ok(Row {
             key: row.get(0)?,
             project: row.get(1)?,
-            mode: row.get(2)?,
+            runtime: row.get(2)?,
             title: row.get(3)?,
             item: row.get(4)?,
             placement: row.get(5)?,
             created_at: row.get(6)?,
             updated_at: row.get(7)?,
             message_at: row.get(8)?,
+            reviewer: row.get(9)?,
         })
     }
 }
@@ -285,7 +289,8 @@ mod tests {
         Record {
             key,
             project: "/p/app".into(),
-            mode: LaunchMode::Host,
+            runtime: SessionRuntime::Host,
+            reviewer: Default::default(),
             title: Some("Fix login".into()),
             item: Some(TrackerItem {
                 id: "github:o/r#1".parse().unwrap(),
@@ -314,10 +319,10 @@ mod tests {
                 lifecycle: Lifecycle::Failed {
                     run: Run::First {
                         file: Some(file.clone()),
-                        choice: crate::pi::models::ModelChoice::new(
+                        choice: Box::new(crate::pi::models::ModelChoice::new(
                             Some(crate::pi::models::ModelRef::new("faux", "faux-1")),
                             Some(crate::pi::models::ThinkingLevel::Minimal),
-                        ),
+                        )),
                     },
                     step: Step::Prompt,
                     error: StepError::Prompt { message: "no".into() },
@@ -380,7 +385,7 @@ mod tests {
             crate::session::DraftTarget::NewSession {
                 project: "/p/app".into(),
                 checkout: crate::session::NewCheckout::NewWorker,
-                mode: LaunchMode::Sandbox,
+                runtime: SessionRuntime::Sandbox,
                 item: None,
                 choice: Default::default(),
             },

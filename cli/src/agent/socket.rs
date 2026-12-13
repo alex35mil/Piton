@@ -97,7 +97,13 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     match authorized {
         Authorized::Facts { session } => {
             let answer = match daemon.session(session) {
-                Some(handle) => super::facts::FactsAnswer::Facts(Box::new((*handle.facts).clone())),
+                Some(handle) => {
+                    let mut facts = (*handle.facts).clone();
+                    if let Some(reviewer) = daemon.reviewer(handle.key) {
+                        facts.reviewer = reviewer;
+                    }
+                    super::facts::FactsAnswer::Facts(Box::new(facts))
+                }
                 None => super::facts::FactsAnswer::Ended,
             };
             send(&mut write, &answer).await;

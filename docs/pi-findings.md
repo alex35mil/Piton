@@ -539,6 +539,9 @@ Verified with pi 1.5.2 (2026-12-03), by `pi::models` tests and the `models:` sui
 faux extension, whose `faux-2` reasons), and in pi's source (`dist/core/agent-session.js`, `dist/modes/rpc/rpc-mode.js`,
 `dist/main.js`):
 
+- Reviewers follow the invoking extension context's `model` and `thinkingLevel`, not pi's startup settings.
+  Piton reads reviewer intent from the agent channel for each invocation. See
+  [reviewer selection](../pi/extensions/review/README.md#configuration) and `pi/tests/workflow-review-model.test.ts`.
 - RPC `set_model {provider, modelId}` and `set_thinking_level {level}` change the session from its next turn and
   append `model_change` and `thinking_level_change` entries to its file. They never pass `persist`, so pi's settings
   aren't written (the e2e suite compares `settings.json` before and after).
@@ -548,9 +551,13 @@ faux extension, whose `faux-2` reasons), and in pi's source (`dist/core/agent-se
 - `get_available_models` answers `{models}`, pi's model objects. A model's levels are `getSupportedThinkingLevels`
   (pi-ai): `off` alone without `reasoning`; else `off` to `high` minus those its `thinkingLevelMap` sets to `null`,
   and `xhigh` and `max` only when the map names them.
-- `--model provider/id --thinking level` at launch: the last `--model` wins, so the choice can follow `[pi] args`. On
+- `--provider provider --model id --thinking level` at launch: passing the provider separately pins it even
+  when another authenticated provider lists the literal id `provider/id`. An unqualified `--model` pattern can
+  instead resolve to that other provider. The last `--model` wins, so the choice can follow `[pi]` args. On
   `--session <file>`, `--model` replaces the file's model. An unknown id of a known provider isn't an error: pi warns
   and runs it as a custom model id. An unknown provider fails the launch (`Unknown provider`, exit 1).
+- For a chosen model without a thinking override, the SDK checks `modelThinkingLevels` before the global default.
+  The prompt uses `findInitialModel` scoped to each model, clamped to that model's supported levels.
 - `ModelRuntime.registerNativeProvider` starts an availability pass without waiting for it, and only the latest pass
   may write the snapshot: right after the extensions register, `getAvailableSnapshot()` can miss their providers (seen
   with a cold faux extension). `await getAvailable()` runs a pass and waits for it. `models.mjs` imports

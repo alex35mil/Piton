@@ -5,9 +5,9 @@ pub mod env;
 pub mod fnox;
 pub mod git;
 pub mod handoff;
-mod mode;
 pub mod oneoff;
 pub mod package;
+mod runtime;
 pub mod sandbox;
 
 use std::{
@@ -17,7 +17,7 @@ use std::{
 
 use tokio::process::Command;
 
-pub use self::mode::LaunchMode;
+pub use self::runtime::SessionRuntime;
 use crate::{
     config::{ConfigError, DaemonConfig, LaunchConfig},
     project::{self, ProjectError, Workspace},
@@ -267,22 +267,22 @@ fn launch_warnings(resolution: &sandbox::Resolution, env: &Env, proxy: Option<&f
     warnings
 }
 
-/// Builds a launch in `workspace` in `mode`.
+/// Builds a launch in `workspace` in `runtime`.
 pub async fn prepare(
     config: &DaemonConfig,
     tools: &crate::integrations::Integrations,
     resolved: &LaunchConfig,
     base: &Env,
     workspace: &Path,
-    mode: LaunchMode,
+    runtime: SessionRuntime,
 ) -> Result<Prepared, LaunchError> {
-    Ok(match mode {
-        LaunchMode::Host => {
+    Ok(match runtime {
+        SessionRuntime::Host => {
             let (mut env, origins) = host_env(tools, base, workspace).await?;
             let proxy = proxy_for(tools, base, workspace, &mut env).await?;
             Prepared::Host { env, origins, proxy }
         }
-        LaunchMode::Sandbox => Prepared::Sandbox(Box::new(
+        SessionRuntime::Sandbox => Prepared::Sandbox(Box::new(
             prepare_sandbox(config, tools, resolved, base, workspace, ClaudeSockets::Session).await?,
         )),
     })
@@ -507,13 +507,13 @@ pub struct Process {
     pub env: Env,
 }
 
-/// `argv` (a program and its arguments, found through `env`'s `PATH`) started in a launch in `mode` with the
+/// `argv` (a program and its arguments, found through `env`'s `PATH`) started in a launch in `runtime` with the
 /// environment `env`: a sandboxed one through `helper sandbox-exec` (this binary), which applies the policy in
 /// [`sandbox::POLICY_ENV`] and runs the program; behind fnox's `proxy` when the launch has one, with the environment
 /// travelling past fnox in the handoff (`launch-exec` for a host launch). `extra` is the helper's own variables (the
 /// policy, the launch token): they never reach the program.
 pub fn process(
-    mode: LaunchMode,
+    runtime: SessionRuntime,
     argv: Vec<String>,
     env: &Env,
     proxy: Option<&fnox::Proxy>,
@@ -529,21 +529,21 @@ pub fn process(
         through.extend(argv);
         through
     };
-    let (argv, launched_env) = match (proxy, mode) {
-        (None, LaunchMode::Host) => (argv, env.clone()),
+    let (argv, launched_env) = match (proxy, runtime) {
+        (None, SessionRuntime::Host) => (argv, env.clone()),
         // The helper is unsandboxed until it applies the policy, and the environment includes the workspace's (which a
         // sandboxed agent could have set, `DYLD_*` included): it reaches only the program, through the handoff.
-        (None, LaunchMode::Sandbox) => (
+        (None, SessionRuntime::Sandbox) => (
             through("sandbox-exec", argv),
             handoff::for_helper(env, extra).map_err(encoding)?,
         ),
         // Behind fnox, fnox runs with the daemon's base environment and the program's travels past it in the handoff,
         // which this binary unpacks.
-        (Some(proxy), LaunchMode::Sandbox) => (
+        (Some(proxy), SessionRuntime::Sandbox) => (
             proxy.wrap(through("sandbox-exec", argv)),
             proxy.environment(env, &extra).map_err(encoding)?,
         ),
-        (Some(proxy), LaunchMode::Host) => (
+        (Some(proxy), SessionRuntime::Host) => (
             proxy.wrap(through("launch-exec", argv)),
             proxy.environment(env, &extra).map_err(encoding)?,
         ),
@@ -689,7 +689,7 @@ mod tests {
         );
         let env: Env = [("PATH".to_string(), "/nonexistent".to_string())].into();
         let started = process(
-            LaunchMode::Sandbox,
+            SessionRuntime::Sandbox,
             argv,
             &env,
             None,
@@ -945,7 +945,15 @@ mod tests {
         ];
         assert_eq!(argv, expected);
         let env: Env = [("PATH".to_string(), "/nonexistent".to_string())].into();
-        let started = process(LaunchMode::Host, argv, &env, None, Env::new(), Path::new("/app/piton")).unwrap();
+        let started = process(
+            SessionRuntime::Host,
+            argv,
+            &env,
+            None,
+            Env::new(),
+            Path::new("/app/piton"),
+        )
+        .unwrap();
         assert_eq!(started.program, "pi");
         assert_eq!(started.args, expected[1..]);
         assert_eq!(started.env, env);
@@ -962,8 +970,15 @@ mod tests {
         );
         let argv = command_line(&config, &SessionArg::New(choice), false, &package);
         assert_eq!(
-            argv[argv.len() - 4..],
-            ["--model", "anthropic/claude-sonnet-4", "--thinking", "low"]
+            argv[argv.len() - 6..],
+            [
+                "--provider",
+                "anthropic",
+                "--model",
+                "claude-sonnet-4",
+                "--thinking",
+                "low"
+            ]
         );
         let resumed = command_line(
             &config,

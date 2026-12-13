@@ -3,7 +3,7 @@ import Foundation
 // The session list's wire types: sessions, drafts, checkouts, and a session's state and steps.
 // Mirrored from the daemon: see `Protocol.swift`.
 
-public enum LaunchMode: String, Codable, Sendable {
+public enum SessionRuntime: String, Codable, Sendable {
     case sandbox
     case host
 }
@@ -24,7 +24,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public let checkout: Checkout
     /// The folder pi runs in; nil until a new worker is created.
     public let workspace: String?
-    public let mode: LaunchMode
+    public let runtime: SessionRuntime
     public let title: String?
     /// The tracker item the session was created for.
     public let item: SessionItem?
@@ -49,19 +49,21 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, project, checkout, workspace, mode, title, item, draft, choice
+        case key, project, checkout, workspace, runtime, title, item, draft, choice, reviewer
         case updatedAt = "updated_at"
         case messageAt = "message_at"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
-        choice = try c.decodeIfPresent(ModelChoice.self, forKey: .choice) ?? .defaults
+        var launch = try c.decodeIfPresent(ModelChoice.self, forKey: .choice) ?? .defaults
+        launch.reviewer = try c.decode(Reviewer.self, forKey: .reviewer)
+        choice = launch
         key = try c.decode(SessionKey.self, forKey: .key)
         project = try c.decode(String.self, forKey: .project)
         checkout = try c.decode(Checkout.self, forKey: .checkout)
         workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
-        mode = try c.decode(LaunchMode.self, forKey: .mode)
+        runtime = try c.decode(SessionRuntime.self, forKey: .runtime)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         item = try c.decodeIfPresent(SessionItem.self, forKey: .item)
         draft = try c.decodeIfPresent(SessionDraft.self, forKey: .draft)
@@ -155,7 +157,7 @@ public enum DraftTarget: Sendable, Hashable, Codable {
     /// An existing session's prompt box.
     case session(SessionKey)
 
-    private enum Keys: String, CodingKey { case kind, project, checkout, mode, item, choice, session }
+    private enum Keys: String, CodingKey { case kind, project, checkout, runtime, item, choice, session }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -165,7 +167,7 @@ public enum DraftTarget: Sendable, Hashable, Codable {
                 NewSession(
                     project: try c.decode(String.self, forKey: .project),
                     checkout: try c.decode(CheckoutChoice.self, forKey: .checkout),
-                    mode: try c.decode(LaunchMode.self, forKey: .mode),
+                    runtime: try c.decode(SessionRuntime.self, forKey: .runtime),
                     item: try c.decodeIfPresent(SessionItem.self, forKey: .item),
                     choice: try c.decodeIfPresent(ModelChoice.self, forKey: .choice) ?? .defaults))
         case "session": self = .session(try c.decode(SessionKey.self, forKey: .session))
@@ -180,9 +182,9 @@ public enum DraftTarget: Sendable, Hashable, Codable {
             try c.encode("new_session", forKey: .kind)
             try c.encode(session.project, forKey: .project)
             try c.encode(session.checkout, forKey: .checkout)
-            try c.encode(session.mode, forKey: .mode)
+            try c.encode(session.runtime, forKey: .runtime)
             try c.encodeIfPresent(session.item, forKey: .item)
-            if !session.choice.isEmpty { try c.encode(session.choice, forKey: .choice) }
+            try c.encode(session.choice, forKey: .choice)
         case .session(let key):
             try c.encode("session", forKey: .kind)
             try c.encode(key, forKey: .session)
@@ -225,7 +227,11 @@ public struct SessionItem: Codable, Sendable, Hashable {
     public let reference: String?
     public let title: String
 
-    public init(id: String, reference: String?, title: String) {
+    /// Keep a page supplied by the host when round-tripping a saved draft's target.
+    public let url: String?
+
+    public init(id: String, reference: String?, title: String, url: String? = nil) {
+        self.url = url
         self.id = id
         self.reference = reference
         self.title = title

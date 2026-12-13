@@ -33,7 +33,7 @@ struct SessionMenuItems: View {
         case .worker(let name) where session.workspace != nil:
             Divider()
             Button("New Session in This Worker", systemImage: "plus") {
-                actions.newPrompt(NewSession(project: session.project, checkout: .worker(name), mode: session.mode))
+                actions.newPrompt(in: name, project: session.project)
             }
             Button("Delete Worker \(name)…", systemImage: "trash.square", role: .destructive) {
                 actions.confirmDeleteWorker(of: session)

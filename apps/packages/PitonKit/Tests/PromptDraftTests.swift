@@ -16,6 +16,11 @@ private final class FakeHost {
     var failing = false
     /// While set, the host refuses saves with this message.
     var refusing: String?
+    var targets: [DraftTarget] = []
+    func retarget(_ key: String, _ target: DraftTarget) async -> Bool {
+        targets.append(target)
+        return refusing == nil
+    }
 
     func save(_ key: String, _ target: DraftTarget, _ text: String, _ at: UInt64) async throws -> Draft? {
         saves.append((key, text))
@@ -48,7 +53,8 @@ private func makeDraft(_ key: String, _ text: String, _ at: UInt64) throws -> Dr
 
 @MainActor
 private func box(_ host: FakeHost, existing: String? = nil, clock: @escaping @MainActor () -> UInt64) -> PromptDraft {
-    PromptDraft(target: .session(1), key: "k", existing: existing, save: host.save, now: clock)
+    PromptDraft(
+        target: .session(1), key: "k", existing: existing, save: host.save, sendTarget: host.retarget, now: clock)
 }
 
 @MainActor
@@ -77,6 +83,59 @@ private func ticking() -> @MainActor () -> UInt64 {
     #expect(host.drafts.count == 1)
     #expect(host.drafts["k"]?.text == "fix")
     #expect(draft.state == .synced(onHost: true))
+}
+
+@Test @MainActor func aTextSaveFollowsTheOtherDevicesTargetWithoutOverwritingIt() async throws {
+    let host = FakeHost()
+    let stale = NewSession(project: "/p", checkout: .source, runtime: .host)
+    var remote = stale
+    remote.runtime = .sandbox
+    remote.choice = ModelChoice(model: ModelRef(provider: "other", id: "model"), reviewer: .follow(.high))
+    let draft = PromptDraft(
+        target: stale.target, key: "k", existing: "old",
+        save: { key, _, text, at in
+            try JSON.object([
+                "key": .string(key), "text": .string(text), "updated_at": .integer(Int64(at)),
+                "target": remote.target.json,
+            ]).decode(Draft.self)
+        }, sendTarget: host.retarget)
+    draft.edit("text only")
+    #expect(await draft.commit() == .saved)
+    #expect(draft.target == remote.target)
+    #expect(host.targets.isEmpty)
+    draft.followTarget(stale.target)
+    #expect(draft.target == stale.target)
+    draft.retarget(remote.target)
+    draft.followTarget(stale.target)
+    #expect(draft.target == remote.target)
+    #expect(await draft.commit() == .saved)
+    #expect(host.targets == [remote.target])
+}
+
+@Test @MainActor func submissionRequiresTheTargetChosenDuringTheFirstSave() async throws {
+    let host = FakeHost()
+    let initial = NewSession(project: "/p", checkout: .source, runtime: .host)
+    let draft = PromptDraft(target: initial.target, save: host.save, sendTarget: host.retarget)
+    host.holding = true
+    draft.edit("prompt")
+    let saving = Task { await draft.commit() }
+    while host.gate == nil { await Task.yield() }
+    var updated = initial
+    updated.runtime = .sandbox
+    updated.choice.reviewer = .follow(.high)
+    draft.retarget(updated.target)
+    host.release()
+    #expect(await saving.value == .saved)
+    #expect(host.targets == [updated.target])
+    host.refusing = "refused"
+    draft.retarget(initial.target)
+    guard case .refused = await draft.commit() else {
+        Issue.record("submitted stale target")
+        return
+    }
+    host.refusing = nil
+    #expect(await draft.commit() == .saved)
+    #expect(host.targets == [updated.target, initial.target, initial.target])
 }
 
 @Test @MainActor func emptyingBeforeTheReplyDeletesAfterIt() async throws {
@@ -184,32 +243,26 @@ private func ticking() -> @MainActor () -> UInt64 {
     draft.follow("draft")
     #expect(draft.text == "draft and more")
     #expect(draft.state == .edited(onHost: true))
-    var sent: [String] = []
-    await draft.retarget(.session(1)) { key, _ in
-        sent.append(key)
-        return true
-    }
-    #expect(sent == ["k"], "the host has the draft: retarget reaches it")
+    draft.retarget(.session(1))
+    await draft.commitTarget()
+    #expect(host.targets == [.session(1)], "the host has the draft: retarget reaches it")
 }
 
 /// An image attached first makes the draft on the host: the box's later choices reach it.
 @Test @MainActor func aDraftMadeByAnImageTakesRetargets() async throws {
     let host = FakeHost()
     let draft = box(host, clock: ticking())
-    var retargeted: [String] = []
-    let retarget = { (key: String, _: DraftTarget) async -> Bool in
-        retargeted.append(key)
-        return true
-    }
-    await draft.retarget(.session(2), send: retarget)
-    #expect(retargeted.isEmpty, "nothing on the host yet")
+    draft.retarget(.session(2))
+    await draft.commitTarget()
+    #expect(host.targets.isEmpty, "nothing on the host yet")
     let queue = FakeImageQueue()
     let images = DraftImages(key: { draft.key }, target: draft.target, queue: queue)
     images.onCreated = { draft.created() }
     await images.add([("image/png", Data([1]))])
     queue.deliver()
-    await draft.retarget(.session(3), send: retarget)
-    #expect(retargeted == ["k"])
+    draft.retarget(.session(3))
+    await draft.commitTarget()
+    #expect(host.targets.last == .session(3))
 }
 
 @Test @MainActor func aLostReplyTheHostMatchesIsSaved() async throws {

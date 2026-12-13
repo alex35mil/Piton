@@ -7,14 +7,14 @@ enum ModelSource: Equatable {
     /// A new session's draft: the list is its project's; a choice retargets the draft.
     case draft(DraftTarget)
     /// A failed first run: the list is its project's; a choice is saved for its retry.
-    case firstRun(SessionKey)
+    case firstRun(SessionKey, SessionState)
     /// A live session: the list is its pi's; a choice takes effect from the next turn.
     case live(SessionKey)
 
     var listFor: ModelsFor {
         switch self {
         case .draft(let target): .target(target)
-        case .firstRun(let key), .live(let key): .session(key)
+        case .firstRun(let key, _), .live(let key): .session(key)
         }
     }
 }
@@ -47,19 +47,16 @@ struct ModelControls: View {
     var body: some View {
         HStack(spacing: theme.space.xs) {
             PitonSelect(
-                selection: Binding(get: { model?.ref }, set: { ref in pick(model: ref) }),
-                options: modelOptions, label: model?.name ?? "Default model", icon: .robot,
+                selection: selection, options: modelOptions, label: model?.name ?? choice.model?.id ?? "Default model",
+                icon: .robot,
                 title: "Model", opening: actions.promptRequests.model, open: load)
             PitonSelect(
-                selection: Binding(get: { thinking }, set: { level in pick(thinking: level) }),
-                options: .given(levels.map { SelectOption(value: $0, title: Self.title($0)) }),
-                label: Self.title(thinking), icon: .system("ellipsis.bubble"), title: "Thinking",
-                opening: actions.promptRequests.thinking
-            )
-            .disabled(levels.count < 2)
+                selection: selection, options: thinkingOptions, label: ModelMenu.title(thinking),
+                icon: .system("ellipsis.bubble"),
+                title: "Thinking", opening: actions.promptRequests.thinking, open: load)
         }
         // A session not running yet shows what it would start with, so its list loads at once; a live session's
-        // state already says. Another source (a new session's mode or checkout) has its own list: load it again.
+        // state already says. Another source (a new session's runtime or checkout) has its own list: load it again.
         .task(id: source) {
             list = .idle
             listed = source
@@ -87,16 +84,19 @@ struct ModelControls: View {
         }
     }
 
-    /// The levels the shown model supports; a model that doesn't reason has `off` alone.
-    private var levels: [ThinkingLevel] { model?.thinking ?? [thinking] }
+    private var selection: Binding<ModelChoice> {
+        Binding(get: { choice }, set: { choose($0) })
+    }
 
-    private var modelOptions: SelectOptions<ModelRef?> {
+    private var modelOptions: SelectOptions<ModelChoice> { options(\.models) }
+    private var thinkingOptions: SelectOptions<ModelChoice> { options(\.levels) }
+
+    private func options(_ key: KeyPath<ModelMenu, SelectOptions<ModelChoice>>) -> SelectOptions<ModelChoice> {
         switch list {
-        case .idle, .loading: .loading
-        case .failed(let message): .failed(message)
+        case .idle, .loading: return .loading
+        case .failed(let message): return .failed(message)
         case .loaded(let list):
-            .given(
-                list.models.map { SelectOption(value: $0.ref, title: $0.name, subtitle: "\($0.provider)/\($0.id)") })
+            return ModelMenu(source: source, choice: choice, list: list, model: model, thinking: thinking)[keyPath: key]
         }
     }
 
@@ -114,23 +114,95 @@ struct ModelControls: View {
             } catch {
                 loaded = .failed(String(describing: error))
             }
-            // A reply for a source the box has left behind (the mode changed meanwhile) is dropped.
+            // A reply for a source the box has left behind (the runtime changed meanwhile) is dropped.
             if asked == listed { list = loaded }
         }
     }
 
-    private func pick(model ref: ModelRef?) {
-        guard let ref else { return }
+}
+
+/// Tab contents for a snapshot of the prompt. A row always carries the complete choice it applies.
+struct ModelMenu {
+    let source: ModelSource
+    let choice: ModelChoice
+    let list: ModelList
+    let model: ModelOption?
+    let thinking: ThinkingLevel
+
+    private func option(
+        _ title: String, subtitle: String? = nil, highlighted: Bool? = nil, change: (inout ModelChoice) -> Void
+    ) -> SelectOption<
+        ModelChoice
+    > {
         var next = choice
-        next.model = ref
-        // The level stays when the new model supports it; else pi's clamping decides, and the select shows it.
-        choose(next)
+        change(&next)
+        return SelectOption(value: next, title: title, subtitle: subtitle, highlighted: highlighted)
     }
 
-    private func pick(thinking level: ThinkingLevel) {
-        var next = choice
-        next.thinking = level
-        choose(next)
+    var models: SelectOptions<ModelChoice> {
+        let main = list.models.map { candidate in
+            option(
+                candidate.name, subtitle: "\(candidate.provider)/\(candidate.id)",
+                highlighted: model?.ref == candidate.ref
+            ) {
+                $0.model = candidate.ref
+            }
+        }
+        var reviewers = [
+            option("Follow Main") {
+                if case .fixed = $0.reviewer { $0.reviewer = .follow(nil) }
+            }
+        ]
+        reviewers += list.models.map { candidate in
+            option(candidate.name, subtitle: "\(candidate.provider)/\(candidate.id)") {
+                if case .fixed(let current, _) = $0.reviewer, current == candidate.ref { return }
+                $0.reviewer = .fixed(candidate.ref, nil)
+            }
+        }
+        var pages = [("Main", main), ("Reviewer", reviewers)]
+        switch source {
+        case .draft:
+            guard !list.profiles.isEmpty else { break }
+            let profiles = list.profiles.sorted { $0.key < $1.key }.map { name, profile in
+                SelectOption(value: profile, title: name, subtitle: profile.model.map { "\($0.provider)/\($0.id)" })
+            }
+            pages.append(("Profiles", profiles))
+        case .firstRun(_, let state):
+            if case .failed(.first, .title, _, _) = state {
+                let titles =
+                    [option("Pi Default") { $0.titles = nil }]
+                    + list.models.map { candidate in
+                        let pattern = "\(candidate.provider)/\(candidate.id)"
+                        return option(candidate.name, subtitle: pattern) { $0.titles = pattern }
+                    }
+                pages.append(("Titles", titles))
+            }
+        case .live: break
+        }
+        return .tabs(pages, search: .always)
+    }
+
+    var levels: SelectOptions<ModelChoice> {
+        let levels = model?.thinking ?? [thinking]
+        let main = levels.map { level in
+            option(Self.title(level), highlighted: level == thinking) { $0.thinking = level }
+        }
+        let reviewer: [SelectOption<ModelChoice>]
+        switch choice.reviewer {
+        case .follow:
+            reviewer =
+                [option("Follow Main") { $0.reviewer = .follow(nil) }]
+                + levels.map { level in
+                    option(Self.title(level)) { $0.reviewer = .follow(level) }
+                }
+        case .fixed(let ref, _):
+            reviewer =
+                [option("Pi Default") { $0.reviewer = .fixed(ref, nil) }]
+                + (list.option(ref)?.thinking ?? []).map { level in
+                    option(Self.title(level)) { $0.reviewer = .fixed(ref, level) }
+                }
+        }
+        return .tabs([("Main", main), ("Reviewer", reviewer)], search: .never)
     }
 
     static func title(_ level: ThinkingLevel) -> String {

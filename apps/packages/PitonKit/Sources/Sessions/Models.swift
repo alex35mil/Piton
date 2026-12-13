@@ -22,12 +22,50 @@ public enum ThinkingLevel: String, Sendable, Hashable, Codable, CaseIterable {
     case max
 }
 
+/// A follower uses the live level unless pinned. A fixed model without a level uses pi's default.
+public enum Reviewer: Sendable, Hashable, Codable {
+    case follow(ThinkingLevel?)
+    case fixed(ModelRef, ThinkingLevel?)
+
+    private enum Keys: String, CodingKey { case kind, model, thinking }
+    private enum Kind: String, Codable { case follow, fixed }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let level = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinking)
+        switch try c.decode(Kind.self, forKey: .kind) {
+        case .follow: self = .follow(level)
+        case .fixed: self = .fixed(try c.decode(ModelRef.self, forKey: .model), level)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .follow(let level):
+            try c.encode(Kind.follow, forKey: .kind)
+            try c.encodeIfPresent(level, forKey: .thinking)
+        case .fixed(let model, let level):
+            try c.encode(Kind.fixed, forKey: .kind)
+            try c.encode(model, forKey: .model)
+            try c.encodeIfPresent(level, forKey: .thinking)
+        }
+    }
+}
+
 /// The model and thinking level chosen for a session's launch: either may be left to pi's default.
 public struct ModelChoice: Sendable, Hashable, Codable {
     public var model: ModelRef?
     public var thinking: ThinkingLevel?
 
-    public init(model: ModelRef? = nil, thinking: ThinkingLevel? = nil) {
+    public var reviewer: Reviewer
+    public var titles: String?
+
+    public init(
+        model: ModelRef? = nil, thinking: ThinkingLevel? = nil, reviewer: Reviewer = .follow(nil), titles: String? = nil
+    ) {
+        self.reviewer = reviewer
+        self.titles = titles
         self.model = model
         self.thinking = thinking
     }
@@ -35,7 +73,7 @@ public struct ModelChoice: Sendable, Hashable, Codable {
     /// Nothing chosen: pi's defaults.
     public static let defaults = ModelChoice()
 
-    public var isEmpty: Bool { model == nil && thinking == nil }
+    public var isEmpty: Bool { self == .defaults }
 
     var json: JSON {
         (try? JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(self))) ?? .object([:])
@@ -49,11 +87,15 @@ public struct ModelOption: Sendable, Hashable, Codable, Identifiable {
     public let name: String
     /// The levels it supports, lowest first; `[.off]` for a model that doesn't reason.
     public let thinking: [ThinkingLevel]
+    public let defaultThinking: ThinkingLevel?
 
-    public init(provider: String, id: String, name: String, thinking: [ThinkingLevel]) {
+    public init(
+        provider: String, id: String, name: String, thinking: [ThinkingLevel], defaultThinking: ThinkingLevel? = nil
+    ) {
         self.provider = provider
         self.id = id
         self.name = name
+        self.defaultThinking = defaultThinking
         self.thinking = thinking
     }
 
@@ -61,13 +103,17 @@ public struct ModelOption: Sendable, Hashable, Codable, Identifiable {
     /// Whether it reasons: it has levels beyond `off`.
     public var reasons: Bool { thinking.contains { $0 != .off } }
 
-    private enum Keys: String, CodingKey { case provider, id, name, thinking }
+    private enum Keys: String, CodingKey {
+        case provider, id, name, thinking
+        case defaultThinking = "default_thinking"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         provider = try c.decode(String.self, forKey: .provider)
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
+        defaultThinking = try c.decodeIfPresent(ThinkingLevel.self, forKey: .defaultThinking)
         // A level a newer pi adds is left out, not a failure.
         thinking = try c.decode([String].self, forKey: .thinking).compactMap(ThinkingLevel.init(rawValue:))
     }
@@ -77,6 +123,7 @@ public struct ModelOption: Sendable, Hashable, Codable, Identifiable {
         try c.encode(provider, forKey: .provider)
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(defaultThinking, forKey: .defaultThinking)
         try c.encode(thinking, forKey: .thinking)
     }
 }
@@ -85,6 +132,7 @@ public struct ModelOption: Sendable, Hashable, Codable, Identifiable {
 public struct ModelList: Sendable, Hashable, Decodable {
     public let models: [ModelOption]
     public let defaults: Defaults
+    public let profiles: [String: ModelChoice]
 
     public struct Defaults: Sendable, Hashable, Decodable {
         /// pi's default model; none when no model is usable.
@@ -100,17 +148,20 @@ public struct ModelList: Sendable, Hashable, Decodable {
     public init(models: [ModelOption], defaults: Defaults) {
         self.models = models
         self.defaults = defaults
+        profiles = [:]
     }
 
     private enum Keys: String, CodingKey {
         case models
         case defaults = "default"
+        case profiles
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         models = try c.decode([ModelOption].self, forKey: .models)
         defaults = try c.decode(Defaults.self, forKey: .defaults)
+        profiles = try c.decodeIfPresent([String: ModelChoice].self, forKey: .profiles) ?? [:]
     }
 
     public func option(_ ref: ModelRef?) -> ModelOption? {
@@ -122,7 +173,8 @@ public struct ModelList: Sendable, Hashable, Decodable {
     /// the level within what that model supports.
     public func effective(_ choice: ModelChoice) -> (model: ModelOption?, thinking: ThinkingLevel) {
         let model = option(choice.model ?? defaults.model)
-        let wanted = choice.thinking ?? defaults.thinking
+        let wanted =
+            choice.thinking ?? (choice.model == nil ? defaults.thinking : model?.defaultThinking ?? defaults.thinking)
         return (model, model.map { Self.clamp(wanted, to: $0.thinking) } ?? wanted)
     }
 

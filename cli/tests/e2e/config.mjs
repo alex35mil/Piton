@@ -64,8 +64,8 @@ export function testEnv(extra = {}) {
 /// source, or a clone, which names itself) with a title, so no title model runs, and submitted with `prompt` ("hi" when
 /// none; the faux model echoes it at once). `client` has `req` and `reqRaw`. Returns the live list entry,
 /// `{trust_needed}`, or `{error}` (a refused request, or a failed step with its entry).
-export async function liveSession(client, project, { mode = "host", prompt = "hi", checkout = "source", title = "e2e session" } = {}) {
-    const reply = await client.reqRaw("session.create", { target: newSession(project, checkout, mode), text: prompt, title });
+export async function liveSession(client, project, { runtime = "host", prompt = "hi", checkout = "source", title = "e2e session" } = {}) {
+    const reply = await client.reqRaw("session.create", { target: newSession(project, checkout, runtime), text: prompt, title });
     if (!reply.ok) return { error: reply.error };
     if (reply.data.trust_needed) return { trust_needed: reply.data.trust_needed };
     const key = reply.data.session.key;
@@ -85,7 +85,7 @@ export async function liveSession(client, project, { mode = "host", prompt = "hi
 /// session is live then, and the session of `cwd` that changed last, the one `piton attach` joins). `host: false` runs it
 /// in the sandbox.
 export async function startSession(piton, ctx, cwd, { host = true, prompt = "hi", title = "e2e session" } = {}) {
-    const args = ["start", cwd, "--title", title, "--prompt", prompt, ...(host ? ["--host"] : [])];
+    const args = ["start", cwd, "--source", "--title", title, "--prompt", prompt, ...(host ? ["--host"] : [])];
     const out = execFileSync(piton, pitonArgs(ctx.dir, args), { env: ctx.env, encoding: "utf8" });
     const key = Number(/started (\d+)/.exec(out)?.[1]);
     if (!key) throw new Error(`piton start: ${out}`);
@@ -99,9 +99,9 @@ export async function startSession(piton, ctx, cwd, { host = true, prompt = "hi"
 }
 
 /// A new session's draft target: `checkout` is `"source"`, `"new_worker"`, or `{worker: name}`.
-export function newSession(project, checkout = "source", mode = "host", item) {
+export function newSession(project, checkout = "source", runtime = "host", item) {
     const kind = typeof checkout === "string" ? { kind: checkout } : { kind: "worker", name: checkout.worker };
-    return { kind: "new_session", project, checkout: kind, mode, ...(item ? { item } : {}) };
+    return { kind: "new_session", project, checkout: kind, runtime, ...(item ? { item } : {}) };
 }
 
 /// Whether this process runs inside a sandbox (a sandboxed session), as this checkout's piton asks the kernel.

@@ -72,7 +72,7 @@ use self::{
 use crate::{
     config::DaemonConfig,
     daemon::{AttachControl, EndReason},
-    launch::{self, Env, LaunchError, LaunchMode, SessionArg},
+    launch::{self, Env, LaunchError, SessionArg, SessionRuntime},
 };
 
 pub type ClientId = u64;
@@ -415,7 +415,7 @@ pub struct Shared {
     pub key: SessionKey,
     pub workspace: PathBuf,
     pub relation: crate::project::Relation,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
     pub id: Option<String>,
     pub file: Option<String>,
     pub status: SessionStatus,
@@ -434,7 +434,7 @@ impl Shared {
             file: self.file.clone(),
             workspace: self.workspace.clone(),
             relation: self.relation.clone(),
-            mode: self.mode,
+            runtime: self.runtime,
             status: self.status,
             active_at: self.active_at,
             clients: self.clients,
@@ -534,7 +534,7 @@ pub struct ContextWanted {
 pub struct LaunchSpec {
     pub key: SessionKey,
     pub workspace: crate::project::Workspace,
-    pub mode: LaunchMode,
+    pub runtime: SessionRuntime,
     pub session: SessionArg,
     pub env: Env,
     /// Behind fnox: the one-time token the helper that becomes pi reports its start with, in the helper's own
@@ -569,7 +569,7 @@ pub struct LaunchSpec {
     /// pi's initial session name (`--name`): the session's title.
     pub name: Option<String>,
     /// How the Environment widget names where it runs: host, or the sandbox's profile and presets.
-    pub context_mode: context::Mode,
+    pub context_runtime: context::RuntimeDetails,
 }
 
 /// What a session with a filtered network starts its gate with.

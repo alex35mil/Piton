@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::parse::{ConfigDoc, FileOrigin, load_mcp, read_config, read_text};
+pub use crate::launch::SessionRuntime;
 use crate::{
     config::{
         ConfigError,
@@ -16,21 +17,13 @@ use crate::{
             paths::{FilePair, Paths, Sharing},
             tables::{
                 BranchesTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable, RulesTable, SandboxSettings,
-                SandboxTable, Table, TableValue, ToolsTable, TrustTable, WebSearchTable, WorkersTable, Workflows,
-                WorkflowsTable, forge::ForgeProvider, tracker::TrackerProvider,
+                SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable, WebSearchTable, WorkersTable,
+                Workflows, WorkflowsTable, forge::ForgeProvider, tracker::TrackerProvider,
             },
         },
     },
     project::Workspace,
 };
-
-/// Where pi's permission rules apply: everywhere, or only in one launch mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Runtime {
-    Host,
-    Sandbox,
-}
 
 /// An integration role (`[tracker]` or `[forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
 /// "config"}`, `{"state": "off", "reason": "absent"}`, or `{"state": "off", "reason": "disabled", "path"}`.
@@ -68,7 +61,7 @@ pub struct Resolved {
     pub global: PathBuf,
     /// The user's home folder (from the user database), for `~` in path values.
     pub home: PathBuf,
-    pub runtime: Runtime,
+    pub runtime: SessionRuntime,
     #[serde(serialize_with = "section")]
     pub sandbox: Section<SandboxTable>,
     #[serde(serialize_with = "section")]
@@ -90,6 +83,8 @@ pub struct Resolved {
     pub trust: Section<TrustTable>,
     #[serde(serialize_with = "section")]
     pub models: Section<ModelsTable>,
+    #[serde(serialize_with = "section")]
+    pub sessions: Section<SessionsTable>,
     /// Every level's servers.
     #[serde(serialize_with = "section")]
     pub mcp: Section<ResolvedMcp>,
@@ -131,6 +126,7 @@ impl Resolved {
             web_search,
             trust,
             models,
+            sessions,
             mcp,
             mcp_global,
             policies,
@@ -157,6 +153,7 @@ impl Resolved {
             ("web_search", web_search.as_ref().err()),
             ("trust", trust.as_ref().err()),
             ("models", models.as_ref().err()),
+            ("sessions", sessions.as_ref().err()),
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
@@ -385,6 +382,12 @@ impl<'a> Docs<'a> {
             if let Ok(Some(table)) = doc.part::<ToolsTable>(Table::Tools) {
                 grants.extend(TableValue::grants(&table));
             }
+            if let Ok(Some(table)) = doc.part::<SessionsTable>(Table::Sessions) {
+                grants.extend(table.grants());
+            }
+            if let Ok(Some(table)) = doc.part::<ModelsTable>(Table::Models) {
+                grants.extend(table.grants());
+            }
             if let Ok(Some(table)) = doc.part::<WorkersTable>(Table::Workers) {
                 grants.extend(TableValue::grants(&table));
             }
@@ -432,7 +435,7 @@ impl<'a> Docs<'a> {
 pub fn resolve(
     workspace: &Workspace,
     paths: &Paths,
-    runtime: Runtime,
+    runtime: SessionRuntime,
     filter: &GrantFilter,
 ) -> Result<Resolved, ConfigError> {
     let chain = Chain::for_workspace(workspace, &paths.home, &paths.global);
@@ -442,7 +445,13 @@ pub fn resolve(
 /// The global tier's `config.toml` alone: the defaults every project inherits, without any project's files.
 pub fn resolve_global_project(paths: &Paths) -> Result<Resolved, ConfigError> {
     let chain = Chain::global_only(&paths.global);
-    read_chain(&chain, &paths.global, &paths.home, Runtime::Host, &GrantFilter::All)
+    read_chain(
+        &chain,
+        &paths.global,
+        &paths.home,
+        SessionRuntime::Host,
+        &GrantFilter::All,
+    )
 }
 
 /// What trust is decided from, for a workspace: the repository's committed grants, and the nearest `[trust]` of the
@@ -578,7 +587,7 @@ fn read_chain(
     chain: &Chain,
     workspace: &Path,
     home: &Path,
-    runtime: Runtime,
+    runtime: SessionRuntime,
     filter: &GrantFilter,
 ) -> Result<Resolved, ConfigError> {
     let mut watch = Vec::new();
@@ -623,6 +632,19 @@ fn read_chain(
             .collect(),
     });
 
+    let models = docs.merged::<ModelsTable>(Table::Models);
+    let sessions = docs.merged::<SessionsTable>(Table::Sessions).and_then(|table| {
+        if let Some(crate::config::tables::sessions::Selection::Named(name)) = &table.defaults.models
+            && let Ok(models) = &models
+            && !models.profiles.contains_key(name)
+        {
+            return Err(ConfigError::invalid(
+                workspace,
+                format!("sessions.defaults.models: unknown profile {name:?}"),
+            ));
+        }
+        Ok(table)
+    });
     Ok(Resolved {
         workspace: workspace.to_path_buf(),
         source: chain.source.clone(),
@@ -639,7 +661,8 @@ fn read_chain(
         forge: docs.role::<ForgeProvider>(Table::Forge),
         web_search: docs.merged(Table::WebSearch),
         trust: docs.merged(Table::Trust),
-        models: docs.merged(Table::Models),
+        models,
+        sessions,
         mcp,
         mcp_global,
         policies,
@@ -673,14 +696,14 @@ fn read_policies(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<Vec<F
 }
 
 /// Per file: `[tools.permissions]`, then the runtime's `[tools.permissions.<runtime>]`; files in merge order.
-fn read_tools(docs: &Docs, runtime: Runtime) -> Section<ResolvedTools> {
+fn read_tools(docs: &Docs, runtime: SessionRuntime) -> Section<ResolvedTools> {
     let mut merged = PermissionSettings::default();
     let mut sources = Vec::new();
     for (ToolsTable { permissions: table }, doc) in docs.parts::<ToolsTable>(Table::Tools)? {
         let shared = PermissionSettings::shared(&table);
         let (rules, scope) = match runtime {
-            Runtime::Host => (table.host, PermissionScope::Host),
-            Runtime::Sandbox => (table.sandbox, PermissionScope::Sandbox),
+            SessionRuntime::Host => (table.host, PermissionScope::Host),
+            SessionRuntime::Sandbox => (table.sandbox, PermissionScope::Sandbox),
         };
         for (settings, scope) in [
             (shared, PermissionScope::Shared),
@@ -823,8 +846,121 @@ mod tests {
         }
     }
 
-    fn run(t: &Tree, ws: &Workspace, runtime: Runtime) -> Result<Resolved, ConfigError> {
+    fn run(t: &Tree, ws: &Workspace, runtime: SessionRuntime) -> Result<Resolved, ConfigError> {
         resolve(ws, &t.paths, runtime, &GrantFilter::All)
+    }
+
+    #[test]
+    fn profiles_merge_by_name_and_committed_selections_need_trust() {
+        let t = tree();
+        let repo = t.home.join("app");
+        let ws = source(repo.clone());
+        write(
+            &t.global.join("config.toml"),
+            "[sessions.defaults]\nmodels='work'\n[models.profiles.work]\nmain='a/first'\nreviewer='@main:low'",
+        );
+        let shared = repo.join(".piton/config.toml");
+        write(
+            &shared,
+            "[sessions.defaults]\ncheckout='source'\nmodels='work'\n[models.profiles.work]\nmain='b/second:high'",
+        );
+        let inputs = trust_inputs(&ws, &t.paths).unwrap();
+        assert_eq!(inputs.grants.len(), 2);
+        assert!(
+            inputs
+                .grants
+                .iter()
+                .any(|grant| grant.as_str().starts_with("models.profiles.work = "))
+        );
+        let selected = |filter: &GrantFilter| {
+            let r = resolve(&ws, &t.paths, SessionRuntime::Sandbox, filter).unwrap();
+            let table = r.models.unwrap();
+            table.profiles["work"].choice(&["models", "profiles", "work"]).unwrap()
+        };
+        assert_eq!(selected(&GrantFilter::None).model.unwrap().provider, "a");
+        let trusted = selected(&GrantFilter::All);
+        assert_eq!(trusted.model.unwrap().id, "second");
+        assert_eq!(trusted.reviewer, crate::pi::models::Reviewer::default());
+        write(&shared, "[sessions.defaults]\nruntime='host'");
+        assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.is_err());
+        write(&shared, "[sessions.defaults]\nmodels='missing'");
+        assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.is_err());
+        write(&shared, "[models.profiles.work]\nreviewer='@main:invalid'");
+        let error = run(&t, &ws, SessionRuntime::Sandbox).unwrap().models.unwrap_err();
+        assert!(error.to_string().contains("models.profiles.work.reviewer"), "{error}");
+    }
+
+    #[test]
+    fn only_personal_files_may_set_local_launch_privileges() {
+        let t = tree();
+        let repo = t.home.join("repo");
+        let ws = source(repo.clone());
+        let local = repo.join(".piton/config.local.toml");
+        write(&local, "[sessions.defaults]\nruntime='host'\nmodels={main='a/b'}");
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(&repo)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            )
+        };
+        git(&["init", "-q"]);
+        let personal = run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.unwrap();
+        assert_eq!(personal.defaults.runtime, Some(SessionRuntime::Host));
+        git(&["add", "-f", ".piton/config.local.toml"]);
+        git(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.org",
+            "commit",
+            "-qm",
+            "fixture",
+        ]);
+        let clone = t.home.join("clone");
+        git(&["clone", "-q", "--local", ".", clone.to_str().unwrap()]);
+        assert!(
+            run(&t, &source(clone), SessionRuntime::Sandbox)
+                .unwrap()
+                .sessions
+                .is_err()
+        );
+        git(&["mv", "-f", ".piton/config.local.toml", ".piton/Config.Local.toml"]);
+        git(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.org",
+            "commit",
+            "-qm",
+            "different case",
+        ]);
+        let mixed = t.home.join("mixed");
+        git(&["clone", "-q", "--local", ".", mixed.to_str().unwrap()]);
+        // On a case-sensitive volume exercise the same path ambiguity with an untracked copy.
+        let lower = mixed.join(".piton/config.local.toml");
+        if !lower.exists() {
+            std::fs::copy(mixed.join(".piton/Config.Local.toml"), &lower).unwrap();
+        }
+        assert!(
+            run(&t, &source(mixed), SessionRuntime::Sandbox)
+                .unwrap()
+                .sessions
+                .is_err()
+        );
+        git(&["mv", "-f", ".piton/Config.Local.toml", ".piton/config.local.toml"]);
+        write(&t.global.join("config.toml"), "[trust]\nreconfirm='on-change'");
+        write(&local, "[trust]\nreconfirm='never'");
+        assert!(trust_inputs(&ws, &t.paths).is_err());
+        git(&["rm", "-q", "-f", ".piton/config.local.toml"]);
+        let elsewhere = repo.join("settings");
+        write(&elsewhere, "[sessions.defaults]\nruntime='host'");
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(elsewhere, local).unwrap();
+        assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.is_err());
     }
 
     /// The whole chain, every part: global tier, a parent folder, and the repository.
@@ -912,7 +1048,7 @@ canceled = "Canceled"
         );
         write(&repo.join(".piton/policies.md"), "repo policy\n");
 
-        let r = run(&t, &source(repo.clone()), Runtime::Sandbox).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Sandbox).unwrap();
         assert!(r.errors().is_empty(), "{:?}", r.errors());
         let s = r.sandbox.as_ref().unwrap();
         assert_eq!(s.presets, [crate::config::Preset::Rust, crate::config::Preset::Swift]);
@@ -1026,7 +1162,7 @@ canceled = "Canceled"
         assert!(r.watch.contains(&repo.join(".piton/config.local.toml")));
         assert!(r.files.iter().any(|f| f.path == repo.join(".piton/config.local.toml")));
 
-        let host = run(&t, &source(repo), Runtime::Host).unwrap();
+        let host = run(&t, &source(repo), SessionRuntime::Host).unwrap();
         let permissions = &host.tools.as_ref().unwrap().permissions.merged;
         assert_eq!(permissions.ask, ["write"]);
         assert_eq!(permissions.default_mode, Some(PermissionMode::Ask));
@@ -1041,21 +1177,21 @@ canceled = "Canceled"
             &repo.join(".piton/config.toml"),
             "[sandbox.filesystem]\n\"~/.ssh\" = \"read\"\n",
         );
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(r.sandbox.is_ok());
         assert!(r.tools.is_ok());
         // How trust is re-checked is the user's own.
         write(&repo.join(".piton/config.toml"), "[trust]\nreconfirm = \"on-change\"\n");
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.trust, Err(ConfigError::NotInProjectConfig { .. })));
         // Integrations are project only: a global [tracker] fails its part.
         write(&t.global.join("config.toml"), "[tracker]\nprovider = \"none\"\n");
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.tracker, Err(ConfigError::ProjectOnly { .. })));
         std::fs::remove_file(t.global.join("config.toml")).unwrap();
         // No table anywhere: the role is off, absent; `provider = "none"` turns it off with its file.
         write(&repo.join(".piton/config.toml"), "[tracker]\nprovider = \"none\"\n");
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert_eq!(r.forge.unwrap(), Role::Off(RoleOff::Absent));
         assert_eq!(
             r.tracker.unwrap(),
@@ -1065,11 +1201,11 @@ canceled = "Canceled"
         );
         // A secret in a shared file.
         write(&repo.join(".piton/config.toml"), "[web_search]\napi_key = \"k\"\n");
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.web_search, Err(ConfigError::LocalOnly { .. })));
         // A username in a shared file.
         write(&repo.join(".piton/config.toml"), "[branches]\nusername = \"me\"\n");
-        let r = run(&t, &source(repo), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo), SessionRuntime::Host).unwrap();
         assert!(matches!(r.branches, Err(ConfigError::NotInProjectConfig { .. })));
     }
 
@@ -1112,7 +1248,7 @@ deny = ["bash(rm *)"]
             "only the repository's committed file"
         );
 
-        let none = resolve(&ws, &t.paths, Runtime::Host, &GrantFilter::None).unwrap();
+        let none = resolve(&ws, &t.paths, SessionRuntime::Host, &GrantFilter::None).unwrap();
         let permissions = &none.tools.as_ref().unwrap().permissions.merged;
         assert_eq!(permissions.allow, ["read"], "the user's own allow stays");
         assert_eq!(permissions.deny, ["bash(rm *)"], "restrictions always apply");
@@ -1140,7 +1276,7 @@ deny = ["bash(rm *)"]
         assert_eq!(presets, ["node", "rust"]);
         assert_eq!(launch.untrusted.len(), 2, "swift and /w");
 
-        let all = resolve(&ws, &t.paths, Runtime::Host, &GrantFilter::All).unwrap();
+        let all = resolve(&ws, &t.paths, SessionRuntime::Host, &GrantFilter::All).unwrap();
         assert_eq!(
             all.tools.as_ref().unwrap().permissions.merged.allow,
             ["bash(*)", "read"]
@@ -1160,7 +1296,7 @@ deny = ["bash(rm *)"]
             &repo.join(".piton/mcp.json"),
             r#"{"mcpServers":{"my_server":{"command":"b"}}}"#,
         );
-        let r = run(&t, &source(repo), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo), SessionRuntime::Host).unwrap();
         assert!(matches!(r.mcp, Err(ConfigError::Conflict { .. })));
         // An untrusted project's files can't break the global servers pi loads there.
         assert_eq!(r.mcp_global.unwrap().servers[0].name, "my-server");
@@ -1177,7 +1313,7 @@ deny = ["bash(rm *)"]
         };
         write(&t.global.join("mcp.json"), &server("shared"));
         write(&t.global.join("mcp.local.json"), &server("own"));
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         let names: Vec<_> = r.mcp.unwrap().servers.into_iter().map(|s| s.name).collect();
         assert_eq!(names, ["shared", "own"]);
 
@@ -1188,7 +1324,7 @@ deny = ["bash(rm *)"]
             repo.join(".piton/mcp.local.json"),
         ] {
             write(&file, &server("theirs"));
-            let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+            let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
             assert!(
                 matches!(&r.mcp, Err(ConfigError::GlobalOnly { path, key }) if *path == file && key == "mcpServers.theirs.auth"),
                 "{}: {:?}",
@@ -1209,7 +1345,7 @@ deny = ["bash(rm *)"]
             &repo.join(".piton/config.toml"),
             "[branches]\nunknown = 1\n[tools.permissions]\nallow = [\"read\"]\n",
         );
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.branches, Err(ConfigError::Invalid { .. })));
         assert_eq!(r.tools.as_ref().unwrap().permissions.merged.allow, ["read"]);
         assert!(r.tracker.is_ok() && r.mcp.is_ok() && r.policies.is_ok() && r.instructions.is_ok());
@@ -1219,7 +1355,7 @@ deny = ["bash(rm *)"]
             &t.global.join("config.toml"),
             "[branches]\nformt = 1\n[sandbox]\npresets = [\"rust\"]\n",
         );
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.branches, Err(ConfigError::Invalid { .. })));
         assert_eq!(r.sandbox.as_ref().unwrap().presets, [crate::config::Preset::Rust]);
         assert_eq!(
@@ -1233,7 +1369,7 @@ deny = ["bash(rm *)"]
         std::fs::remove_file(t.global.join("config.toml")).unwrap();
 
         write(&repo.join(".piton/config.toml"), "[tools.permissions\n");
-        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.tools, Err(ConfigError::Invalid { .. })));
         assert!(matches!(r.sandbox, Err(ConfigError::Invalid { .. })));
         assert!(r.mcp.is_ok() && r.policies.is_ok());
@@ -1264,7 +1400,7 @@ deny = ["bash(rm *)"]
             },
         };
         assert!(resolve_launch(&ws, &t.paths, &GrantFilter::All).is_ok());
-        let r = run(&t, &ws, Runtime::Sandbox).unwrap();
+        let r = run(&t, &ws, SessionRuntime::Sandbox).unwrap();
         assert!(r.errors().is_empty(), "{:?}", r.errors());
         let permissions = &r.tools.as_ref().unwrap().permissions.merged;
         assert_eq!(permissions.deny, ["bash(*)"]);
@@ -1283,7 +1419,7 @@ deny = ["bash(rm *)"]
         let dir = repo.join(".piton");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let result = run(&t, &source(repo), Runtime::Host);
+        let result = run(&t, &source(repo), SessionRuntime::Host);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(result, Err(ConfigError::Read { .. })));
     }

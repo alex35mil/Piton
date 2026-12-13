@@ -177,7 +177,7 @@ pub fn profile_entries(profile: Profile) -> ProfileEntries {
             services: Vec::new(),
         },
         Profile::Standard => standard,
-        // Every Unix socket, Git's control files, and launching apps: close to host mode.
+        // Every Unix socket, Git's control files, and launching apps: close to the host runtime.
         Profile::Yolo => ProfileEntries {
             unix_socket_connections: &["$SSH_AUTH_SOCK", "/"],
             allow_git_control_files: true,

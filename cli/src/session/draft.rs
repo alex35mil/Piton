@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::SessionKey;
-use crate::{launch::LaunchMode, pi::models::ModelChoice, relations::TrackerItem};
+use crate::{launch::SessionRuntime, pi::models::ModelChoice, relations::TrackerItem};
 
 /// A draft's identity: a UUID the client makes when its prompt box opens, so saves racing the first one never make two.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -51,12 +51,12 @@ pub enum DraftTarget {
     NewSession {
         project: PathBuf,
         checkout: NewCheckout,
-        mode: LaunchMode,
+        runtime: SessionRuntime,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<TrackerItem>,
         /// The model and thinking level it launches with; unchosen ones are pi's defaults.
         #[serde(default, skip_serializing_if = "ModelChoice::is_empty")]
-        choice: ModelChoice,
+        choice: Box<ModelChoice>,
     },
     /// An existing session's prompt box: a live session's composer, or a failed first run's prompt to retry.
     Session { session: SessionKey },
@@ -109,9 +109,9 @@ mod tests {
         let target = DraftTarget::NewSession {
             project: "/p/app".into(),
             checkout: NewCheckout::Worker { name: "fix".into() },
-            mode: LaunchMode::Sandbox,
+            runtime: SessionRuntime::Sandbox,
             item: None,
-            choice: ModelChoice::default(),
+            choice: Box::default(),
         };
         let json = serde_json::to_value(&target).unwrap();
         assert_eq!(json["checkout"], serde_json::json!({"kind": "worker", "name": "fix"}));
@@ -120,17 +120,17 @@ mod tests {
         let chosen = DraftTarget::NewSession {
             project: "/p/app".into(),
             checkout: NewCheckout::NewWorker,
-            mode: LaunchMode::Host,
+            runtime: SessionRuntime::Host,
             item: None,
-            choice: ModelChoice::new(
+            choice: Box::new(ModelChoice::new(
                 Some(crate::pi::models::ModelRef::new("anthropic", "claude-sonnet-4")),
                 Some(crate::pi::models::ThinkingLevel::High),
-            ),
+            )),
         };
         let json = serde_json::to_value(&chosen).unwrap();
         assert_eq!(
             json["choice"],
-            serde_json::json!({"model": {"provider": "anthropic", "id": "claude-sonnet-4"}, "thinking": "high"})
+            serde_json::json!({"model": {"provider": "anthropic", "id": "claude-sonnet-4"}, "thinking": "high", "reviewer": {"kind":"follow"}})
         );
         assert_eq!(serde_json::from_value::<DraftTarget>(json).unwrap(), chosen);
         assert_eq!(DraftTarget::Session { session: 7 }.session(), Some(7));

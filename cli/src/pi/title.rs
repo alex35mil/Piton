@@ -1,12 +1,11 @@
-//! A session's title from its first prompt: a one-off `pi --print` in the workspace's launch, with the `[models]
-//! titles` model (unset: pi's default) and only the extension that provides it. No session file, tools, skills, context
+//! A session's title from its first prompt: a one-off `pi --print` in the workspace's launch, with the chosen title model (unset: pi's default) and only the extension that provides it. No session file, tools, skills, context
 //! files, prompt templates, or themes; the prompt goes on stdin, so pi never expands `@file` in it. A failure or timeout
 //! is a typed error the caller shows; there's no fallback title.
 
 use std::{path::Path, time::Duration};
 
 use super::providers::{self, Found, Key, LookupError};
-use crate::launch::{self, LaunchMode, oneoff};
+use crate::launch::{self, SessionRuntime, oneoff};
 
 /// What a title run needs from the daemon.
 pub struct Context<'a> {
@@ -18,18 +17,19 @@ pub struct Context<'a> {
     pub providers: &'a providers::Cache,
 }
 
-/// The title for `prompt` in `workspace`'s launch in `mode`, with its `[models] titles` model, within [`TIMEOUT`]
+/// The title for `prompt` in `workspace`'s launch in `runtime`, with its selected title model, within [`TIMEOUT`]
 /// (preparing the launch, looking up the provider, and pi's answer together). `trust` reads the user's decision for
 /// the workspace's repository: the run gets the grants and project trust a session there would.
 pub async fn for_workspace(
     context: &Context<'_>,
     workspace: &Path,
-    mode: LaunchMode,
+    runtime: SessionRuntime,
     trust: &Trust<'_>,
     prompt: &str,
+    pattern: Option<&str>,
 ) -> Result<Title, TitleError> {
     // One deadline for the whole title; the children of a run that's dropped are killed with it.
-    tokio::time::timeout(TIMEOUT, within(context, workspace, mode, trust, prompt))
+    tokio::time::timeout(TIMEOUT, within(context, workspace, runtime, trust, prompt, pattern))
         .await
         .unwrap_or(Err(TitleError::TimedOut { after: TIMEOUT }))
 }
@@ -41,27 +41,28 @@ pub type Trust<'a> =
 async fn within(
     context: &Context<'_>,
     workspace: &Path,
-    mode: LaunchMode,
+    runtime: SessionRuntime,
     trust: &Trust<'_>,
     prompt: &str,
+    pattern: Option<&str>,
 ) -> Result<Title, TitleError> {
     let config = context.config;
-    match mode {
-        LaunchMode::Sandbox => launch::check_workspace_links(workspace)?,
-        LaunchMode::Host => {}
+    match runtime {
+        SessionRuntime::Sandbox => launch::check_workspace_links(workspace)?,
+        SessionRuntime::Host => {}
     }
     let workspace = launch::resolve_workspace(workspace)?;
     let state = trust(&workspace)?;
     let filter = state.filter();
     let launch_config = launch::resolve_config(config, &workspace, &filter)?;
-    let pattern = model(config, &workspace, &filter)?;
+    let pattern = pattern.map(str::to_owned);
     let prepared = launch::prepare(
         config,
         context.integrations,
         &launch_config,
         context.base_env,
         &workspace.path,
-        mode,
+        runtime,
     )
     .await?;
     let run = oneoff::Launch::new(config, prepared, &launch_config.levels);
@@ -71,7 +72,7 @@ async fn within(
     let key = Key {
         package: providers::package(pi_program, run.env())?,
         checkout: workspace.checkout.clone(),
-        mode,
+        runtime,
         project_trusted,
         pattern,
     };
@@ -104,19 +105,6 @@ async fn within(
         prompt,
     )
     .await
-}
-
-/// `[models] titles` of `workspace`'s chain; a broken `[models]` is a lookup failure naming the problem.
-fn model(
-    config: &crate::config::DaemonConfig,
-    workspace: &crate::project::Workspace,
-    filter: &crate::config::GrantFilter,
-) -> Result<Option<String>, TitleError> {
-    let failed = |e: crate::config::ConfigError| LookupError::Failed { message: e.to_string() };
-    let resolved =
-        crate::config::resolve(workspace, &config.paths, crate::config::Runtime::Host, filter).map_err(failed)?;
-    let models = resolved.models.map_err(failed)?;
-    Ok(models.titles.map(|pattern| pattern.as_str().to_string()))
 }
 
 /// How long pi may take to answer.
@@ -186,8 +174,10 @@ pub fn command_line(pi: &[String], found: &Found, project_trusted: bool) -> Vec<
     argv.extend([
         "--system-prompt".into(),
         INSTRUCTIONS.into(),
+        "--provider".into(),
+        found.model.provider.clone(),
         "--model".into(),
-        found.model.clone(),
+        found.model.id.clone(),
     ]);
     argv
 }
@@ -282,7 +272,7 @@ mod tests {
     async fn title_from(answer: &str, timeout: Duration) -> Result<Title, TitleError> {
         let (dir, launch) = fake(answer);
         let found = Found {
-            model: "faux/faux-1".into(),
+            model: crate::pi::models::ModelRef::new("faux", "faux-1"),
             extension: None,
         };
         let tokens = std::sync::Arc::new(crate::agent::Tokens::default());
@@ -320,8 +310,7 @@ mod tests {
     }
 
     /// A real title, from a host shell: this user's pi, in `PITON_TITLE_WORKSPACE` (a real project, so its environment
-    /// is a session's there; else a scratch repository) with the daemon's environment and that workspace's `[models]
-    /// titles`, on the host and in the sandbox (through the built `piton` in `PITON_TEST_HELPER`, the sandbox helper).
+    /// is a session's there; else a scratch repository) with the daemon's environment and the chosen title model, on the host and in the sandbox (through the built `piton` in `PITON_TEST_HELPER`, the sandbox helper).
     /// A scratch repository takes the model from `PITON_TITLE_MODEL`. With fnox when it's used, as a launch is; the
     /// state folder is a scratch one, so the helper's report to the agent socket fails harmlessly (only a filtered
     /// network's gate needs it) and the running daemon is never touched.
@@ -344,31 +333,11 @@ mod tests {
                         .unwrap()
                         .success()
                 );
-                if let Ok(model) = std::env::var("PITON_TITLE_MODEL") {
-                    std::fs::write(
-                        repo.join(".piton/config.local.toml"),
-                        format!("[models]\ntitles = {model:?}\n"),
-                    )
-                    .unwrap();
-                }
                 repo
             }
         };
         let mut config = crate::config::DaemonConfig::for_tests();
         config.socket = dir.path().join("state/piton.sock");
-        // `PITON_TITLE_MODEL` with a real workspace: a scratch global tier sets it, so the user's files stay as they are.
-        if let (Some(_), Ok(model)) = (
-            std::env::var_os("PITON_TITLE_WORKSPACE"),
-            std::env::var("PITON_TITLE_MODEL"),
-        ) {
-            config.paths.global = dir.path().join("global");
-            std::fs::create_dir_all(&config.paths.global).unwrap();
-            std::fs::write(
-                config.paths.global.join("config.toml"),
-                format!("[models]\ntitles = {model:?}\n"),
-            )
-            .unwrap();
-        }
         std::fs::create_dir_all(dir.path().join("state")).unwrap();
         let base_env = crate::launch::login_shell_env()
             .await
@@ -384,36 +353,48 @@ mod tests {
             providers: &cache,
         };
         let trust = |_: &crate::project::Workspace| Ok(crate::trust::TrustState::NothingToTrust);
-        let modes = match std::env::var_os("PITON_TEST_HELPER") {
-            Some(_) => vec![LaunchMode::Host, LaunchMode::Sandbox],
-            None => vec![LaunchMode::Host],
+        let runtimes = match std::env::var_os("PITON_TEST_HELPER") {
+            Some(_) => vec![SessionRuntime::Host, SessionRuntime::Sandbox],
+            None => vec![SessionRuntime::Host],
         };
-        for mode in modes {
+        for runtime in runtimes {
             let started = std::time::Instant::now();
             let title = for_workspace(
                 &context,
                 &repo,
-                mode,
+                runtime,
                 &trust,
                 "add a dark mode toggle to the settings screen",
+                std::env::var("PITON_TITLE_MODEL").ok().as_deref(),
             )
             .await
-            .unwrap_or_else(|e| panic!("{mode:?}: {e}"));
-            eprintln!("{mode:?}: {:?} in {}ms", title.as_str(), started.elapsed().as_millis());
+            .unwrap_or_else(|e| panic!("{runtime:?}: {e}"));
+            eprintln!(
+                "{runtime:?}: {:?} in {}ms",
+                title.as_str(),
+                started.elapsed().as_millis()
+            );
             assert!(!title.as_str().is_empty());
             // Again: the provider lookup is cached now, so this is the launch and pi's answer alone.
             let started = std::time::Instant::now();
-            for_workspace(&context, &repo, mode, &trust, "fix the login redirect loop")
-                .await
-                .unwrap_or_else(|e| panic!("{mode:?}, cached: {e}"));
-            eprintln!("{mode:?}, cached: {}ms", started.elapsed().as_millis());
+            for_workspace(
+                &context,
+                &repo,
+                runtime,
+                &trust,
+                "fix the login redirect loop",
+                std::env::var("PITON_TITLE_MODEL").ok().as_deref(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{runtime:?}, cached: {e}"));
+            eprintln!("{runtime:?}, cached: {}ms", started.elapsed().as_millis());
         }
     }
 
     #[test]
     fn the_command_loads_only_the_provider_s_extension() {
         let found = Found {
-            model: "claude-code/claude-haiku-4-5".into(),
+            model: crate::pi::models::ModelRef::new("claude-code", "claude-haiku-4-5"),
             extension: Some("/x/pi-claude-code/src/index.ts".into()),
         };
         let argv = command_line(&["pi".into()], &found, false);
@@ -421,12 +402,13 @@ mod tests {
         assert_eq!(argv[0], "pi");
         assert!(at("--no-extensions") < at("--extension"));
         assert_eq!(argv[at("--extension") + 1], "/x/pi-claude-code/src/index.ts");
-        assert_eq!(argv[at("--model") + 1], "claude-code/claude-haiku-4-5");
+        assert_eq!(argv[at("--provider") + 1], "claude-code");
+        assert_eq!(argv[at("--model") + 1], "claude-haiku-4-5");
         assert!(argv.contains(&"--no-approve".to_string()));
         assert!(argv.contains(&"--no-session".to_string()) && argv.contains(&"--no-tools".to_string()));
 
         let builtin = Found {
-            model: "openai/gpt".into(),
+            model: crate::pi::models::ModelRef::new("openai", "gpt"),
             extension: None,
         };
         let argv = command_line(&["/opt/pi".into(), "--offline".into()], &builtin, true);

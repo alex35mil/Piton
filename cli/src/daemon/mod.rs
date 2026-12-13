@@ -10,6 +10,8 @@ mod awake;
 mod context;
 mod control;
 mod credentials;
+mod defaults;
+pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod limits;
 mod models;
@@ -65,7 +67,7 @@ pub use self::{
 };
 use crate::{
     config::DaemonConfig,
-    launch::{self, Env, LaunchError, LaunchMode, SessionArg},
+    launch::{self, Env, LaunchError, SessionArg, SessionRuntime},
     project::{Relation, Workspace},
     session::{self, Hooks, LaunchSpec, SessionHandle, SessionKey, StopReason, lock},
 };
@@ -556,7 +558,8 @@ impl Daemon {
         trust: &crate::trust::TrustState,
     ) -> Result<SessionHandle, LaunchError> {
         let config = self.config();
-        let (mode, mut env, origins, mut policy, proxy, mut commands, warnings, agent_dirs, sockets) = match prepared {
+        let (runtime, mut env, origins, mut policy, proxy, mut commands, warnings, agent_dirs, sockets) = match prepared
+        {
             launch::Prepared::Host { env, origins, proxy } => {
                 // pi's agent directories as the sandbox would name them: the host's (the daemon's environment) and
                 // this launch's (its environment).
@@ -571,7 +574,7 @@ impl Daemon {
                 };
                 let agent_dirs = [named(&self.base_env), named(&env)];
                 (
-                    LaunchMode::Host,
+                    SessionRuntime::Host,
                     env,
                     origins,
                     None,
@@ -613,7 +616,7 @@ impl Daemon {
                     crate::log!("sandbox in {}: {warning}", workspace.path.display());
                 }
                 (
-                    LaunchMode::Sandbox,
+                    SessionRuntime::Sandbox,
                     env,
                     origins,
                     Some(resolution.policy),
@@ -676,7 +679,8 @@ impl Daemon {
         // The session's view, which `piton` inside it asks for (`facts`). The grants it keeps are the launch's: a commit
         // or trust decision made during the session doesn't widen them.
         let facts = crate::agent::facts::Facts {
-            runtime: crate::agent::facts::FactRuntime::of(mode),
+            reviewer: Default::default(),
+            runtime,
             grants: trust.filter(),
             protected,
             global: config.paths.global.clone(),
@@ -775,7 +779,7 @@ impl Daemon {
         let spec = LaunchSpec {
             key,
             workspace,
-            mode,
+            runtime,
             session,
             env,
             launch_token: tokens.launch,
@@ -792,9 +796,9 @@ impl Daemon {
             project_trusted: trust.pi_trusts(),
             package,
             name,
-            context_mode: match mode {
-                LaunchMode::Host => session::context::Mode::Host,
-                LaunchMode::Sandbox => session::context::Mode::Sandbox {
+            context_runtime: match runtime {
+                SessionRuntime::Host => session::context::RuntimeDetails::Host,
+                SessionRuntime::Sandbox => session::context::RuntimeDetails::Sandbox {
                     profile: launch_config
                         .sandbox
                         .profile
@@ -821,7 +825,7 @@ impl Daemon {
             Ok(handle) => handle,
             Err(e) => {
                 self.agent_tokens.forget(key);
-                crate::log!("launch failed in {workspace_text} ({mode:?}, {resume}): {e}");
+                crate::log!("launch failed in {workspace_text} ({runtime:?}, {resume}): {e}");
                 return Err(e);
             }
         };
@@ -830,7 +834,7 @@ impl Daemon {
             self.agent_tokens.pi_started(key, pid as i32);
         }
         crate::log!(
-            "session {key}: launched pid {} in {workspace_text} ({mode:?}, {resume})",
+            "session {key}: launched pid {} in {workspace_text} ({runtime:?}, {resume})",
             handle.snapshot().pid.map_or_else(|| "?".into(), |p| p.to_string())
         );
         lock(&self.limits).launched(key, limits_scopes);
@@ -851,16 +855,16 @@ impl Daemon {
     pub async fn launch_in(
         self: &Arc<Self>,
         workspace: &Path,
-        mode: LaunchMode,
+        runtime: SessionRuntime,
         session: SessionArg,
         key: SessionKey,
         name: Option<String>,
     ) -> Result<SessionHandle, LaunchError> {
-        match mode {
-            LaunchMode::Sandbox => {
+        match runtime {
+            SessionRuntime::Sandbox => {
                 launch::check_workspace_links(workspace).inspect_err(|e| crate::log!("launch refused: {e}"))?;
             }
-            LaunchMode::Host => {}
+            SessionRuntime::Host => {}
         }
         let workspace = launch::resolve_workspace(workspace).inspect_err(|e| crate::log!("launch refused: {e}"))?;
         let config = self.config();
@@ -896,7 +900,7 @@ impl Daemon {
             &launch_config,
             &self.base_env,
             &workspace.path,
-            mode,
+            runtime,
         )
         .await
         .inspect_err(|e| crate::log!("launch refused: {e}"))?;

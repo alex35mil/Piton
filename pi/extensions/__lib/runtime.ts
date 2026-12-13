@@ -5,12 +5,12 @@
  * host.
  */
 
-import { channel, sessionFacts, type Runtime } from "./agent.js"
+import { channel, sessionFacts, type SessionRuntime } from "./agent.js"
 
-export type { Runtime } from "./agent.js"
+export type { SessionRuntime } from "./agent.js"
 
 /** The current runtime: the session's, or the host outside one. Rejects when the daemon can't be asked. */
-export async function currentRuntime(env: NodeJS.ProcessEnv = process.env): Promise<Runtime> {
+export async function currentRuntime(env: NodeJS.ProcessEnv = process.env): Promise<SessionRuntime> {
     const current = channel(env)
     switch (current.kind) {
         case "noSession":

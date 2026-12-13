@@ -11,6 +11,7 @@ pub mod models;
 pub mod permissions;
 pub mod rules;
 pub mod sandbox;
+pub mod sessions;
 pub mod tools;
 pub mod tracker;
 pub mod trust;
@@ -32,6 +33,7 @@ pub use self::{
         Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, Preset, Profile, SandboxSettings, SandboxTable,
         ServiceKey, ServiceName, Silence, SilenceTarget,
     },
+    sessions::SessionsTable,
     tools::ToolsTable,
     tracker::TrackerTable,
     trust::{Reconfirm, TrustTable},
@@ -55,10 +57,11 @@ pub enum Table {
     Rules,
     Workflows,
     Models,
+    Sessions,
 }
 
 impl Table {
-    pub const ALL: [Table; 11] = [
+    pub const ALL: [Table; 12] = [
         Table::Sandbox,
         Table::Workers,
         Table::Tools,
@@ -70,6 +73,7 @@ impl Table {
         Table::Rules,
         Table::Workflows,
         Table::Models,
+        Table::Sessions,
     ];
 
     /// The table's name in the file.
@@ -86,6 +90,7 @@ impl Table {
             Table::Rules => "rules",
             Table::Workflows => "workflows",
             Table::Models => "models",
+            Table::Sessions => "sessions",
         }
     }
 
@@ -108,7 +113,8 @@ impl Table {
             | Table::Trust
             | Table::Rules
             | Table::Workflows
-            | Table::Models => None,
+            | Table::Models
+            | Table::Sessions => None,
         }
     }
 }

@@ -41,7 +41,7 @@ async function waitLive(c, key) {
 /// The faux model makes the project's titles, so a draft's session gets past its title step.
 async function writeTitleModel(ctx) {
     mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
-    writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[models]\ntitles = "faux/faux-1"\n');
+    writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults.models]\ntitles = "faux/faux-1"\n');
 }
 
 /// A live session whose first prompt ("hi") is answered and settled, watched by `c`: what a test that sends its own
@@ -63,7 +63,7 @@ function setup(options = {}) {
     const root = join(dir, "Projects");
     const ws = join(root, "ws");
     const agent = options.agentApart ? realpathSync(mkdtempSync(join(tmpdir(), "piton-view-agent-"))) : join(dir, "agent");
-    mkdirSync(join(ws, ".git"), { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main", ws]);
     mkdirSync(join(root, "group", "inner", ".git"), { recursive: true });
     if (!options.agentApart) mkdirSync(agent);
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
@@ -211,6 +211,11 @@ const tests = {
         assert.equal(facts.workspace.path, realpathSync(ctx.ws));
         assert.deepEqual(facts.workspace.relation, { kind: "source" });
         assert.deepEqual(await agentRequest(childRelay, token, { type: "facts" }), facts);
+        assert.deepEqual(facts.reviewer, { kind: "follow" });
+        const reviewer = { kind: "fixed", model: { provider: "faux", id: "faux-2" }, thinking: "low" };
+        await c.req("session.set_reviewer", { session: key, reviewer });
+        assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewer, reviewer);
+        assert.deepEqual((await c.req("sessions.list")).sessions.find(s => s.key === key).reviewer, reviewer);
         const childWrite = await agentRequest(childRelay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
         assert.deepEqual([childWrite.type, childWrite.why, childWrite.caller], ["refused", "not_allowed", "pi_child"]);
         assert.equal((await agentRequest(socket, token, { type: "facts" })).reason, "wrong_process", "not pi's, nor started by it");
@@ -412,6 +417,12 @@ const tests = {
         // A repository with nothing to trust, and no `.piton/`, opens as not set up.
         const plain = await c.req("project.open", { project: ctx.ws });
         assert.deepEqual([plain.state, plain.project.workflows], ["ready", "not_set_up"]);
+        assert.deepEqual([plain.project.defaults.checkout.kind, plain.project.defaults.runtime], ["new_worker", "sandbox"]);
+        mkdirSync(join(ctx.ws, ".piton"));
+        writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\ncheckout="source"\nruntime="host"\nmodels="team"\n[models.profiles.team]\nmain="faux/faux-2:low"\nreviewer="@main:high"\n');
+        const configured = (await c.req("project.open", { project: ctx.ws })).project.defaults;
+        assert.deepEqual([configured.checkout.kind, configured.runtime, configured.choice.model.id, configured.choice.reviewer.thinking],
+            ["source", "host", "faux-2", "high"]);
         c.close();
     },
 
@@ -645,8 +656,8 @@ const tests = {
         // A new session's first prompt takes its draft's images: pi gets them (the user item shows an image).
         await writeTitleModel(ctx);
         await c.req("draft.attach", { draft: "img-2", image: "b1", target, mime_type: "image/png", data: png, at: 5 });
-        await c.req("draft.save", { draft: "img-2", target, text: "what's this", at: 6 });
-        const { session } = await c.req("session.create", { draft: "img-2" });
+        const imageSave = await c.req("draft.save", { draft: "img-2", target, text: "what's this", at: 6 });
+        const { session } = await c.req("session.create", { draft: "img-2", expected:imageSave.draft.target });
         await waitLive(c, session.key);
         await c.req("session.watch", { session: session.key });
         await c.wait(() => c.model(session.key).items.some((i) => i.type === "assistant" && !i.streaming), 20000);
@@ -673,8 +684,11 @@ const tests = {
 
         // A new session's draft made by an image takes later choices: retargeted, it's created with them.
         await c.req("draft.attach", { draft: "img-6", image: "f1", target, mime_type: "image/png", data: png, at: 10 });
-        await c.req("draft.retarget", { draft: "img-6", target: { ...target, choice: { model: { provider: "faux", id: "faux-2" } } } });
-        const { session: retargeted } = await c.req("session.create", { draft: "img-6" });
+        const changed = { ...target, choice: { model: { provider: "faux", id: "faux-2" } } };
+        await c.req("draft.retarget", { draft: "img-6", target: changed });
+        const stale = await c.reqRaw("session.create", {draft:"img-6", expected:target});
+        assert.equal(stale.ok,false, "a stale device cannot launch another device's target");
+        const { session: retargeted } = await c.req("session.create", { draft: "img-6", expected:changed });
         await waitLive(c, retargeted.key);
         await c.req("session.watch", { session: retargeted.key });
         const model = () => c.model(retargeted.key).state?.model?.id;
@@ -775,11 +789,11 @@ const tests = {
         assert.deepEqual(listed.models.find((m) => m.id === "faux-1").thinking, ["off"]);
         assert.ok(listed.models.find((m) => m.id === "faux-2").thinking.includes("high"), "faux-2 reasons");
         // A draft's choice launches its session with it.
-        const target = { ...newSession(ctx.ws), choice: { model: { provider: "faux", id: "faux-2" }, thinking: "low" } };
+        const target = { ...newSession(ctx.ws), choice: { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewer: { kind: "follow" }, titles: "faux/faux-1" } };
         await c.req("draft.save", { draft: "models-e2e", target, text: "hi", at: 1 });
         assert.deepEqual((await c.req("sessions.list")).drafts[0].target.choice, target.choice);
         await writeTitleModel(ctx);
-        const { session } = await c.req("session.create", { draft: "models-e2e" });
+        const { session } = await c.req("session.create", { draft: "models-e2e", expected:target });
         await waitLive(c, session.key);
         await c.req("session.watch", { session: session.key });
         const state = () => c.model(session.key).state;
@@ -819,9 +833,9 @@ const tests = {
         await writeTitleModel(ctx);
         // A provider pi doesn't have fails the launch. (An unknown id of a known provider doesn't: pi runs it as a custom
         // model id, and the provider refuses it at the first turn.)
-        const target = { ...newSession(ctx.ws), choice: { model: { provider: "gone", id: "model" } } };
+        const target = { ...newSession(ctx.ws), choice: { model: { provider: "gone", id: "model" }, reviewer: { kind: "follow" }, titles: "faux/faux-1" } };
         await c.req("draft.save", { draft: "models-retry", target, text: "hi", at: 1 });
-        const { session } = await c.req("session.create", { draft: "models-retry" });
+        const { session } = await c.req("session.create", { draft: "models-retry", expected:target });
         const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === session.key);
         let failed;
         for (let i = 0; i < 400 && failed?.state !== "failed"; i++) {
@@ -834,11 +848,41 @@ const tests = {
         const listed = await c.req("models.list", { session: session.key });
         assert.ok(listed.models.some((m) => m.id === "faux-2"));
         await c.req("session.choose", { session: session.key, model: { provider: "faux", id: "faux-2" } });
-        assert.deepEqual((await entry()).choice, { model: { provider: "faux", id: "faux-2" } });
+        assert.deepEqual((await entry()).choice, { model: { provider: "faux", id: "faux-2" }, reviewer: { kind: "follow" } });
         await c.req("session.retry", { session: session.key });
         await waitLive(c, session.key);
         await c.req("session.watch", { session: session.key });
         await c.wait(() => c.model(session.key).state?.model?.id === "faux-2", 20000);
+        c.close();
+    },
+
+    async "models: retry changes the still-running pi after a first prompt preflight refusal"(ctx) {
+        const c = viewClient(ctx, "mac");
+        writeFileSync(join(ctx.env.PI_CODING_AGENT_DIR, "settings.json"), JSON.stringify({
+            extensions: [ext], modelThinkingLevels: { "faux/faux-2": "high" }
+        }));
+        writeFileSync(join(ctx.env.PI_CODING_AGENT_DIR, "models.json"), JSON.stringify({
+            providers: { unconfigured: { baseUrl: "http://127.0.0.1:1", api: "openai-completions",
+                apiKey: "$PITON_TEST_MISSING_KEY", models: [{id: "test"}] },
+                gateway: {baseUrl:"http://127.0.0.1:1",api:"openai-completions",apiKey:"fixture",
+                    models: [{id:"unconfigured/test"}]} },
+        }));
+        const target = { ...newSession(ctx.ws), choice: { model: { provider: "unconfigured", id: "test" } } };
+        const { session } = await c.req("session.create", { target, title: "Preflight", text: "hi" });
+        let entry;
+        for (let i = 0; i < 200 && entry?.state !== "failed"; i++) {
+            entry = (await c.req("sessions.list")).sessions.find(s => s.key === session.key);
+            await sleep(50);
+        }
+        assert.deepEqual([entry.state, entry.step], ["failed", "prompt"], JSON.stringify(entry));
+        const listed = await c.req("models.list", {session:session.key});
+        assert.equal(listed.models.find(m => m.id === "faux-2").default_thinking, "high");
+        await c.req("session.choose", { session: session.key, model: {provider:"faux",id:"faux-2"} });
+        await c.req("session.retry", {session:session.key});
+        await waitLive(c, session.key);
+        await c.req("session.watch", {session:session.key});
+        await c.wait(() => c.model(session.key).state?.model?.id === "faux-2" &&
+            c.model(session.key).state?.thinking_level === "high", 20000);
         c.close();
     },
 
@@ -1185,7 +1229,7 @@ const tests = {
         assert.deepEqual(kept.map((d) => d.text), ["a whole thought"], "the draft survives a restart");
 
         // Submitting with no title model: the session is created, the title step fails, and the prompt stays with it.
-        const { session: draft } = await c.req("session.create", { draft: draftKey });
+        const { session: draft } = await c.req("session.create", { draft: draftKey, expected:kept[0].target });
         const failed = await until(draft.key, (e) => e.state === "failed", "failed");
         assert.deepEqual([failed.run, failed.step, failed.error.kind], ["first", "title", "title"]);
         assert.deepEqual([failed.draft.key, failed.draft.text], [draftKey, "a whole thought"]);
@@ -1197,7 +1241,8 @@ const tests = {
         await c.req("draft.save", { draft: draftKey, target: { kind: "session", session: draft.key }, text: "a whole thought", at: 11 });
         // A title model fixes it: the retry runs the steps from there, and the title names pi's session.
         mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
-        writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[models]\ntitles = "faux/faux-1"\n');
+        writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults.models]\ntitles = "faux/faux-1"\n');
+        await c.req("session.choose", { session: draft.key, titles: "faux/faux-1" });
         await c.req("session.retry", { session: draft.key });
         const lived = await until(draft.key, (e) => e.state === "live", "went live");
         assert.equal(lived.title, "echo: a whole thought", "the faux model echoes the prompt as the title");
@@ -1377,8 +1422,8 @@ const tests = {
         // A tracker item: its title is the session's (no title step), and it names the worker and becomes the worker's
         // item. Its prompt is the item's (the app sends what the daemon gave it).
         const item = { id: "github:me/repo#12", reference: "#12", title: "Fix login flow" };
-        await c.req("draft.save", { draft: "item-12", target: newSession(repo, "new_worker", "host", item), text: "/task #12 Fix login flow ", at: 1 });
-        const { session: drafted } = await c.req("session.create", { draft: "item-12" });
+        const trackerSave = await c.req("draft.save", { draft: "item-12", target: newSession(repo, "new_worker", "host", item), text: "/task #12 Fix login flow ", at: 1 });
+        const { session: drafted } = await c.req("session.create", { draft: "item-12", expected:trackerSave.draft.target });
         assert.equal(drafted.title, "Fix login flow");
         let itemSession;
         for (let i = 0; i < 400 && itemSession?.state !== "live"; i++) {
@@ -1570,10 +1615,12 @@ const tests = {
                 p.on("exit", (code) => res({ code, out, err }));
             });
         // No roots at all: the CLI still saves a draft (--draft), and starts a session.
-        const drafted = await start([ctx.ws, "--host", "--prompt", "later", "--draft"]);
+        mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
+        writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\ncheckout="source"\nruntime="host"\nmodels="team"\n[models.profiles.team]\nmain="faux/faux-2:low"\nreviewer="@main:high"\n');
+        const drafted = await start([ctx.ws, "--prompt", "later", "--draft"]);
         assert.equal(drafted.code, 0, drafted.err);
         assert.match(drafted.out, /^drafted \S+/);
-        const submitted = await start([ctx.ws, "--host", "--title", "From the CLI", "--prompt", "hi"]);
+        const submitted = await start([ctx.ws, "--source", "--host", "--title", "From the CLI", "--prompt", "hi"]);
         assert.equal(submitted.code, 0, submitted.err);
         assert.match(submitted.out, /^started \d+ in /);
         const c = viewClient(ctx, "phone");
@@ -1584,6 +1631,17 @@ const tests = {
             await sleep(50);
         }
         assert.equal(cli.state, "live");
+        const saved = (await c.req("sessions.list")).drafts[0].target;
+        assert.deepEqual([saved.checkout.kind, saved.runtime, saved.choice.model.id, saved.choice.reviewer.thinking],
+            ["source", "host", "faux-2", "high"]);
+        const opposite = await start([ctx.ws, "--new-worker", "--sandbox", "--prompt", "override", "--draft"]);
+        assert.equal(opposite.code, 0, opposite.err);
+        const override = (await c.req("sessions.list")).drafts.find(d => d.text === "override");
+        assert.deepEqual([override.target.checkout.kind, override.target.runtime], ["new_worker", "sandbox"]);
+        await c.req("draft.save", { draft: override.key, target: override.target, text: "", at: Date.now() + 1000 });
+        for (const flags of [["--source", "--new-worker"], ["--host", "--sandbox"]]) {
+            assert.equal((await start([ctx.ws, ...flags, "--prompt", "conflict", "--draft"])).code, 2);
+        }
         const file = cli.pi_file;
         assert.ok(file);
         assert.deepEqual(

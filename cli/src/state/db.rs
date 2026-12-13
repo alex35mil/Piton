@@ -59,6 +59,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // it), and its revision, which every write of the state compares and bumps.
     "ALTER TABLE workflow_entities ADD COLUMN workflow TEXT; \
      ALTER TABLE workflow_entities ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;",
+    // 8: the session runtime, including new-session draft targets. Old sessions follow main for reviews.
+    "ALTER TABLE sessions RENAME COLUMN mode TO runtime; \
+     ALTER TABLE sessions ADD COLUMN reviewer TEXT NOT NULL DEFAULT '{\"kind\":\"follow\"}'; \
+     UPDATE drafts SET target = json_remove(json_set(target, '$.runtime', json_extract(target, '$.mode')), '$.mode') \
+     WHERE json_extract(target, '$.kind') = 'new_session' AND json_type(target, '$.mode') IS NOT NULL;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -370,6 +375,28 @@ mod tests {
         assert_eq!(state.host_id().unwrap(), "h");
         assert_eq!(state.trust(Path::new("/r")).unwrap(), None);
         assert!(backup_path(&path, 1).exists());
+    }
+
+    #[test]
+    fn migrates_new_session_targets_without_applying_new_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..7] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute("INSERT INTO drafts (key,text,target,updated_at) VALUES ('draft','hello',?1,10)",
+            [r#"{"kind":"new_session","project":"/app","checkout":{"kind":"source"},"mode":"host","choice":{"thinking":"high"}}"#]).unwrap();
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        drop(conn);
+        let state = State::open(&path).unwrap();
+        let drafts = state.drafts().unwrap();
+        let target = serde_json::to_value(&drafts[0].target).unwrap();
+        assert_eq!(target["runtime"], "host");
+        assert_eq!(target["choice"]["thinking"], "high");
+        assert_eq!(target["choice"]["reviewer"]["kind"], "follow");
+        assert!(target.get("mode").is_none());
     }
 
     /// A database at version 5, with sessions and drafts, gets the relations' tables, empty, and keeps its rows.

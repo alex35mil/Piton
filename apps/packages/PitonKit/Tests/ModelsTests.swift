@@ -16,6 +16,7 @@ import UniformTypeIdentifiers
             ]),
             .object([
                 "provider": .string("faux"), "id": .string("faux-2"), "name": .string("Faux 2"),
+                "default_thinking": .string("high"),
                 "thinking": .array([.string("off"), .string("low"), .string("high"), .string("future")]),
             ]),
         ]),
@@ -25,6 +26,8 @@ import UniformTypeIdentifiers
     ]).decode(ModelList.self)
     #expect(list.models.map(\.id) == ["faux-1", "faux-2"])
     #expect(list.models[1].thinking == [.off, .low, .high])
+    #expect(list.effective(ModelChoice(model: list.models[1].ref)).thinking == .high)
+    #expect(list.effective(ModelChoice(model: list.models[1].ref, thinking: .off)).thinking == .off)
     #expect(!list.models[0].reasons && list.models[1].reasons)
     #expect(list.defaults.model == ModelRef(provider: "faux", id: "faux-1"))
     let none = try JSON.object([

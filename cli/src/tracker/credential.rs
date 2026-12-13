@@ -12,7 +12,7 @@
 use crate::{
     config::{GrantFilter, ResolvedMcp},
     launch::{
-        self, LaunchMode, Prepared,
+        self, Prepared, SessionRuntime,
         fnox::{FnoxError, ProxyRule, RuleSource},
     },
 };
@@ -153,7 +153,7 @@ pub async fn resolve(
                 &launch_config,
                 context.base_env,
                 &workspace.path,
-                LaunchMode::Sandbox,
+                SessionRuntime::Sandbox,
             )
             .await?;
             let env = match prepared {

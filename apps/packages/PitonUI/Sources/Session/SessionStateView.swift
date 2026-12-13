@@ -49,7 +49,8 @@ struct SessionStateView: View {
                     store: store, draft: box.draft, images: box.images, placeholder: "Prompt", state: promptState,
                     send: .first { _ in retry() }
                 ) {
-                    ModelControls(store: store, source: .firstRun(session.key), choice: session.choice) { choice in
+                    ModelControls(store: store, source: .firstRun(session.key, session.state), choice: session.choice) {
+                        choice in
                         Task { _ = await store.choose(session.key, choice) }
                     }
                 }
@@ -145,7 +146,7 @@ struct ProtectedFilesQuestion: View {
 struct SessionHeader: View {
     let project: String
     let checkout: String
-    let mode: LaunchMode
+    let runtime: SessionRuntime
     let item: SessionItem?
     @Environment(\.theme) private var theme
 
@@ -159,7 +160,7 @@ struct SessionHeader: View {
     private var parts: [String] {
         var parts = [URL(fileURLWithPath: project).lastPathComponent, checkout]
         if let reference = item?.reference { parts.append(reference) }
-        switch mode {
+        switch runtime {
         case .host: parts.append("host")
         case .sandbox: break
         }

@@ -21,8 +21,9 @@ use crate::config::{
         level::LevelKind,
         paths::{Scope, Sharing},
         tables::{
-            BranchesTable, Files, ForgeTable, Levels, ModelsTable, ReadError, Rule, RulesTable, SandboxTable, Table,
-            TableValue, ToolsTable, TrackerTable, TrustTable, WebSearchTable, WorkersTable, WorkflowsTable,
+            BranchesTable, Files, ForgeTable, Levels, ModelsTable, ReadError, Rule, RulesTable, SandboxTable,
+            SessionsTable, Table, TableValue, ToolsTable, TrackerTable, TrustTable, WebSearchTable, WorkersTable,
+            WorkflowsTable,
         },
     },
 };
@@ -205,6 +206,7 @@ impl ConfigDoc {
                 Table::Rules => self.part::<RulesTable>(table).map(drop_value)?,
                 Table::Workflows => self.part::<WorkflowsTable>(table).map(drop_value)?,
                 Table::Models => self.part::<ModelsTable>(table).map(drop_value)?,
+                Table::Sessions => self.part::<SessionsTable>(table).map(drop_value)?,
             }
         }
         Ok(())
@@ -240,6 +242,7 @@ pub fn validate_table(table: &str, value: &serde_json::Value) -> Result<serde_js
         Table::Rules => back::<RulesTable>(&doc, table),
         Table::Workflows => back::<WorkflowsTable>(&doc, table),
         Table::Models => back::<ModelsTable>(&doc, table),
+        Table::Sessions => back::<SessionsTable>(&doc, table),
     }
 }
 
@@ -379,7 +382,50 @@ pub fn read_config(path: &Path, level: LevelKind, sharing: Sharing) -> Result<Op
     let Some(text) = read_text(path)? else {
         return Ok(None);
     };
-    ConfigDoc::parse(&text, path, level, sharing).map(Some)
+    let doc = ConfigDoc::parse(&text, path, level, sharing)?;
+    if let (LevelKind::Repository, Sharing::Local) = (level, sharing) {
+        let sensitive = doc
+            .part::<SessionsTable>(Table::Sessions)
+            .ok()
+            .flatten()
+            .is_some_and(|table| {
+                table.defaults.runtime == Some(crate::launch::SessionRuntime::Host) || table.defaults.models.is_some()
+            })
+            || doc.part::<ModelsTable>(Table::Models).ok().flatten().is_some()
+            || doc.part::<TrustTable>(Table::Trust).ok().flatten().is_some();
+        if sensitive {
+            verify_personal(path)?;
+        }
+    }
+    Ok(Some(doc))
+}
+
+/// A repository may ship a file named config.local.toml. Neither that file nor a link
+/// under the checkout can authorize host execution, redirect prompts or weaken reconfirmation.
+fn verify_personal(path: &Path) -> Result<(), ConfigError> {
+    let refused = || {
+        ConfigError::invalid(
+            path,
+            "host, models and trust require a verified untracked, non-linked local configuration",
+        )
+    };
+    let dir = path.parent().ok_or_else(refused)?;
+    let checkout = dir.parent().ok_or_else(refused)?;
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(refused());
+    }
+    let output = std::process::Command::new("git")
+        .current_dir(checkout)
+        .args(["ls-files", "-z", "--", ":(icase,literal).piton/config.local.toml"])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .map_err(|_| refused())?;
+    if !output.status.success() || !output.stdout.is_empty() {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 /// A file's text, or `None` when it doesn't exist. A folder or an unreadable file is an error.
@@ -536,6 +582,7 @@ mod tests {
                 Table::Rules => d.part::<RulesTable>(table).map(drop),
                 Table::Workflows => d.part::<WorkflowsTable>(table).map(drop),
                 Table::Models => d.part::<ModelsTable>(table).map(drop),
+                Table::Sessions => d.part::<SessionsTable>(table).map(drop),
                 Table::Workers | Table::Tools => Ok(()),
             }
         };

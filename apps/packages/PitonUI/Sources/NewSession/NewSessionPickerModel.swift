@@ -154,7 +154,7 @@ final class NewSessionPickerModel {
     private static func title(_ goal: NewSessionFlow.Goal) -> String {
         switch goal {
         case .tracker: "New Session from Tracker"
-        case .prompt, .existingWorker: "New Session"
+        case .defaults, .prompt, .existingWorker: "New Session"
         }
     }
 
@@ -171,7 +171,7 @@ final class NewSessionPickerModel {
     func projectActions(_ project: ProjectEntry, choose: NewSessionFlow.Goal) -> [PickerAction] {
         let same = Self.ways.first { $0.goal == choose }
         let first = PickerAction(
-            .projectChoose, title: same?.action.title ?? AppAction.projectChoose.title,
+            .projectChoose, title: same?.action.title ?? "New Session",
             systemImage: same?.symbol ?? "arrow.right"
         ) { [weak self] in self?.go(project, choose) }
         return [first]

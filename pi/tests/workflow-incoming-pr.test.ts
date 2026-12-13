@@ -43,8 +43,8 @@ import { fixtureToolName, workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("contributions")
 const isolatedReviewerEnvironment = {
-    defaultProvider: undefined,
-    defaultModel: undefined,
+    main: { provider: "zai", id: "glm-4.7", thinking: "high" },
+    reviewer: async () => ({ kind: "follow" }) as const,
     claudeCode: { kind: "unavailable" },
 } as const
 
@@ -493,7 +493,7 @@ describe("incoming PR private review", () => {
                     const args = buildReviewerArgs(
                         options.agentName,
                         "prompt.md",
-                        { kind: "standard", model: options.model },
+                        options.launch,
                         options.session,
                         options.toolset,
                     )

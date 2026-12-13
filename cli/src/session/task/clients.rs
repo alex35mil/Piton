@@ -100,7 +100,7 @@ impl SessionTask {
                 status: shared.status,
                 working: self.replay.working(),
                 workspace: shared.workspace.clone(),
-                mode: shared.mode,
+                runtime: shared.runtime,
                 session_id: shared.id.clone(),
                 session_file: shared.file.clone(),
                 dialogs,

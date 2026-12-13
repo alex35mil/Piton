@@ -276,12 +276,12 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     }
 
     public struct Environment: Decodable, Sendable, Hashable {
-        public let mode: Mode
+        public let runtime: RuntimeDetails
         public let clients: [ClientKind]
         public let fnox: Fnox
     }
 
-    public enum Mode: Decodable, Sendable, Hashable {
+    public enum RuntimeDetails: Decodable, Sendable, Hashable {
         case host
         case sandbox(profile: String, presets: [String])
 
@@ -295,7 +295,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
                 self = .sandbox(
                     profile: try c.decode(String.self, forKey: .profile),
                     presets: try c.decodeIfPresent([String].self, forKey: .presets) ?? [])
-            case let kind: throw UnknownVariant(kind: "context mode", value: kind)
+            case let kind: throw UnknownVariant(kind: "context runtime", value: kind)
             }
         }
     }

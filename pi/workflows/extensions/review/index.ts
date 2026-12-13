@@ -375,7 +375,7 @@ export default function (pi: ExtensionAPI) {
                 onUpdate?.(textResult(`Review agent started: ${path.relative(ctx.cwd, requestPath)}`))
 
                 const { report } = await executeReviewRound({
-                    environment: reviewerEnvironment(pi, ctx.modelRegistry),
+                    environment: reviewerEnvironment(pi, ctx),
                     cwd: ctx.cwd,
                     directory: reviewRoundDir,
                     additionalFiles: snapshotPath ? [snapshotPath] : [],

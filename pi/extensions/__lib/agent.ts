@@ -115,7 +115,7 @@ export function send<Line extends { type: string }, T>(
 }
 
 /** Where a session's pi runs. */
-export type Runtime = "host" | "sandbox"
+export type SessionRuntime = "host" | "sandbox"
 
 /** A checkout's relation: a source checkout, or a worker cloned from one. */
 export type FactRelation = { kind: "source" } | { kind: "worker"; source: string; name: string }
@@ -124,8 +124,13 @@ export type FactRelation = { kind: "source" } | { kind: "worker"; source: string
  * The session's view, as the daemon decided it at launch: its runtime, the repository grants it keeps (the launch's, by
  * design), its protected files, the global configuration folder, and its workspace.
  */
+export type Reviewer =
+    | { kind: "follow"; thinking?: string }
+    | { kind: "fixed"; model: { provider: string; id: string }; thinking?: string }
+
 export interface Facts {
-    runtime: Runtime
+    reviewer: Reviewer
+    runtime: SessionRuntime
     grants: { kind: "all" } | { kind: "none" } | { kind: "only"; grants: string[] }
     protected: unknown
     global: string
@@ -155,8 +160,8 @@ export function facts(session: SessionChannel, signal?: AbortSignal): Promise<Fa
 
 let cached: Promise<Facts> | undefined
 
-/** This session's facts, asked once per process: they don't change while the session runs. */
-export function sessionFacts(session: SessionChannel): Promise<Facts> {
+/** Launch facts only. Read facts() directly for the editable reviewer. */
+export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "reviewer">> {
     cached ??= facts(session).catch((error: unknown) => {
         cached = undefined
         throw error

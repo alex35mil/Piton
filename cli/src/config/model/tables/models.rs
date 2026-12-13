@@ -1,98 +1,125 @@
-//! `[models]`: which model Piton's own model runs use, one key per purpose. Each value is a pi `--model` pattern
-//! (`provider/id`, a bare pattern, an optional `:<thinking>` suffix), passed to pi unchanged: pi resolves it, Piton
-//! never splits it. Unset: pi's default model. Merged per key, so the global tier sets defaults and a project overrides
-//! one purpose.
+//! Named, complete model selections. A name is resolved only after merging the file chain.
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Merge, TableValue, nearer};
-use crate::config::model::key::{Issue, Key};
+use super::{Merge, TableValue};
+use crate::{
+    config::{
+        GrantEntry, GrantFilter, Grants,
+        model::key::{Issue, Key},
+    },
+    pi::models::{ModelChoice, ModelRef, Reviewer, ThinkingLevel},
+};
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct ModelsTable {
-    /// A session's title, from its first prompt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub titles: Option<ModelPattern>,
+    pub profiles: BTreeMap<String, Profile>,
 }
 
-/// A pi model pattern, as `pi --model` takes it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(transparent)]
-pub struct ModelPattern(String);
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    main: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reviewer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    titles: Option<String>,
+}
 
-impl ModelPattern {
-    pub fn as_str(&self) -> &str {
-        &self.0
+fn pattern(value: &str) -> Result<(), &'static str> {
+    if value.is_empty() || value.starts_with('-') || value.contains(char::is_whitespace) || value.contains('\0') {
+        return Err("expected a nonempty model pattern without whitespace or a leading dash");
     }
+    Ok(())
+}
 
-    /// Why `text` can't be a pattern: empty, padded, or more than one line (pi takes it as one argument).
-    fn problem(text: &str) -> Option<&'static str> {
-        match () {
-            () if text.is_empty() => Some("must not be empty"),
-            () if text.trim() != text => Some("must not start or end with spaces"),
-            () if text.contains(['\n', '\r']) => Some("must be one line"),
-            () if text.starts_with('-') => Some("must not start with `-`"),
-            () => None,
+fn selection(value: &str) -> Result<(&str, Option<ThinkingLevel>), &'static str> {
+    pattern(value)?;
+    match value.rsplit_once(':') {
+        Some((name, level)) => Ok((name, Some(ThinkingLevel::parse(level).ok_or("unknown thinking level")?))),
+        None => Ok((value, None)),
+    }
+}
+
+fn fixed(name: &str) -> Result<ModelRef, &'static str> {
+    let (provider, id) = name.split_once('/').ok_or("expected provider/id")?;
+    if provider.is_empty() || provider.starts_with('@') || id.is_empty() || provider.contains(':') {
+        return Err("expected provider/id");
+    }
+    Ok(ModelRef::new(provider, id))
+}
+
+impl Profile {
+    pub fn choice(&self, path: &[&str]) -> Result<ModelChoice, Issue> {
+        let error = |role, reason| {
+            let mut keys = path.to_vec();
+            keys.push(role);
+            Issue::new(Key::of(&keys), reason)
+        };
+        let mut choice = ModelChoice::default();
+        if let Some(value) = &self.main {
+            let (name, level) = selection(value).map_err(|e| error("main", e))?;
+            choice = ModelChoice::new(Some(fixed(name).map_err(|e| error("main", e))?), level);
         }
+        if let Some(value) = &self.reviewer {
+            let (name, thinking) = selection(value).map_err(|e| error("reviewer", e))?;
+            choice.reviewer = match name {
+                "@main" => Reviewer::Follow { thinking },
+                _ => Reviewer::Fixed {
+                    model: Box::new(fixed(name).map_err(|e| error("reviewer", e))?),
+                    thinking,
+                },
+            };
+        }
+        if let Some(value) = &self.titles {
+            pattern(value).map_err(|e| error("titles", e))?;
+            if value.starts_with('@') {
+                return Err(error("titles", "expected a pi model pattern"));
+            }
+            choice.titles = Some(value.as_str().into());
+        }
+        Ok(choice)
     }
+}
+
+pub(super) fn grant(key: &str, value: &impl Serialize) -> GrantEntry {
+    GrantEntry::set(
+        key,
+        toml::Value::try_from(value).expect("model selections contain only strings and tables"),
+    )
+}
+
+fn named(name: &str, profile: &Profile) -> GrantEntry {
+    grant(&Key::of(&["models", "profiles", name]).to_string(), profile)
 }
 
 impl TableValue for ModelsTable {
     fn check(&self) -> Result<(), Issue> {
-        let ModelsTable { titles } = self;
-        match titles.as_ref().and_then(|p| ModelPattern::problem(p.as_str())) {
-            Some(problem) => Err(Issue::new(
-                Key::of(&["models", "titles"]),
-                format!("a pi model pattern {problem}"),
-            )),
-            None => Ok(()),
+        for (name, profile) in &self.profiles {
+            if name.is_empty() || name.trim() != name || name.contains(['\n', '\r']) {
+                return Err(Issue::new(
+                    Key::of(&["models", "profiles", name]),
+                    "invalid profile name",
+                ));
+            }
+            profile.choice(&["models", "profiles", name])?;
         }
+        Ok(())
+    }
+    fn grants(&self) -> Grants {
+        self.profiles.iter().map(|(n, p)| named(n, p)).collect()
+    }
+    fn gated(mut self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
+        let mut out = vec![];
+        filter.retain_map(&mut self.profiles, |n, p| Some(named(n, p)), &mut out);
+        (self, out)
     }
 }
-
 impl Merge for ModelsTable {
-    fn merge(&mut self, n: Self) {
-        nearer(&mut self.titles, n.titles);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn patterns_are_kept_as_written() {
-        let table: ModelsTable = toml::from_str("titles = \"claude-code/haiku:low\"\n").unwrap();
-        assert_eq!(table.titles.unwrap().as_str(), "claude-code/haiku:low");
-        assert!(toml::from_str::<ModelsTable>("reviews = \"x\"\n").is_err());
-        assert!(toml::from_str::<ModelsTable>("titles = 1\n").is_err());
-    }
-
-    #[test]
-    fn unusable_patterns_fail_the_check() {
-        for bad in ["", " haiku", "a\nb", "--help"] {
-            let table = ModelsTable {
-                titles: Some(ModelPattern(bad.into())),
-            };
-            assert!(table.check().is_err(), "{bad:?}");
-        }
-        let good = ModelsTable {
-            titles: Some(ModelPattern("haiku".into())),
-        };
-        assert!(good.check().is_ok());
-    }
-
-    #[test]
-    fn nearer_level_wins_per_key() {
-        let mut base = ModelsTable {
-            titles: Some(ModelPattern("a/far".into())),
-        };
-        base.merge(ModelsTable::default());
-        assert_eq!(base.titles.as_ref().unwrap().as_str(), "a/far");
-        base.merge(ModelsTable {
-            titles: Some(ModelPattern("b/near".into())),
-        });
-        assert_eq!(base.titles.unwrap().as_str(), "b/near");
+    fn merge(&mut self, nearer: Self) {
+        self.profiles.extend(nearer.profiles);
     }
 }

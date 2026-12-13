@@ -137,7 +137,8 @@ public struct LongConversation: Sendable {
         var fields: [String: JSON] = [
             "key": .integer(Int64(session)), "project": .string(workspace),
             "checkout": .object(["kind": .string("source")]), "workspace": .string(workspace),
-            "mode": .string("host"), "title": .string(title), "state": .string("live"),
+            "runtime": .string("host"), "reviewer": .object(["kind": .string("follow")]), "title": .string(title),
+            "state": .string("live"),
             "status": .string(status.rawValue), "active_at": .integer(time), "clients": .integer(1),
             "updated_at": .integer(time), "message_at": .integer(time),
         ]
@@ -164,7 +165,7 @@ public struct LongConversation: Sendable {
             }
         return
             .object([
-                "status": .string(status.rawValue), "workspace": .string(workspace), "mode": .string("host"),
+                "status": .string(status.rawValue), "workspace": .string(workspace), "runtime": .string("host"),
                 "session_id": .string("bench"), "session_file": .null, "session_name": .null,
                 "title": .string(title),
                 "model": .object([

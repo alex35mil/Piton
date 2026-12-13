@@ -115,7 +115,7 @@ public enum QueuedState: String, Codable, Sendable, Hashable {
 public struct ViewState: Codable, Sendable, Hashable {
     public let status: SessionStatus
     public let workspace: String
-    public let mode: LaunchMode
+    public let runtime: SessionRuntime
     public let sessionID: String?
     public let sessionFile: String?
     public let sessionName: String?
@@ -134,7 +134,7 @@ public struct ViewState: Codable, Sendable, Hashable {
     public let compaction: ActiveCompaction?
 
     enum CodingKeys: String, CodingKey {
-        case status, workspace, mode, title, model, queue, dialogs, questions, run, compaction
+        case status, workspace, runtime, title, model, queue, dialogs, questions, run, compaction
         case sessionID = "session_id"
         case sessionFile = "session_file"
         case sessionName = "session_name"

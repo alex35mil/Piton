@@ -94,6 +94,7 @@ pub enum ProjectOpen {
 /// What the new-session flow needs to know about a chosen project, decided under the trust the user gave.
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenedProject {
+    pub defaults: super::defaults::SessionDefaults,
     pub path: PathBuf,
     pub name: String,
     pub workflows: WorkflowsState,
@@ -157,10 +158,11 @@ impl Daemon {
         let resolved = crate::config::resolve(
             &workspace,
             &self.config().paths,
-            crate::config::Runtime::Host,
+            crate::config::SessionRuntime::Host,
             &trust.filter(),
         )
         .map_err(|e| RouteError::Project { message: e.to_string() })?;
+        let defaults = super::defaults::SessionDefaults::resolve(&resolved)?;
         let set_up = source.join(crate::config::PITON_DIR).is_dir();
         let workflows = match (resolved.workflows, set_up) {
             (Ok(crate::config::Workflows::Off { .. }), _) => WorkflowsState::Off,
@@ -185,6 +187,7 @@ impl Daemon {
             .unwrap_or_else(|| source.display().to_string());
         Ok(ProjectOpen::Ready {
             project: OpenedProject {
+                defaults,
                 path: source,
                 name,
                 workflows,

@@ -19,41 +19,87 @@ struct MenuEntry: Identifiable {
     var searched: String { subtitle.map { "\(title) \($0)" } ?? title }
 }
 
+extension EnvironmentValues {
+    /// Height available beside a menu's anchor, including its header and search. A change resizes the list in place.
+    @Entry var windowMenuRoom: CGFloat = .infinity
+}
+
 /// A small searchable list over the content: the theme's menu surface (a step above the overlay it opens over, opaque),
 /// a search field (`search`), rows with keycaps.
 /// ↑↓ move, ↩ runs, typing searches. A select's options and the picker's ⌘K and ⇧⌘K menus are these. Closing
-/// (Esc, a click outside) is its presenter's.
+/// (Esc, ⌘W, a click outside) is its presenter's.
 struct PitonMenuList: View {
+    /// One instance per open menu. Keyboard and touch change the same selection, without replacing
+    /// the focused field. All pages filter against the same query.
+    @MainActor @Observable
+    final class Tabs {
+        let titles: [String]
+        var selection = 0
+        var query = ""
+
+        init(_ titles: [String]) { self.titles = titles }
+
+        var chords: [KeyChord] {
+            guard titles.count > 1 else { return [] }
+            let cycling = [KeyChord(.tab), KeyChord(.tab, [.shift])]
+            return query.isEmpty ? cycling + [KeyChord(.left), KeyChord(.right)] : cycling
+        }
+
+        @discardableResult
+        func press(_ chord: KeyChord) -> Bool {
+            guard chords.contains(chord) else { return false }
+            let back = chord == KeyChord(.tab, [.shift]) || chord == KeyChord(.left)
+            selection = (selection + (back ? titles.count - 1 : 1)) % titles.count
+            return true
+        }
+    }
+
     let entries: [MenuEntry]
+    var tabs: Tabs?
     var title: String?
     var search: MenuSearch = .whenLong
-    /// The most height the whole menu may take (its presenter's room); nil: only the theme's row count bounds it. Past
-    /// it, the list scrolls, so the menu never runs out of its presenter (under the window's toolbar).
-    var room: CGFloat?
+    var height: MenuHeight = .standard
     /// How wide it is: the standard width, or its widest entry's within bounds.
     var width: MenuWidth = .standard
     let close: () -> Void
     /// The widest entry's natural width, measured, for `.fitting`.
     @State private var widest: CGFloat = 0
-    @State private var query = ""
+    @State private var plainQuery = ""
+    private var query: String { tabs?.query ?? plainQuery }
+    private var searchText: Binding<String> {
+        guard let tabs else { return $plainQuery }
+        return Binding(get: { tabs.query }, set: { tabs.query = $0 })
+    }
     @State private var selected = 0
     /// The title's and the search field's heights, measured: what the list leaves room for.
     @State private var titleHeight: CGFloat = 0
     @State private var fieldHeight: CGFloat = 0
+    @Environment(\.windowMenuRoom) private var windowRoom
     /// Where the keys go: the search field when there is one, else the list.
     @FocusState private var focus: MenuFocus?
     @Environment(\.theme) private var theme
 
     /// When a menu has a search field.
     enum MenuSearch {
-        /// Always: a picker's menus, searched as they're typed, like the picker.
+        /// Pickers and model lists, including short tabs.
         case always
-        /// Above six entries: a select's options.
+        /// A bounded set like thinking levels, even with an extra inherited choice.
+        case never
+        /// Above six entries: a plain select's options.
         case whenLong
     }
 
     private enum MenuFocus: Hashable {
         case list, field
+    }
+
+    enum MenuHeight {
+        /// The theme's maximum row count.
+        case standard
+        /// A select must fit between its trigger and the window edge, even with the keyboard up.
+        case select
+        /// A picker reserves enough space to see two rows while scrolling.
+        case picker(CGFloat)
     }
 
     /// A menu's width.
@@ -67,6 +113,7 @@ struct PitonMenuList: View {
     private var searchable: Bool {
         switch search {
         case .always: true
+        case .never: false
         case .whenLong: entries.count > 6
         }
     }
@@ -74,6 +121,19 @@ struct PitonMenuList: View {
     var body: some View {
         sized(
             VStack(alignment: .leading, spacing: 0) {
+                if let tabs {
+                    @Bindable var tabs = tabs
+                    PitonSegmented(
+                        selection: $tabs.selection,
+                        options: Array(tabs.titles.enumerated()).map { ($0.offset, $0.element) }
+                    )
+                    .padding(theme.space.s)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        titleHeight = $0
+                    }
+                }
                 if let title {
                     Text(title)
                         .font(theme.typography.content(.footnote))
@@ -126,9 +186,10 @@ struct PitonMenuList: View {
                         proxy.scrollTo(Self.rowID(shown[index].id))
                     }
                 }
+                .id(tabs?.selection)
                 if searchable {
                     PitonDivider()
-                    PitonSearchField(placeholder: "Search…", text: $query, focus: $focus, equals: .field)
+                    PitonSearchField(placeholder: "Search…", text: searchText, focus: $focus, equals: .field)
                         .onSubmit {
                             if shown.indices.contains(selected) { run(shown[selected]) }
                         }
@@ -164,8 +225,13 @@ struct PitonMenuList: View {
             focus = target
         }
         .onChange(of: query) { selected = 0 }
-        // A select's menu opens on its current value.
-        .onAppear { selected = entries.firstIndex(where: \.chosen) ?? 0 }
+        // Switching tabs with a query selects the new page's best match, not an unfiltered index.
+        .onChange(of: tabs?.selection, initial: true) {
+            selected = query.isEmpty ? (entries.firstIndex(where: \.chosen) ?? 0) : 0
+        }
+        .tabNavigation { tabs?.press($0) == true }
+        .onKeyPress(.leftArrow) { tabs?.press(KeyChord(.left)) == true ? .handled : .ignored }
+        .onKeyPress(.rightArrow) { tabs?.press(KeyChord(.right)) == true ? .handled : .ignored }
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
         // Esc closes the menu only, wherever its focus is (on iOS the focused list or field sees it first).
@@ -234,15 +300,17 @@ struct PitonMenuList: View {
         }
     }
 
-    /// The list's maximum: the theme's row count, and within `room` what the title and the field leave (at least two
-    /// rows, so a cramped menu still shows where it scrolls).
+    /// The theme caps the list, not the tabs, title or search field.
     private var listMax: CGFloat {
         let metrics = RowMetrics(theme: theme)
         let inset = 2 * theme.length("row.inset")
         let rows = metrics.height(rows: theme.number("menu.rows.max")) + inset
-        guard let room else { return rows }
         let chrome = titleHeight + (searchable ? fieldHeight + theme.borderWidth : 0)
-        return Swift.min(rows, Swift.max(metrics.height(rows: 2) + inset, room - chrome))
+        switch height {
+        case .standard: return rows
+        case .select: return Swift.min(rows, Swift.max(0, windowRoom - chrome))
+        case .picker(let room): return Swift.min(rows, Swift.max(metrics.height(rows: 2) + inset, room - chrome))
+        }
     }
 
     private var shown: [MenuEntry] {

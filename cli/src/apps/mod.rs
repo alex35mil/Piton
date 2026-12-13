@@ -408,7 +408,7 @@ fn handle(
                                 .resume_file(
                                     &project,
                                     &file,
-                                    crate::launch::LaunchMode::Sandbox,
+                                    crate::launch::SessionRuntime::Sandbox,
                                     crate::daemon::Caller::Apps,
                                 )
                                 .await
@@ -429,7 +429,7 @@ fn handle(
             let daemon = daemon.clone();
             route(async move { daemon.rename_session(session, &title).await })
         }
-        ViewRequest::ModelsList(ModelsFor::Session { session }) => match daemon.session(session) {
+        ViewRequest::ModelsList(ModelsFor::Session { session }) => match daemon.live_model_source(session) {
             // A live session's pi knows its models.
             Some(handle) => view_command(Ok(handle), watcher, ViewCommand::Models),
             None => {
@@ -462,6 +462,10 @@ fn handle(
         ViewRequest::SessionChoose { session, choice } => {
             let daemon = daemon.clone();
             route(async move { daemon.choose_model(session, choice).await })
+        }
+        ViewRequest::SessionSetReviewer { session, reviewer } => {
+            let daemon = daemon.clone();
+            route(async move { daemon.set_reviewer(session, reviewer).await })
         }
         ViewRequest::SessionSetModel { session, model } => {
             crate::log!("view client {watcher}: session {session} uses {}", model.pattern());

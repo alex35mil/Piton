@@ -480,6 +480,12 @@ public struct Keymap: Sendable, Hashable {
                 // Only while a queued message is open in the box: Cancel's key.
                 (KeySequence(KeyChord(.escape)), .action(.cancelEdit)),
             ]),
+        KeymapBlock(
+            context: [.prompt, .newSessionPrompt],
+            values: [
+                (KeySequence(KeyChord(.c, [.shift, .command])), .action(.changeCheckout)),
+                (KeySequence(KeyChord(.r, [.shift, .command])), .action(.changeRuntime)),
+            ]),
         // Every picker's: a row's actions (⌘K), the page's menu (⇧⌘K), the new-session flow's projects over the step
         // it's on (⌘O), and the session picker's row (↩; each picker context inside binds its own ↩).
         KeymapBlock(
@@ -520,6 +526,8 @@ public struct Keymap: Sendable, Hashable {
                     KeySequence(KeyChord(.return, [.command])),
                     .perKind([.new: .action(.itemEditPrompt), .started: .action(.itemPromptInItsWorker)])
                 ),
+                (KeySequence(KeyChord(.tab)), .every(.action(.trackerNextTab))),
+                (KeySequence(KeyChord(.tab, [.shift])), .every(.action(.trackerPreviousTab))),
                 (KeySequence(KeyChord(.right)), .every(.action(.trackerNextTab))),
                 (KeySequence(KeyChord(.left)), .every(.action(.trackerPreviousTab))),
             ]),

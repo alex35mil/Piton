@@ -153,6 +153,11 @@ pub enum ViewRequest {
     },
     /// The model a live session's pi answers with from its next turn. pi records it in the session, never its settings.
     /// The model is its own object: its `id` would be the request's at the top level.
+    #[serde(rename = "session.set_reviewer")]
+    SessionSetReviewer {
+        session: u64,
+        reviewer: crate::pi::models::Reviewer,
+    },
     #[serde(rename = "session.set_model")]
     SessionSetModel {
         session: u64,

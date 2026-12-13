@@ -5,7 +5,7 @@ import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { parseReviewReport, renderReviewDocument } from "./findings.js"
-import { resolveReviewerLaunch, type ReviewerEnvironment, type ReviewerLaunch } from "./model.js"
+import type { ReviewerLaunch } from "./model.js"
 
 // The package's general extensions, from this file's place: `extensions/review/engine/`.
 const EXTENSIONS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -37,13 +37,12 @@ export interface ReviewerSession {
 }
 
 export interface ReviewAgentRunOptions {
-    environment: ReviewerEnvironment
+    launch: ReviewerLaunch
     cwd: string
     prompt: string
     session: ReviewerSession
     toolset: ReviewerToolset
     signal?: AbortSignal
-    model?: string
     agentName: string
     progressLabel: string
     jsonlPath?: string
@@ -58,7 +57,7 @@ export interface ReviewAgentRunResult {
 }
 
 export async function runReviewAgent(options: ReviewAgentRunOptions): Promise<ReviewAgentRunResult> {
-    const launch = await resolveReviewerLaunch(options.environment, options.model, options.signal)
+    const { launch } = options
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-review-agent-"))
     const promptPath = path.join(tmpDir, "prompt.md")
     await fs.promises.writeFile(promptPath, options.prompt, { encoding: "utf-8", mode: 0o600 })
@@ -189,7 +188,7 @@ export function buildReviewerArgs(
         agentName,
     ]
     if (launch.kind === "claude-code") args.push("--extension", launch.extensionPath)
-    if (launch.model) args.push("--model", launch.model)
+    args.push("--provider", launch.provider, "--model", launch.model)
     args.push(`@${promptPath}`)
     return args
 }

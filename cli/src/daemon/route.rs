@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Daemon;
 use crate::{
-    launch::{LaunchError, LaunchMode, SessionArg},
+    launch::{LaunchError, SessionArg, SessionRuntime},
     project::{
         WorkerRefusal,
         name::Naming,
@@ -54,6 +54,8 @@ pub struct Records {
 pub enum CreateRequest {
     Draft {
         draft: DraftKey,
+        /// What the user saw when submitting. Never launch a draft retargeted on another device.
+        expected: Box<DraftTarget>,
     },
     Direct {
         target: Box<super::drafts::TargetRequest>,
@@ -390,6 +392,12 @@ impl Daemon {
         Ok(record)
     }
 
+    pub fn reviewer(&self, key: SessionKey) -> Option<crate::pi::models::Reviewer> {
+        lock(&self.records.records)
+            .get(&key)
+            .map(|record| record.reviewer.clone())
+    }
+
     fn record(&self, key: SessionKey) -> Result<Record> {
         self.records.get(key).ok_or(RouteError::Unknown { key })
     }
@@ -402,6 +410,9 @@ impl Daemon {
         match current.placement.next(event)? {
             Next::State(placement) => {
                 let mut record = current.clone();
+                if let Some(choice) = placement.choice() {
+                    record.reviewer = choice.reviewer.clone();
+                }
                 record.placement = placement;
                 record.updated_at = session::now_ms();
                 lock(&self.state).put_session(&record)?;
@@ -516,22 +527,28 @@ impl Daemon {
     /// saves the record at its first step with the prompt as its draft, and runs the steps in the background.
     pub async fn create_session(self: &Arc<Self>, request: CreateRequest, caller: Caller) -> Result<Created> {
         let (draft, title) = match request {
-            CreateRequest::Draft { draft } => {
+            CreateRequest::Draft { draft, expected } => {
                 let draft = self.drafts.get(&draft).ok_or(RouteError::NoDraft { key: draft })?;
+                if draft.target != *expected {
+                    return Err(RouteError::WrongState {
+                        state: "draft",
+                        message: "Session choices changed. Check them before sending again.".into(),
+                    });
+                }
                 // Checked again: the project may have changed since the draft was made.
                 let target = match &draft.target {
                     DraftTarget::NewSession {
                         project,
                         checkout,
-                        mode,
+                        runtime,
                         item,
                         choice,
                     } => super::drafts::TargetRequest::NewSession {
                         project: project.clone(),
-                        checkout: checkout.clone(),
-                        mode: Some(*mode),
+                        checkout: Some(checkout.clone()),
+                        runtime: Some(*runtime),
                         item: item.clone(),
-                        choice: choice.clone(),
+                        choice: Some(choice.clone()),
                     },
                     DraftTarget::Session { .. } => {
                         return Err(RouteError::WrongState {
@@ -560,7 +577,7 @@ impl Daemon {
         let DraftTarget::NewSession {
             project,
             checkout,
-            mode,
+            runtime,
             item,
             choice,
         } = draft.target.clone()
@@ -572,10 +589,10 @@ impl Daemon {
         };
         let request = super::drafts::TargetRequest::NewSession {
             project: project.clone(),
-            checkout: checkout.clone(),
-            mode: Some(mode),
+            checkout: Some(checkout.clone()),
+            runtime: Some(runtime),
             item: item.clone(),
-            choice: choice.clone(),
+            choice: Some(choice.clone()),
         };
         if let Some(needed) = self.trust_question(&request)? {
             return Ok(Created::TrustNeeded(needed));
@@ -595,10 +612,11 @@ impl Daemon {
         let record = Record {
             key,
             project: project.clone(),
-            mode,
+            runtime,
+            reviewer: choice.reviewer.clone(),
             title,
             item,
-            placement: Placement::created(&checkout, session::first_step(needs), choice),
+            placement: Placement::created(&checkout, session::first_step(needs), *choice),
             created_at: now,
             updated_at: now,
             message_at: None,
@@ -678,6 +696,21 @@ impl Daemon {
         Ok(())
     }
 
+    pub async fn set_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) -> Result<()> {
+        let _held = self.records.lock_of(key).lock_owned().await;
+        if self.session(key).is_none() {
+            return Err(RouteError::WrongState {
+                state: "stopped",
+                message: "no live session".into(),
+            });
+        }
+        self.update(key, |record| {
+            record.reviewer = reviewer;
+            true
+        })?;
+        Ok(())
+    }
+
     /// Resumes a stopped session: pi launches on its file. The apps resume only in projects under the roots.
     pub async fn resume_session(self: &Arc<Self>, key: SessionKey, caller: Caller) -> Result<()> {
         let held = self.records.lock_of(key).lock_owned().await;
@@ -694,12 +727,12 @@ impl Daemon {
         Ok(())
     }
 
-    /// Resumes a pi session file no record has: a stopped record for it in `mode` first, then the resume.
+    /// Resumes a pi session file no record has: a stopped record for it in `runtime` first, then the resume.
     pub async fn resume_file(
         self: &Arc<Self>,
         project: &Path,
         file: &Path,
-        mode: LaunchMode,
+        runtime: SessionRuntime,
         caller: Caller,
     ) -> Result<SessionKey> {
         let (project, _) = self.project_of(project, caller)?;
@@ -734,7 +767,8 @@ impl Daemon {
         let record = Record {
             key: self.next_key(),
             project,
-            mode,
+            runtime,
+            reviewer: Default::default(),
             title: summary.title(),
             item: None,
             placement,
@@ -774,13 +808,13 @@ impl Daemon {
     }
 
     /// The live session on pi's `file` in `project`, for a client moving to that conversation: a live one as it is, a
-    /// stopped one resumed first, or a pi file of the project no record has resumed as a new session in `mode` (the mode
+    /// stopped one resumed first, or a pi file of the project no record has resumed as a new session in `runtime` (the runtime
     /// of the session the client moves from: pi's own new conversation there made the file). Waits for a resume.
     pub async fn join_file(
         self: &Arc<Self>,
         project: &Path,
         file: &Path,
-        mode: LaunchMode,
+        runtime: SessionRuntime,
     ) -> std::result::Result<SessionHandle, JoinError> {
         let key = match self.records.with_file(file) {
             Some(record) => {
@@ -796,7 +830,7 @@ impl Daemon {
                 }
                 record.key
             }
-            None => self.resume_file(project, file, mode, Caller::Cli).await?,
+            None => self.resume_file(project, file, runtime, Caller::Cli).await?,
         };
         self.await_live(key).await
     }
@@ -1109,6 +1143,33 @@ impl Daemon {
 
     /// Runs the session's steps from its current one until it's live or a step fails.
     async fn run_steps(self: &Arc<Self>, key: SessionKey, mut approve: Option<Sha>) -> Result<()> {
+        // A failed first prompt can leave pi alive. A retry reuses that pi, so launch arguments
+        // alone cannot apply the choice the user saved while the step was failed.
+        let first = self.record(key)?;
+        if let Some((step, true)) = Self::running_step(&first)
+            && let Some(choice) = first.placement.choice()
+            && let Some(handle) = self.session(key)
+        {
+            let apply = async {
+                if let Some(model) = choice.model.as_deref() {
+                    Self::first_command(&handle, ViewCommand::SetModel(model.clone())).await?;
+                }
+                if let Some(level) = choice.thinking {
+                    Self::first_command(&handle, ViewCommand::SetThinking(level)).await?;
+                }
+                Ok(())
+            };
+            if let Err(error) = tokio::time::timeout(PROMPT_TIMEOUT, apply)
+                .await
+                .unwrap_or(Err(StepError::TimedOut {
+                    step,
+                    after_secs: PROMPT_TIMEOUT.as_secs(),
+                }))
+            {
+                self.transition(key, Event::StepFailed(error))?;
+                return Ok(());
+            }
+        }
         loop {
             let record = self.record(key)?;
             let Some((step, first_run)) = Self::running_step(&record) else {
@@ -1183,14 +1244,19 @@ impl Daemon {
         }
     }
 
-    /// The title from the draft, made in the project's source checkout in the session's mode.
+    /// The title from the draft, made in the project's source checkout in the session's runtime.
     async fn title_step(&self, record: &Record) -> std::result::Result<(), StepError> {
         let prompt = self.drafts.of_session(record.key).map(|d| d.text).unwrap_or_default();
         // A prompt of images only has nothing to title: the title model takes text.
         let title = match prompt.trim().is_empty() {
             true => crate::pi::title::Title::named("Images"),
             false => self
-                .title(&record.project, record.mode, &prompt)
+                .title(
+                    &record.project,
+                    record.runtime,
+                    &prompt,
+                    record.placement.choice().and_then(|c| c.titles.as_deref()),
+                )
                 .await
                 .map_err(|e| StepError::Title { message: e.to_string() })?,
         };
@@ -1272,7 +1338,7 @@ impl Daemon {
                 // A first run launches with its choice, also on the file pi saved before it failed; a resume keeps
                 // the file's.
                 let choice = match run {
-                    Run::First { choice, .. } => choice.clone(),
+                    Run::First { choice, .. } => choice.as_ref().clone(),
                     Run::Resume { .. } => crate::pi::models::ModelChoice::default(),
                 };
                 let session = match run.file() {
@@ -1287,7 +1353,7 @@ impl Daemon {
                 // pi's session is named with the session's title on every launch, so a rename made while it was
                 // stopped holds.
                 match self
-                    .launch_in(&workspace, record.mode, session, record.key, record.title.clone())
+                    .launch_in(&workspace, record.runtime, session, record.key, record.title.clone())
                     .await
                 {
                     Ok(handle) => handle,
@@ -1329,15 +1395,23 @@ impl Daemon {
         let handle = self.session(record.key).ok_or_else(|| StepError::Prompt {
             message: "pi isn't running".into(),
         })?;
-        let (reply, rx) = tokio::sync::oneshot::channel();
-        let command = SessionCmd::View {
-            watcher: 0,
-            command: ViewCommand::Send {
+        Self::first_command(
+            &handle,
+            ViewCommand::Send {
                 message: format!("piton:first:{}", record.key),
                 text,
                 images,
                 mode: session::SendMode::Prompt,
             },
+        )
+        .await
+    }
+
+    async fn first_command(handle: &SessionHandle, command: ViewCommand) -> std::result::Result<(), StepError> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let command = SessionCmd::View {
+            watcher: 0,
+            command,
             reply,
         };
         handle.tx.send(command).map_err(|_| StepError::Prompt {
@@ -1497,8 +1571,8 @@ mod tests {
     fn create_requests_parse() {
         let parse = |v: serde_json::Value| serde_json::from_value::<CreateRequest>(v).unwrap();
         assert!(matches!(
-            parse(serde_json::json!({"draft": "d1"})),
-            CreateRequest::Draft { draft } if draft.as_str() == "d1"
+            parse(serde_json::json!({"draft": "d1","expected":{"kind":"new_session","project":"/p","checkout":{"kind":"source"},"runtime":"host"}})),
+            CreateRequest::Draft { draft, .. } if draft.as_str() == "d1"
         ));
         assert!(matches!(
             parse(serde_json::json!({

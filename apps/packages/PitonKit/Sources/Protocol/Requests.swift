@@ -45,7 +45,7 @@ public enum Request: Sendable, Hashable {
     /// One image of a draft, with its data.
     case draftImage(key: String, image: String)
     /// Creates a session from a saved new-session draft.
-    case sessionCreate(draft: String)
+    case sessionCreate(draft: String, expected: DraftTarget)
     /// Runs a failed session's steps again; `approve` answers a new worker's protected-files question.
     case sessionRetry(SessionKey, approve: String?)
     /// Resumes a stopped session.
@@ -61,6 +61,7 @@ public enum Request: Sendable, Hashable {
     case sessionChoose(SessionKey, ModelChoice)
     /// The model a live session's pi answers with from its next turn.
     case sessionSetModel(SessionKey, ModelRef)
+    case sessionSetReviewer(SessionKey, Reviewer)
     /// The thinking level a live session's pi uses from its next turn.
     case sessionSetThinking(SessionKey, ThinkingLevel)
     /// Deletes a session for good: its record and pi's file.
@@ -113,7 +114,8 @@ public enum Request: Sendable, Hashable {
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
-            .sessionChoose, .sessionSetModel, .sessionSetThinking, .sessionDelete, .sessionDeleteFile,
+            .sessionChoose, .sessionSetModel, .sessionSetReviewer, .sessionSetThinking, .sessionDelete,
+            .sessionDeleteFile,
             .workerDeleteCheck,
             .workerDelete, .trustDecide, .sessionStop, .sessionWatch, .sessionUnwatch, .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
@@ -222,8 +224,9 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("draft.retarget")
             fields["draft"] = .string(key)
             fields["target"] = target.json
-        case .sessionCreate(let draft):
+        case .sessionCreate(let draft, let expected):
             fields["type"] = .string("session.create")
+            fields["expected"] = expected.json
             fields["draft"] = .string(draft)
         case .sessionRetry(let key, let approve):
             fields["type"] = .string("session.retry")
@@ -254,6 +257,12 @@ public enum Request: Sendable, Hashable {
             session(key)
             if case .object(let chosen) = choice.json {
                 for (name, value) in chosen { fields[name] = value }
+            }
+        case .sessionSetReviewer(let key, let reviewer):
+            fields["type"] = .string("session.set_reviewer")
+            session(key)
+            if case .object(let choice) = ModelChoice(reviewer: reviewer).json {
+                fields["reviewer"] = choice["reviewer"]
             }
         case .sessionSetModel(let key, let model):
             fields["type"] = .string("session.set_model")

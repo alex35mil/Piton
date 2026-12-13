@@ -381,7 +381,9 @@ struct IntegrationTests {
         try await phone.sendMessage(session.key, text: "from the phone")
         let model = try await next(
             phone.events, settledModel(session.key) { assistantText($0) == "echo: from the phone" })
-        #expect(model.items.count == 4)
+        // A settled run line may already have arrived. Count the two exchanges, not their timing markers.
+        let messages = model.items.filter { if case .run = $0 { false } else { true } }
+        #expect(messages.count == 4)
         let log = try String(contentsOf: daemon.log, encoding: .utf8)
         #expect(log.contains("view client connected over the tailnet: iphone"))
         await phone.close()
@@ -436,7 +438,7 @@ struct IntegrationTests {
 
         // A draft, saved as it's typed and listed with its text; submitted, it goes live and its item names it.
         let target = NewSession(
-            project: daemon.workspace.path, checkout: .source, mode: .host,
+            project: daemon.workspace.path, checkout: .source, runtime: .host,
             item: SessionItem(id: "linear:issue:test-hello", reference: nil, title: "Hello")
         ).target
         let box = PromptDraft(store: store, target: target)
@@ -446,7 +448,7 @@ struct IntegrationTests {
         box.edit("hello store!")
         await box.commit()
         try await eventually(state: describe) { store.drafts.first?.text == "hello store!" }
-        let key = try #require(await store.createSession(draft: box.key)?.created)
+        let key = try #require(await store.createSession(draft: box.key, expected: box.target)?.created)
         try await eventually(state: describe) { store.drafts.isEmpty }
         try await eventually(state: describe) { store.sessions.first { $0.key == key }?.live != nil }
         store.watch(key)
@@ -580,7 +582,7 @@ struct IntegrationTests {
             data: png
         ) { _ in }
         closed?.send(session, text: "with an image", draft: "relaunch-box", images: ["relaunch-img"])
-        let other = NewSession(project: daemon.workspace.path, checkout: .source, mode: .host).target
+        let other = NewSession(project: daemon.workspace.path, checkout: .source, runtime: .host).target
         await #expect(throws: Connection.RequestError.notSent) {
             try await closed?.saveDraft(key: "kept", target: other, text: "typed offline", at: 5)
         }
@@ -632,12 +634,12 @@ struct IntegrationTests {
         let awake = PromptDraft(
             store: mac,
             target: NewSession(
-                project: daemon.workspace.path, checkout: .source, mode: .host,
+                project: daemon.workspace.path, checkout: .source, runtime: .host,
                 item: SessionItem(id: "linear:issue:test-awake", reference: nil, title: "Awake")
             ).target)
         awake.edit("hi")
         await awake.commit()
-        _ = try #require(await mac.createSession(draft: awake.key)?.created)
+        _ = try #require(await mac.createSession(draft: awake.key, expected: awake.target)?.created)
         try await eventually(
             state: { "\(String(describing: phone.daemon))" },
             { phone.daemon?.awake == true && phone.daemon?.sessions == 1 })

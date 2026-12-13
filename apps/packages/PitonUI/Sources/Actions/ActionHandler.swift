@@ -145,6 +145,9 @@ public final class ActionHandler {
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
         case .changeModel, .changeThinking, .attachImages, .focusImages: return modals.isEmpty
+        case .changeCheckout, .changeRuntime:
+            guard case .newSession = selected else { return false }
+            return modals.isEmpty
         // The box on the focus path sends, unless a menu or a modal is open.
         case .steer, .followUp: return modals.isEmpty && menu == nil
         // The box on the focus path is empty, and its session has a queued message to open.
@@ -164,12 +167,12 @@ public final class ActionHandler {
         guard canRun(action, on: path) else { return }
         switch action {
         case .newSession:
-            picking = PickerStart(goal: .prompt(.newWorker), start: .projects(selected: shownProject))
+            picking = PickerStart(goal: .defaults, start: .projects(selected: shownProject))
         case .newSessionFromTracker:
             picking = PickerStart(goal: .tracker, start: .projects(selected: shownProject))
         case .newSessionInCurrentProject:
             guard let project = shownProject else { return }
-            picking = PickerStart(goal: .prompt(.newWorker), start: .currentProject(project))
+            picking = PickerStart(goal: .defaults, start: .currentProject(project))
         case .newSessionFromTrackerInCurrentProject:
             guard let project = shownProject else { return }
             picking = PickerStart(goal: .tracker, start: .currentProject(project))
@@ -192,6 +195,8 @@ public final class ActionHandler {
         case .previousSession: moveSelection(by: -1)
         case .changeModel: promptRequests.model += 1
         case .changeThinking: promptRequests.thinking += 1
+        case .changeCheckout: promptRequests.checkout += 1
+        case .changeRuntime: promptRequests.runtime += 1
         case .attachImages: promptRequests.images += 1
         case .focusImages: promptRequests.focusImages += 1
         case .editQueued: promptRequests.editQueued += 1
@@ -270,18 +275,22 @@ public final class ActionHandler {
 
     /// Opens the new-session flow on `project`.
     func create(in project: String?) {
-        picking = PickerStart(goal: .prompt(.newWorker), start: .projects(selected: project))
+        picking = PickerStart(goal: .defaults, start: .projects(selected: project))
     }
 
-    /// Opens a new session's prompt directly: in an existing worker ("New session in this worker").
-    func newPrompt(_ session: NewSession) {
-        picking = nil
-        selected = .newSession(NewPrompt(session: session))
+    func newPrompt(in worker: String, project: String) {
+        picking = PickerStart(goal: .prompt(.worker(worker)), start: .currentProject(project))
     }
 
     /// The open pickers, in the order they opened, each with its modal id: the topmost one, while no other modal is
     /// over it, takes the picker's keys.
     private var pickers: [(id: UUID, model: PickerModel, close: () -> Void)] = []
+
+    /// A dropdown underneath another modal never takes its keys.
+    var activeMenuTabs: PitonMenuList.Tabs? {
+        guard let menu, modals.topID == menu.id, !ShortcutRecording.shared.isRecording else { return nil }
+        return menu.tabs
+    }
 
     /// The picker the keys go to: the last opened, when it's the topmost modal.
     var activePicker: (model: PickerModel, close: () -> Void)? {
@@ -494,6 +503,8 @@ struct PromptBoxState: Equatable {
 struct PromptRequests: Equatable {
     var model = 0
     var thinking = 0
+    var checkout = 0
+    var runtime = 0
     var images = 0
     var focusImages = 0
     /// The box sends: as a steer or a follow-up while the agent works, a message when it's idle.

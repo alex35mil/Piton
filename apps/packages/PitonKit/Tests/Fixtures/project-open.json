@@ -2,6 +2,17 @@
   {
     "state": "ready",
     "project": {
+      "defaults": {
+        "checkout": {
+          "kind": "new_worker"
+        },
+        "runtime": "sandbox",
+        "choice": {
+          "reviewer": {
+            "kind": "follow"
+          }
+        }
+      },
       "path": "/Users/me/Projects/app",
       "name": "app",
       "workflows": "ready",
@@ -11,6 +22,17 @@
   {
     "state": "ready",
     "project": {
+      "defaults": {
+        "checkout": {
+          "kind": "new_worker"
+        },
+        "runtime": "sandbox",
+        "choice": {
+          "reviewer": {
+            "kind": "follow"
+          }
+        }
+      },
       "path": "/Users/me/Projects/new",
       "name": "new",
       "workflows": "not_set_up",

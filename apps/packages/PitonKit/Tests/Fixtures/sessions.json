@@ -9,7 +9,10 @@
         "name": "fix-login"
       },
       "workspace": "/Users/me/Projects/app.workers/fix-login",
-      "mode": "sandbox",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
       "title": "Fix login",
       "state": "live",
       "status": "working",
@@ -32,7 +35,10 @@
       "checkout": {
         "kind": "new_worker"
       },
-      "mode": "sandbox",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
       "item": {
         "id": "github:me/app#12",
         "reference": "#12",
@@ -55,7 +61,10 @@
         "kind": "source"
       },
       "workspace": "/Users/me/Projects/app",
-      "mode": "sandbox",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
       "title": "Fix login",
       "state": "creating",
       "run": "first",
@@ -65,7 +74,10 @@
           "provider": "anthropic",
           "id": "claude-sonnet-4"
         },
-        "thinking": "high"
+        "thinking": "high",
+        "reviewer": {
+          "kind": "follow"
+        }
       },
       "draft": {
         "key": "first-9",
@@ -80,7 +92,10 @@
       "checkout": {
         "kind": "new_worker"
       },
-      "mode": "sandbox",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
       "title": "Fix login",
       "state": "failed",
       "run": "first",
@@ -117,7 +132,10 @@
         "name": "done"
       },
       "workspace": "/Users/me/Projects/app.workers/done",
-      "mode": "sandbox",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
       "title": "Fix login",
       "state": "stopped",
       "updated_at": 2
@@ -129,7 +147,10 @@
         "kind": "source"
       },
       "workspace": "/Users/me/Projects/app",
-      "mode": "sandbox",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
       "title": "Fix login",
       "state": "failed",
       "run": "resume",
@@ -160,7 +181,7 @@
         "checkout": {
           "kind": "new_worker"
         },
-        "mode": "sandbox",
+        "runtime": "sandbox",
         "item": {
           "id": "github:me/app#12",
           "reference": "#12",

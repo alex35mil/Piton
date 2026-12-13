@@ -12,6 +12,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// A prompt box with keyboard focus: a new session's, a failed first run's, a live session's (inside its
     /// conversation).
     case prompt
+    /// Only while composing a session that doesn't exist yet. A failed first run already has a session.
+    case newSessionPrompt = "new_session_prompt"
     /// The Inspector: the full-window view of one part of a session (a diagram). Active while it shows, wherever
     /// keyboard focus is; a later kind (code, a diff) is a context inside it that binds its keys its own way.
     case inspector
@@ -24,6 +26,13 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// The command palette.
     case commandPalette = "command_palette"
 
+    public static func forPrompt(_ target: DraftTarget) -> KeymapContext {
+        switch target {
+        case .newSession: .newSessionPrompt
+        case .session: .prompt
+        }
+    }
+
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
@@ -31,6 +40,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
+        case .newSessionPrompt: .prompt
         case .projects, .tracker, .workers, .commandPalette: .picker
         }
     }
@@ -56,7 +66,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // Its search field has focus.
         case .picker, .projects, .tracker, .workers, .commandPalette: true
         // The box's text.
-        case .prompt: true
+        case .prompt, .newSessionPrompt: true
         // A diagram: nothing to type in.
         case .inspector: false
         }
@@ -86,6 +96,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .conversation: "Conversation"
         case .picker: "Pickers"
         case .prompt: "Prompt box"
+        case .newSessionPrompt: "New session prompt"
         case .inspector: "Inspector"
         case .projects: "Projects picker"
         case .tracker: "Tracker picker"
@@ -241,6 +252,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case changeModel = "change_model"
     /// The prompt box's thinking-level select, opened.
     case changeThinking = "change_thinking"
+    case changeCheckout = "change_checkout"
+    case changeRuntime = "change_runtime"
     /// The prompt box's file picker for images.
     case attachImages = "attach_images"
     /// The prompt box's images, by keyboard: the first one selected, to move over and delete.
@@ -321,6 +334,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .paletteRunCommand: "Run Command"
         case .changeModel: "Change Model…"
         case .changeThinking: "Change Thinking Level…"
+        case .changeCheckout: "Change Checkout…"
+        case .changeRuntime: "Change Runtime…"
         case .attachImages: "Attach Images…"
         case .focusImages: "Select Images"
         case .steer: "Send or Steer"
@@ -360,6 +375,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .tracker
         case .workerPromptHere: .workers
         case .paletteRunCommand: .commandPalette
+        case .changeCheckout, .changeRuntime: .newSessionPrompt
         case .changeModel, .changeThinking, .attachImages, .focusImages, .steer, .followUp, .editQueued, .cancelEdit:
             .prompt
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse,
@@ -384,7 +400,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .itemSwitchToSession, .itemPromptInItsWorker, .itemOpenPage, .itemCopyLink, .itemOpenBoardPage,
             .itemCopyBoardLink, .trackerPromptInNewWorker, .trackerNextTab, .trackerPreviousTab, .workerPromptHere,
             .paletteRunCommand,
-            .changeModel, .changeThinking, .attachImages, .focusImages, .steer, .followUp, .editQueued, .cancelEdit,
+            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .focusImages, .steer,
+            .followUp, .editQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             Set(ClientDevice.allCases)
@@ -409,7 +426,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .renameSession, .stopSession, .refreshCredentials, .commandPalette, .switchSession, .nextSession,
             .previousSession, .pickerShowActions, .pickerShowMenu, .sessionShow, .trackerPromptInNewWorker,
             .trackerNextTab,
-            .trackerPreviousTab, .workerPromptHere, .paletteRunCommand, .changeModel, .changeThinking, .attachImages,
+            .trackerPreviousTab, .workerPromptHere, .paletteRunCommand, .changeModel, .changeThinking, .changeCheckout,
+            .changeRuntime, .attachImages,
             .focusImages,
             .steer, .followUp, .editQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
             .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeInspector,
@@ -439,7 +457,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .newSession, .newSessionInCurrentProject, .newSessionFromTracker, .newSessionFromTrackerInCurrentProject,
             .renameSession,
             .stopSession, .refreshCredentials, .commandPalette, .switchSession, .nextSession, .previousSession,
-            .changeModel, .changeThinking, .attachImages, .focusImages, .steer, .followUp, .editQueued, .cancelEdit,
+            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .focusImages, .steer,
+            .followUp, .editQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             .none
@@ -464,7 +483,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .copyHomeRelativePath, .copyFolderName, .itemStartSession, .itemEditPrompt, .itemSwitchToSession,
             .itemPromptInItsWorker,
             .itemOpenPage, .itemCopyLink, .itemOpenBoardPage, .itemCopyBoardLink, .trackerPromptInNewWorker,
-            .workerPromptHere, .paletteRunCommand, .changeModel, .changeThinking, .attachImages, .focusImages, .steer,
+            .workerPromptHere, .paletteRunCommand, .changeModel, .changeThinking, .changeCheckout, .changeRuntime,
+            .attachImages, .focusImages, .steer,
             .followUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             false

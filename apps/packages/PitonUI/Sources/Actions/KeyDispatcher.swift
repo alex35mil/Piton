@@ -8,6 +8,20 @@ import SwiftUI
 #endif
 
 extension View {
+    /// On iPad a focused field can see Tab before the window shortcut. Leave system combinations
+    /// alone, and pass through when this menu or picker doesn't own the key.
+    func tabNavigation(_ press: @escaping (KeyChord) -> Bool) -> some View {
+        #if os(macOS)
+            self  // The key monitor handles Tab before focus traversal and respects marked text.
+        #else
+            onKeyPress(.tab, phases: .down) { event in
+                guard event.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+                let chord = KeyChord(.tab, event.modifiers.contains(.shift) ? [.shift] : [])
+                return press(chord) ? .handled : .ignored
+            }
+        #endif
+    }
+
     /// Routes the window's keys through its `ActionHandler`: the keymap decides every key first (`Keymap.resolve`, via
     /// the matcher), and only keys it doesn't bind go on to the menus and the focused view. Shows the pending
     /// sequence at the bottom of the window.
@@ -83,8 +97,10 @@ private struct KeyDispatch: ViewModifier {
                         // The topmost picker (in this window): its keys, and Esc closing its menu or stepping back,
                         // before Esc and ⌘W close it. While an input method composes, its plain keys (↩ commits,
                         // Esc cancels, the arrows pick) are the composition's.
-                        if !(composing && !chord.hasCommandModifier), handler.pressInPicker(chord) {
-                            return true
+                        if !(composing && !chord.hasCommandModifier) {
+                            if handler.activeMenuTabs?.press(chord) == true || handler.pressInPicker(chord) {
+                                return true
+                            }
                         }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
@@ -143,6 +159,14 @@ private struct KeyDispatch: ViewModifier {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
                     ModalKeyButtons(modals: handler.modals)
+                    if let tabs = handler.activeMenuTabs {
+                        ForEach(tabs.chords, id: \.self) { chord in
+                            Button("") { _ = handler.activeMenuTabs?.press(chord) }
+                                .keyboardShortcut(KeyEquivalents.shortcut(chord))
+                                .opacity(0)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 } else if handler.inspector != nil {
                     // ⌘W, as on the Mac (its other keys are keymap bindings, registered above). ⌘C stays the
                     // system's: a shortcut here would take it from a selection it can't see; the bar's copy button

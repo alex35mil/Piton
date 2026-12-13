@@ -11,16 +11,12 @@ public struct SessionModel: Sendable, Hashable {
     /// What the conversation draws: the items, with each run of consecutive tool calls as one block. Kept current with
     /// `displays` (`ConversationEntry`).
     public private(set) var entries: [ConversationEntry] = [] {
-        didSet { turnCopies = entries.turnCopies(running: state?.run != nil) }
+        didSet { turnCopies = entries.turnCopies }
     }
-    /// Where each settled turn offers a copy of its last agent message (`[ConversationEntry].turnCopies`), kept with
-    /// `entries` and the run: a turn still running offers none.
+    /// The final response for each run footer, keyed by that footer's id.
     public private(set) var turnCopies: [ItemID: TurnCopy] = [:]
     public private(set) var state: ViewState? {
         didSet {
-            if (oldValue?.run != nil) != (state?.run != nil) {
-                turnCopies = entries.turnCopies(running: state?.run != nil)
-            }
             if oldValue?.queue != state?.queue { queuedMarkdown = Self.markdown(state?.queue, kept: queuedMarkdown) }
         }
     }
