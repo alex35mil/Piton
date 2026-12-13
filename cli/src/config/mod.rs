@@ -92,6 +92,12 @@ pub enum ConfigError {
     },
     #[error("{path}: `{key}` belongs in a project's .piton/, not the global tier")]
     ProjectOnly { path: PathBuf, key: String },
+    /// A value that reaches the user's own credentials (an MCP server's `auth`), outside the global tier, where a
+    /// repository or a folder above it could set it.
+    #[error(
+        "{path}: `{key}` belongs in the global tier's mcp.json or mcp.local.json, not a project's or a parent folder's"
+    )]
+    GlobalOnly { path: PathBuf, key: String },
     /// A secret, in a file that isn't `config.local.toml`.
     #[error("{path}: `{key}` belongs in config.local.toml, which isn't committed")]
     LocalOnly { path: PathBuf, key: String },

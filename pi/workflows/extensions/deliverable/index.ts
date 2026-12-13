@@ -55,32 +55,25 @@ export default function (pi: ExtensionAPI): void {
         number: number,
     ) => pullRequestState(scope, evidence, number, catalog)
 
-    // Step tools, listed in the codemode description: each returns the calls to run in one script.
-    tools.registerTool(
-        {
-            name: "submit_task",
-            label: "submit_task",
-            description: "Open the delivery's PR after its commits: next is the push, the PR create, and In Review.",
-            parameters: SubmitTaskSchema,
-            async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-                return text(await submitTask(ctx.cwd, parse(SubmitTaskValidator, params), catalog))
-            },
+    // Step tools: each returns the calls to run in one script.
+    tools.registerTool({
+        name: "submit_task",
+        label: "submit_task",
+        description: "Open the delivery's PR after its commits: next is the push, the PR create, and In Review.",
+        parameters: SubmitTaskSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            return text(await submitTask(ctx.cwd, parse(SubmitTaskValidator, params), catalog))
         },
-        { listed: true },
-    )
-    tools.registerTool(
-        {
-            name: "ship_task",
-            label: "ship_task",
-            description:
-                "Merge the delivery's PR, then finish: Done, the unblocked report, cleanup, and session analysis.",
-            parameters: ShipTaskSchema,
-            async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-                return text(await shipTask(ctx.cwd, parse(ShipTaskValidator, params), catalog))
-            },
+    })
+    tools.registerTool({
+        name: "ship_task",
+        label: "ship_task",
+        description: "Merge the delivery's PR, then finish: Done, the unblocked report, cleanup, and session analysis.",
+        parameters: ShipTaskSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            return text(await shipTask(ctx.cwd, parse(ShipTaskValidator, params), catalog))
         },
-        { listed: true },
-    )
+    })
 
     tools.registerTool({
         name: "set_task_kind",

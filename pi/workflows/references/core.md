@@ -8,7 +8,7 @@ Read every file a skill lists under `## Read first` before starting. Read any ot
 
 ## Tool calls
 
-- **Discovery.** Before the first call to a deferred workflow tool, call `describeTool()` for its input schema; a tool the `codemode` description lists needs none. When a call fails validation, correct the input from the error.
+- **Discovery.** Before the first call to a workflow tool, read its signature in Codemode with `api("<name>")`, naming every tool the step needs in one call (`api("start_task", "publish_plan")`). When a call fails validation, correct the input from the error.
 - **Evidence.** Tools that take provider results take `evidence: { tool, arguments, response }`: the registered tool name, the exact arguments, and the actual response, unmodified.
 - **Step tools.** Run a `ready` reply's `next` in order in one script, each `record` right after its call (and any `mutation` it returns, recorded too), stopping at the first failure. On `readRequired`, call again with every read so far under its `as` key (an array when it says `list`), plus what `also` names. Run the reply you got; never call a step again just to see it. A retry checks the provider first.
 - **Proportional checks.** Run cheap local checks freely, batched in Codemode. Once scope and approval are settled, call remote operations directly and let them validate. Add a costly preflight only when it prevents concrete harm that handling the error can't.

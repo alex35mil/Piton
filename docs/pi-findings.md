@@ -1,7 +1,8 @@
 # pi RPC behavior: verified facts
 
-**Verified on pi 1.5.2 (every scenario, 2026-11-11).** Earlier: pi 1.3.0 (2026-11-07 to 2026-11-10). After a pi
-upgrade, re-run the probes and update this line.
+**Verified on pi 1.10.0 (every scenario, 2026-12-13): the same results as on 1.5.2, except where a section says
+otherwise.** Earlier: pi 1.5.2 (2026-11-11), pi 1.3.0 (2026-11-07 to 2026-11-10). After a pi upgrade, re-run the
+probes and update this line.
 
 The probes are `cli/tests/probe/probe.mjs`: real `pi --mode rpc` with the faux extension in
 `cli/tests/fixtures/faux-extension.ts`, a scratch workspace and `PI_CODING_AGENT_DIR`. Run a scenario with
@@ -15,10 +16,10 @@ prompt (`slow <n>`, `tool`, `ask`, otherwise an echo). `PITON_FAUX_TPS` sets the
 
 ## Session stats (`session-stats`)
 
-Verified on pi 1.5.2 (2026-12-06). `get_session_stats` answers at once, before and after a turn, with `tokens` (`input`,
+Verified on pi 1.10.0 (2026-12-13). `get_session_stats` answers at once, before and after a turn, with `tokens` (`input`,
 `output`, `cacheRead`, `cacheWrite`, `total`), `cost`, `toolCalls`, message counts, and `contextUsage {tokens,
 contextWindow, percent}`. Before any turn `contextUsage` is zeros (`tokens: 0`, `percent: 0`); after one with the faux
-model: `{tokens: 1755, contextWindow: 100000, percent: 1.755}` (a fraction of a percent, not rounded). pi's RPC docs say
+model: `{tokens: 1620, contextWindow: 100000, percent: 1.62}` (a fraction of a percent, not rounded). pi's RPC docs say
 `tokens` and `percent` are `null` right after a compaction until the next response, and `contextUsage` is absent without
 a model; the Context widget shows no window then (`session/context.rs`).
 
@@ -67,6 +68,8 @@ For one prompt, in order: the `prompt` response (`disposition: "started"`), `age
   The probe writes its prompts straight to pi, without that queue, so on 1.5 it times out waiting for the dropped
   ones: every prompt is answered `"started"` and only the first runs. `cli/tests/e2e/attach.mjs` ("prompts sent
   together all run") checks the queue and passes on 1.5.2.
+- pi 1.8 fixed it: on 1.10.0 (2026-12-13) the probe's prompts written together are answered `"started"`, then
+  `"queued"`, and all run. Piton's queue stays: it costs nothing and doesn't depend on the fix.
 - Follow-ups queued together become user messages with the same `timestamp` as the run's first prompt (one
   millisecond). A message's timestamp doesn't identify it.
 
@@ -220,8 +223,8 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
 
 ## Stopping (`stop`, `killed`)
 
-- Closing stdin exits pi with code 0: idle within ~5 ms; mid-stream within ~10 ms on 1.3.0 and ~200–270 ms on 1.5.2
-  (faux provider; a real provider with pending work may take longer). Either is far inside Piton's stop grace
+- Closing stdin exits pi with code 0: idle within ~5 ms; mid-stream within ~10 ms on 1.3.0, ~200–270 ms on 1.5.2, and
+  ~170 ms on 1.10.0 (faux provider; a real provider with pending work may take longer). Either is far inside Piton's stop grace
   (`[stop] terminate_after`, 15 s). Mid-stream, the stream simply stops: no `message_end`, `agent_end`, or `agent_settled`.
 - SIGKILL mid-stream: the session file has the earlier turns only; the interrupted turn is lost entirely, its user
   message included, although that message's `message_end` had already been emitted. Resuming works, and a new prompt
@@ -231,7 +234,8 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
 ## pi's agent directory
 
 What pi 1.5 writes in its agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`) and in a project's `.pi/`,
-read from every file write in its `dist/` (pi 1.5.2). The sandbox keeps exactly the runtime state and the locks
+read from every file write in its `dist/` (pi 1.5.2; re-read on 1.10.0, 2026-12-13: no new writes there, only temp
+files, the session folder's own `mkdir`, and `pi update`'s launcher). The sandbox keeps exactly the runtime state and the locks
 writable (`AGENT_DIR_WRITES` in `cli/src/launch/sandbox/policy.rs`; "Agent access" in design.md). Re-read this when
 pi is upgraded: search its `dist/` (outside `bundle/`) for `writeFileSync`, `mkdirSync`, `appendFileSync`,
 `renameSync`, `rmSync`, `createWriteStream`, and `lockfile.`.

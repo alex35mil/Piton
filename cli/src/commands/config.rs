@@ -336,6 +336,7 @@ fn resolve(view: &View, paths: &Paths, workspace: Option<&Path>, runtime: Runtim
         | ConfigError::Invalid { .. }
         | ConfigError::NotInProjectConfig { .. }
         | ConfigError::ProjectOnly { .. }
+        | ConfigError::GlobalOnly { .. }
         | ConfigError::LocalOnly { .. }
         | ConfigError::Conflict { .. } => ErrorBody::Invalid { message: e.to_string() },
     })

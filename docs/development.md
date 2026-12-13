@@ -456,7 +456,7 @@ mise run workflows:measure -- <session.jsonl | folder | @list>... [--json] [--co
 
 - **Per session:** each lifecycle stage (before the start, start through board setup, resume, plan, implement, final
   review, submit, ship) with its turns, seconds, largest context, tool output, workflow guidance read, schema lookups
-  (`describeTool`, `searchTools`), and failed calls; then the required steps it missed.
+  (`api`, `describeTool`, `searchTools`), and failed calls; then the required steps it missed.
 - **Across sessions:** medians per stage, the start and the whole lifecycle, which guidance files sessions read, reply
   sizes per workflow tool, failures per tool, and how many sessions passed or missed each step.
 - **Inputs:** session files, folders of them, or `@list`, a file naming one session file per line (`#` comments).

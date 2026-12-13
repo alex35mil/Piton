@@ -53,8 +53,8 @@ import { NEXT, routeIssue } from "./route.js"
 // inspect_adoption, init_task, initialize_integration, the board's prepare tools, record_task_design) stay for the
 // cases this doesn't cover.
 
-// The declaration is listed in the Codemode description and sent with every request, so it stays small: reads are
-// one map keyed by the `as` each `readRequired` read names, checked here against the shapes below.
+// The declaration stays small, since every start looks it up: reads are one map keyed by the `as` each `readRequired`
+// read names, checked here against the shapes below.
 const ReadsSchema = Type.Object(
     {
         issue: EvidenceSchema,

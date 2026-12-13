@@ -45,6 +45,7 @@ export function nativeMcpFixture(
     const hooks = new Map<string, Hook[]>()
     const peers = new Map<string, InMemoryTransport>()
     const registrations = new Map<string, RegisteredMcpServer>()
+    const pending = new Map<string, ReturnType<ExtensionAPI["getPendingNamespaces"]>[number]>()
     const active = new Set<string>()
     const events = createEventBus()
     const wire: Array<{ server: string; name: string; arguments: Record<string, unknown> }> = []
@@ -68,7 +69,7 @@ export function nativeMcpFixture(
         hasUI: true,
         model: { provider: "fixture", id: "model" },
         modelRegistry: {},
-        sessionManager: { getBranch: () => [] },
+        sessionManager: { getBranch: () => [], getSessionId: () => "fixture-session" },
         isProjectTrusted: () => options.projectTrusted ?? true,
         abort() {
             aborted = true
@@ -116,6 +117,16 @@ export function nativeMcpFixture(
             names.forEach((name) => active.add(name))
         },
         getAllTools: () => [...tools.values()],
+        // A namespace is pending until its `ready` settles, as pi's own registry keeps it.
+        getPendingNamespaces: () => [...pending.values()],
+        registerPendingNamespace(...[namespace, ready]: Parameters<ExtensionAPI["registerPendingNamespace"]>) {
+            const entry = { namespace, ready: ready.then(() => undefined) }
+            pending.set(namespace.name, entry)
+            const settle = () => {
+                if (pending.get(namespace.name) === entry) pending.delete(namespace.name)
+            }
+            entry.ready.then(settle, settle)
+        },
         getMcpServers: () => [...registrations.values()],
         registerMcpServer(name: string, config: McpServerConfig) {
             registrations.set(name, { name, config, extensionPath: "fixture:private-project" })

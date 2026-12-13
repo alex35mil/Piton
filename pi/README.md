@@ -7,8 +7,8 @@ The [pi](https://pi.dev) package of [Piton](../README.md): extensions, skills, a
 
 ## Requirements
 
-- Minimum supported Pi: **1.5.2**
-- Last validated Pi: **1.5.2**
+- Minimum supported Pi: **1.10.0**
+- Last validated Pi: **1.10.0**
 
 Upgrading from an older version? See the [upgrade guide](UPGRADING.md).
 

@@ -256,8 +256,8 @@ pub enum AgentDirWrite {
     NamePrefix(&'static str),
 }
 
-/// What a sandboxed pi writes in its agent directory, from pi 1.5's source (docs/pi-findings.md, "pi's agent
-/// directory"): runtime state (sessions, credentials, the models store, logs), none of which decides what pi loads, and
+/// What a sandboxed pi writes in its agent directory, from pi's source (1.5, re-read on 1.10; docs/pi-findings.md,
+/// "pi's agent directory"): runtime state (sessions, credentials, the models store, logs), none of which decides what pi loads, and
 /// the locks pi takes. Everything else there (`settings.json`, `trust.json`, `mcp.json`, `extensions/`, skills,
 /// prompts, themes, installed packages, managed binaries) is code or configuration a later pi loads, host sessions
 /// included, so it stays read-only.

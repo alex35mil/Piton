@@ -285,51 +285,42 @@ export default function (pi: ExtensionAPI): void {
     registerWorkflowContext(pi)
     pi.on("session_shutdown", async () => resourceIdsMemo.reset())
 
-    // Step tools, listed in the codemode description: each returns the calls to run in one script.
-    toolsApi.registerTool(
-        {
-            name: "publish_plan",
-            label: "publish_plan",
-            description:
-                "Publish the entity's current plan.md or epic.md; an update to a published plan takes summary, its one-line note.",
-            parameters: PublishPlanSchema,
-            async execute(_id, params, _signal, _onUpdate, ctx) {
-                const result = await publishPlan(ctx.cwd, parse(PublishPlanValidator, params), tools, {
-                    projectTrusted: ctx.isProjectTrusted(),
-                })
-                return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-            },
+    // Step tools: each returns the calls to run in one script.
+    toolsApi.registerTool({
+        name: "publish_plan",
+        label: "publish_plan",
+        description:
+            "Publish the entity's current plan.md or epic.md; an update to a published plan takes summary, its one-line note.",
+        parameters: PublishPlanSchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const result = await publishPlan(ctx.cwd, parse(PublishPlanValidator, params), tools, {
+                projectTrusted: ctx.isProjectTrusted(),
+            })
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
-        { listed: true },
-    )
-    toolsApi.registerTool(
-        {
-            name: "set_activity",
-            label: "set_activity",
-            description:
-                "Show the current activity on the board: In Progress with the planning, execution, or selfReview Phase.",
-            parameters: SetActivitySchema,
-            async execute(_id, params, _signal, _onUpdate, ctx) {
-                const result = await setActivity(ctx.cwd, parse(SetActivityValidator, params), tools)
-                return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-            },
+    })
+    toolsApi.registerTool({
+        name: "set_activity",
+        label: "set_activity",
+        description:
+            "Show the current activity on the board: In Progress with the planning, execution, or selfReview Phase.",
+        parameters: SetActivitySchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const result = await setActivity(ctx.cwd, parse(SetActivityValidator, params), tools)
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
-        { listed: true },
-    )
-    toolsApi.registerTool(
-        {
-            name: "process_plan_tasks",
-            label: "process_plan_tasks",
-            description:
-                "Task issue processing for an Epic or a parent Task; call again after each next until the reply has facts.",
-            parameters: ProcessPlanTasksSchema,
-            async execute(_id, params, _signal, _onUpdate, ctx) {
-                const result = await processPlanTasks(ctx.cwd, parse(ProcessPlanTasksValidator, params), tools)
-                return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-            },
+    })
+    toolsApi.registerTool({
+        name: "process_plan_tasks",
+        label: "process_plan_tasks",
+        description:
+            "Task issue processing for an Epic or a parent Task; call again after each next until the reply has facts.",
+        parameters: ProcessPlanTasksSchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const result = await processPlanTasks(ctx.cwd, parse(ProcessPlanTasksValidator, params), tools)
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
-        { listed: true },
-    )
+    })
 
     for (const queue of [
         {

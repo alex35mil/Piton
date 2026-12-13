@@ -83,9 +83,7 @@ describe("workflow tool discovery", () => {
         for (const tool of tools) {
             assert.ok(Type.IsObject(tool.parameters))
             assert.ok(!("anyOf" in tool.parameters))
-            // Only the start steps are listed; every other operation stays deferred.
-            const listed = tool.name === "start_task" || tool.name === "start_epic"
-            assert.equal(tool.exposure, listed ? "codemode" : "deferred")
+            assert.equal(tool.exposure, "deferred")
             assert.equal(tool.namespace?.name, "workflows_initialization")
         }
         const input = { title: "Example", slug: "example", request: "Do the work.", kind: "refactor" }
@@ -113,27 +111,6 @@ describe("workflow tool discovery", () => {
         assert.ok(!accepts(local, { ...input, parent: { kind: "none" } }))
     })
 
-    it("keeps the listed workflow declarations well under Codemode's inline budget", () => {
-        // pi lists codemode tools within a shared 3000-token budget (characters / 4) and silently drops the rest.
-        const listed = registeredWorkflowTools().filter((tool) => tool.exposure === "codemode")
-        assert.deepEqual(listed.map((tool) => tool.name).sort(), [
-            "process_plan_tasks",
-            "publish_plan",
-            "review_task",
-            "set_activity",
-            "ship_task",
-            "start_epic",
-            "start_pr_review",
-            "start_task",
-            "submit_task",
-        ])
-        const characters = listed.reduce(
-            (sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length,
-            0,
-        )
-        assert.ok(characters / 4 <= 1500, `listed workflow tools take ~${Math.round(characters / 4)} tokens`)
-    })
-
     it("discovers initialization through native Codemode without declaring or inlining the catalog", async () => {
         const h = await nativeSessionFixture({
             extensions: [permissions, initialize],
@@ -146,20 +123,25 @@ describe("workflow tool discovery", () => {
             assert.ok(h.session.getActiveToolNames().includes("codemode"))
             assert.ok(!h.session.getActiveToolNames().includes("init_task"))
             h.respond(
-                call({ name: "codemode", arguments: { code: 'text(await describeTool("init_task"));' } }),
+                call({
+                    name: "codemode",
+                    arguments: { code: 'text(await api("start_task", "init_task"));' },
+                }),
                 answer("Discovered."),
             )
             await h.prompt("Find the standalone initialization operation.")
             for (const request of h.requests) {
                 const tools = getCurrentTools(request.messages)
                 assert.ok(!tools.some((tool) => tool.name === "init_task"))
-                const codemode = tools.find((tool) => tool.name === "codemode")!.description
-                assert.ok(!codemode.includes("tools.init_task"))
-                // The start step is declared inline, so the agent calls it without a lookup.
-                assert.ok(codemode.includes("start_task("), "start_task is listed in the codemode description")
+                // Codemode's prompt section names the namespace, and none of its operations.
+                const section = JSON.stringify(request.messages[0])
+                assert.match(section, /workflows_initialization/)
+                assert.doesNotMatch(section, /start_task|init_task/)
             }
             const result = h.manager.buildSessionProjection().messages.find((message) => message.role === "toolResult")
-            assert.match(JSON.stringify(result), /init_task/)
+            // One lookup by name gives each named tool's signature.
+            assert.match(JSON.stringify(result), /start_task\(args:/)
+            assert.match(JSON.stringify(result), /init_task\(args:/)
             assert.match(JSON.stringify(result), /get_parent/)
             assert.match(JSON.stringify(result), /refactor/)
             await h.reopen()

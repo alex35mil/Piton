@@ -113,7 +113,7 @@ const call = (tool: string, result = "{}") => ({ tool, result })
 /** A whole Task: start, board setup, blockers, plan, review, publication, implementation, final review, PR, ship. */
 const WHOLE_TASK: FixtureCall[][] = [
     [{ tool: "read", args: { path: "/repo/pi/workflows/skills/task/SKILL.md" }, result: "s".repeat(2048) }],
-    [{ code: "await describeTool('route_task'); await describeTool('init_task')", calls: [] }],
+    [{ code: "await api('workflows_initialization'); await describeTool('init_task')", calls: [] }],
     [call("route_task")],
     [call("init_task")],
     [call("initialize_integration", "c".repeat(3072))],

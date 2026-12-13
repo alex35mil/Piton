@@ -17,7 +17,7 @@ export type StageCost = {
     /** Bytes of workflow skills and references read, and which files. */
     guidanceBytes: number
     guidance: string[]
-    /** `describeTool`, `searchTools`, and `describeNamespace` calls in Codemode scripts. */
+    /** `api`, `describeTool`, `searchTools`, and `describeNamespace` calls in Codemode scripts. */
     lookups: number
     /** Reply bytes of each workflow tool called alone in its call, so its size is its own. */
     replies: Record<string, number[]>
@@ -148,7 +148,7 @@ const GUIDANCE = /workflows\/(skills|references)\/(.+\.md)/
 const GUIDANCE_ALL = /workflows\/(?:skills|references)\/[\w./-]+?\.md/g
 /** Shell commands that print a file whole or in part, so a guidance path after one was read into the context. */
 const FILE_PRINTERS = new Set(["cat", "sed", "head", "tail", "bat", "less"])
-const LOOKUP = /\b(describeTool|searchTools|describeNamespace)\s*\(/g
+const LOOKUP = /\b(api|describeTool|searchTools|describeNamespace)\s*\(/g
 const GENERAL_TOOLS = new Set(["read", "bash", "edit", "write", "codemode", "review", "fetch", "web_search"])
 
 /**

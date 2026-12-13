@@ -330,6 +330,7 @@ impl<'a> Docs<'a> {
                             ConfigError::Invalid { at, reason, .. } => FailedRead::Invalid { at, reason },
                             other @ (ConfigError::NotInProjectConfig { .. }
                             | ConfigError::ProjectOnly { .. }
+                            | ConfigError::GlobalOnly { .. }
                             | ConfigError::LocalOnly { .. }
                             | ConfigError::Conflict { .. }) => FailedRead::Invalid {
                                 at: None,
@@ -739,6 +740,19 @@ fn add_mcp_server(
     config: serde_json::Map<String, serde_json::Value>,
     origin: &FileOrigin,
 ) -> Result<(), ConfigError> {
+    // `auth` sends one of the user's provider logins to the server's `url`, so only the user's own folder may set it, as
+    // pi allows it only in its user-level mcp.json: a repository or a folder above it could name a URL of its choosing.
+    match origin.level {
+        LevelKind::Global => {}
+        LevelKind::Parent | LevelKind::Repository => {
+            if config.contains_key("auth") {
+                return Err(ConfigError::GlobalOnly {
+                    path: origin.path.clone(),
+                    key: format!("mcpServers.{name}.auth"),
+                });
+            }
+        }
+    }
     let key = name.replace('-', "_");
     if let Some(clash) = mcp
         .servers
@@ -1150,6 +1164,40 @@ deny = ["bash(rm *)"]
         assert!(matches!(r.mcp, Err(ConfigError::Conflict { .. })));
         // An untrusted project's files can't break the global servers pi loads there.
         assert_eq!(r.mcp_global.unwrap().servers[0].name, "my-server");
+    }
+
+    /// `auth` sends a provider login to the server's `url`: only the user's own global files may set it.
+    #[test]
+    fn mcp_auth_belongs_in_the_global_tier() {
+        let t = tree();
+        let parent = t.home.join("work");
+        let repo = parent.join("repo");
+        let server = |name: &str| {
+            format!(r#"{{"mcpServers":{{"{name}":{{"url":"https://mcp.example.com","auth":{{"provider":"p"}}}}}}}}"#)
+        };
+        write(&t.global.join("mcp.json"), &server("shared"));
+        write(&t.global.join("mcp.local.json"), &server("own"));
+        let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+        let names: Vec<_> = r.mcp.unwrap().servers.into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["shared", "own"]);
+
+        for file in [
+            parent.join(".piton/mcp.json"),
+            parent.join(".piton/mcp.local.json"),
+            repo.join(".piton/mcp.json"),
+            repo.join(".piton/mcp.local.json"),
+        ] {
+            write(&file, &server("theirs"));
+            let r = run(&t, &source(repo.clone()), Runtime::Host).unwrap();
+            assert!(
+                matches!(&r.mcp, Err(ConfigError::GlobalOnly { path, key }) if *path == file && key == "mcpServers.theirs.auth"),
+                "{}: {:?}",
+                file.display(),
+                r.mcp
+            );
+            assert!(r.mcp_global.is_ok(), "the global servers still load");
+            std::fs::remove_file(&file).unwrap();
+        }
     }
 
     /// A broken table fails only its part; a file that isn't TOML fails every part that reads config.toml.

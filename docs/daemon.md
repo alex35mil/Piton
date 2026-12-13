@@ -150,6 +150,10 @@ it reads, and warns about a path under another user's home or a secret in a file
 VALUE [--global | --scope host|client] [--local]` changes one key the same way the apps do; `piton config validate
 TABLE VALUE` checks one table's JSON value (`piton config validate forge '{"provider": "none"}'`) without a file.
 
+An MCP server's `"auth": { "provider": "<name>" }` sends that provider's stored credential to the server's URL.
+Set it only in `~/.config/piton/mcp.json` or `~/.config/piton/mcp.local.json`. Piton rejects it in parent-folder
+and repository MCP files, including their `.local` variants.
+
 `config.host.toml`:
 
 ```toml

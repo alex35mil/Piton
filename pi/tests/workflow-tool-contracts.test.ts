@@ -64,13 +64,10 @@ function memoryMcp(name: string, tools: string[]) {
         })
 }
 /**
- * The most a session's default tool declarations may take, in estimated tokens (characters / 4). Raised from 2500 for
- * the listed workflow step tools (start_task, publish_plan, set_activity, submit_task, ship_task): declaring them in the
- * codemode description saves the schema lookup each would otherwise cost on every Task (about 15 per Task measured).
- * Raised from 3000 to 3300 for review_task (about 300 tokens after trimming its descriptions): every Task runs two to
- * four review rounds, and real Tasks still looked it up each time (#605).
+ * The most a session's default tool declarations may take, in estimated tokens (characters / 4). About 1800 on Pi
+ * 1.10: no workflow tool is declared, and pi 1.9 moved Codemode's tool list out of its description.
  */
-const DEFAULT_DECLARATIONS_TOKENS = 3300
+const DEFAULT_DECLARATIONS_TOKENS = 2000
 
 function measurement(context: TranscriptContext) {
     const tools = getCurrentTools(context.messages)
@@ -89,7 +86,7 @@ function git(root: string, ...args: string[]) {
 }
 
 describe("workflow model-facing contracts", () => {
-    it("registers exactly the reviewed operation inventory, with native object contracts, deferred but for start_task", () => {
+    it("registers exactly the reviewed operation inventory, with native object contracts, every one deferred", () => {
         const tools = registeredWorkflowTools()
         assert.deepEqual(tools.map((t) => t.name).sort(), [...expectedWorkflowTools].sort())
         assert.equal(new Set(tools.map((t) => t.name)).size, tools.length)
@@ -109,19 +106,8 @@ describe("workflow model-facing contracts", () => {
                 for (const [key, child] of Object.entries(value)) checkChoices(child, `${location}.${key}`)
             }
             checkChoices(json(tool.parameters), tool.name)
-            // The step tools are listed in the codemode description; every other operation stays deferred.
-            const listed = [
-                "start_task",
-                "start_epic",
-                "process_plan_tasks",
-                "start_pr_review",
-                "publish_plan",
-                "set_activity",
-                "review_task",
-                "submit_task",
-                "ship_task",
-            ]
-            assert.equal(tool.exposure, listed.includes(tool.name) ? "codemode" : "deferred", tool.name)
+            // Every operation is deferred: Codemode's prompt section names only its namespace.
+            assert.equal(tool.exposure, "deferred", tool.name)
             assert.match(tool.namespace!.name, /^workflows_/)
             assert.deepEqual(
                 claudeCodeSchema(json(tool.parameters)),

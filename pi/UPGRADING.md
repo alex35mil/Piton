@@ -1,5 +1,15 @@
 # Upgrading
 
+## Pi 1.10.0
+
+The package now requires Pi 1.10.0. Upgrade Pi and `piton` together, before reloading the package; older Pi isn't supported.
+
+- **Workflow tools:** every workflow operation is deferred. Codemode's prompt names the `workflows_<group>` namespaces, not individual tools. `api("workflows_<group>")` lists only names for large namespaces. Ask for signatures by tool name, batching the tools a step needs: `api("start_task", "publish_plan")`.
+- **MCP `auth`:** Pi 1.8's `"auth": { "provider": "<name>" }` sends that provider's login to the server's `url`. Piton accepts it only in the global tier's `mcp.json` and `mcp.local.json`; in a parent folder's or a repository's MCP file, configuration resolution fails and names the file and server.
+- **Scripts:** a Codemode script that looks for an MCP tool in `ALL_TOOLS` misses a server that's still connecting (Pi 1.10). Call the tool by name: the call waits for its server.
+
+No `.piton` artifact or settings migration is needed.
+
 ## Entity records in piton's daemon
 
 An entity's record (Kind, parent, tracker identity, branch, PR intent or parts, provider IDs, its PRs) lives in piton's daemon instead of `metadata.json` and `resource-ids.json`. The workflow tools need a Piton session: outside one (`piton start`, or one of the apps) they refuse and say so. See `workflows/references/artifacts.md#entity-layouts`.

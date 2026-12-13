@@ -1,9 +1,9 @@
 # Workflow tool catalog
 
-Workflow operations are native deferred tools, grouped under `workflows_<group>` namespaces such as `workflows_initialization`. In Codemode, find one with `searchTools()` and read its schema with `describeTool()` before the first call ([core tool calls](./core.md#tool-calls)). Discovering a tool grants no approval. The permissions-decorated Codemode is required: when an explicit tool allowlist excludes it, use `--tools +codemode`.
+Workflow operations are native deferred tools, grouped under `workflows_<group>` namespaces such as `workflows_initialization`. In Codemode, read a tool's signature with `api("<name>")` before its first call ([core tool calls](./core.md#tool-calls)); `api("workflows_<group>")` lists a namespace's tools, and `api({ query })` searches by purpose. Discovering a tool grants no approval. The permissions-decorated Codemode is required: when an explicit tool allowlist excludes it, use `--tools +codemode`.
 
 - Each tool takes only its own operation's fields; optional fact fields may be omitted only when they were read and found empty.
-- **Listed in the `codemode` description,** so they need no lookup: the step tools `start_task`, `start_epic`, `process_plan_tasks`, `publish_plan`, `set_activity`, `submit_task`, `ship_task`, and `start_pr_review`, and `review_task`. How to run their replies is in [core tool calls](./core.md#tool-calls).
+- **Step tools** return the calls to run: `start_task`, `start_epic`, `process_plan_tasks`, `publish_plan`, `set_activity`, `submit_task`, `ship_task`, and `start_pr_review`. How to run their replies is in [core tool calls](./core.md#tool-calls).
 
 ## Initialization
 

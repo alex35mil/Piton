@@ -76,7 +76,8 @@ for (const exposure of ["direct", "deferred", "codemode"] as const) {
                     return call({
                         name: "codemode",
                         arguments: {
-                            code: 'const tool = ALL_TOOLS.find(t => t.name.includes("issue_write")); await tools[tool.name]({method:"update",body:"Approved body",__pi_authorship:"ai-assisted"}); await tools[tool.name]({method:"update",body:"Unchanged user text",__pi_authorship:"user-verbatim"}); text("done");',
+                            // A call by name waits for a server that's still connecting; `ALL_TOOLS` doesn't (pi 1.10).
+                            code: 'await tools.mcp__publisher__issue_write({method:"update",body:"Approved body",__pi_authorship:"ai-assisted"}); await tools.mcp__publisher__issue_write({method:"update",body:"Unchanged user text",__pi_authorship:"user-verbatim"}); text("done");',
                         },
                     })
                 }, answer("Done"))

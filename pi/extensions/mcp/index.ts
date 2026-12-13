@@ -57,12 +57,12 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
         const restarted: string[] = []
         const others: string[] = []
         for (const server of pi.getMcpServers()) {
-            if (!isMcpRecord(server.config) || typeof server.config.command !== "string") continue
+            if (!("command" in server.config)) continue
             if (!ownedServers.has(server.name)) {
                 others.push(server.name)
                 continue
             }
-            const config = { ...server.config, command: server.config.command }
+            const config = { ...server.config }
             pi.unregisterMcpServer(server.name)
             pi.registerMcpServer(server.name, config)
             restarted.push(server.name)
@@ -82,11 +82,9 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
 
     const transportFor = (server: string): McpServerTransport => {
         const config = pi.getMcpServers().find((entry) => entry.name === server)?.config
-        if (!isMcpRecord(config))
-            throw new Error(`Missing configuration for native MCP server ${JSON.stringify(server)}`)
-        if (typeof config.url === "string") return { type: "streamable-http", url: config.url }
-        if (typeof config.command === "string") return { type: "stdio" }
-        throw new Error(`Missing transport for native MCP server ${JSON.stringify(server)}`)
+        if (!config) throw new Error(`Missing configuration for native MCP server ${JSON.stringify(server)}`)
+        // pi's validated configuration is either a Streamable HTTP server (`url`) or a stdio one (`command`).
+        return "url" in config ? { type: "streamable-http", url: config.url } : { type: "stdio" }
     }
 
     const registerTool = (native: ToolDefinition) => {

@@ -293,125 +293,115 @@ export default function (pi: ExtensionAPI) {
     ] as const
     for (const [entity, parameters] of reviews) {
         const validator = compile(parameters)
-        tools.registerTool(
-            {
-                name: `review_${entity}`,
-                label: `review_${entity}`,
-                description:
-                    entity === "epic"
-                        ? `Run one Epic review round: plan (epic.md), or, for an Epic with an umbrella branch, final (its result.md, with the umbrella branch's diff against its base, before it ships), conflict-plan (required resolution: how merging its base into the umbrella branch resolves the conflicts), and conflict-merge (the committed merge, against the approved resolution). ${PASS_MODEL} Persists one numbered local review round.`
-                        : "Run one Task review round: plan (plan.md), interim, final (result.md or report.md with the branch diff), conflict-plan, or conflict-merge. After a blocked round, the next call verifies the fixes.",
-                parameters,
+        tools.registerTool({
+            name: `review_${entity}`,
+            label: `review_${entity}`,
+            description:
+                entity === "epic"
+                    ? `Run one Epic review round: plan (epic.md), or, for an Epic with an umbrella branch, final (its result.md, with the umbrella branch's diff against its base, before it ships), conflict-plan (required resolution: how merging its base into the umbrella branch resolves the conflicts), and conflict-merge (the committed merge, against the approved resolution). ${PASS_MODEL} Persists one numbered local review round.`
+                    : "Run one Task review round: plan (plan.md), interim, final (result.md or report.md with the branch diff), conflict-plan, or conflict-merge. After a blocked round, the next call verifies the fixes.",
+            parameters,
 
-                async execute(_toolCallId, params, signal, onUpdate, ctx) {
-                    const input: ReviewAgentParams = parse(ReviewRequestValidator, {
-                        ...parse(validator, params),
-                        entity,
+            async execute(_toolCallId, params, signal, onUpdate, ctx) {
+                const input: ReviewAgentParams = parse(ReviewRequestValidator, {
+                    ...parse(validator, params),
+                    entity,
+                })
+                assertArtifactPersistencePrepared(ctx.cwd)
+                const entityDir = resolveEntityDir(ctx.cwd, input.entityDir)
+                const phase = input.phase
+
+                if (!fs.existsSync(entityDir)) {
+                    return textResult(`Entity directory does not exist: ${path.relative(ctx.cwd, entityDir)}`, true)
+                }
+                await assertReviewEntity(entityDir, input.entity)
+                await assertReviewPreconditions(entityDir, phase)
+                const pass = chooseReviewPass(
+                    readReviewCycle(entityDir, phase),
+                    phase,
+                    "newReview" in input ? input.newReview : undefined,
+                )
+                const subject =
+                    input.entity === "epic" && input.phase === "plan"
+                        ? ({ entity: "epic" } as const)
+                        : ({
+                              entity: "deliverable",
+                              prepared: await prepareDeliverableRound(ctx.cwd, entityDir, input),
+                          } as const)
+                // The reference for an Epic review's Task-marker check: the text the last valid round saw.
+                const previousEpic = lastValidReviewRound(entityDir, phase)
+
+                const round = nextReviewRound(entityDir, phase)
+                const reviewRoundDir = await createReviewRoundDirectory(entityDir, phase, round)
+                writeReviewPass(reviewRoundDir, reviewPassRecord(pass))
+                const requestPath = path.join(reviewRoundDir, "request.md")
+
+                let snapshotPath: string | undefined
+                let prompt: string
+                if (subject.entity === "epic") {
+                    snapshotPath = await snapshotCandidate(entityDir, "epic.md", "plan", round)
+                    prompt = await buildEpicReviewPrompt(ctx, entityDir, snapshotPath, {
+                        pass: await reviewPassPrompt(entityDir, phase, pass, snapshotPath),
+                        previousCandidate: previousEpic
+                            ? await readOptional(path.join(previousEpic.directory, CANDIDATE_FILE))
+                            : "",
+                        instructions: input.instructions,
                     })
-                    assertArtifactPersistencePrepared(ctx.cwd)
-                    const entityDir = resolveEntityDir(ctx.cwd, input.entityDir)
-                    const phase = input.phase
+                } else {
+                    const reviewRound = await snapshotDeliverableRound(entityDir, subject.prepared, round)
+                    snapshotPath = deliverableRoundSnapshot(reviewRound)
+                    const passPrompt = await reviewPassPrompt(entityDir, phase, pass, candidateOf(reviewRound))
+                    prompt = await (async () => {
+                        switch (reviewRound.phase) {
+                            case "final":
+                            case "conflict-plan":
+                            case "conflict-merge":
+                                if (await isParentDirectory(entityDir))
+                                    return buildParentBranchPrompt(
+                                        ctx,
+                                        entityDir,
+                                        reviewRound,
+                                        input.instructions,
+                                        passPrompt,
+                                    )
+                                break
+                            case "plan":
+                            case "interim":
+                                break
+                        }
+                        return buildDeliverableReviewPrompt(ctx, entityDir, reviewRound, input.instructions, passPrompt)
+                    })()
+                }
+                onUpdate?.(textResult(`Review agent started: ${path.relative(ctx.cwd, requestPath)}`))
 
-                    if (!fs.existsSync(entityDir)) {
-                        return textResult(`Entity directory does not exist: ${path.relative(ctx.cwd, entityDir)}`, true)
-                    }
-                    await assertReviewEntity(entityDir, input.entity)
-                    await assertReviewPreconditions(entityDir, phase)
-                    const pass = chooseReviewPass(
-                        readReviewCycle(entityDir, phase),
-                        phase,
-                        "newReview" in input ? input.newReview : undefined,
-                    )
-                    const subject =
-                        input.entity === "epic" && input.phase === "plan"
-                            ? ({ entity: "epic" } as const)
-                            : ({
-                                  entity: "deliverable",
-                                  prepared: await prepareDeliverableRound(ctx.cwd, entityDir, input),
-                              } as const)
-                    // The reference for an Epic review's Task-marker check: the text the last valid round saw.
-                    const previousEpic = lastValidReviewRound(entityDir, phase)
+                const { report } = await executeReviewRound({
+                    environment: reviewerEnvironment(pi, ctx.modelRegistry),
+                    cwd: ctx.cwd,
+                    directory: reviewRoundDir,
+                    additionalFiles: snapshotPath ? [snapshotPath] : [],
+                    prompt,
+                    signal,
+                    model: input.model,
+                    agentName: `${input.entity}-review`,
+                    progressLabel: `${input.entity === "epic" ? "Epic" : "Deliverable"} review agent`,
+                    toolset: "filesAndGit",
+                    onUpdate: (update) => onUpdate?.(textResult(update)),
+                }).catch((error: unknown) => {
+                    const message = error instanceof Error ? error.message : String(error)
+                    const failedGate = failedReviewGate(entityDir, phase, round)
+                    throw new Error(failedGate ? `${message}\n\n${formatFailedReviewPause(failedGate)}` : message)
+                })
 
-                    const round = nextReviewRound(entityDir, phase)
-                    const reviewRoundDir = await createReviewRoundDirectory(entityDir, phase, round)
-                    writeReviewPass(reviewRoundDir, reviewPassRecord(pass))
-                    const requestPath = path.join(reviewRoundDir, "request.md")
-
-                    let snapshotPath: string | undefined
-                    let prompt: string
-                    if (subject.entity === "epic") {
-                        snapshotPath = await snapshotCandidate(entityDir, "epic.md", "plan", round)
-                        prompt = await buildEpicReviewPrompt(ctx, entityDir, snapshotPath, {
-                            pass: await reviewPassPrompt(entityDir, phase, pass, snapshotPath),
-                            previousCandidate: previousEpic
-                                ? await readOptional(path.join(previousEpic.directory, CANDIDATE_FILE))
-                                : "",
-                            instructions: input.instructions,
-                        })
-                    } else {
-                        const reviewRound = await snapshotDeliverableRound(entityDir, subject.prepared, round)
-                        snapshotPath = deliverableRoundSnapshot(reviewRound)
-                        const passPrompt = await reviewPassPrompt(entityDir, phase, pass, candidateOf(reviewRound))
-                        prompt = await (async () => {
-                            switch (reviewRound.phase) {
-                                case "final":
-                                case "conflict-plan":
-                                case "conflict-merge":
-                                    if (await isParentDirectory(entityDir))
-                                        return buildParentBranchPrompt(
-                                            ctx,
-                                            entityDir,
-                                            reviewRound,
-                                            input.instructions,
-                                            passPrompt,
-                                        )
-                                    break
-                                case "plan":
-                                case "interim":
-                                    break
-                            }
-                            return buildDeliverableReviewPrompt(
-                                ctx,
-                                entityDir,
-                                reviewRound,
-                                input.instructions,
-                                passPrompt,
-                            )
-                        })()
-                    }
-                    onUpdate?.(textResult(`Review agent started: ${path.relative(ctx.cwd, requestPath)}`))
-
-                    const { report } = await executeReviewRound({
-                        environment: reviewerEnvironment(pi, ctx.modelRegistry),
-                        cwd: ctx.cwd,
-                        directory: reviewRoundDir,
-                        additionalFiles: snapshotPath ? [snapshotPath] : [],
-                        prompt,
-                        signal,
-                        model: input.model,
-                        agentName: `${input.entity}-review`,
-                        progressLabel: `${input.entity === "epic" ? "Epic" : "Deliverable"} review agent`,
-                        toolset: "filesAndGit",
-                        onUpdate: (update) => onUpdate?.(textResult(update)),
-                    }).catch((error: unknown) => {
-                        const message = error instanceof Error ? error.message : String(error)
-                        const failedGate = failedReviewGate(entityDir, phase, round)
-                        throw new Error(failedGate ? `${message}\n\n${formatFailedReviewPause(failedGate)}` : message)
-                    })
-
-                    const notice = [passLine(pass), reviewPassNotice(pass, report.signoff, report.findings.length)]
-                        .filter((part) => part !== undefined)
-                        .join("\n\n")
-                    return textResult(
-                        renderReviewRoundResult(report, round, notice),
-                        false,
-                        reviewRoundDetails(report, { pass: reviewPassRecord(pass) }),
-                    )
-                },
+                const notice = [passLine(pass), reviewPassNotice(pass, report.signoff, report.findings.length)]
+                    .filter((part) => part !== undefined)
+                    .join("\n\n")
+                return textResult(
+                    renderReviewRoundResult(report, round, notice),
+                    false,
+                    reviewRoundDetails(report, { pass: reviewPassRecord(pass) }),
+                )
             },
-            // Every Task runs two to four rounds, so review_task is listed: no schema lookup per Task.
-            { listed: entity === "task" },
-        )
+        })
     }
 
     tools.registerTool({

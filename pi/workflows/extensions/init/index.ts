@@ -152,35 +152,28 @@ export default function (pi: ExtensionAPI): void {
         })
     }
 
-    // Listed in the Codemode description, so a start needs no schema lookup.
-    tools.registerTool(
-        {
-            name: "start_task",
-            label: "start_task",
-            description:
-                "Start a Task from its tracker issue read (GitHub issue_read get, Linear get_issue) as reads.issue; with intake, it initializes the Task.",
-            parameters: StartTaskSchema,
-            async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-                const result = await startTask(ctx.cwd, parseStartTask(parse(StartTaskValidator, params)), mcpTools)
-                return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-            },
+    tools.registerTool({
+        name: "start_task",
+        label: "start_task",
+        description:
+            "Start a Task from its tracker issue read (GitHub issue_read get, Linear get_issue) as reads.issue; with intake, it initializes the Task.",
+        parameters: StartTaskSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            const result = await startTask(ctx.cwd, parseStartTask(parse(StartTaskValidator, params)), mcpTools)
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
-        { listed: true },
-    )
-    tools.registerTool(
-        {
-            name: "start_epic",
-            label: "start_epic",
-            description:
-                "Start an Epic from its item read (GitHub issue_read get, Linear get_project) as reads.item; new work adds reads.created.",
-            parameters: StartEpicSchema,
-            async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-                const result = await startEpic(ctx.cwd, parseStartEpic(parse(StartEpicValidator, params)), mcpTools)
-                return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-            },
+    })
+    tools.registerTool({
+        name: "start_epic",
+        label: "start_epic",
+        description:
+            "Start an Epic from its item read (GitHub issue_read get, Linear get_project) as reads.item; new work adds reads.created.",
+        parameters: StartEpicSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            const result = await startEpic(ctx.cwd, parseStartEpic(parse(StartEpicValidator, params)), mcpTools)
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
-        { listed: true },
-    )
+    })
 
     tools.registerTool({
         name: "route_task",

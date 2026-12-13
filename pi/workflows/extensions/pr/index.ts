@@ -34,20 +34,16 @@ export default function (pi: ExtensionAPI): void {
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
-    // Listed in the Codemode description, so a review needs no schema lookup to start.
-    prTools.registerTool(
-        {
-            name: "start_pr_review",
-            label: "start_pr_review",
-            description: "Start an incoming PR's private review: returns the fetch and the evidence reads.",
-            parameters: StartPrReviewSchema,
-            async execute(_id, params, _signal, _onUpdate, ctx) {
-                const result = startPrReview(ctx.cwd, parse(StartPrReviewValidator, params), mcpTools)
-                return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-            },
+    prTools.registerTool({
+        name: "start_pr_review",
+        label: "start_pr_review",
+        description: "Start an incoming PR's private review: returns the fetch and the evidence reads.",
+        parameters: StartPrReviewSchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const result = startPrReview(ctx.cwd, parse(StartPrReviewValidator, params), mcpTools)
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
-        { listed: true },
-    )
+    })
     pi.registerCommand("pr", {
         description: "Review an incoming GitHub PR privately",
         handler: async (args, ctx) => {

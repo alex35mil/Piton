@@ -473,7 +473,7 @@ The editor keeps its UI (tabs, picker, dialogs) and calls `piton worker` for the
 
 ### pi version
 
-Piton targets pi 1.5.2. pi is pinned in the user's global mise config and bumped centrally across tools, so this
+Piton targets pi 1.10.0. pi is pinned in the user's global mise config and bumped centrally across tools, so this
 repository doesn't pin pi itself (Piton launches whatever `pi` the workspace's environment resolves); the pi package's
 minimum is in `pi/README.md`. The RPC protocol docs (`rpc-commands.md`, `json.md`, `rpc-extension-ui.md`) are
 identical on 1.3.0, 1.5.0, 1.5.2, and `main` (checked 2026-11-07, 1.5.2 on 2026-11-11). Differences between
@@ -2053,7 +2053,9 @@ file or placement rules involved.
     them with the base policy and the profile's entries into each launch's rules ("Agent access").
   - `[tools.permissions]`, then the runtime's `[tools.permissions.host]` or `[tools.permissions.sandbox]`, per file:
     rules union, deny and ask beat allow; `default_mode` and `skill_grants` from the nearest table that sets them.
-  - `mcp.json`: the nearer entry replaces the whole entry of the same server.
+  - `mcp.json`: the nearer entry replaces the whole entry of the same server. A server's `auth`, which sends one of the
+    user's pi provider logins to its `url`, is accepted only in the global tier's `mcp.json` and `mcp.local.json`, as
+    pi accepts it only in its user-level file; elsewhere resolution fails with `GlobalOnly`.
   - `[branches]`, `[web_search]`, the host file's keys: the nearer value per key.
   - `[rules]`: switches for the pi package's base rules, by name (`code-structure = false`); the nearer value per name.
     Only the pi package knows its rules, so the resolver doesn't check names; the rules extension reports one that
