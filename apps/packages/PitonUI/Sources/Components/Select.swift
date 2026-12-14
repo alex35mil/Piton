@@ -53,15 +53,21 @@ struct WindowMenu: Identifiable {
     }
 }
 
+/// What a select's control shows: its value's text, or a spinner while nothing names the value yet.
+enum SelectLabel: Equatable {
+    case text(String)
+    case loading
+}
+
 /// Choose one of several values from a control showing the chosen one: Piton's select. Its options open in a
 /// `PitonMenuList` over everything (`WindowMenu`), the one the picker's ⌘K opens: ↑↓ and ↩, Esc
-/// closes. `label` is what the control shows (the chosen option's title, or a default's), with an optional leading
+/// closes. `label` is what the control shows (the chosen option's title, a default's, or a spinner), with an optional leading
 /// symbol; `open` runs when it opens, to load the options. `opening` changes when a key asks to open it (the select's
 /// keymap action). Disabled (`.disabled(true)`), it shows its value and doesn't open.
 struct PitonSelect<Value: Hashable>: View {
     @Binding var selection: Value
     let options: SelectOptions<Value>
-    let label: String
+    let label: SelectLabel
     /// What the control leads with.
     var icon: PitonSymbol?
     var role: Role?
@@ -75,7 +81,7 @@ struct PitonSelect<Value: Hashable>: View {
     @Environment(ActionHandler.self) private var actions
 
     init(
-        selection: Binding<Value>, options: SelectOptions<Value>, label: String, icon: PitonSymbol? = nil,
+        selection: Binding<Value>, options: SelectOptions<Value>, label: SelectLabel, icon: PitonSymbol? = nil,
         role: Role? = nil, title: String? = nil, opening: Int = 0, open: @escaping () -> Void = {}
     ) {
         _selection = selection
@@ -96,7 +102,7 @@ struct PitonSelect<Value: Hashable>: View {
         let given = options.map { SelectOption(value: $0.0, title: $0.1) }
         self.init(
             selection: selection, options: .given(given),
-            label: given.first { $0.value == selection.wrappedValue }?.title ?? "", icon: icon, role: role,
+            label: .text(given.first { $0.value == selection.wrappedValue }?.title ?? ""), icon: icon, role: role,
             opening: opening)
     }
 
@@ -105,7 +111,10 @@ struct PitonSelect<Value: Hashable>: View {
             HStack(spacing: theme.space.xs) {
                 // The symbol under its label, muted as the chevron is: the label is what's read.
                 if let icon { icon.view(size: theme.typography.points(.footnote)).opacity(0.7) }
-                Text(label)
+                switch label {
+                case .text(let text): Text(text)
+                case .loading: PitonSpinner(.inline, label: "Loading")
+                }
                 if isEnabled {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
@@ -114,7 +123,7 @@ struct PitonSelect<Value: Hashable>: View {
             }
         }
         .buttonStyle(PromptControl(role: role))
-        .help(title ?? label)
+        .help(title ?? helpText)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)
         } action: {
@@ -128,6 +137,14 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     @State private var shownID: UUID?
+
+    /// The tooltip's text, with no title: the label's, or that it's loading.
+    private var helpText: String {
+        switch label {
+        case .text(let text): text
+        case .loading: "Loading"
+        }
+    }
 
     private var isShown: Bool { shownID != nil && actions.menu?.id == shownID }
 

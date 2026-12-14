@@ -27,7 +27,7 @@
             func select(opening: Int, inset: CGFloat) -> some View {
                 PitonSelect(
                     selection: .constant(1), options: .tabs([("Main", rows), ("Reviewer", rows)], search: search),
-                    label: "Choice 1", opening: opening
+                    label: .text("Choice 1"), opening: opening
                 )
                 .padding(.leading, inset)
                 .frame(width: 600, height: 500, alignment: .bottomLeading)

@@ -86,6 +86,8 @@ public final class Store {
     /// Models of watched sessions, and of the last few shown before them (`kept`), by key. A kept session's model is what
     /// it was when it stopped being watched: watching it again shows it at once and catches it up.
     public private(set) var models: [SessionKey: SessionModel] = [:]
+    /// The model names loaded lists have given, while the app runs: what a model select shows before its list loads.
+    public private(set) var modelNames = ModelNames()
     /// The sessions no longer watched whose models stay, most recent last.
     private var kept = KeptSessions(limit: 5)
     /// The sessions the store has models for, or is getting them for: watched or kept. What's cached for a session (its
@@ -1050,7 +1052,17 @@ public final class Store {
 
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
     public func models(for target: ModelsFor) async throws -> ModelList {
-        try await read { try await $0.models(for: target) }
+        let list = try await read { try await $0.models(for: target) }
+        if let project = project(of: target) { modelNames.remember(list, project: project) }
+        return list
+    }
+
+    /// The project a model list is for: a new session's, or the session's.
+    private func project(of target: ModelsFor) -> String? {
+        switch target {
+        case .target(.newSession(let session)): session.project
+        case .target(.session(let key)), .session(let key): sessions.first { $0.key == key }?.project
+        }
     }
 
     /// A failed first run's model and thinking level, for its retry.

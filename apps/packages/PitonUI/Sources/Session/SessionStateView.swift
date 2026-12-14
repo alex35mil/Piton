@@ -49,8 +49,10 @@ struct SessionStateView: View {
                     store: store, draft: box.draft, images: box.images, placeholder: "Prompt", state: promptState,
                     send: .first { _ in retry() }
                 ) {
-                    ModelControls(store: store, source: .firstRun(session.key, session.state), choice: session.choice) {
-                        choice in
+                    ModelControls(
+                        store: store, source: .firstRun(session.key, session.state), project: session.project,
+                        choice: session.choice
+                    ) { choice in
                         Task { _ = await store.choose(session.key, choice) }
                     }
                 }

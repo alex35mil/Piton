@@ -77,7 +77,9 @@ struct NewSessionView: View {
                 state: busy ? .disabled : .enabled,
                 send: .first { text in Task { await submit(text) } }
             ) {
-                ModelControls(store: store, source: .draft(listTarget), choice: prompt.session.choice) { choice in
+                ModelControls(
+                    store: store, source: .draft(listTarget), project: project, choice: prompt.session.choice
+                ) { choice in
                     var session = prompt.session
                     session.choice = choice
                     apply(session)

@@ -26,6 +26,8 @@ enum ModelSource: Equatable {
 struct ModelControls: View {
     let store: Store
     let source: ModelSource
+    /// The project the session is in: the default model an earlier list named is its own.
+    let project: String?
     /// What's chosen: a session not running yet's. A live session passes its pi's model and level.
     let choice: ModelChoice
     /// A live session's model and level, from its view state: shown even before the list loads.
@@ -48,11 +50,14 @@ struct ModelControls: View {
         HStack(spacing: theme.space.xs) {
             PitonSelect(
                 selection: selection, options: modelOptions,
-                label: ModelMenu.label(current: current, list: list, choice: choice),
+                label: ModelMenu.label(
+                    current: current, list: list, choice: choice,
+                    remembered: project.flatMap { store.modelNames.name(for: choice, project: $0) }
+                ).map(SelectLabel.text) ?? .loading,
                 icon: .robot,
                 title: "Model", opening: actions.promptRequests.model, open: load)
             PitonSelect(
-                selection: selection, options: thinkingOptions, label: ModelMenu.title(thinking),
+                selection: selection, options: thinkingOptions, label: .text(ModelMenu.title(thinking)),
                 icon: .system("ellipsis.bubble"),
                 title: "Thinking", opening: actions.promptRequests.thinking, open: load)
         }
@@ -130,18 +135,20 @@ struct ModelMenu {
     let model: ModelOption?
     let thinking: ThinkingLevel
 
-    /// The model select's label: a live session's model; else the listed model the choice starts with; while the list
-    /// loads, "Model", never a configured name before the list says what it is. A chosen model the list doesn't name
-    /// (or a failed load) shows its qualified name, the only name there is.
+    /// The model select's label, nil while nothing names the model yet: a live session's model; else the listed model
+    /// the choice starts with; while the list loads, the name an earlier list gave it (`remembered`), never a configured
+    /// name before a list says what it is. A chosen model no list names (or a failed load) shows its qualified name, the
+    /// only name there is.
     static func label(
-        current: (model: ModelOption?, thinking: ThinkingLevel?)?, list: ModelControls.Load, choice: ModelChoice
-    ) -> String {
-        if let current { return current.model?.name ?? choice.model?.qualifiedName ?? "Default model" }
+        current: (model: ModelOption?, thinking: ThinkingLevel?)?, list: ModelControls.Load, choice: ModelChoice,
+        remembered: String?
+    ) -> String? {
+        let fallback = remembered ?? choice.model?.qualifiedName ?? "Default model"
+        if let current { return current.model?.name ?? fallback }
         switch list {
-        case .idle, .loading: return "Model"
-        case .loaded(let list):
-            return list.effective(choice).model?.name ?? choice.model?.qualifiedName ?? "Default model"
-        case .failed: return choice.model?.qualifiedName ?? "Default model"
+        case .idle, .loading: return remembered
+        case .loaded(let list): return list.effective(choice).model?.name ?? fallback
+        case .failed: return fallback
         }
     }
 
