@@ -14,19 +14,15 @@ struct WorkHistoryRows: View {
     var body: some View {
         PitonWidgetDivider()
         if extended {
-            PitonWidgetRow("History", systemImage: "clock.arrow.circlepath")
+            PitonWidgetRow("History", symbol: .work(.history))
             ForEach(Array(history.items.enumerated()), id: \.offset) { _, item in
                 row(item)
                 ForEach(item.pullRequests) { pull in
-                    // Under its item: indented, then its symbol, so its number lines up past the item's.
-                    PitonWidgetRow("#\(pull.number)", systemImage: "arrow.triangle.pull", link: pull.url, indent: true)
-                    {
-                        if let state = pull.state { PitonChip(state.label, role: state.role) }
-                    }
+                    WorkPullRow(pull: pull, placement: .history)
                 }
             }
         } else {
-            PitonWidgetRow("History", systemImage: "clock.arrow.circlepath") {
+            PitonWidgetRow("History", symbol: .work(.history)) {
                 Text(Self.counts(history)).font(theme.typography.data(.widget(.value))).monospacedDigit()
                     .foregroundStyle(theme.secondary)
             }

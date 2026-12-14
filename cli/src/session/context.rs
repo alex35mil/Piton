@@ -35,7 +35,7 @@ pub struct Work {
     pub current: Option<CurrentItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<BranchRow>,
-    /// Only when the session took up more than one item.
+    /// Multiple session items, multiple PRs, or a Task's first part PR.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<WorkHistory>,
 }
@@ -47,9 +47,9 @@ pub struct CurrentItem {
     /// The published plan's page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
-    /// Its own pull requests, in the order they were recorded.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pull_requests: Vec<PullRequest>,
+    /// A single ordinary PR. Parts and multiple PRs appear only in History.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequest>,
     /// An Epic's or a parent Task's children, planned and started, in plan order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<WorkChild>,
@@ -72,8 +72,7 @@ pub struct WorkChild {
     pub pull_request: Option<PullRequest>,
 }
 
-/// Where a child stands, for the parent's count (`3/5 done`, canceled ones left out) and which children the default
-/// form lists (the open ones).
+/// Where a child stands, for the parent's count (`3/5 done`, canceled ones left out).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChildProgress {

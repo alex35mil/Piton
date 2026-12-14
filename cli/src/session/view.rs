@@ -3286,20 +3286,7 @@ mod tests {
                                 phase: Some("Execution".into()),
                             },
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
-                            pull_requests: vec![
-                                PullRequest {
-                                    number: 560,
-                                    url: "https://github.com/me/app/pull/560".into(),
-                                    state: Some(PullState::Merged),
-                                    checks: None,
-                                },
-                                PullRequest {
-                                    number: 563,
-                                    url: "https://github.com/me/app/pull/563".into(),
-                                    state: Some(PullState::Open),
-                                    checks: Some(Checks::Passing),
-                                },
-                            ],
+                            pull_request: None,
                             children: vec![
                                 WorkChild {
                                     reference: Some("#531".into()),
@@ -3358,12 +3345,25 @@ mod tests {
                                     reference: Some("#514".into()),
                                     title: "Add a context panel".into(),
                                     url: Some("https://github.com/me/app/issues/514".into()),
-                                    pull_requests: vec![],
+                                    pull_requests: vec![
+                                        PullRequest {
+                                            number: 560,
+                                            url: "https://github.com/me/app/pull/560".into(),
+                                            state: Some(PullState::Merged),
+                                            checks: None,
+                                        },
+                                        PullRequest {
+                                            number: 563,
+                                            url: "https://github.com/me/app/pull/563".into(),
+                                            state: Some(PullState::Open),
+                                            checks: Some(Checks::Passing),
+                                        },
+                                    ],
                                     state: HistoryState::Current,
                                 },
                             ],
                             tasks: 3,
-                            pull_requests: 1,
+                            pull_requests: 3,
                         }),
                     }),
                     diff: Some(crate::project::diff::Diff {

@@ -53,6 +53,7 @@ pub struct RecordedPullRequest {
     pub repository: super::Repository,
     pub number: u64,
     pub url: String,
+    pub part: Option<super::Part>,
     pub state: Option<Kept<PullState>>,
     pub checks: Option<Kept<Option<Checks>>>,
 }

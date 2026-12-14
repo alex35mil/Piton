@@ -49,6 +49,7 @@ fn recorded(pull: PullRequestView) -> RecordedPullRequest {
         repository: pull.repository,
         number: pull.number,
         url: pull.url,
+        part: pull.part,
         state: pull.state,
         checks: pull.checks,
     }
@@ -2374,8 +2375,11 @@ mod tests {
             Some("https://github.com/o/r/issues/12#issuecomment-7")
         );
         assert_eq!(
-            work.pull_requests.iter().map(|p| p.number).collect::<Vec<_>>(),
-            [40, 45]
+            work.pull_requests
+                .iter()
+                .map(|p| (p.number, p.part.as_ref().map(|part| part.order)))
+                .collect::<Vec<_>>(),
+            [(40, Some(1)), (45, None)]
         );
         assert!(work.children.is_empty());
         let epic = state.work(source, &id(10)).unwrap().unwrap();

@@ -695,12 +695,30 @@ impl Local {
         current.chain(children).next()
     }
 
-    fn facts(self, problems: Vec<Problem>) -> Facts {
+    fn facts(mut self, problems: Vec<Problem>) -> Facts {
         let checked_at = checked_at(self.kept.as_ref(), self.work.as_ref());
+        // Work is read after the session's items, so it can already include a new part. Use that same
+        // PR list for both rows, including when the current item came from the session's creation record.
+        if let (Some(item), Some(work)) = (&self.current, &mut self.work) {
+            let pull_requests = std::mem::take(&mut work.pull_requests);
+            match self.taken.last_mut() {
+                Some(last) => last.pull_requests = pull_requests,
+                None => self.taken.push(SessionTrackerItem {
+                    item: self.kept.clone().unwrap_or_else(|| TrackerItemView {
+                        item: item.clone(),
+                        status: None,
+                        phase: None,
+                    }),
+                    pull_requests,
+                    changed_at: None,
+                }),
+            }
+        }
+        let names = self.names.as_ref();
+        let (inline, history) = work_rows(&self.taken, names);
         let current = self
             .current
-            .map(|item| current_item(&item, self.kept, self.work, self.names.as_ref()));
-        let history = work_history(&self.taken, self.names.as_ref());
+            .map(|item| current_item(&item, self.kept, self.work, inline, names));
         let branch = branch_row(self.branch, self.base);
         let work = match (&current, &branch) {
             (None, None) => None,
@@ -767,12 +785,13 @@ fn finished(status: Option<&Kept<TrackerItemStatus>>) -> Option<Lifecycle> {
     }
 }
 
-/// The current item in full: its kept Status and Phase as the tracker names them, its plan, its own pull requests, and
+/// The current item in full: its kept Status and Phase as the tracker names them, its plan, its inline PR, and
 /// a parent's children with their Status and latest pull request.
 fn current_item(
     item: &TrackerItem,
     kept: Option<TrackerItemView>,
     record: Option<WorkRecord>,
+    inline: Option<PullRequest>,
     names: Option<&Names>,
 ) -> CurrentItem {
     let (url, status, phase) = match kept {
@@ -789,7 +808,7 @@ fn current_item(
             phase: names.and_then(|names| phase.and_then(|kept| kept.value).and_then(|phase| names.phase(phase))),
         },
         plan: record.plan,
-        pull_requests: record.pull_requests.into_iter().map(pull_request).collect(),
+        pull_request: inline,
         children: record
             .children
             .into_iter()
@@ -813,12 +832,23 @@ fn current_item(
     }
 }
 
-/// Work › History: the items the session took up, in order, each with its pull requests, the last as current; only when
-/// there's more than one. Counted for its collapsed row: each item and each pull request once.
-fn work_history(taken: &[SessionTrackerItem], names: Option<&Names>) -> Option<WorkHistory> {
-    if taken.len() < 2 {
-        return None;
-    }
+/// A single ordinary PR stays inline. History lists all session items when there are several, or when
+/// the current item's PRs form a group (including the first part before a second PR is recorded).
+fn work_rows(taken: &[SessionTrackerItem], names: Option<&Names>) -> (Option<PullRequest>, Option<WorkHistory>) {
+    let Some((current, earlier)) = taken.split_last() else {
+        return (None, None);
+    };
+    let inline = match current.pull_requests.as_slice() {
+        [] => None,
+        [pull] if pull.part.is_none() => Some(pull_request(pull.clone())),
+        [_] | [_, _, ..] => return (None, Some(work_history(taken, names))),
+    };
+    let history = (!earlier.is_empty()).then(|| work_history(taken, names));
+    (inline, history)
+}
+
+/// Work › History counts each item and PR once, even if taken up again.
+fn work_history(taken: &[SessionTrackerItem], names: Option<&Names>) -> WorkHistory {
     let last = taken.len() - 1;
     let mut items_seen: Vec<&TrackerItemId> = Vec::new();
     let mut pulls_seen: Vec<(&crate::relations::Repository, u64)> = Vec::new();
@@ -862,11 +892,11 @@ fn work_history(taken: &[SessionTrackerItem], names: Option<&Names>) -> Option<W
             }
         })
         .collect();
-    Some(WorkHistory {
+    WorkHistory {
         items,
         tasks: items_seen.len(),
         pull_requests: pulls_seen.len(),
-    })
+    }
 }
 
 /// The files a watched session's facts come from, watched while some app watches it: the checkout's Git state (`HEAD`
@@ -993,6 +1023,7 @@ mod tests {
             repository: Repository::try_from("me/app".to_string()).unwrap(),
             number,
             url: format!("https://github.com/me/app/pull/{number}"),
+            part: None,
             state: Some(kept(state)),
             checks: Some(kept(Some(Checks::Passing))),
         }
@@ -1050,7 +1081,16 @@ mod tests {
                 },
             ],
         };
-        let current = current_item(&item(514), Some(kept_view.clone()), Some(record), names);
+        let work = Local {
+            kept: Some(kept_view.clone()),
+            work: Some(record),
+            ..local(Some(item(514)), vec![])
+        }
+        .facts(vec![])
+        .work
+        .unwrap();
+        assert_eq!(work.history, None);
+        let current = work.current.unwrap();
         assert_eq!(current.item.status.as_deref(), Some("In Progress"));
         assert_eq!(current.item.phase.as_deref(), Some("Self-Review"));
         assert_eq!(
@@ -1058,8 +1098,9 @@ mod tests {
             Some("https://github.com/me/app/issues/514")
         );
         assert_eq!(current.plan.as_deref(), Some("https://plan"));
+        let inline = current.pull_request.unwrap();
         assert_eq!(
-            (current.pull_requests[0].state, current.pull_requests[0].checks),
+            (inline.state, inline.checks),
             (Some(PullState::Open), Some(Checks::Passing))
         );
         let children: Vec<_> = current
@@ -1089,19 +1130,57 @@ mod tests {
             phase: Some(kept(None)),
             ..kept_view
         };
-        let current = current_item(&item(514), Some(unmapped), None, names);
+        let current = current_item(&item(514), Some(unmapped), None, None, names);
         assert_eq!(current.item.status.as_deref(), Some("Blocked"));
         assert_eq!(current.item.phase, None);
-        assert!(current.pull_requests.is_empty() && current.children.is_empty());
+        assert!(current.pull_request.is_none() && current.children.is_empty());
 
-        let nothing = current_item(&item(514), None, None, names);
+        let nothing = current_item(&item(514), None, None, None, names);
         assert_eq!(
             (nothing.item.status, nothing.item.phase, nothing.item.url),
             (None, None, None)
         );
     }
 
-    /// History only with more than one item: the last is current; an earlier open one shows its Status, a finished one
+    #[test]
+    fn one_items_parts_and_multiple_pulls_go_only_in_history() {
+        let first = RecordedPullRequest {
+            part: Some(crate::relations::Part {
+                order: 1,
+                title: "First".into(),
+            }),
+            ..pull(4, PullState::Merged)
+        };
+        let taken = SessionTrackerItem {
+            item: view(1, None),
+            pull_requests: vec![first.clone()],
+            changed_at: None,
+        };
+        for (items, pulls) in [
+            (vec![], vec![first]),
+            (vec![taken], vec![pull(4, PullState::Merged), pull(5, PullState::Open)]),
+        ] {
+            let local = Local {
+                work: Some(WorkRecord {
+                    pull_requests: pulls.clone(),
+                    ..WorkRecord::default()
+                }),
+                ..local(Some(item(1)), items)
+            };
+            let work = local.facts(vec![]).work.unwrap();
+            assert_eq!(work.current.unwrap().pull_request, None);
+            let history = work.history.unwrap();
+            assert_eq!((history.tasks, history.pull_requests), (1, pulls.len()));
+            assert_eq!(history.items.len(), 1);
+            assert_eq!(history.items[0].state, HistoryState::Current);
+            assert_eq!(
+                history.items[0].pull_requests,
+                pulls.into_iter().map(pull_request).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    /// In History the last is current; an earlier open one shows its Status, a finished one
     /// its Status and when it finished; each with its pull requests. The current one is `Now` while it's open; once it's
     /// finished it shows as finished, like the others. The same item taken up again appears again, but the counts take
     /// each item and each pull request once.
@@ -1114,9 +1193,9 @@ mod tests {
             changed_at,
         };
         assert_eq!(
-            work_history(&[taken(1, None, vec![], None)], Some(&names)),
-            None,
-            "one item: no History"
+            work_rows(&[taken(1, None, vec![], None)], Some(&names)),
+            (None, None),
+            "one item without PRs"
         );
         let parts = || vec![pull(4, PullState::Merged), pull(5, PullState::Merged)];
         let history = work_history(
@@ -1127,8 +1206,7 @@ mod tests {
                 taken(1, Some(Lifecycle::Done), parts(), Some(50)),
             ],
             Some(&names),
-        )
-        .unwrap();
+        );
         assert_eq!((history.tasks, history.pull_requests), (3, 3), "#1 and its PRs once");
         let pulls: Vec<Vec<(u64, Option<PullState>)>> = history
             .items
@@ -1194,8 +1272,7 @@ mod tests {
                     taken(2, lifecycle, vec![], None),
                 ],
                 Some(&names),
-            )
-            .unwrap();
+            );
             assert_eq!(history.items[1].state, HistoryState::Current, "{lifecycle:?}");
         }
     }
