@@ -213,6 +213,7 @@ const tests = {
         assert.equal(facts.global, ctx.config);
         assert.equal(facts.workspace.path, realpathSync(ctx.ws));
         assert.deepEqual(facts.workspace.relation, { kind: "source" });
+        assert.deepEqual(facts.owner, { kind: "standalone" });
         assert.deepEqual(await agentRequest(childRelay, token, { type: "facts" }), facts);
         assert.deepEqual(facts.reviewer, { kind: "follow" });
         const reviewer = { kind: "fixed", model: { provider: "faux", id: "faux-2" }, thinking: "low" };

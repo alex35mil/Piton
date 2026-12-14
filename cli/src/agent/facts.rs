@@ -28,6 +28,19 @@ pub struct Facts {
     pub global: PathBuf,
     /// The session's workspace and what its checkout is.
     pub workspace: FactWorkspace,
+    /// Whose session it is: the user's own, or a chat's internal one (the chat extension runs only there).
+    pub owner: FactOwner,
+}
+
+/// Whose session it is, as `facts` names it: a chat's carries the chat and its scope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FactOwner {
+    Standalone,
+    Chat {
+        chat: crate::chat::ChatId,
+        scope: crate::chat::ChatScope,
+    },
 }
 
 /// A session's workspace: the folder pi runs in, its checkout, and the checkout's relation.
@@ -273,6 +286,10 @@ mod tests {
                     name: "w".into(),
                 },
             },
+            owner: FactOwner::Chat {
+                chat: 4,
+                scope: crate::chat::ChatScope::Project { source: "/r".into() },
+            },
         }
     }
 
@@ -287,6 +304,10 @@ mod tests {
         assert_eq!(json["workspace"]["relation"]["kind"], "worker");
         assert_eq!(json["workspace"]["relation"]["source"], "/r");
         assert_eq!(json["protected"]["source"], "/r");
+        assert_eq!(
+            json["owner"],
+            serde_json::json!({"kind": "chat", "chat": 4, "scope": {"kind": "project", "source": "/r"}})
+        );
         let back: FactsAnswer = serde_json::from_value(json).unwrap();
         assert_eq!(back, FactsAnswer::Facts(Box::new(facts(Path::new("/g")))));
     }

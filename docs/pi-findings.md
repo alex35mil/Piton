@@ -206,7 +206,8 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
   queued.
 - **Boundary drafts:** a `compaction` entry returned from `turn_end` or `agent_before_settle` is appended without a
   model call, without the floor, and without `compaction_start`/`compaction_end`: only `entry_appended` is emitted.
-  Piton doesn't handle `entry_appended` yet, so its view shows such a cut only after a later rebuild. A cut at
+  The session's view rebuilds from entries on an `entry_appended` whose entry is a `compaction`
+  (`session/task/pi_io.rs`), as after `compaction_end`; the chat extension's safety net relies on it. A cut at
   `turn_end` also bounds a single long tool run, which a cut at settle doesn't.
 - **Slow `agent_before_settle`:** while a handler runs (for example, waiting for a summary), `isStreaming` is true and a
   `followUp` prompt is accepted and queued.
@@ -219,7 +220,9 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
 - **Message order:** a message returned from `before_agent_start` follows the user's prompt in the same run and is
   stored as a `custom_message` entry.
 - **`new_session`:** the new session is ready in about 30 ms. `session_start` reports `reason: "new"` and
-  `previousSessionFile`; it fired twice per `new_session` in the probe, so handlers must be idempotent.
+  `previousSessionFile`; it fired twice per `new_session` in the probe, so handlers must be idempotent. On pi 1.10.0
+  (faux model, RPC, 2026-12-14) it fired once, after the extension factories ran again for the new session, all before
+  the `new_session` response. The chat extension decides its carry-over from the session's entries either way.
 - **Model calls from an extension:** `ctx.modelRegistry.complete()` works inside a hook and from a background
   promise.
 - **Session size and memory:** pi holds the whole session file in memory, and a full `get_entries` multiplies it.

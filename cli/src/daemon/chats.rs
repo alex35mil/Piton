@@ -618,6 +618,25 @@ impl Daemon {
             .ok_or(ChatError::Unknown { chat })
     }
 
+    /// Whose session `key` is, for its launch's facts: a chat's carries the chat and its scope. A chat the state can't
+    /// read leaves the session without the chat's extension, as a failed `chat_state` would.
+    pub(super) fn fact_owner(&self, key: SessionKey) -> crate::agent::facts::FactOwner {
+        use crate::agent::facts::FactOwner;
+        match self.records.get(key).map(|r| r.owner) {
+            Some(Owner::Chat { .. }) => match self.chat_of_session(key) {
+                Ok(chat) => FactOwner::Chat {
+                    chat: chat.id,
+                    scope: chat.scope,
+                },
+                Err(e) => {
+                    crate::log!("session {key}: can't read its chat for the facts: {e}");
+                    FactOwner::Standalone
+                }
+            },
+            Some(Owner::Standalone) | None => FactOwner::Standalone,
+        }
+    }
+
     /// What a chat session's extension asks first.
     pub fn chat_state(&self, key: SessionKey) -> std::result::Result<ChatState, ChatError> {
         let chat = self.chat_of_session(key)?;

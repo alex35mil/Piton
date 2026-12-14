@@ -114,6 +114,7 @@ export function factsLine(runtime: "host" | "sandbox", workspace: string) {
         protected: { source: real, checkout: real, areas: [], global: TEST_CONFIG_HOME, excluded: [] },
         global: TEST_CONFIG_HOME,
         workspace: { path: real, checkout: real, relation: { kind: "source" } },
+        owner: { kind: "standalone" },
     }
 }
 

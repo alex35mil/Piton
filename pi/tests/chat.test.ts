@@ -1,0 +1,355 @@
+import "./host-runtime.ts"
+
+import assert from "node:assert/strict"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { describe, it } from "node:test"
+
+import { createEventBus, SessionManager, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
+
+import { describeChatRefusal, type ChatScope, type ChatSettings } from "../extensions/__lib/agent.ts"
+import { gatherContributions } from "../extensions/piton-context/index.ts"
+import chat, { registerChat } from "../extensions/chat/index.ts"
+import {
+    CARRY_OVER_TYPE,
+    carryOverText,
+    conversationStarted,
+    PreviousSession,
+    readConversation,
+} from "../extensions/chat/carry-over.ts"
+import { hitLine, time } from "../extensions/chat/history.ts"
+import { MemoryCache, memoryContribution, registerMemoryTools } from "../extensions/chat/memory.ts"
+import { cut, summaryText, type CutDetails } from "../extensions/chat/safety-net.ts"
+import { gapText, localTime, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+const usage = {
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+}
+const user = (text: string, timestamp: number) => ({
+    role: "user" as const,
+    content: [{ type: "text" as const, text }],
+    timestamp,
+})
+const assistant = (content: unknown[], timestamp: number) =>
+    ({
+        role: "assistant",
+        content,
+        api: "openai-completions",
+        provider: "fixture",
+        model: "fixture",
+        stopReason: "stop",
+        usage,
+        timestamp,
+    }) as never
+const toolResult = (id: string, timestamp: number) =>
+    ({ role: "toolResult", toolCallId: id, toolName: "t", content: [text("out")], isError: false, timestamp }) as never
+const text = (value: string) => ({ type: "text", text: value })
+const toolCall = (name: string, args: object) => ({ type: "toolCall", id: `c-${name}`, name, arguments: args })
+
+function rotating(overrides: Partial<Extract<ChatSettings, { kind: "rotating" }>> = {}): ChatSettings {
+    return {
+        kind: "rotating",
+        idle_gap: 30 * MINUTE,
+        token_budget: 30_000,
+        carry_over: { exchanges: 2, max_chars: 2000 },
+        stamps: true,
+        history_search: { state: "on", hits: 5, max_chars: 400 },
+        memory: { budget: 1500, write_mode: "save-explicit" },
+        ...overrides,
+    }
+}
+
+/** What the extension registers for a chat of `scope` with `settings`: its tools, events, and `<piton>` parts. */
+function registered(settings: ChatSettings, scope: ChatScope = { kind: "app" }) {
+    const tools: ToolDefinition[] = []
+    const events: string[] = []
+    const bus = createEventBus()
+    const pi = {
+        events: bus,
+        on: (event: string) => void events.push(event),
+        registerTool: (definition: ToolDefinition) => tools.push(definition),
+    } as unknown as ExtensionAPI
+    registerChat(pi, { kind: "session", socket: "/nowhere", token: "t" }, scope, settings)
+    const parts = gatherContributions({ events: bus }, "/w").map((c) => c.id)
+    return { tools: tools.map((t) => t.name).sort(), events, parts }
+}
+
+describe("chat extension", () => {
+    describe("stamp", () => {
+        it("says the local time with its offset and the gap", () => {
+            const now = new Date(2026, 11, 14, 15, 20)
+            assert.match(localTime(now), /^2026-12-14 15:20 [+-]\d{2}:\d{2}$/)
+            assert.match(stamp(now, now.getTime() - 2 * HOUR), /, 2 h since/)
+            assert.match(stamp(now, undefined), /first message/)
+        })
+
+        it("words gaps from under a minute to days", () => {
+            assert.equal(gapText(10_000), "<1 min")
+            assert.equal(gapText(5 * MINUTE), "5 min")
+            assert.equal(gapText(90 * MINUTE), "1.5 h")
+            assert.equal(gapText(14 * HOUR), "14 h")
+            assert.equal(gapText(36 * HOUR), "1.5 d")
+            assert.equal(gapText(12 * 24 * HOUR), "12 d")
+        })
+
+        it("leads the message, or ends a slash command so pi still expands it", () => {
+            const now = new Date(2026, 11, 14, 15, 20)
+            assert.ok(stamped("hello", now, undefined).startsWith("[2026-12-14 15:20"))
+            assert.ok(stamped("hello", now, undefined).endsWith("]\nhello"))
+            assert.ok(stamped("/skill:task go", now, undefined).startsWith("/skill:task go\n[2026-12-14 15:20"))
+        })
+
+        it("leaves queued input to its hand-over and never stamps twice", () => {
+            assert.equal(stamps({ text: "hi", source: "rpc" }), true)
+            assert.equal(stamps({ text: "hi", source: "rpc", streamingBehavior: "steer" }), false)
+            assert.equal(stamps({ text: "hi", source: "extension", streamingBehavior: "followUp" }), true)
+            const now = new Date(2026, 11, 14, 15, 20)
+            assert.equal(stamps({ text: stamped("hi", now, undefined), source: "extension" }), false)
+            assert.equal(stamps({ text: stamped("/t x", now, undefined), source: "extension" }), false)
+        })
+    })
+
+    describe("carry-over", () => {
+        function sessionFile() {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-carry-"))
+            const manager = SessionManager.create(dir, dir)
+            manager.appendMessage(user("first", 1_000))
+            manager.appendMessage(assistant([text("one")], 2_000))
+            manager.appendMessage(user("second question", 3_000))
+            manager.appendMessage(assistant([text("let me look"), toolCall("read", { path: "a" })], 4_000))
+            manager.appendMessage(toolResult("c-read", 4_500))
+            manager.appendMessage(assistant([text("the answer is " + "x".repeat(50))], 5_000))
+            manager.appendMessage(user("third", 6_000))
+            manager.appendMessage(assistant([text("three")], 7_000))
+            return { file: manager.getSessionFile()!, dir }
+        }
+
+        it("takes a pi file's last exchanges, capped, tool calls left out, dated by its last message", () => {
+            const { file, dir } = sessionFile()
+            try {
+                const conversation = readConversation(file)
+                assert.ok(conversation)
+                assert.equal(conversation.exchanges.length, 3)
+                assert.equal(conversation.last, 7_000)
+                const block = carryOverText(conversation, { exchanges: 2, max_chars: 20 }, new Date(7_000 + 2 * HOUR))
+                assert.ok(block)
+                assert.match(block, /^<previous_conversation ended="[^"]+" ago="2 h">/)
+                assert.ok(!block.includes("first") && !block.includes("read"))
+                assert.ok(block.includes("user: second question\nassistant: the answer is xxxxx…\nuser: third"))
+                assert.ok(block.endsWith("assistant: three\n</previous_conversation>"))
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true })
+            }
+        })
+
+        it("carries nothing from a missing file, or with no exchanges allowed", () => {
+            assert.equal(readConversation("/nowhere/file.jsonl"), undefined)
+            const conversation = { exchanges: [{ user: "u", assistant: "a" }], last: 1 }
+            assert.equal(carryOverText(conversation, { exchanges: 0, max_chars: 10 }, new Date()), undefined)
+            assert.equal(carryOverText({ exchanges: [] }, { exchanges: 2, max_chars: 10 }, new Date()), undefined)
+        })
+
+        it("counts the conversation started once it has a reply or the carry-over", () => {
+            const manager = SessionManager.inMemory("/w")
+            manager.appendMessage(user("hi", 1))
+            assert.equal(conversationStarted(manager.getBranch()), false)
+            manager.appendCustomMessageEntry(CARRY_OVER_TYPE, "x", true)
+            assert.equal(conversationStarted(manager.getBranch()), true)
+        })
+
+        it("asks the daemon for the previous session once per session", async () => {
+            let asked = 0
+            const previous = new PreviousSession(
+                { kind: "session", socket: "/nowhere", token: "t" },
+                {
+                    state: async () => {
+                        asked++
+                        return {
+                            chat: 1,
+                            scope: { kind: "app" },
+                            settings: rotating(),
+                            previous: { file: "/p.jsonl", ended_at: 5 },
+                        }
+                    },
+                    read: (file) => ({ exchanges: [{ user: file, assistant: "a" }], last: 5 }),
+                },
+            )
+            const [a, b] = await Promise.all([previous.conversation(), previous.conversation()])
+            assert.equal(asked, 1)
+            assert.deepEqual(a, b)
+            assert.equal(a?.exchanges[0].user, "/p.jsonl")
+        })
+    })
+
+    describe("safety net", () => {
+        function longRun() {
+            const manager = SessionManager.inMemory("/w")
+            manager.appendMessage(user("earlier", 1))
+            manager.appendMessage(assistant([text("earlier reply")], 2))
+            manager.appendMessage(user("fix all the things", 3))
+            manager.appendMessage(assistant([toolCall("bash", { command: "ls" })], 4))
+            manager.appendMessage(toolResult("c-bash", 5))
+            const keep = manager.appendMessage(assistant([toolCall("read", { path: "a" })], 6))
+            return { manager, keep }
+        }
+        const limits = { exchanges: 2, max_chars: 2000 }
+
+        it("cuts past the budget only, keeping the turn's message, with its own summary", () => {
+            const { manager, keep } = longRun()
+            const context = manager.buildContextEntries()
+            assert.equal(cut({ contextTokens: 100, budget: 200, context, keep, limits, now: new Date() }), undefined)
+            assert.equal(cut({ contextTokens: null, budget: 200, context, keep, limits, now: new Date() }), undefined)
+            const draft = cut({ contextTokens: 300, budget: 200, context, keep, limits, now: new Date() })
+            assert.ok(draft)
+            assert.equal(draft.firstKeptEntryId, keep)
+            const details = draft.details as CutDetails
+            assert.equal(details.request, "fix all the things")
+            assert.deepEqual(details.steps, ['bash({"command":"ls"})'])
+            assert.ok(details.earlier?.includes("user: earlier\nassistant: earlier reply"))
+            assert.equal(draft.summary, summaryText(details))
+        })
+
+        it("carries an earlier cut's summary on when the run is cut again", () => {
+            const { manager, keep } = longRun()
+            const first = cut({
+                contextTokens: 300,
+                budget: 200,
+                context: manager.buildContextEntries(),
+                keep,
+                limits,
+                now: new Date(),
+            })
+            assert.ok(first)
+            manager.appendCompaction(first.summary, first.firstKeptEntryId!, 300, first.details, true)
+            manager.appendMessage(toolResult("c-read", 7))
+            const next = manager.appendMessage(assistant([toolCall("write", { path: "b" })], 8))
+            const second = cut({
+                contextTokens: 300,
+                budget: 200,
+                context: manager.buildContextEntries(),
+                keep: next,
+                limits,
+                now: new Date(),
+            })
+            assert.ok(second)
+            const details = second.details as CutDetails
+            assert.equal(details.request, "fix all the things")
+            assert.deepEqual(details.steps, ['bash({"command":"ls"})', 'read({"path":"a"})'])
+            assert.ok(details.earlier?.includes("user: earlier"))
+        })
+    })
+
+    describe("memory", () => {
+        it("renders entries with ids and sources, and the warning", () => {
+            const contribution = memoryContribution({
+                entries: [
+                    { id: 3, text: "Prefers dark themes", source: { kind: "user" }, at: 1 },
+                    { id: 4, text: "Keyboard first", source: { kind: "session", file: "f.jsonl", turn: 12 }, at: 2 },
+                ],
+                size: 20,
+                budget: 10,
+                write_mode: "manual",
+                warning: "over budget",
+            })
+            assert.ok(contribution)
+            assert.equal(contribution.content.kind, "userContent")
+            assert.ok(contribution.content.text.includes("- [3] Prefers dark themes (from the user)"))
+            assert.ok(contribution.content.text.includes("- [4] Keyboard first (from f.jsonl, turn 12)"))
+            assert.ok(contribution.content.text.includes("over budget"))
+            assert.equal(memoryContribution(undefined), undefined)
+            const empty = { entries: [], size: 0, budget: 10, write_mode: "manual" as const }
+            assert.equal(memoryContribution(empty), undefined, "nothing to show, nothing to save")
+            assert.ok(memoryContribution({ ...empty, write_mode: "autonomous" }))
+        })
+
+        it("writes in always-ask only after the user's yes", async () => {
+            const writes: unknown[] = []
+            const memory = { entries: [], size: 0, budget: 10, write_mode: "always-ask" as const }
+            const cache = new MemoryCache(
+                { kind: "session", socket: "/nowhere", token: "t" },
+                { read: async () => memory, write: async (_s, change) => (writes.push(change), memory) },
+            )
+            const tools = new Map<string, ToolDefinition>()
+            registerMemoryTools(
+                { registerTool: (t: ToolDefinition) => tools.set(t.name, t) } as unknown as ExtensionAPI,
+                cache,
+                "always-ask",
+            )
+            const remember = tools.get("remember")!
+            const ctx = (answer: boolean) => ({ hasUI: true, ui: { confirm: async () => answer } }) as never
+            await remember.execute("1", { text: "no" }, undefined, undefined, ctx(false))
+            assert.deepEqual(writes, [])
+            await remember.execute("2", { text: "yes" }, undefined, undefined, ctx(true))
+            assert.deepEqual(writes, [{ kind: "add", text: "yes" }])
+        })
+
+        it("words a memory refusal with both kinds", () => {
+            assert.equal(
+                describeChatRefusal({ kind: "memory", error: { kind: "over_budget", budget: 10, size: 12 } }),
+                "memory over_budget budget=10 size=12",
+            )
+        })
+    })
+
+    describe("history", () => {
+        it("reads dates as local times and refuses what isn't one", () => {
+            assert.equal(time(undefined), undefined)
+            assert.equal(time("2026-12-14"), new Date(2026, 11, 14).getTime())
+            assert.equal(time("yesterday"), null)
+        })
+
+        it("names a hit by its file's name and turn, on one line", () => {
+            const line = hitLine({ file: "/s/a.jsonl", turn: 3, at: 0, snippet: "we  changed\nX" })
+            assert.ok(line.startsWith("a.jsonl turn 3, "))
+            assert.ok(line.endsWith(": we changed X"))
+        })
+    })
+
+    describe("registration", () => {
+        it("gives a rotating chat everything, a parent's stamps and memory only", () => {
+            const all = registered(rotating())
+            assert.deepEqual(all.tools, ["forget", "history_read", "history_search", "remember"])
+            assert.ok(all.events.includes("turn_end") && all.events.includes("before_agent_start"))
+            const parent = registered({ kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } })
+            assert.deepEqual(parent.tools, ["forget", "remember"])
+            assert.ok(!parent.events.includes("turn_end") && !parent.events.includes("before_agent_start"))
+            assert.ok(parent.events.includes("input"))
+        })
+
+        it("points a project's and a parent's chat at the tracker and forge for earlier work", () => {
+            assert.ok(!registered(rotating()).parts.includes("chat-earlier-work"), "the app's chat has no project")
+            assert.ok(registered(rotating(), { kind: "project", source: "/p" }).parts.includes("chat-earlier-work"))
+            const parent = registered(
+                { kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } },
+                { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
+            )
+            assert.ok(parent.parts.includes("chat-earlier-work"))
+        })
+
+        it("leaves out history with search off, and memory tools when only the user edits", () => {
+            const { tools } = registered(
+                rotating({ history_search: { state: "off" }, memory: { budget: 1, write_mode: "manual" } }),
+            )
+            assert.deepEqual(tools, [])
+        })
+
+        it("registers nothing outside a Piton session", async () => {
+            const tools: ToolDefinition[] = []
+            const events: string[] = []
+            await chat({
+                on: (event: string) => void events.push(event),
+                registerTool: (t: ToolDefinition) => tools.push(t),
+            } as unknown as ExtensionAPI)
+            assert.deepEqual([tools, events], [[], []])
+        })
+    })
+})

@@ -697,6 +697,7 @@ impl Daemon {
             protected,
             global: config.paths.global.clone(),
             workspace: crate::agent::facts::FactWorkspace::of(&workspace),
+            owner: self.fact_owner(key),
         };
         let weak = Arc::downgrade(self);
         let hooks = Hooks {

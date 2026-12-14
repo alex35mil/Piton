@@ -162,8 +162,7 @@ impl SessionTask {
             "session_info_changed" | "thinking_level_changed" => self.publish_view_state(),
             _ => {}
         }
-        if kind == "compaction_end" && record.get("result").is_some() {
-            // The conversation was rewritten: rebuild the view from entries.
+        if rewrites_conversation(&kind, &record) {
             self.internal(Internal::Entries);
         }
         // A question whose dialog left with the run, or a dialog of pi's that closed, frees the slot.
@@ -308,5 +307,45 @@ impl SessionTask {
             "set_session_name" | "set_model" | "set_thinking_level" => self.internal(Internal::State),
             _ => {}
         }
+    }
+}
+
+/// Whether pi's record says the conversation was rewritten, so the view rebuilds from entries: a successful compaction
+/// (`compaction_end` with a result), or a `compaction` entry an extension appended at a boundary, which pi reports only
+/// as `entry_appended` (docs/pi-findings.md, "Boundary drafts").
+fn rewrites_conversation(kind: &str, record: &Map<String, Value>) -> bool {
+    match kind {
+        "compaction_end" => record.get("result").is_some(),
+        "entry_appended" => {
+            record
+                .get("entry")
+                .and_then(|entry| entry.get("type"))
+                .and_then(Value::as_str)
+                == Some("compaction")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn record(value: Value) -> Map<String, Value> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_compaction_rewrites_the_conversation_however_pi_reports_it() {
+        let done = record(json!({"type": "compaction_end", "result": {"summary": "s"}}));
+        assert!(rewrites_conversation("compaction_end", &done));
+        let failed = record(json!({"type": "compaction_end", "errorMessage": "too small"}));
+        assert!(!rewrites_conversation("compaction_end", &failed));
+        let cut = record(json!({"type": "entry_appended", "entry": {"type": "compaction", "id": "e9"}}));
+        assert!(rewrites_conversation("entry_appended", &cut));
+        let custom = record(json!({"type": "entry_appended", "entry": {"type": "custom_message", "id": "e9"}}));
+        assert!(!rewrites_conversation("entry_appended", &custom));
     }
 }

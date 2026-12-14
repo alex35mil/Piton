@@ -60,14 +60,15 @@ pub enum ChatResponse {
     Memory {
         memory: memory::MemoryView,
     },
-    /// Refused or failed, with why.
-    Refused {
+    /// Refused or failed, with why. Named apart from the channel's own `refused`, which means the request wasn't
+    /// handled at all.
+    ChatRefused {
         error: ChatRequestError,
     },
 }
 
 pub fn serve(daemon: &Daemon, session: SessionKey, op: ChatOp) -> ChatResponse {
-    let refused = |error: ChatError| ChatResponse::Refused {
+    let refused = |error: ChatError| ChatResponse::ChatRefused {
         error: ChatRequestError::Chat(error),
     };
     match op {
@@ -88,7 +89,7 @@ pub fn serve(daemon: &Daemon, session: SessionKey, op: ChatOp) -> ChatResponse {
         ChatOp::MemoryRead {} => match daemon.chat_of_session(session) {
             Ok(chat) => match daemon.chat_memory(chat.id) {
                 Ok(memory) => ChatResponse::Memory { memory },
-                Err(error) => ChatResponse::Refused { error },
+                Err(error) => ChatResponse::ChatRefused { error },
             },
             Err(e) => refused(e),
         },
@@ -99,7 +100,7 @@ pub fn serve(daemon: &Daemon, session: SessionKey, op: ChatOp) -> ChatResponse {
                 };
                 match daemon.chat_memory_change(chat.id, change, writer) {
                     Ok(memory) => ChatResponse::Memory { memory },
-                    Err(error) => ChatResponse::Refused { error },
+                    Err(error) => ChatResponse::ChatRefused { error },
                 }
             }
             Err(e) => refused(e),

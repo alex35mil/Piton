@@ -769,6 +769,29 @@ A chat session's agent asks over its channel (`agent/chats.rs`, `{type: "chat", 
   files (`not_in_chain` otherwise), each side capped at five hits' worth.
 - `{kind: "memory_read"}`, `{kind: "memory_write", change}`: the entry cites the session's current file and turn.
 
+A refused op answers `{type: "chat_refused", error}` (`error.kind`, and a memory refusal's own kind nested as
+`error.error`), apart from the channel's `refused`, which means the request wasn't handled at all.
+
+**The chat extension** (`pi/extensions/chat/`) is the chat's side in pi. A session's `facts` carry its `owner`
+(`standalone`, or `chat {chat, scope}`, from the record at launch); the extension registers only in a chat's session,
+with the settings `state` answers:
+
+- **Stamp** (every chat with `stamps`): the user message gets `[date time offset, gap since the last message]` through
+  pi's `input` hook, never the system prompt. What the queue extension takes is stamped when it's handed over.
+- **Carry-over** (rotating chats): a session's first run adds a visible `piton-chat-carry-over` message with the
+  previous file's last exchanges, capped and dated. `previous` is asked at the first prompt, not at startup: pi starts
+  a new session's extensions before it answers `new_session`, and the chain records the rotation only after that
+  answer; `chat.send` sends the prompt only once it has. Whether to add it is decided from the session's own entries.
+- **Essential memory** (every chat): read at each prompt into the `<piton>` section with each entry's id and source;
+  `remember` and `forget` follow the write mode (`always-ask` asks in a dialog; `manual` has no tools).
+- **History** (rotating chats with search on): `history_search` and `history_read` over the ops above. The search
+  matches words, not meaning (meaning-based search is #740).
+- **Earlier work** (project and parent chats): a `<piton>` note that the project's plans, decisions, research, and
+  delivered Tasks are in its tracker and forge, to search there with their tools.
+- **Long-run safety net** (rotating chats): at `turn_end` of a turn with tool calls past `token_budget`, a `compaction`
+  entry keeps that turn and replaces what came before with the extension's own summary. pi reports it only as
+  `entry_appended`; the session's view rebuilds from entries on it, as after `compaction_end`.
+
 Routing the start of an Epic item to its chat ships with the apps that show chats (#729).
 
 ### Attaching from pi.nvim
@@ -2726,6 +2749,7 @@ launch and kept on the session's handle:
 - `workspace`: the folder pi runs in, its checkout, and the checkout's relation (`{"kind": "source"}` or
   `{"kind": "worker", "source", "name"}`). The worker root and project slug join it with the data folder for workers
   (#340).
+- `owner`: whose session it is, `{"kind": "standalone"}` or a chat's `{"kind": "chat", "chat", "scope"}` ("Chats").
 
 Every `piton` command that reads configuration asks for it when it runs in a session (`PITON_AGENT_SOCKET` and
 `PITON_AGENT_TOKEN` set), so the workspace's environment can't move what it reads: all of them take the session's
