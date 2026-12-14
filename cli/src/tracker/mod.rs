@@ -21,9 +21,12 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 pub use self::credential::CredentialError;
-use crate::config::{
-    Role, RoleOff, Workflows,
-    tables::tracker::{StatusValues, TrackerProvider},
+use crate::{
+    config::{
+        Role, RoleOff, Workflows,
+        tables::tracker::{StatusValues, TrackerProvider},
+    },
+    relations::TrackerItemId,
 };
 
 /// How many items each list holds.
@@ -115,9 +118,8 @@ pub enum Provider {
 /// One open item: a GitHub issue, or a Linear issue or Project.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
-    /// Stable identity, as a worker's `item_id` records it: `github:<owner>/<repo>#<n>`, `linear:issue:<uuid>`,
-    /// `linear:project:<uuid>`.
-    pub id: String,
+    /// Stable identity, in its canonical form: the one a draft, a session, and a worker's `item_id` name the item by.
+    pub id: TrackerItemId,
     /// `#12` or `ENG-12`; none for a Linear Project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
@@ -309,7 +311,7 @@ struct Roles {
 struct Connection {
     tracker: TrackerProvider,
     client: http::Client,
-    active: Vec<String>,
+    active: Vec<TrackerItemId>,
 }
 
 /// A forge ready to read, and the GitHub Project board its pull requests may be on (a GitHub tracker's): a pull
@@ -413,7 +415,7 @@ async fn target(
         Ok::<_, TrackerError>(crate::project::worker_items(&(context.workers)(workspace.source())))
     })
     .await?;
-    let mut active: Vec<String> = workers.iter().map(|w| w.item_id.clone()).collect();
+    let mut active: Vec<TrackerItemId> = workers.iter().filter_map(|w| w.item_id.parse().ok()).collect();
     active.sort();
     active.dedup();
     let tracker = match tracker {
@@ -777,8 +779,8 @@ async fn look_up_forge(c: &ForgeConnection, link: &query::Link) -> Result<Vec<It
     }
 }
 
-/// The listing with each item's worker named, when the project has one for it (GitHub's IDs compared ignoring case,
-/// as GitHub names repositories).
+/// The listing with each item's worker named, when the project has one for it (compared as typed IDs, so GitHub's
+/// owner and repository match whatever their case).
 fn with_workers(listing: Listing, workers: &[crate::project::WorkerItem]) -> Listing {
     match listing {
         Listing::Ready {
@@ -792,7 +794,7 @@ fn with_workers(listing: Listing, workers: &[crate::project::WorkerItem]) -> Lis
                 .map(|item| Item {
                     worker: workers
                         .iter()
-                        .find(|w| w.item_id.eq_ignore_ascii_case(&item.id))
+                        .find(|w| w.item_id.parse::<TrackerItemId>().is_ok_and(|id| id == item.id))
                         .map(|w| w.worker.clone()),
                     ..item
                 })

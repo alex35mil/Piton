@@ -21,7 +21,10 @@ use super::{
     Item, ItemKind, LIST_LIMIT, Lifecycle, List, Parent, SEARCH_LIMIT, TrackerError,
     http::{Authorization, Client, HttpError, Posted, at},
 };
-use crate::config::tables::tracker::{LinearTracker, StatusValues};
+use crate::{
+    config::tables::tracker::{LinearTracker, StatusValues},
+    relations::TrackerItemId,
+};
 
 pub const HOST: &str = "api.linear.app";
 
@@ -80,13 +83,22 @@ fn open_filter(values: &StatusValues) -> Value {
     })
 }
 
-/// The worker item IDs of Linear issues and Projects: `linear:issue:<uuid>`, `linear:project:<uuid>`.
-fn active_ids<'a>(active: &'a [String], prefix: &str) -> Vec<&'a str> {
-    active.iter().filter_map(|id| id.strip_prefix(prefix)).collect()
+/// The worker items' Linear Project IDs and issue IDs.
+fn active_ids(active: &[TrackerItemId]) -> (Vec<&str>, Vec<&str>) {
+    let mut projects = Vec::new();
+    let mut issues = Vec::new();
+    for id in active {
+        match id {
+            TrackerItemId::LinearProject { id } => projects.push(id.as_str()),
+            TrackerItemId::LinearIssue { id } => issues.push(id.as_str()),
+            TrackerItemId::GitHub { .. } => {}
+        }
+    }
+    (projects, issues)
 }
 
 /// The filters for the team's open Projects and issues, without the project's worker items.
-pub fn filters(config: &LinearTracker, active: &[String]) -> (Value, Value) {
+pub fn filters(config: &LinearTracker, active: &[TrackerItemId]) -> (Value, Value) {
     let team = team_filter(config.team.as_str());
     let mut projects = json!({
         "accessibleTeams": {"some": team.clone()},
@@ -96,11 +108,10 @@ pub fn filters(config: &LinearTracker, active: &[String]) -> (Value, Value) {
         "team": team,
         "state": open_filter(&config.statuses.issues),
     });
-    let project_ids = active_ids(active, "linear:project:");
+    let (project_ids, issue_ids) = active_ids(active);
     if !project_ids.is_empty() {
         projects["id"] = json!({"nin": project_ids});
     }
-    let issue_ids = active_ids(active, "linear:issue:");
     if !issue_ids.is_empty() {
         issues["id"] = json!({"nin": issue_ids});
     }
@@ -133,7 +144,7 @@ pub async fn list(
     client: &Client,
     config: &LinearTracker,
     list: List,
-    active: &[String],
+    active: &[TrackerItemId],
 ) -> Result<Vec<Item>, TrackerError> {
     let (projects, issues) = filters(config, active);
     let (project_sort, issue_sort) = match list {
@@ -214,7 +225,7 @@ pub fn issues_of(config: &LinearTracker, nodes: &[Value]) -> Vec<(Item, Option<u
             let kind = ItemKind::Task { parent };
             Some((
                 Item {
-                    id: format!("linear:issue:{}", node.get("id")?.as_str()?),
+                    id: TrackerItemId::parse(&format!("linear:issue:{}", node.get("id")?.as_str()?))?,
                     prompt: super::prompt_for(&kind, Some(&reference), &title),
                     reference: Some(reference),
                     title,
@@ -241,7 +252,7 @@ pub fn projects_of(config: &LinearTracker, nodes: &[Value]) -> Vec<(Item, Option
             let title = node.get("name")?.as_str()?.to_string();
             Some((
                 Item {
-                    id: format!("linear:project:{}", node.get("id")?.as_str()?),
+                    id: TrackerItemId::parse(&format!("linear:project:{}", node.get("id")?.as_str()?))?,
                     prompt: super::prompt_for(&ItemKind::Epic, None, &title),
                     reference: None,
                     title,
@@ -360,7 +371,7 @@ pub async fn search(
     client: &Client,
     config: &LinearTracker,
     query: &str,
-    active: &[String],
+    active: &[TrackerItemId],
 ) -> Result<Vec<Item>, TrackerError> {
     if query.is_empty() {
         return Ok(Vec::new());

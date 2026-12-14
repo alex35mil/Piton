@@ -125,7 +125,7 @@ fn github_items_kinds_and_open_filter() {
     assert_eq!(item(2).kind, ItemKind::Task { parent: Parent::None });
     // A parent without the Epic label isn't an Epic: a standalone Task.
     assert_eq!(item(3).kind, ItemKind::Task { parent: Parent::None });
-    assert_eq!(item(1).id, "github:o/r#473");
+    assert_eq!(item(1).id.to_string(), "github:o/r#473");
     assert_eq!(
         item(1).status,
         Status::Set {
@@ -281,8 +281,21 @@ fn linear_items_leave_out_every_closed_state() {
     );
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].0.kind, ItemKind::Epic);
-    assert_eq!(projects[0].0.id, "linear:project:p1");
+    assert_eq!(projects[0].0.id.to_string(), "linear:project:p1");
     assert_eq!(projects[0].0.reference, None);
+}
+
+/// An item's ID is the canonical one a new session's draft keeps for it, whatever case GitHub names its repository in:
+/// the app compares the draft the daemon kept with the one it sent.
+#[test]
+fn github_item_ids_are_canonical() {
+    let mut node = github_node(726, "Todo", None, "2026-12-14T00:00:00Z", &[], Value::Null);
+    node["content"]["repository"]["nameWithOwner"] = json!("O/R");
+    let items = github::items_of(&github_config(true), &[node]);
+    let kept: crate::relations::TrackerItem =
+        serde_json::from_value(json!({"id": serde_json::to_value(&items[0].id).unwrap(), "title": "T"})).unwrap();
+    assert_eq!(serde_json::to_value(&items[0].id).unwrap(), json!("github:o/r#726"));
+    assert_eq!(kept.id, items[0].id);
 }
 
 #[test]
@@ -304,11 +317,7 @@ fn linear_references_and_filters() {
     );
 
     // Worker items leave the server's results: issues and Projects each by their own IDs; GitHub ones don't apply.
-    let active = [
-        "linear:issue:i1".to_string(),
-        "linear:project:p1".to_string(),
-        "github:o/r#1".to_string(),
-    ];
+    let active = ids(["linear:issue:i1", "linear:project:p1", "github:o/r#1"]);
     let (projects, issues) = linear::filters(&linear_config(), &active);
     assert_eq!(projects["id"], json!({"nin": ["p1"]}));
     assert_eq!(issues["id"], json!({"nin": ["i1"]}));
@@ -320,9 +329,19 @@ fn linear_references_and_filters() {
     assert!(projects.get("id").is_none() && issues.get("id").is_none());
 }
 
+/// Worker item IDs, parsed.
+fn ids<const N: usize>(ids: [&str; N]) -> Vec<TrackerItemId> {
+    ids.iter().map(|id| id.parse().unwrap()).collect()
+}
+
 fn item(reference: &str, created: &str) -> Item {
     Item {
-        id: reference.into(),
+        id: match reference.strip_prefix('#') {
+            Some(number) => format!("github:o/r#{number}"),
+            None => format!("linear:issue:{reference}"),
+        }
+        .parse()
+        .unwrap(),
         reference: Some(reference.into()),
         title: reference.into(),
         url: String::new(),
@@ -369,7 +388,7 @@ fn pages_merge_in_order() {
             (item("i-unset", "2026-01-03"), None),
         ]
     };
-    let ids = |items: Vec<Item>| items.into_iter().map(|i| i.id).collect::<Vec<_>>();
+    let ids = |items: Vec<Item>| items.into_iter().map(|i| i.title).collect::<Vec<_>>();
     assert_eq!(
         ids(rank::by_priority(projects(), issues(), 10)),
         ["i-urgent", "p-high", "i-high", "p-unset", "i-unset"]
@@ -436,7 +455,13 @@ fn github_requests() {
 fn tracker_fixture() {
     let item =
         |reference: Option<&str>, kind: ItemKind, lifecycle: Option<OpenLifecycle>, priority: Option<&str>| Item {
-            id: format!("github:o/r{}", reference.unwrap_or("")),
+            id: match reference {
+                Some(linear) if !linear.starts_with('#') => format!("linear:issue:{linear}"),
+                Some(github) => format!("github:o/r{github}"),
+                None => "linear:project:p1".into(),
+            }
+            .parse()
+            .unwrap(),
             prompt: prompt_for(&kind, reference, "Tracker issues for creation"),
             reference: reference.map(str::to_string),
             title: "Tracker issues for creation".into(),
@@ -573,7 +598,7 @@ fn replies_carry_their_state() {
             "state": "ready",
             "provider": "github",
             "items": [{
-                "id": "#1", "reference": "#1", "title": "#1", "url": "",
+                "id": "github:o/r#1", "reference": "#1", "title": "#1", "url": "",
                 "kind": {"kind": "epic"},
                 "status": {"state": "set", "name": "Todo", "lifecycle": "todo"},
                 "created_at": "2026-01-01",
@@ -854,7 +879,7 @@ async fn linear_lists_in_one_round_trip() {
         )
     })
     .await;
-    let active = ["linear:issue:gone".to_string()];
+    let active = ids(["linear:issue:gone"]);
     let items = linear::list(
         &client("http://unused", &url),
         &linear_config(),
@@ -905,7 +930,7 @@ async fn github_lists_by_priority_in_parallel_and_fail_typed() {
         )
     })
     .await;
-    let active = ["github:O/R#2".to_string(), "github:o/other#9".to_string()];
+    let active = ids(["github:O/R#2", "github:o/other#9"]);
     let items = github::list(
         &client(&url, "http://unused"),
         &github_config(true),
@@ -1144,13 +1169,7 @@ fn links_go_to_the_role_that_reads_them() {
 fn found_items_name_their_worker() {
     let listing = Listing::Ready {
         provider: Some(Provider::Github),
-        items: vec![
-            Item {
-                id: "github:o/r#12".into(),
-                ..item("#12", "2026-11-30")
-            },
-            item("#13", "2026-11-30"),
-        ],
+        items: vec![item("#12", "2026-11-30"), item("#13", "2026-11-30")],
         problems: vec![],
     };
     let workers = [crate::project::WorkerItem {

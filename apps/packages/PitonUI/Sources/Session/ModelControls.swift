@@ -37,7 +37,7 @@ struct ModelControls: View {
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
 
-    private enum Load: Equatable {
+    enum Load: Equatable {
         case idle
         case loading
         case loaded(ModelList)
@@ -48,7 +48,7 @@ struct ModelControls: View {
         HStack(spacing: theme.space.xs) {
             PitonSelect(
                 selection: selection, options: modelOptions,
-                label: model?.name ?? choice.model?.label ?? "Default model",
+                label: ModelMenu.label(current: current, list: list, choice: choice),
                 icon: .robot,
                 title: "Model", opening: actions.promptRequests.model, open: load)
             PitonSelect(
@@ -129,6 +129,21 @@ struct ModelMenu {
     let list: ModelList
     let model: ModelOption?
     let thinking: ThinkingLevel
+
+    /// The model select's label: a live session's model; else the listed model the choice starts with; while the list
+    /// loads, "Model", never a configured name before the list says what it is. A chosen model the list doesn't name
+    /// (or a failed load) shows its qualified name, the only name there is.
+    static func label(
+        current: (model: ModelOption?, thinking: ThinkingLevel?)?, list: ModelControls.Load, choice: ModelChoice
+    ) -> String {
+        if let current { return current.model?.name ?? choice.model?.qualifiedName ?? "Default model" }
+        switch list {
+        case .idle, .loading: return "Model"
+        case .loaded(let list):
+            return list.effective(choice).model?.name ?? choice.model?.qualifiedName ?? "Default model"
+        case .failed: return choice.model?.qualifiedName ?? "Default model"
+        }
+    }
 
     private func option(
         _ title: String, subtitle: String? = nil, highlighted: Bool? = nil, change: (inout ModelChoice) -> Void
