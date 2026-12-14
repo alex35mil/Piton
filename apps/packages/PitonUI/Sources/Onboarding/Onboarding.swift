@@ -63,7 +63,7 @@
                     }
                 } else if error == nil {
                     HStack(spacing: 8) {
-                        PitonSpinner(.inline, label: "Checking")
+                        PitonSpinner(.inline, tone: .accent, label: "Checking")
                         Text("Checking this Mac…")
                     }
                 }
@@ -123,7 +123,7 @@
                 }
                 Spacer()
                 if working {
-                    PitonSpinner(.inline)
+                    PitonSpinner(.inline, tone: .accent)
                 } else if let action {
                     Button(action) { Task { await fix() } }
                 }

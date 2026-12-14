@@ -171,7 +171,7 @@ struct ActiveRunView: View {
 
     var body: some View {
         HStack(spacing: theme.space.s) {
-            PitonSpinner(.inline, label: run.verb)
+            PitonSpinner(.inline, tone: .accent, label: run.verb)
             Text("\(run.verb)…")
                 .font(theme.typography.data(.caption))
                 .foregroundStyle(theme.secondary)
@@ -204,7 +204,7 @@ struct ActiveCompactionView: View {
 
     var body: some View {
         HStack(spacing: theme.space.s) {
-            PitonSpinner(.inline, label: "Compacting")
+            PitonSpinner(.inline, tone: .accent, label: "Compacting")
             Text("Compacting…")
                 .font(theme.typography.data(.caption))
                 .foregroundStyle(theme.secondary)
