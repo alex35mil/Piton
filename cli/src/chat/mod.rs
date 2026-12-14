@@ -289,8 +289,12 @@ pub enum ChatError {
     /// A pi file that isn't one of the chat's earlier ones.
     #[error("{} isn't one of this chat's earlier sessions", file.display())]
     NotInChain { file: PathBuf },
+    /// A memory change refused; nested, so its own `kind` doesn't collide with this one's on the wire.
     #[error(transparent)]
-    Memory(#[from] memory::MemoryError),
+    Memory {
+        #[from]
+        error: memory::MemoryError,
+    },
     #[error("{message}")]
     Failed { message: String },
 }
@@ -330,6 +334,32 @@ mod tests {
         assert_eq!(chat.previous().map(|l| l.file.as_path()), Some(Path::new("/b")));
         assert_eq!(chat.current().map(|l| l.file.as_path()), Some(Path::new("/c")));
         assert_eq!(chat.current().and_then(|l| l.last_message_at), None);
+    }
+
+    /// A memory refusal keeps both kinds: the chat error's and the memory error's.
+    #[test]
+    fn a_memory_refusal_serializes_with_its_own_kind_nested() {
+        let error = ChatError::from(memory::MemoryError::OverBudget { budget: 10, size: 12 });
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            serde_json::json!({"kind": "memory", "error": {"kind": "over_budget", "budget": 10, "size": 12}})
+        );
+    }
+
+    /// The chat extension asks for `previous` at a session's first prompt, which `chat.send` sends only once the chain
+    /// recorded the rotation (`rotate` waits for it). Until then `previous` is the link before the one being closed.
+    #[test]
+    fn previous_is_the_link_just_closed_only_once_the_rotation_is_recorded() {
+        let mut chat = chat();
+        chat.file_changed(Path::new("/a"), 1);
+        chat.message_at(2);
+        chat.file_changed(Path::new("/b"), 3);
+        chat.message_at(4);
+        // pi started the new session; the daemon hasn't recorded its file yet.
+        assert_eq!(chat.previous().map(|l| l.file.as_path()), Some(Path::new("/a")));
+        chat.file_changed(Path::new("/c"), 5);
+        assert_eq!(chat.previous().map(|l| l.file.as_path()), Some(Path::new("/b")));
+        assert_eq!(chat.previous().and_then(|l| l.ended_at), Some(5));
     }
 
     #[test]

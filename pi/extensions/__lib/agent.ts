@@ -135,7 +135,18 @@ export interface Facts {
     protected: unknown
     global: string
     workspace: { path: string; checkout: string; relation: FactRelation }
+    /** Whose session it is: the user's own, or a chat's internal one (`extensions/chat` runs only there). */
+    owner: FactOwner
 }
+
+/** What a chat is for (`ChatScope` in `cli/src/chat/mod.rs`). */
+export type ChatScope =
+    | { kind: "app" }
+    | { kind: "project"; source: string }
+    | { kind: "parent"; source: string; item: TrackerItem }
+
+/** Whose session it is. */
+export type FactOwner = { kind: "standalone" } | { kind: "chat"; chat: number; scope: ChatScope }
 
 type FactsLine = ({ type: "facts" } & Facts) | { type: "ended" }
 
@@ -989,5 +1000,209 @@ export function queueNext(
                     return { done: undefined }
             }
         },
+    )
+}
+
+// Chats (`cli/src/agent/chats.rs`): what a chat session's pi asks about its chat. Only pi's own process of a chat's
+// session may ask; the daemon refuses everyone else (`not_a_chat`).
+
+/** How the chat's agent writes to its memory. */
+export type MemoryWriteMode = "autonomous" | "save-explicit" | "always-ask" | "manual"
+
+export interface ChatMemorySettings {
+    /** In estimated tokens. */
+    budget: number
+    write_mode: MemoryWriteMode
+}
+
+/** A chat's settings, by its kind: a rotating chat (the app's, a project's) or a parent's, which keeps one session. */
+export type ChatSettings =
+    | {
+          kind: "rotating"
+          /** Milliseconds. */
+          idle_gap: number
+          token_budget: number
+          carry_over: { exchanges: number; max_chars: number }
+          stamps: boolean
+          history_search: { state: "on"; hits: number; max_chars: number } | { state: "off" }
+          memory: ChatMemorySettings
+      }
+    | { kind: "parent"; stamps: boolean; memory: ChatMemorySettings }
+
+/** The chat a session runs, as `state` answers. `previous` is the session before this one, by its pi file. */
+export interface ChatState {
+    chat: number
+    scope: ChatScope
+    settings: ChatSettings
+    previous?: { file: string; ended_at: number }
+}
+
+/** A history search's hit: a turn of an earlier session's pi file. `at` is Unix ms. */
+export interface ChatHit {
+    file: string
+    turn: number
+    at: number
+    snippet: string
+}
+
+/** A turn of an earlier session, as `history_read` returns it. */
+export interface ChatTurn {
+    turn: number
+    at: number
+    user: string
+    assistant: string
+}
+
+/** Where a memory entry came from: the user, or a session's turn (the pi file's name). */
+export type MemorySource = { kind: "user" } | { kind: "session"; file: string; turn: number }
+
+export interface MemoryEntry {
+    id: number
+    text: string
+    source: MemorySource
+    at: number
+}
+
+/** A chat's memory as it stands, with its size and budget (estimated tokens), and a warning past the budget. */
+export interface ChatMemory {
+    entries: MemoryEntry[]
+    size: number
+    budget: number
+    write_mode: MemoryWriteMode
+    warning?: string
+}
+
+/** A change to one memory entry. */
+export type MemoryChange =
+    | { kind: "add"; text: string }
+    | { kind: "replace"; id: number; text: string }
+    | { kind: "remove"; id: number }
+
+/** Why the daemon refused a chat request: the chat's own refusal (`ChatError`), with a memory change's nested. */
+export type ChatRefusal = { kind: string; error?: { kind: string } & Record<string, unknown> } & Record<string, unknown>
+
+/** The daemon refused a chat request. */
+export class ChatRefused extends Error {
+    constructor(readonly refusal: ChatRefusal) {
+        super(`piton's daemon refused: ${describeChatRefusal(refusal)}`)
+        this.name = "ChatRefused"
+    }
+}
+
+/** A refusal in words: its kind, a memory refusal's own kind, and their values. */
+export function describeChatRefusal(refusal: ChatRefusal): string {
+    const { kind, error, ...rest } = refusal
+    const parts = error ? [kind, describeChatRefusal(error)] : [kind]
+    const values = Object.entries(rest).map(([key, value]) => `${key}=${String(value)}`)
+    return [...parts, ...values].join(" ")
+}
+
+type ChatLine =
+    | ({ type: "state" } & ChatState)
+    | { type: "hits"; hits: ChatHit[] }
+    | { type: "turns"; turns: ChatTurn[] }
+    | { type: "memory"; memory: ChatMemory }
+    | { type: "chat_refused"; error: ChatRefusal }
+    | { type: "ended" }
+
+type ChatOp =
+    | { kind: "state" }
+    | { kind: "history_search"; query: string; after?: number; before?: number }
+    | { kind: "history_read"; file: string; turn: number; around?: number }
+    | { kind: "memory_read" }
+    | { kind: "memory_write"; change: MemoryChange }
+
+function chatRequest<T>(
+    session: SessionChannel,
+    op: ChatOp,
+    pick: (line: Exclude<ChatLine, { type: "chat_refused" | "ended" }>) => T | undefined,
+    signal?: AbortSignal,
+): Promise<T> {
+    return send<ChatLine, T>(
+        session,
+        { type: "chat", op },
+        (line) => {
+            switch (line.type) {
+                case "chat_refused":
+                    throw new ChatRefused(line.error)
+                case "ended":
+                    throw new Error("the session ended")
+                case "state":
+                case "hits":
+                case "turns":
+                case "memory": {
+                    const value = pick(line)
+                    if (value === undefined) throw new Error(`piton's daemon answered ${op.kind} with ${line.type}`)
+                    return { done: value }
+                }
+            }
+        },
+        signal,
+    )
+}
+
+/** The chat this session runs: its scope, settings, and the session before this one. */
+export function chatState(session: SessionChannel, signal?: AbortSignal): Promise<ChatState> {
+    return chatRequest(
+        session,
+        { kind: "state" },
+        (line) => {
+            if (line.type !== "state") return undefined
+            const { type: _, ...state } = line
+            return state
+        },
+        signal,
+    )
+}
+
+/** The chat's earlier sessions searched for `query`, best first; `after` and `before` are Unix ms. */
+export function chatHistorySearch(
+    session: SessionChannel,
+    search: { query: string; after?: number; before?: number },
+    signal?: AbortSignal,
+): Promise<ChatHit[]> {
+    return chatRequest(
+        session,
+        { kind: "history_search", ...search },
+        (line) => (line.type === "hits" ? line.hits : undefined),
+        signal,
+    )
+}
+
+/** The turns around `turn` of an earlier session's pi `file` (absolute), `around` on each side. */
+export function chatHistoryRead(
+    session: SessionChannel,
+    read: { file: string; turn: number; around?: number },
+    signal?: AbortSignal,
+): Promise<ChatTurn[]> {
+    return chatRequest(
+        session,
+        { kind: "history_read", ...read, file: path.resolve(read.file) },
+        (line) => (line.type === "turns" ? line.turns : undefined),
+        signal,
+    )
+}
+
+/** The chat's memory. */
+export function chatMemoryRead(session: SessionChannel, signal?: AbortSignal): Promise<ChatMemory> {
+    return chatRequest(
+        session,
+        { kind: "memory_read" },
+        (line) => (line.type === "memory" ? line.memory : undefined),
+        signal,
+    )
+}
+
+/** Changes one memory entry as the chat's agent (the daemon cites the session's current turn); answers the memory. */
+export function chatMemoryWrite(
+    session: SessionChannel,
+    change: MemoryChange,
+    signal?: AbortSignal,
+): Promise<ChatMemory> {
+    return chatRequest(
+        session,
+        { kind: "memory_write", change },
+        (line) => (line.type === "memory" ? line.memory : undefined),
+        signal,
     )
 }

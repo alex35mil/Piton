@@ -183,7 +183,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 let daemon = daemon.clone();
                 tokio::task::spawn_blocking(move || super::chats::serve(&daemon, session, op)).await
             };
-            let answer = answer.unwrap_or_else(|e| super::chats::ChatResponse::Refused {
+            let answer = answer.unwrap_or_else(|e| super::chats::ChatResponse::ChatRefused {
                 error: crate::daemon::ChatRequestError::Chat(crate::chat::ChatError::Failed { message: e.to_string() }),
             });
             send(&mut write, &answer).await;

@@ -5,6 +5,9 @@ import { describe, it } from "node:test"
 import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
+import { registerChat } from "../extensions/chat/index.ts"
+import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
+import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
 import { registerWorkerTools } from "../extensions/workers/index.ts"
@@ -13,7 +16,10 @@ import { codingFactories, workflowFactories } from "./workflow-tools-fixture.ts"
 
 const json = (value: unknown) => JSON.parse(JSON.stringify(value))
 
-/** Every tool the pi package registers, the workers extension's and the protected-file tools as in a Piton session. */
+/**
+ * Every tool the pi package registers, the workers extension's and the protected-file tools as in a Piton session, and
+ * the chat extension's as in a rotating chat's session.
+ */
 async function registeredTools(): Promise<ToolDefinition[]> {
     const tools: ToolDefinition[] = []
     const pi = {
@@ -30,6 +36,20 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     for (const factory of [...codingFactories, ...workflowFactories]) await factory(pi)
     registerWorkerTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerChat(
+        pi,
+        { kind: "session", socket: "/nowhere", token: "t" },
+        { kind: "app" },
+        {
+            kind: "rotating",
+            idle_gap: 1,
+            token_budget: 1,
+            carry_over: { exchanges: 1, max_chars: 1 },
+            stamps: true,
+            history_search: { state: "on", hits: 1, max_chars: 1 },
+            memory: { budget: 1, write_mode: "autonomous" },
+        },
+    )
     return tools
 }
 
@@ -58,6 +78,7 @@ describe("every registered tool's schema", () => {
 
     it("includes the worker tools, one per operation", async () => {
         const names = (await registeredTools()).map((t) => t.name)
-        for (const name of [...WORKER_TOOLS, ...PROTECTED_TOOLS]) assert.ok(names.includes(name), name)
+        for (const name of [...WORKER_TOOLS, ...PROTECTED_TOOLS, ...MEMORY_TOOLS, ...HISTORY_TOOLS])
+            assert.ok(names.includes(name), name)
     })
 })

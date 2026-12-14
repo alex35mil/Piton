@@ -13,6 +13,7 @@ import pitonContext, {
     PITON_NOTES_BUDGET,
     renderPitonContext,
 } from "../extensions/piton-context/index.ts"
+import { earlierWorkContribution } from "../extensions/chat/history.ts"
 import registerIntegrations from "../workflows/extensions/integrations/index.ts"
 
 type Handler = (event: unknown, ctx: unknown) => unknown
@@ -100,9 +101,12 @@ describe("Piton context section", () => {
     it("keeps every note this package contributes within the budget", () => {
         const { pi } = fakePi()
         registerIntegrations({ ...pi, registerTool() {}, registerCommand() {} } as unknown as ExtensionAPI)
+        // A project's chat adds its own note to the workflows'.
+        contributeToPitonContext(pi, () => earlierWorkContribution({ kind: "project", source: "/repo" }))
         // The workflows contribute in a workspace that uses them; the test runtime's settings have them on.
         const contributions = gatherContributions(pi, process.cwd())
         assert.ok(contributions.some((contribution) => contribution.id === "workflows"))
+        assert.ok(contributions.some((contribution) => contribution.id === "chat-earlier-work"))
         assert.ok(notesBytes(contributions) <= PITON_NOTES_BUDGET, `notes take ${notesBytes(contributions)} bytes`)
     })
 })

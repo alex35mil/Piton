@@ -1,0 +1,30 @@
+# Chat Extension
+
+A chat's side in pi: active only in a chat's internal session, whose facts from piton's daemon name the chat
+(`owner: chat`). Everywhere else it registers nothing. Its settings come from the daemon (`chat_state`, `[chats]` in
+`docs/daemon.md`); its requests go over the session's channel (`__lib/agent.ts`, `cli/src/agent/chats.rs`).
+
+- **Stamp** (`stamp.ts`, every chat with `stamps`): an `input` transform puts `[2026-12-14 15:20 +03:00, 2 h since the
+  last message]` on its own line before the user's message (after it on a slash command, so pi still expands it). Never
+  in the system prompt, so the cached prompt stays. What the queue extension takes is stamped when it's handed over.
+  The gap reaches back to the previous session in a rotated session's first message.
+- **Carry-over** (`carry-over.ts`, rotating chats): at a session's first run, a visible `piton-chat-carry-over` message
+  brings the previous session's last exchanges, each message capped, labeled with when that conversation ended:
+  `<previous_conversation ended="…" ago="…">`. The previous session is asked for at the first prompt (pi starts a new
+  session's extensions before the daemon records the rotation), and whether to add it is decided from the session's
+  own entries, so pi's double `session_start` and a daemon restart never add it twice.
+- **Essential memory** (`memory.ts`, every chat): read at each prompt and shown in Piton's `<piton>` section, each entry
+  with its id and source. `remember` adds an entry and `forget` removes one, as the write mode says: `autonomous` and
+  `save-explicit` write (the section says when to), `always-ask` asks the user in a dialog first, `manual` has neither
+  tool. The daemon cites the session's turn and refuses growth past the budget.
+- **History** (`history.ts`, rotating chats with search on): `history_search` finds earlier exchanges (ranked, capped,
+  dated; exact words, so it says to retry with other words); `history_read` returns the turns around a hit word for
+  word.
+- **Earlier work** (`history.ts`, project and parent chats): a `<piton>` note that the project's plans, decisions,
+  research, and delivered Tasks live in its tracker and forge, so the agent searches there with their tools.
+- **Long-run safety net** (`safety-net.ts`, rotating chats): at `turn_end` of a turn that made tool calls, past the
+  token budget, a `compaction` entry keeps the turn's message and results and replaces what came before with the
+  extension's own summary (the request, earlier exchanges, and the steps so far). No model call. The daemon's view
+  rebuilds on the `entry_appended` that follows.
+
+See "Chats" in `docs/design.md`.

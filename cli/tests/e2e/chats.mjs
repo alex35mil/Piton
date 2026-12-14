@@ -277,6 +277,9 @@ const tests = {
         assert.equal(state.type, "state", JSON.stringify(state));
         assert.equal(state.previous.file, before[0].file);
         assert.deepEqual(state.scope, { kind: "app" });
+        // The session's facts name its chat, which turns the chat extension on.
+        const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
+        assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
         // And the archive: the first session's turn is found and read back.
         const found = await until(
             () => agentRequest(pi.relay, pi.token, { type: "chat", op: { kind: "history_search", query: "solarized" } }),
@@ -294,7 +297,7 @@ const tests = {
         // Only the chat's own earlier files are read.
         const current = chain(ctx, chat).at(-1).file;
         const refused = await agentRequest(pi.relay, pi.token, { type: "chat", op: { kind: "history_read", file: current, turn: 0 } });
-        assert.equal(refused.type, "refused");
+        assert.equal(refused.type, "chat_refused");
         assert.equal(refused.error.kind, "not_in_chain");
         // The current link's last message was saved: after the restart, a prompt past the gap still rotates (the app's
         // chat reads the global file at each decision).
