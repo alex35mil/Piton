@@ -35,6 +35,11 @@ impl PromptQueue {
         }
     }
 
+    /// Whether a prompt is with pi or waiting for it.
+    pub fn is_empty(&self) -> bool {
+        self.in_flight.is_none() && self.held.is_empty()
+    }
+
     /// pi answered the command `id`. When it was the prompt in flight, returns the next prompt to write.
     pub fn answered(&mut self, id: &str) -> Option<Value> {
         if self.in_flight.as_deref() != Some(id) {

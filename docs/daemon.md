@@ -583,6 +583,37 @@ within 30 s (launch, provider lookup, and the model's answer together) is an err
 fallback title. Finding the model's extension loads all of yours once (a few seconds), then is cached until pi's
 settings, `models.json`, packages, or extensions change: a first title takes about 10 s, later ones about 4.
 
+### Chats
+
+Chats are standing conversations the daemon keeps: one for the app, one per project, and one per Epic or parent
+Task (see "Chats" in [design.md](design.md)). The app's chat runs sandboxed in Piton's own folder,
+`$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
+checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
+runtime. Their pi sessions never appear in the session list or a project's history.
+
+`[chats]` sets how each kind runs, per key, nearest file first; the app's chat reads the global `config.toml`, the
+others their project's chain. The values below are the defaults:
+
+```toml
+[chats.app]       # and [chats.project]: the same keys
+idle_gap = "30m"         # a prompt after this gap starts a new session first
+token_budget = 30000     # a settled session past this context starts a new one
+carry_over = { exchanges = 2, max_chars = 2000 }
+stamps = true
+history_search = { enabled = true, hits = 5, max_chars = 400 }
+memory = { budget = 1500, write_mode = "save-explicit" }   # autonomous | save-explicit | always-ask | manual
+
+[chats.parent]    # one session with pi's own compaction: no rotation, carry-over, or history keys
+stamps = true
+memory = { budget = 1500, write_mode = "save-explicit" }
+```
+
+An app or project chat starts a new pi session after the idle gap, past the token budget, or when you clear its
+context; the sessions before stay searchable for the chat's agent. Each chat's essential memory is a small file in
+the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
+budget it still loads, with a warning, and the agent can only shrink it. Carry-over, stamps, and the write mode are
+the chat extension's to apply.
+
 ### Credential proxy (fnox, experimental)
 
 With [fnox](https://fnox.jdx.dev/guide/proxy)'s credential proxy, pi never holds your secrets: its environment has
@@ -1344,8 +1375,9 @@ them as `untrusted`.
 
 Facts about this host, as opposed to what you decide, are in the daemon's SQLite database next to its socket
 (`~/.local/state/piton/piton.db`): this host's identity (`host_id`), your trust decision per repository (above), your
-sessions and drafts, and the work relations the workflows record (tracker items, Tasks and Epics, pull requests, the workers
-Piton made). It holds no
+sessions and drafts, the work relations the workflows record (tracker items, Tasks and Epics, pull requests, the workers
+Piton made), and your chats: their chains of pi sessions and the full-text archive of the earlier ones. Each chat's
+memory is a file next to it (`chats/<id>/memory.md`). It holds no
 preferences. Deleting it resets this host's state; configuration is unaffected. A database newer than the binary
 refuses to start; an older one is migrated after a `.v<N>.bak` copy.
 

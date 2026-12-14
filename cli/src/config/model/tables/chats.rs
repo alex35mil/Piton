@@ -1,0 +1,239 @@
+//! `[chats]`: how each kind of chat runs, per scope (`[chats.app]`, `[chats.project]`, `[chats.parent]`). Every key is
+//! optional and the nearest level that sets it wins; the defaults are the chat's (`crate::chat::Settings`). A parent
+//! chat never rotates, so `[chats.parent]` takes no rotation, carry-over, or history keys.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Merge, TableValue, nearer};
+use crate::config::{
+    ConfigDuration,
+    model::key::{Issue, Key},
+};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ChatsTable {
+    #[serde(skip_serializing_if = "RotatingChat::is_empty")]
+    pub app: RotatingChat,
+    #[serde(skip_serializing_if = "RotatingChat::is_empty")]
+    pub project: RotatingChat,
+    #[serde(skip_serializing_if = "ParentChat::is_empty")]
+    pub parent: ParentChat,
+}
+
+/// An app or project chat: a chain of pi sessions, rotated after an idle gap or past a token budget.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RotatingChat {
+    /// The gap since the last message after which the next prompt starts a new session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_gap: Option<ConfigDuration>,
+    /// The context, in tokens, past which a settled session rotates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
+    #[serde(skip_serializing_if = "CarryOver::is_empty")]
+    pub carry_over: CarryOver,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamps: Option<bool>,
+    #[serde(skip_serializing_if = "HistorySearch::is_empty")]
+    pub history_search: HistorySearch,
+    #[serde(skip_serializing_if = "Memory::is_empty")]
+    pub memory: Memory,
+}
+
+/// A parent's chat: one session, with pi's own compaction.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ParentChat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamps: Option<bool>,
+    #[serde(skip_serializing_if = "Memory::is_empty")]
+    pub memory: Memory,
+}
+
+/// What a new session carries over from the one before it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CarryOver {
+    /// The last exchanges carried over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exchanges: Option<u32>,
+    /// Each carried message's cap, in characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HistorySearch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Hits a search returns at most.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hits: Option<u32>,
+    /// Each hit's snippet cap, in characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Memory {
+    /// The memory file's budget, in estimated tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_mode: Option<WriteMode>,
+}
+
+/// How a chat's agent writes to its memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WriteMode {
+    /// Saves what it judges worth keeping, without telling the user.
+    Autonomous,
+    /// Saves what the user states outright and says so; asks before saving a guess.
+    SaveExplicit,
+    /// Asks before every save.
+    AlwaysAsk,
+    /// Never writes: only the user edits memory.
+    Manual,
+}
+
+impl RotatingChat {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl ParentChat {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl CarryOver {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl HistorySearch {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Memory {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl TableValue for ChatsTable {
+    /// Counts of zero can't run a chat: a zero budget would rotate after every run, and a zero cap carries nothing.
+    fn check(&self) -> Result<(), Issue> {
+        let zero = |keys: &[&str]| Err(Issue::new(Key::of(keys), "must be more than 0"));
+        for (scope, chat) in [("app", &self.app), ("project", &self.project)] {
+            if chat.token_budget == Some(0) {
+                return zero(&["chats", scope, "token_budget"]);
+            }
+            if chat.carry_over.max_chars == Some(0) {
+                return zero(&["chats", scope, "carry_over", "max_chars"]);
+            }
+            if chat.history_search.hits == Some(0) {
+                return zero(&["chats", scope, "history_search", "hits"]);
+            }
+            if chat.history_search.max_chars == Some(0) {
+                return zero(&["chats", scope, "history_search", "max_chars"]);
+            }
+            if chat.memory.budget == Some(0) {
+                return zero(&["chats", scope, "memory", "budget"]);
+            }
+        }
+        if self.parent.memory.budget == Some(0) {
+            return zero(&["chats", "parent", "memory", "budget"]);
+        }
+        Ok(())
+    }
+}
+
+impl Merge for ChatsTable {
+    fn merge(&mut self, n: Self) {
+        self.app.merge(n.app);
+        self.project.merge(n.project);
+        nearer(&mut self.parent.stamps, n.parent.stamps);
+        self.parent.memory.merge(n.parent.memory);
+    }
+}
+
+impl RotatingChat {
+    fn merge(&mut self, n: Self) {
+        nearer(&mut self.idle_gap, n.idle_gap);
+        nearer(&mut self.token_budget, n.token_budget);
+        nearer(&mut self.carry_over.exchanges, n.carry_over.exchanges);
+        nearer(&mut self.carry_over.max_chars, n.carry_over.max_chars);
+        nearer(&mut self.stamps, n.stamps);
+        nearer(&mut self.history_search.enabled, n.history_search.enabled);
+        nearer(&mut self.history_search.hits, n.history_search.hits);
+        nearer(&mut self.history_search.max_chars, n.history_search.max_chars);
+        self.memory.merge(n.memory);
+    }
+}
+
+impl Memory {
+    fn merge(&mut self, n: Self) {
+        nearer(&mut self.budget, n.budget);
+        nearer(&mut self.write_mode, n.write_mode);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearer_keys_win_one_by_one() {
+        let mut far: ChatsTable = toml::from_str(
+            "[app]\nidle_gap = '30m'\ntoken_budget = 30000\nmemory = { budget = 1500, write_mode = 'manual' }",
+        )
+        .unwrap();
+        let near: ChatsTable = toml::from_str(
+            "[app]\nidle_gap = '5m'\nmemory = { write_mode = 'save-explicit' }\n[parent]\nstamps = false",
+        )
+        .unwrap();
+        near.check().unwrap();
+        far.merge(near);
+        assert_eq!(far.app.idle_gap, Some(ConfigDuration::from_millis(300_000)));
+        assert_eq!(far.app.token_budget, Some(30000));
+        assert_eq!(far.app.memory.budget, Some(1500));
+        assert_eq!(far.app.memory.write_mode, Some(WriteMode::SaveExplicit));
+        assert_eq!(far.parent.stamps, Some(false));
+        assert!(far.project.is_empty());
+    }
+
+    #[test]
+    fn a_parent_chat_takes_no_rotation_keys_and_counts_are_positive() {
+        for key in [
+            "idle_gap = '1m'",
+            "token_budget = 1",
+            "carry_over = {}",
+            "history_search = {}",
+        ] {
+            assert!(
+                toml::from_str::<ChatsTable>(&format!("[parent]\n{key}")).is_err(),
+                "{key}"
+            );
+        }
+        for bad in [
+            "[project]\ntoken_budget = 0",
+            "[app]\ncarry_over = { max_chars = 0 }",
+            "[app]\nhistory_search = { hits = 0 }",
+            "[parent]\nmemory = { budget = 0 }",
+        ] {
+            let table: ChatsTable = toml::from_str(bad).unwrap();
+            assert!(table.check().is_err(), "{bad}");
+        }
+        assert!(toml::from_str::<ChatsTable>("[app]\nmemory = { write_mode = 'sometimes' }").is_err());
+    }
+}

@@ -319,6 +319,45 @@ pub enum ViewRequest {
     /// Cancels the refresh that waits. What was cleared stays cleared.
     #[serde(rename = "credentials.cancel")]
     CredentialsCancel,
+    /// Opens the chat of `scope` (`{kind: "app"}`, `{kind: "project", source}`, `{kind: "parent", source, item}`): its
+    /// state, with its session's entry once it has one. No pi starts. See "Chats" in docs/design.md.
+    #[serde(rename = "chat.open")]
+    ChatOpen { scope: crate::chat::ChatScope },
+    /// Sends a message to a chat: its session starts on the first one, resumes when stopped, and rotates first after the
+    /// idle gap. `message_id` as in `session.send`; `draft` is the chat's prompt box (its images go with the message).
+    #[serde(rename = "chat.send")]
+    ChatSend {
+        chat: crate::chat::ChatId,
+        message_id: String,
+        text: String,
+        #[serde(default)]
+        draft: Option<crate::session::DraftKey>,
+    },
+    /// Stops the chat's session; it resumes on the next message.
+    #[serde(rename = "chat.stop")]
+    ChatStop { chat: crate::chat::ChatId },
+    /// Clear Context: an app or project chat starts a new session now (refused for a parent's chat, and while it works).
+    #[serde(rename = "chat.clear")]
+    ChatClear { chat: crate::chat::ChatId },
+    /// A page of the chat's earlier sessions, newest first, each with its dated boundary: those that ended before
+    /// `before` (Unix ms, the last page's oldest `ended_at`) when given.
+    #[serde(rename = "chat.history")]
+    ChatHistory {
+        chat: crate::chat::ChatId,
+        #[serde(default)]
+        before: Option<u64>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// The chat's essential memory: its entries, size, budget, and write mode.
+    #[serde(rename = "chat.memory")]
+    ChatMemory { chat: crate::chat::ChatId },
+    /// Changes one memory entry as the user: `{kind: "add", text}`, `{kind: "replace", id, text}`, `{kind: "remove", id}`.
+    #[serde(rename = "chat.memory_change")]
+    ChatMemoryChange {
+        chat: crate::chat::ChatId,
+        change: crate::chat::memory::Change,
+    },
 }
 
 /// A client's copy of a session view: the view it's of, and the last change it has.

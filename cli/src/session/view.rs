@@ -624,6 +624,31 @@ impl View {
         entries::window_start(&self.items, end, limit.clamp(1, MAX_WINDOW), MAX_ITEMS)
     }
 
+    /// The items of a pi file no pi runs (a chat's earlier session), as a rebuild from its entries makes them: the file's
+    /// lines are the entries `get_entries` returns, its header aside. The newest [`MAX_ITEMS`]; none when it can't be
+    /// read.
+    pub fn file_items(key: u64, file: &std::path::Path) -> Value {
+        use std::io::BufRead;
+        let Ok(opened) = std::fs::File::open(file) else {
+            return json!([]);
+        };
+        let entries: Vec<Value> = std::io::BufReader::new(opened)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+            .filter(|entry| entry.get("type").and_then(Value::as_str) != Some("session"))
+            .collect();
+        let leaf = entries.iter().rev().find_map(|e| e.get("id").cloned());
+        let mut data = Map::new();
+        data.insert("entries".into(), Value::Array(entries));
+        data.insert("leafId".into(), leaf.unwrap_or(Value::Null));
+        let mut view = View::new(key);
+        view.begin_reset();
+        view.finish_reset(&data, &[]);
+        let start = view.items.len().saturating_sub(MAX_ITEMS);
+        json!(&view.items[start..])
+    }
+
     pub fn tool_output(&self, call_id: &str) -> Option<&Value> {
         self.outputs.get(call_id)
     }
@@ -3121,6 +3146,7 @@ mod tests {
             let record = |key, placement| Record {
                 reviewer: Default::default(),
                 key,
+                owner: Default::default(),
                 project: "/Users/me/Projects/app".into(),
                 runtime: SessionRuntime::Sandbox,
                 title: Some("Fix login".into()),

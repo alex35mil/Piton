@@ -177,6 +177,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::Queue { session, op } => {
             send(&mut write, &super::queue::serve(&daemon, session, op).await).await;
         }
+        Authorized::Chat { session, op } => {
+            // Reads the state database and pi's files: off the runtime.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::chats::serve(&daemon, session, op)).await
+            };
+            let answer = answer.unwrap_or_else(|e| super::chats::ChatResponse::Refused {
+                error: crate::daemon::ChatRequestError::Chat(crate::chat::ChatError::Failed { message: e.to_string() }),
+            });
+            send(&mut write, &answer).await;
+        }
     }
 }
 

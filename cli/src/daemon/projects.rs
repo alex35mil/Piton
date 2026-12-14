@@ -319,9 +319,16 @@ impl Daemon {
         let workspace =
             crate::launch::resolve_workspace(&checked).map_err(|e| RouteError::Project { message: e.to_string() })?;
         let source = workspace.source().to_path_buf();
-        let records: Vec<session::Record> = self.records.all().into_iter().filter(|r| r.project == source).collect();
-        let recorded: std::collections::HashSet<PathBuf> =
+        // A chat's sessions and every file of its chain are the chat's, never the project's History.
+        let records: Vec<session::Record> = self
+            .records
+            .standalone()
+            .into_iter()
+            .filter(|r| r.project == source)
+            .collect();
+        let mut recorded: std::collections::HashSet<PathBuf> =
             records.iter().filter_map(|r| r.placement.file().cloned()).collect();
+        recorded.extend(self.chat_files());
         let live: std::collections::HashSet<String> = lock(&self.sessions)
             .values()
             .filter_map(|s| s.snapshot().file)

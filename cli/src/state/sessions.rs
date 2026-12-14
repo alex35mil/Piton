@@ -31,7 +31,8 @@ pub struct RecentProject {
     pub last_used: u64,
 }
 
-const COLUMNS: &str = "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer";
+const COLUMNS: &str =
+    "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer, owner";
 
 impl State {
     fn encoding(&self, reason: String) -> StateError {
@@ -51,9 +52,9 @@ impl State {
         self.conn()
             .execute(
                 &format!(
-                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
                      ON CONFLICT (key) DO UPDATE SET project = ?2, runtime = ?3, title = ?4, item = ?5, placement = ?6, \
-                     created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10"
+                     created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10, owner = ?11"
                 ),
                 params![
                     record.key as i64,
@@ -66,6 +67,7 @@ impl State {
                     record.updated_at as i64,
                     record.message_at.map(|t| t as i64),
                     self.json(&record.reviewer)?,
+                    self.json(&record.owner)?,
                 ],
             )
             .map_err(|source| sqlite(self.path(), source))?;
@@ -214,6 +216,7 @@ impl State {
         };
         Ok(Record {
             key: row.key as SessionKey,
+            owner: serde_json::from_str(&row.owner).map_err(|e| self.encoding(format!("session owner: {e}")))?,
             project: PathBuf::from(row.project),
             runtime,
             title: row.title,
@@ -246,6 +249,7 @@ struct Row {
     updated_at: i64,
     message_at: Option<i64>,
     reviewer: String,
+    owner: String,
 }
 
 impl Row {
@@ -261,6 +265,7 @@ impl Row {
             updated_at: row.get(7)?,
             message_at: row.get(8)?,
             reviewer: row.get(9)?,
+            owner: row.get(10)?,
         })
     }
 }
@@ -288,6 +293,7 @@ mod tests {
     fn record(key: SessionKey, placement: Placement) -> Record {
         Record {
             key,
+            owner: Default::default(),
             project: "/p/app".into(),
             runtime: SessionRuntime::Host,
             reviewer: Default::default(),

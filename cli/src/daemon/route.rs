@@ -98,6 +98,9 @@ pub enum RouteError {
     /// A path given as a pi session file isn't one of the project's.
     #[error("{} isn't one of this project's pi session files", path.display())]
     NotASessionFile { path: PathBuf },
+    /// A pi file of a chat's conversation: it's reached only through its chat.
+    #[error("this conversation is chat {chat}'s")]
+    ChatFile { chat: crate::chat::ChatId },
     #[error("{message}")]
     State { message: String },
     /// An image wasn't attached, or isn't there.
@@ -190,11 +193,23 @@ enum AfterEnd {
     Resume,
 }
 
-/// Where a request's checks apply: the apps' requests are held to the roots; the CLI's aren't.
+/// Who asks, which decides where a request's checks apply: the apps' requests are held to the roots; the CLI's aren't;
+/// a chat's own session runs where the daemon placed the chat (its `chat.open` checked the project), and it's the chat's.
 #[derive(Debug, Clone, Copy)]
 pub enum Caller {
     Apps,
     Cli,
+    Chat { chat: crate::chat::ChatId },
+}
+
+impl Caller {
+    /// Who a session this caller creates is for.
+    fn owner(self) -> session::Owner {
+        match self {
+            Caller::Apps | Caller::Cli => session::Owner::Standalone,
+            Caller::Chat { chat } => session::Owner::Chat { chat },
+        }
+    }
 }
 
 /// A created session, or the repository's trust question first.
@@ -247,16 +262,25 @@ impl Records {
         lock(&self.records).get(&key).cloned()
     }
 
-    pub fn all(&self) -> Vec<Record> {
-        lock(&self.records).values().cloned().collect()
-    }
-
     /// The record with `file` as its pi file, in any state.
     pub fn with_file(&self, file: &Path) -> Option<Record> {
         lock(&self.records)
             .values()
             .find(|r| r.placement.file().map(PathBuf::as_path) == Some(file))
             .cloned()
+    }
+
+    /// The user's own sessions: those shown where sessions are (the list, its groups, History) and joined by `piton
+    /// attach`. A chat's sessions are reached only through their chat.
+    pub fn standalone(&self) -> Vec<Record> {
+        lock(&self.records)
+            .values()
+            .filter(|r| match r.owner {
+                session::Owner::Standalone => true,
+                session::Owner::Chat { .. } => false,
+            })
+            .cloned()
+            .collect()
     }
 
     /// The sessions in `project`'s worker `name`, active or archived.
@@ -443,14 +467,18 @@ impl Daemon {
         Ok(())
     }
 
-    /// The session list: every record but archived ones, each with its current item (the latest it took up).
+    /// The session list: every standalone record but archived ones, each with its current item (the latest it took up).
+    /// A chat's sessions are internal: reached through their chat, by key ([`Daemon::session_entry`]).
     pub fn session_entries(&self) -> Vec<SessionEntry> {
+        self.entries_of(self.records.standalone())
+    }
+
+    fn entries_of(&self, records: Vec<Record>) -> Vec<SessionEntry> {
         let live: BTreeMap<SessionKey, session::LiveInfo> = lock(&self.sessions)
             .iter()
             .map(|(key, handle)| (*key, handle.snapshot().info()))
             .collect();
         let current = self.current_tracker_items();
-        let records = lock(&self.records.records);
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -459,7 +487,7 @@ impl Daemon {
                 .map(session::ListedDraft::from)
         };
         records
-            .values()
+            .iter()
             .filter_map(|r| {
                 SessionEntry::of(
                     r,
@@ -489,9 +517,11 @@ impl Daemon {
         session::groups::groups(sessions, &parents)
     }
 
-    /// One session's list entry.
+    /// One session's entry, by key, whoever owns it: a chat's session is reached this way.
     pub fn session_entry(&self, key: SessionKey) -> Option<SessionEntry> {
-        self.session_entries().into_iter().find(|e| e.key == key)
+        self.entries_of(self.records.get(key).into_iter().collect())
+            .into_iter()
+            .next()
     }
 
     /// Checks `path` is a project `caller` may open sessions in, and returns its source checkout and the checkout
@@ -503,7 +533,7 @@ impl Daemon {
                 let roots = crate::apps::workspace_roots(&self.config().roots);
                 crate::apps::check_workspace(&roots, path).map_err(|e| project(e.to_string()))?
             }
-            Caller::Cli => path.to_path_buf(),
+            Caller::Cli | Caller::Chat { .. } => path.to_path_buf(),
         };
         let workspace = crate::launch::resolve_workspace(&checked).map_err(|e| project(e.to_string()))?;
         if workspace.path != workspace.checkout {
@@ -611,6 +641,7 @@ impl Daemon {
         };
         let record = Record {
             key,
+            owner: caller.owner(),
             project: project.clone(),
             runtime,
             reviewer: choice.reviewer.clone(),
@@ -627,8 +658,14 @@ impl Daemon {
             self.session_took_up(key, item);
         }
         self.attach_draft(&draft, key)?;
-        if let Err(e) = lock(&self.state).use_project(&project, now) {
-            crate::log!("sessions: can't record {} as recent: {e}", project.display());
+        // A project the user started a session in; a chat's own session is no such start.
+        match record.owner {
+            session::Owner::Standalone => {
+                if let Err(e) = lock(&self.state).use_project(&project, now) {
+                    crate::log!("sessions: can't record {} as recent: {e}", project.display());
+                }
+            }
+            session::Owner::Chat { .. } => {}
         }
         crate::log!("session {key}: created in {}", project.display());
         self.spawn_steps(key, None, held);
@@ -736,6 +773,7 @@ impl Daemon {
         caller: Caller,
     ) -> Result<SessionKey> {
         let (project, _) = self.project_of(project, caller)?;
+        self.refuse_chat_file(file)?;
         if let Some(record) = self.records.with_file(file) {
             self.resume_session(record.key, caller).await?;
             return Ok(record.key);
@@ -766,6 +804,7 @@ impl Daemon {
         let now = session::now_ms();
         let record = Record {
             key: self.next_key(),
+            owner: session::Owner::Standalone,
             project,
             runtime,
             reviewer: Default::default(),
@@ -786,7 +825,8 @@ impl Daemon {
     /// last, else a run in progress there (a session starting, or resuming: a daemon restart resumes every session that
     /// was live), else nothing.
     pub fn joinable_in(&self, checkout: &Path) -> Joinable {
-        let records = self.records.all();
+        // A chat's session is the chat's: an attach in its checkout never lands there.
+        let records = self.records.standalone();
         let latest = |records: Vec<&Record>| records.into_iter().max_by_key(|r| (r.updated_at, r.key)).map(|r| r.key);
         let here: Vec<&Record> = records
             .iter()
@@ -816,6 +856,7 @@ impl Daemon {
         file: &Path,
         runtime: SessionRuntime,
     ) -> std::result::Result<SessionHandle, JoinError> {
+        self.refuse_chat_file(file)?;
         let key = match self.records.with_file(file) {
             Some(record) => {
                 if let Some(handle) = self.session(record.key) {
@@ -930,6 +971,7 @@ impl Daemon {
             path: file.to_path_buf(),
         };
         let file = std::fs::canonicalize(file).map_err(|_| not_one())?;
+        self.refuse_chat_file(&file)?;
         if let Some(record) = self.records.with_file(&file) {
             return Err(RouteError::Recorded { session: record.key });
         }
@@ -1602,5 +1644,38 @@ mod tests {
             CreateRequest::Direct { text, title: None, .. } if text == "hi"
         ));
         assert!(serde_json::from_value::<CreateRequest>(serde_json::json!({"draft": "a/b"})).is_err());
+    }
+
+    /// A chat's sessions are internal: the list, its groups, History, and `piton attach` take only the user's own
+    /// (`standalone`); a chat's is still found by its key and its file.
+    #[test]
+    fn only_standalone_sessions_are_the_user_s() {
+        let record = |key, owner| Record {
+            key,
+            owner,
+            project: "/p".into(),
+            runtime: SessionRuntime::Sandbox,
+            reviewer: Default::default(),
+            title: None,
+            item: None,
+            placement: Placement::Source {
+                lifecycle: Lifecycle::Live {
+                    file: format!("/s/{key}.jsonl").into(),
+                },
+            },
+            created_at: 0,
+            updated_at: 0,
+            message_at: None,
+        };
+        let records = Records::default();
+        for record in [
+            record(1, session::Owner::Standalone),
+            record(2, session::Owner::Chat { chat: 7 }),
+        ] {
+            lock(&records.records).insert(record.key, record);
+        }
+        assert_eq!(records.standalone().iter().map(|r| r.key).collect::<Vec<_>>(), [1]);
+        assert_eq!(records.get(2).map(|r| r.owner), Some(session::Owner::Chat { chat: 7 }));
+        assert_eq!(records.with_file(Path::new("/s/2.jsonl")).map(|r| r.key), Some(2));
     }
 }

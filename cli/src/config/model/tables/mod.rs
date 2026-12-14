@@ -5,6 +5,7 @@
 //! value. Every table is strict: unknown keys are refused.
 
 pub mod branches;
+pub mod chats;
 pub mod forge;
 pub mod integration;
 pub mod models;
@@ -23,6 +24,7 @@ use toml::{Spanned, de::DeValue};
 
 pub use self::{
     branches::BranchesTable,
+    chats::ChatsTable,
     forge::ForgeTable,
     integration::RoleTable,
     models::ModelsTable,
@@ -58,10 +60,11 @@ pub enum Table {
     Workflows,
     Models,
     Sessions,
+    Chats,
 }
 
 impl Table {
-    pub const ALL: [Table; 12] = [
+    pub const ALL: [Table; 13] = [
         Table::Sandbox,
         Table::Workers,
         Table::Tools,
@@ -74,6 +77,7 @@ impl Table {
         Table::Workflows,
         Table::Models,
         Table::Sessions,
+        Table::Chats,
     ];
 
     /// The table's name in the file.
@@ -91,6 +95,7 @@ impl Table {
             Table::Workflows => "workflows",
             Table::Models => "models",
             Table::Sessions => "sessions",
+            Table::Chats => "chats",
         }
     }
 
@@ -114,7 +119,8 @@ impl Table {
             | Table::Rules
             | Table::Workflows
             | Table::Models
-            | Table::Sessions => None,
+            | Table::Sessions
+            | Table::Chats => None,
         }
     }
 }

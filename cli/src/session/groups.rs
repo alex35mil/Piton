@@ -188,6 +188,7 @@ mod tests {
     fn session(key: SessionKey, project: &str, item: Option<&str>) -> SessionEntry {
         let record = Record {
             key,
+            owner: Default::default(),
             project: project.into(),
             runtime: crate::launch::SessionRuntime::Sandbox,
             reviewer: Default::default(),

@@ -101,7 +101,7 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   (stop it, then resume it, which keeps the conversation).
 - `cli:test:host` runs only on the host, and gets no entry: a `runtime = "host"` entry would run, unsandboxed and
   without a question, whatever an agent wrote into the suites or the task. When a change needs it (the sandbox,
-  launching, workers, the block, rerun, and network questions, or the host suites themselves), the agent asks you to
+  launching, workers, chats, the block, rerun, and network questions, or the host suites themselves), the agent asks you to
   approve a host run of `mise run cli:test:host` before shipping.
 - The pi test tasks print only failures and totals (`pi/tests/reporter.ts`): each failed test with its suite path,
   location, and error, the output of each file that failed, then the `ℹ` counts. `PITON_TEST_REPORTER=spec mise run

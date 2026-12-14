@@ -210,6 +210,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         },
         context_sent: None,
         queue_sent: None,
+        settles: spec.settles,
     };
     tokio::spawn(task.run(
         child,
@@ -240,6 +241,8 @@ enum Pending {
         command: String,
         message: String,
     },
+    /// pi's stats at a settled run, for a chat's rotation (`Hooks::settled`).
+    SettledStats,
 }
 
 /// A native client's message by its id. A client that lost its connection before the reply sends the message again
@@ -321,6 +324,8 @@ struct SessionTask {
     window_zones: crate::config::Zones,
     /// The queue as attached clients last got it (pi's `queue_update`, made from the daemon's queue).
     queue_sent: Option<Value>,
+    /// Whether each settled run's context is reported (`Hooks::settled`): a chat's session.
+    settles: bool,
 }
 
 struct Watcher {
@@ -565,7 +570,11 @@ impl SessionTask {
                         false
                     }
                     // A view command's reply belongs to a watcher, not an rpc client.
-                    Pending::Client { .. } | Pending::Internal(_) | Pending::View { .. } | Pending::Send { .. } => true,
+                    Pending::Client { .. }
+                    | Pending::Internal(_)
+                    | Pending::View { .. }
+                    | Pending::Send { .. }
+                    | Pending::SettledStats => true,
                 });
                 if self.writer == Some(client) {
                     self.writer = None;
@@ -692,6 +701,13 @@ impl SessionTask {
         if kind == "agent_settled" {
             self.lifts_settled();
             self.context_moved();
+            // A chat's rotation is decided between runs: only when nothing waits in the queue for the next one.
+            if self.settles && self.view.queue_mut().messages().is_empty() {
+                self.next_internal += 1;
+                let id = format!("piton:i:{}", self.next_internal);
+                self.pending.insert(id.clone(), Pending::SettledStats);
+                self.send_to_pi(&json!({"id": id, "type": "get_session_stats"}));
+            }
         }
         self.sync_shared();
     }

@@ -563,6 +563,8 @@ pub enum Request {
     /// The pi package's queue extension: a message pi would have queued, or the one to hand pi at a boundary
     /// (`queue.rs`).
     Queue { op: super::queue::QueueOp },
+    /// A chat session's extension: its chat's state, history, and memory (`chats.rs`).
+    Chat { op: super::chats::ChatOp },
 }
 
 impl Request {
@@ -593,6 +595,7 @@ impl Request {
             Request::Relations { .. } => "relations",
             Request::WorkflowEntities {} => "workflow_entities",
             Request::Queue { .. } => "queue",
+            Request::Chat { .. } => "chat",
         }
     }
 
@@ -631,6 +634,8 @@ impl Request {
             | Request::Relations { .. }
             | Request::WorkflowEntities {} => Asks::Never,
             Request::Queue { .. } => Asks::Never,
+            // The chat's write mode is the extension's to follow; `manual` is refused, never asked.
+            Request::Chat { .. } => Asks::Never,
         }
     }
 }
@@ -675,6 +680,10 @@ pub enum Authorized {
     Queue {
         session: SessionKey,
         op: super::queue::QueueOp,
+    },
+    Chat {
+        session: SessionKey,
+        op: super::chats::ChatOp,
     },
 }
 
@@ -740,6 +749,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::Lifts {}, Caller::Pi { session }) => Ok(Authorized::Lifts { session }),
         (Request::Changed { server }, Caller::Pi { session }) => Ok(Authorized::Changed { session, server }),
         (Request::Queue { op }, Caller::Pi { session }) => Ok(Authorized::Queue { session, op }),
+        (Request::Chat { op }, Caller::Pi { session }) => Ok(Authorized::Chat { session, op }),
         (
             Request::WorkflowEntityStarted {
                 directory,
@@ -890,6 +900,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Lifts {}
             | Request::Changed { .. }
             | Request::Queue { .. }
+            | Request::Chat { .. }
             | Request::WorkerCreate { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }

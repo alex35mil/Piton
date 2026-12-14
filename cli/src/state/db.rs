@@ -64,6 +64,18 @@ pub(super) const MIGRATIONS: &[&str] = &[
      ALTER TABLE sessions ADD COLUMN reviewer TEXT NOT NULL DEFAULT '{\"kind\":\"follow\"}'; \
      UPDATE drafts SET target = json_remove(json_set(target, '$.runtime', json_extract(target, '$.mode')), '$.mode') \
      WHERE json_extract(target, '$.kind') = 'new_session' AND json_type(target, '$.mode') IS NOT NULL;",
+    // 9: chats (`state/chats.rs`, `crate::chat`): who each session is for (JSON `Owner`: standalone, or a chat's); each
+    // chat by its scope (JSON `ChatScope`, unique by `ChatScope::key`) with the session that runs it; its chain of pi
+    // files in order, each with when it started, last had a message, and ended, and whether the archive has it; and the
+    // archive's full-text index of finished files' turns.
+    "ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT '{\"kind\":\"standalone\"}'; \
+     CREATE TABLE chats (id INTEGER PRIMARY KEY, scope_key TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, session INTEGER, \
+     created_at INTEGER NOT NULL); \
+     CREATE TABLE chat_links (chat INTEGER NOT NULL, position INTEGER NOT NULL, file TEXT NOT NULL, \
+     started_at INTEGER NOT NULL, last_message_at INTEGER, ended_at INTEGER, indexed INTEGER NOT NULL DEFAULT 0, \
+     PRIMARY KEY (chat, position)); \
+     CREATE INDEX chat_links_file ON chat_links (file); \
+     CREATE VIRTUAL TABLE chat_archive USING fts5 (text, chat UNINDEXED, file UNINDEXED, turn UNINDEXED, at UNINDEXED);",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -215,9 +227,19 @@ impl State {
             .query_map([], |row| row.get(0))
             .and_then(Iterator::collect)
             .map_err(|source| sqlite(path, source))?;
+        // A full-text index's own tables (`<index>_data`, `_config`, ...) hold rows even when it's empty: its virtual
+        // table stands for them.
+        let virtual_tables: Vec<String> = self
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'")
+            .and_then(|mut s| s.query_map([], |row| row.get(0)).and_then(Iterator::collect))
+            .map_err(|source| sqlite(path, source))?;
         let mut with_rows = Vec::new();
         for name in names {
-            if IDENTITY_TABLES.contains(&name.as_str()) {
+            let shadow = virtual_tables
+                .iter()
+                .any(|v| name.strip_prefix(v.as_str()).is_some_and(|rest| rest.starts_with('_')));
+            if IDENTITY_TABLES.contains(&name.as_str()) || shadow {
                 continue;
             }
             let any: bool = self

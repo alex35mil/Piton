@@ -19,10 +19,12 @@
 //! - [`workers`]: worker operations an agent asks for: `[workers.permissions]`, the user's questions, and the operation.
 //! - [`relations`]: work relations the workflow tools record and read: workflow entities, pull requests, kept state.
 //! - [`queue`]: the queue extension's requests: a message pi would have queued, and the one to hand pi at a boundary.
+//! - [`chats`]: a chat session's requests: its chat's state, history search and reads, and memory.
 
 pub mod answer;
 pub mod block;
 mod channel;
+mod chats;
 pub mod client;
 mod command;
 pub mod facts;
