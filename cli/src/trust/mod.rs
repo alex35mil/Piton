@@ -279,6 +279,24 @@ pub fn current_filter(view: &crate::agent::facts::View, db: &Path, inputs: &Trus
     }
 }
 
+/// The filter for `workspace` with `paths`: the session's inside one, the recorded decision outside (the state database
+/// the host file names). A workspace whose trust can't be read keeps no grant.
+pub fn workspace_filter(
+    view: &crate::agent::facts::View,
+    workspace: &crate::project::Workspace,
+    paths: &crate::config::Paths,
+) -> GrantFilter {
+    crate::config::trust_inputs(workspace, paths).map_or(GrantFilter::None, |inputs| {
+        current_filter(view, &state_db(paths), &inputs)
+    })
+}
+
+/// The state database, from the host file's socket (the daemon's state folder), as the daemon finds it.
+pub fn state_db(paths: &crate::config::Paths) -> std::path::PathBuf {
+    let host = crate::config::host(paths).unwrap_or_default();
+    crate::config::DaemonConfig::new(&host, paths.clone()).state_db()
+}
+
 /// The grants, newest first in display order, as lines: the question's list.
 pub fn lines(grants: &Grants, added: &Grants) -> Vec<String> {
     grants

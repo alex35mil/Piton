@@ -8,9 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use super::TableValue;
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// Whether the project uses the pi package's Epic and Task workflows.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowsTable {
+    /// `false`: no workflow commands, skills, tools, rule, or Project Policies. The nearest level that sets it wins;
+    /// unset everywhere, workflows are on. Applies to the next session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 }

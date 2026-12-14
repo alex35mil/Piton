@@ -56,6 +56,23 @@ pub enum Appearance {
 /// Token values as written: each one value, or one per device section.
 pub type TokenValues = IndexMap<String, PerDevice<toml::Value>>;
 
+/// [`TokenValues`]' schema: a token's name (`font.body.family`, `color.accent.fg`) to its value. Each token's type is
+/// checked against the theme catalog when the file is read, not by the schema.
+pub struct TokenValuesSchema;
+
+impl schemars::JsonSchema for TokenValuesSchema {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "TokenValues".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "description": "Theme tokens by name (`font.body.family`, `font.body.size`, `color.accent.fg`) to a value, or a table of device sections (`default`, `mac`, `mobile`, `iphone`, `ipad`). A font family may be a list in order of preference.",
+            "additionalProperties": true
+        })
+    }
+}
+
 /// A palette: one look's colors.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -405,7 +422,7 @@ pub struct PaletteSummary {
 }
 
 /// Light, dark, or the system's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]

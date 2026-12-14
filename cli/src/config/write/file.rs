@@ -85,6 +85,70 @@ pub struct KeyChange {
     pub value: Option<serde_json::Value>,
 }
 
+impl KeyChange {
+    /// Changes from a JSON object of dotted keys to values, `null` removing a key: `piton config set --changes` and
+    /// `piton mcp`'s `set`.
+    pub fn from_changes(changes: serde_json::Map<String, serde_json::Value>) -> Result<Vec<KeyChange>, String> {
+        changes
+            .into_iter()
+            .map(|(text, value)| {
+                let value = match value {
+                    serde_json::Value::Null => None,
+                    other @ (serde_json::Value::Bool(_)
+                    | serde_json::Value::Number(_)
+                    | serde_json::Value::String(_)
+                    | serde_json::Value::Array(_)
+                    | serde_json::Value::Object(_)) => Some(other),
+                };
+                KeyPath::parse(&text).map(|key| KeyChange { key, value })
+            })
+            .collect()
+    }
+}
+
+/// What a write to a file family can change: whether every change leaves what an agent may do as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeReach {
+    /// Every change is in a table that doesn't decide what an agent may do, or in the client file.
+    Neutral,
+    /// Some change decides what an agent may do, or how the daemon runs: the keys that do.
+    Agent { keys: Vec<String> },
+}
+
+impl WriteLevel {
+    /// What `changes` to this level's files can change. The host file decides the programs the daemon runs, so every
+    /// change to it reaches agents; a project table's reach is its own ([`crate::config::model::tables::Table::reach`]),
+    /// and a key that isn't a table counts as reaching them (the write refuses it anyway).
+    pub fn reach(&self, changes: &[KeyChange]) -> ChangeReach {
+        use crate::config::model::tables::{Reach, Table};
+        let keys: Vec<String> = match self {
+            WriteLevel::Client => Vec::new(),
+            WriteLevel::Host => changes.iter().map(|change| change.key.to_string()).collect(),
+            WriteLevel::Global | WriteLevel::Repository { .. } => changes
+                .iter()
+                .filter(|change| match Table::of_key(&change.key).map(Table::reach) {
+                    Some(Reach::Neutral) => false,
+                    Some(Reach::Agent) | None => true,
+                })
+                .map(|change| change.key.to_string())
+                .collect(),
+        };
+        match keys.is_empty() {
+            true => ChangeReach::Neutral,
+            false => ChangeReach::Agent { keys },
+        }
+    }
+}
+
+/// A change planned without writing: the file, its text now (`None`: it doesn't exist), and its text after (`None`:
+/// nothing changes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub path: PathBuf,
+    pub current: Option<String>,
+    pub content: Option<String>,
+}
+
 /// A key from the top of a file, as its parts: written as a TOML dotted key, with a part quoted when it isn't bare
 /// (`branches.format`, `sandbox.filesystem."~/.cache"`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,9 +202,9 @@ impl ConfigFile {
             .ok_or(EditError::NoLocalFile { path: files.shared })
     }
 
-    /// The file's text with `changes` applied, without writing it; `None` when nothing changes. For a caller that
-    /// writes the file another way (a protected file, through the daemon).
-    pub fn plan(&self, paths: &Paths, changes: &[KeyChange]) -> Result<Option<String>, EditError> {
+    /// The file's text with `changes` applied, without writing it. For a caller that writes the file another way (a
+    /// protected file, through the daemon).
+    pub fn plan(&self, paths: &Paths, changes: &[KeyChange]) -> Result<Plan, EditError> {
         let path = self.path(paths)?;
         let items = Items::new(changes, &path, self.level.inline_tables())?;
         let current = match std::fs::read_to_string(&path) {
@@ -152,7 +216,7 @@ impl ConfigFile {
         if let Some(text) = &content {
             self.level.validate(text, &path, self.sharing)?;
         }
-        Ok(content)
+        Ok(Plan { path, current, content })
     }
 
     /// Appends a `[[sandbox.commands]]` entry: what "Allow and persist" saves.

@@ -5,17 +5,23 @@ use serde::{Deserialize, Serialize};
 
 use super::{Merge, Rule, TableValue, nearer, present};
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// How the Epic and Task workflows name branches. Each key merges on its own, the nearest level winning.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BranchesTable {
+    /// The branch name of every Epic and Task: `identifier-title`, `username/identifier-title`, or `tracker`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<BranchFormat>,
-    /// Personal: `config.local.toml` only.
+    /// The `<username>/` prefix of `username/identifier-title` branches. Personal: never in a repository's committed
+    /// `config.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// The branch name of every Epic and Task: `identifier-title` (the tracker's identifier then a slug of the title, like
+/// `12-fix-login`), `username/identifier-title` (the same after `<username>/`, from `branches.username`), or `tracker`
+/// (Linear's own issue branch names; Linear trackers only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub enum BranchFormat {
     #[serde(rename = "identifier-title")]
     IdentifierTitle,

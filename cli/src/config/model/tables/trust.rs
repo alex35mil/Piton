@@ -5,15 +5,19 @@ use serde::{Deserialize, Serialize};
 
 use super::{Merge, Rule, TableValue, nearer, present};
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// How your decision to trust a repository's committed grants is kept. Your own files only: the global tier, a parent
+/// folder, or a `config.local.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrustTable {
+    /// When a trusted repository is asked about again: `never` (the default: it stays trusted whatever its grants
+    /// become) or `on-change` (only the grants you trusted apply, and a new one is asked about at the next launch).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconfirm: Option<Reconfirm>,
 }
 
 /// When a trusted repository is asked about again.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reconfirm {
     /// Never: trusted stays trusted, whatever the repository's grants become, until the user changes it.

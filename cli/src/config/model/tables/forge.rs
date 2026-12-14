@@ -12,7 +12,7 @@ use crate::config::model::key::Issue;
 /// `[forge]` as written.
 pub type ForgeTable = RoleTable<ForgeProvider>;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum ForgeProvider {
     GitHub(GitHubForge),
@@ -21,6 +21,7 @@ pub enum ForgeProvider {
 impl Providers for ForgeProvider {
     const TABLE: &'static str = "forge";
     const NAMES: &'static [&'static str] = &["github"];
+    const ROLE: &'static str = "Where the workflows' pull requests go.";
 
     fn read(provider: &str, value: Spanned<DeValue<'_>>) -> Option<Result<Self, ReadError>> {
         match provider {
@@ -37,10 +38,13 @@ impl Providers for ForgeProvider {
 }
 
 /// Pull requests of one GitHub repository.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubForge {
+    /// `github`.
     pub provider: GitHubProvider,
+    /// The GitHub MCP server the workflows call.
     pub mcp_server: McpServerName,
+    /// The repository pull requests go to.
     pub repository: Repository,
 }

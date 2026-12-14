@@ -213,6 +213,9 @@ retry = "10s"             # while Tailscale isn't up, try again this often
 log_level = "info"        # host logging level ("info" or "debug"); `piton logging` and the Mac app switch it
                           # until it expires or the daemon restarts
 session_analysis = true   # development installs only (development.md)
+
+[mcp]                     # Piton's MCP server outside a Piton session (below)
+writes = "deny"           # "allow": it may change settings that don't decide what an agent may do
 ```
 
 **Run verbs** (`[verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
@@ -1384,6 +1387,57 @@ refuses to start; an older one is migrated after a `.v<N>.bak` copy.
 - `piton state export <file>` writes a copy (safe while the daemon runs).
 - `piton state import <file> [--force]` replaces the database on a replacement Mac, keeping `host_id` so clients
   see the same host. Stop the daemon first. It refuses over a database that holds state unless forced.
+
+## MCP server
+
+`piton mcp [--workspace DIR]` serves Piton's configuration and documentation over MCP on stdin and stdout, for any MCP
+client: the app's chat, an editor, or your own tools. Register it as a stdio server, for example in pi's `mcp.json`
+or the global tier's `~/.config/piton/mcp.json`:
+
+```json
+{ "mcpServers": { "piton": { "command": "piton", "args": ["mcp"] } } }
+```
+
+It needs no daemon outside a session. Inside a Piton session it reads the session's configuration (its global tier
+and the repository grants its launch kept), like `piton config`.
+
+**Tools.** Every answer comes from the same configuration code as `piton config`.
+
+- `schema`: what keys mean, for a file family (`project`: every `config.toml` and `config.local.toml`; `host`;
+  `client`) or one key. A family or a table answers with an outline: each key's type and one-line meaning, two
+  levels deep (a few thousand tokens for the project family). A single key, or `detail: "full"`, answers with the
+  JSON Schema, where every key has a `description`; the project family's whole schema is tens of thousands of tokens. `x-piton-levels` and `x-piton-files` say
+  where a key may be set: `project` keys never go in the global tier; `local` keys only in a `config.local.toml`;
+  `users-own` keys never in a repository's committed `config.toml`.
+- `explain`: every file that sets a key (path, level, shared or local, and the value there), farthest first, then the
+  value in effect and how the key's table merges. A repository's committed file whose grants under the key are left
+  out until you trust the repository says so (`trust: left_out`, with the grants).
+- `get`: one resolved part (`sandbox`, `chats`, `tracker`, …), as `piton config get`, or one key inside it.
+- `check`: what `piton config check` reports: each part's errors with file and line, the files read, warnings,
+  workflows on or off, and the repository's trust.
+- `set`: changes keys of one file (`global`, `repository`, `host`, or `client`, and `local` for its
+  `config.local.toml`), keeping comments and layout. A change a file's readers would refuse is refused.
+- `search_docs`: finds sections of this document and [logging.md](logging.md) by words, best first.
+
+**Resources.** `piton://docs/daemon` and `piton://docs/logging` are the whole files, built into the binary.
+`piton://docs/<file>/<section>` is one section, for example `piton://docs/daemon/configuration/repository-trust`.
+Each lists its `size` in bytes, and a whole file's description points to its sections and `search_docs`. Clients read
+them on demand: nothing goes into a system prompt.
+
+**Writes.**
+
+- **Inside a Piton session:** `set` asks the daemon over the session's channel (`config_set`). The daemon makes the
+  file's new text itself and shows it in the usual protected-file review, so you approve or reject the diff in any
+  client. `repository` is the session's own project; naming another is refused. While you decide, the server sends progress notifications, so the client doesn't time out. An approval
+  waits as long as `approval_timeout` allows. If the call ends first, the review closes and nothing is written.
+- **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets `[mcp] writes =
+  "allow"`. Even then, `set` changes only `[chats]`, `[branches]`, `[workflows]`, `[rules]`, `[web_search]`, and the
+  client file. It refuses `[sandbox]`, `[tools]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[tracker]`,
+  `[forge]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
+  session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
+
+The server only reads and changes configuration. It can't start sessions or workers. Outside a session it never
+contacts the daemon.
 
 ## Logging
 

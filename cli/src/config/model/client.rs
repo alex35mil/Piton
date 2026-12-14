@@ -37,7 +37,7 @@ impl Device {
 }
 
 /// One section of a per-device value: every device, or the devices it names. Named by device, never by OS.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceSection {
     /// Every device.
@@ -119,6 +119,41 @@ impl<T> Sections<T> {
         DeviceSection::ALL
             .iter()
             .all(|section| matches!(section, DeviceSection::Default) == self.get(*section).is_some())
+    }
+}
+
+impl<T: schemars::JsonSchema> schemars::JsonSchema for PerDevice<T> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        format!("PerDevice_{}", T::schema_name()).into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let value = generator.subschema_for::<T>();
+        let section = |what: &str| {
+            let mut schema = value.clone();
+            schema.insert("description".into(), format!("The value {what}.").into());
+            schema
+        };
+        let (default, mac, mobile, iphone, ipad) = (
+            section("for every device without a more specific section"),
+            section("on a Mac"),
+            section("on iPhone and iPad"),
+            section("on iPhone"),
+            section("on iPad"),
+        );
+        schemars::json_schema!({
+            "description": "One value for every device, or a table of device sections: `default` (every device), `mac`, `mobile` (iPhone and iPad), `iphone`, `ipad`; the most specific section that applies wins.",
+            "anyOf": [
+                value,
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "properties": {
+                        "default": default, "mac": mac, "mobile": mobile, "iphone": iphone, "ipad": ipad
+                    }
+                }
+            ]
+        })
     }
 }
 
@@ -212,16 +247,19 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for PerDevice<T> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClientFile {
+    /// The theme, light or dark, palettes, and token overrides.
     #[serde(default)]
     pub appearance: AppearanceGroup,
     /// Key bindings for the apps' actions.
     #[serde(default)]
     pub keyboard: super::keyboard::KeyboardGroup,
+    /// How the apps arrange a session's window.
     #[serde(default)]
     pub layout: LayoutGroup,
+    /// The session's view.
     #[serde(default)]
     pub session: SessionGroup,
 }
@@ -233,9 +271,10 @@ pub struct ClientFile {
 /// [session]
 /// widgets = [{ name = "work", extended = true }, "diff", "limits"]   # unset: all five, none extended
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionGroup {
+    /// The session's widgets, in display order. Unset: all five, none extended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widgets: Option<PerDevice<SessionWidgets>>,
 }
@@ -288,6 +327,56 @@ impl SessionWidget {
             SessionWidget::Limits => "limits",
             SessionWidget::Environment { .. } => "environment",
         }
+    }
+}
+
+impl schemars::JsonSchema for SessionWidgets {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SessionWidgets".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "array",
+            "description": "The session's widgets in display order, each at most once: `work` (the item, its plan, pull requests, and branch), `diff` (what the checkout changes against its base), `context` (the context window and the session's totals), `limits` (the account's 5-hour and weekly limits), `environment` (sandbox or host, clients, fnox). Each is its name, or `{ name, extended = true }` to start it extended (every widget but `limits`).",
+            "items": {
+                "oneOf": [
+                    { "type": "string", "enum": SessionWidget::NAMES },
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name"],
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "enum": ["work", "diff", "context", "environment"],
+                                "description": "The widget."
+                            },
+                            "extended": { "type": "boolean", "description": "Start the widget extended." }
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name"],
+                        "properties": { "name": { "const": "limits", "description": "The widget." } }
+                    }
+                ]
+            }
+        })
+    }
+}
+
+impl schemars::JsonSchema for ColumnWidth {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ColumnWidth".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "integer",
+            "minimum": *ColumnWidth::RANGE.start(),
+            "maximum": *ColumnWidth::RANGE.end(),
+            "description": "Points."
+        })
     }
 }
 
@@ -382,7 +471,7 @@ impl Serialize for SessionWidget {
 /// column_max_width = 860          # points; unset: the apps' default
 /// session_cards = "compact"       # normal, compact; unset: normal
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LayoutGroup {
     /// The widest the conversation column (the conversation and the prompt box) gets.
@@ -394,7 +483,7 @@ pub struct LayoutGroup {
 }
 
 /// How the session list draws a session: its full card, or one line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionCards {
     /// Where it runs and its state, the title, then its item, draft, mode, clients, and last activity.
@@ -460,19 +549,24 @@ impl<'de> Deserialize<'de> for ColumnWidth {
 /// [appearance.overrides.piton.palettes.midnight]     # one theme's palette: colors
 /// "color.accent.fg" = "#7AE7FF"
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AppearanceGroup {
+    /// A theme file's id in the global tier's `themes/`. Unset: the built-in `piton`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<PerDevice<String>>,
+    /// `system` (the default), `light`, or `dark`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<PerDevice<super::theme::Mode>>,
+    /// The theme's palette used in light mode. Unset: the theme's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_palette: Option<PerDevice<String>>,
+    /// The theme's palette used in dark mode. Unset: the theme's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark_palette: Option<PerDevice<String>>,
     /// Every theme's overrides: any token but colors.
     #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
+    #[schemars(with = "super::theme::TokenValuesSchema")]
     pub tokens: super::theme::TokenValues,
     /// One theme's overrides, by theme id.
     #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
@@ -480,12 +574,15 @@ pub struct AppearanceGroup {
 }
 
 /// The user's overrides for one theme: its tokens, and its palettes' colors.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeOverrides {
     #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
+    #[schemars(with = "super::theme::TokenValuesSchema")]
     pub tokens: super::theme::TokenValues,
+    /// Colors per palette of the theme, by palette name.
     #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
+    #[schemars(with = "indexmap::IndexMap<String, super::theme::TokenValuesSchema>")]
     pub palettes: indexmap::IndexMap<String, super::theme::TokenValues>,
 }
 

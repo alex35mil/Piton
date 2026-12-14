@@ -23,10 +23,12 @@ use super::{Merge, TableValue, is_grant_path, union};
 use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
 
 /// One file's `[sandbox]`, as written.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxTable {
-    /// Which built-in entries the sandbox starts from. Unset: the nearer level's, else [`Profile::Standard`].
+    /// Which built-in entries the sandbox starts from: `strict` (nothing), `standard` (the default: Git over SSH,
+    /// the network, Unix sockets and TCP listening, Mach services but the keychain's), or `yolo` (close to the host
+    /// runtime).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
     /// Toolchain path bundles, and `pi-claude-code`.
@@ -41,10 +43,14 @@ pub struct SandboxTable {
     /// Launching apps and sending Apple Events: what macOS starts runs outside the sandbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_launching_apps: Option<bool>,
+    /// Paths to `read`, `write`, or `deny`. The most specific matching path decides; the nearest level's value wins
+    /// per path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub filesystem: BTreeMap<PathKey, FileAccess>,
+    /// Network connections and Unix sockets.
     #[serde(default, skip_serializing_if = "NetworkTable::is_empty")]
     pub network: NetworkTable,
+    /// What only macOS has: Mach services.
     #[serde(default, skip_serializing_if = "MacosTable::is_empty")]
     pub macos: MacosTable,
     /// Blocks with no path or host that stay blocked without a notice: Mach service lookups and TCP listens.
@@ -57,13 +63,17 @@ pub struct SandboxTable {
 }
 
 /// `[sandbox.network]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkTable {
+    /// TCP and UDP connections to `allow` or `deny`, by target: `*`, `*:PORT`, `localhost:*`, `localhost:PORT`, or a
+    /// host with an optional port.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub connections: BTreeMap<NetworkTarget, Effect>,
+    /// Connecting to Unix sockets at or below a path: `allow` or `deny`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unix_socket_connections: BTreeMap<PathKey, Effect>,
+    /// Creating Unix sockets at or below a path: `allow` or `deny`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unix_socket_bindings: BTreeMap<PathKey, Effect>,
 }
@@ -75,9 +85,10 @@ impl NetworkTable {
 }
 
 /// `[sandbox.macos]`: what only macOS has.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MacosTable {
+    /// Mach service lookups to `allow` or `deny`, by name, prefix (`com.apple.*`), or `*`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub services: BTreeMap<ServiceKey, Effect>,
 }
@@ -89,7 +100,7 @@ impl MacosTable {
 }
 
 /// A filesystem entry's effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FileAccess {
     /// Readable (and runnable), not writable: reopens reading inside a credential deny.
@@ -111,7 +122,7 @@ impl FileAccess {
 }
 
 /// Every other entry's effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Effect {
     Allow,
@@ -158,6 +169,50 @@ impl std::fmt::Display for PathKey {
         f.write_str(&self.0)
     }
 }
+
+use crate::config::model::schema::described;
+
+described!(PathKey, "PathKey", {
+    "type": "string",
+    "pattern": "^(/|~/|~$|\\$)[^*]*$",
+    "description": "A path: absolute, `~/…`, or `$VAR/…`; it covers the path and everything below it. No wildcards."
+});
+described!(NetworkTarget, "NetworkTarget", {
+    "type": "string",
+    "description": "What a process connects to: `*` (anywhere), `*:PORT` (a port on any host), `localhost:*`, `localhost:PORT`, or a host or IP address (`github.com`, `*.npmjs.org`, `10.0.0.5`) with an optional `:PORT`. Named hosts are decided by Piton's network gate."
+});
+described!(ServiceKey, "ServiceKey", {
+    "type": "string",
+    "description": "A Mach service: `*` (every service but the keychain's), an exact name (`com.apple.SecurityServer`), or a prefix ending in `*` (`com.apple.*`)."
+});
+described!(SilenceTarget, "SilenceTarget", {
+    "type": "string",
+    "description": "A Mach service's exact name, or `tcp-listen` for a refused TCP listen on any port."
+});
+described!(CommandPattern, "CommandPattern", {
+    "type": "string",
+    "pattern": "^bash\\(.+\\)$",
+    "description": "A `bash(...)` permission rule, such as \"bash(git push *)\": `*` is any text, and a trailing ` *` also matches the bare command."
+});
+described!(Preset, "Preset", {
+    "description": "A toolchain bundle of paths: `mise`, `rust`, `node`, `swift`, or `pi-claude-code`; written as its name, or `{ name = \"pi-claude-code\", login = \"token\" | \"keychain\" }` for its options.",
+    "oneOf": [
+        { "type": "string", "enum": ["mise", "rust", "node", "swift", "pi-claude-code"] },
+        {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+                "name": { "const": "pi-claude-code", "description": "The preset." },
+                "login": {
+                    "type": "string",
+                    "enum": ["token", "keychain"],
+                    "description": "How the extension's `claude` signs in: `token` (CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, no keychain; the default) or `keychain` (a `claude auth login` saved in the keychain, which then opens to the sandbox; refused while fnox applies)."
+                }
+            }
+        }
+    ]
+});
 
 /// A `[sandbox.network.connections]` key: what a process connects to over TCP or UDP. Ports and `*` are enforced by
 /// the sandbox itself; a named host only through Piton's gate.
@@ -333,7 +388,7 @@ impl std::fmt::Display for ServiceKey {
 /// (`com.apple.distributed_notifications@Uv3`, an app's plain-word port), so a name is checked only for what a Seatbelt
 /// string and a lookup need: not empty, and no quote, backslash, slash, whitespace, control character, or `*` other
 /// than a trailing `.*`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
 pub enum ServiceName {
     /// Exactly this name.
@@ -391,7 +446,7 @@ impl std::fmt::Display for ServiceName {
 }
 
 /// One `silence` entry: `{ target = "...", process = "..." }`, for a block that names no path or host.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Silence {
     pub target: SilenceTarget,
@@ -464,7 +519,7 @@ fn toml_string(text: &str) -> String {
 }
 
 /// `[[sandbox.commands]]`: where a matching command runs, and with what.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(try_from = "CommandEntry", into = "CommandEntry")]
 pub struct CommandGrant {
     /// A `bash(...)` permission rule, matched by the daemon as the permissions extension matches it.
@@ -482,19 +537,24 @@ pub enum CommandRuntime {
 }
 
 /// A `[[sandbox.commands]]` entry as written: `match`, a required `runtime`, and `grant` for a sandbox entry only.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CommandEntry {
+    /// The command, as a `bash(...)` rule: `bash(git push *)`.
     #[serde(rename = "match")]
     pattern: CommandPattern,
+    /// `host`: a matching call runs on the host, with no sandbox. `sandbox`: in the session's sandbox widened by
+    /// `grant`. Required.
     #[serde(default)]
     runtime: Option<RuntimeName>,
+    /// With `runtime = "sandbox"` only: `"all"` (everything but credentials, protected files, and your denies), or
+    /// `[sandbox]` entries that widen (presets, switches, filesystem, network, macos).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grant: Option<Grant>,
 }
 
 /// The words `runtime` takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum RuntimeName {
     Host,
@@ -587,7 +647,7 @@ impl From<CommandPattern> for String {
 
 /// What a per-command grant gives the command beyond the launch's sandbox. Never the floor: protected files,
 /// configuration levels, the daemon's state, the user's `"deny"`, and credentials while fnox is on (`launch/sandbox/`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum Grant {
     /// `"all"`: everything except the floor. What persisting a sandbox answer saves.
@@ -597,28 +657,35 @@ pub enum Grant {
 }
 
 /// The word `all`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AllGrant {
     All,
 }
 
 /// A narrowed grant: the `[sandbox]` keys that widen (no profile, `silence`, or commands).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrantEntries {
+    /// Toolchain path bundles for this command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<Preset>,
+    /// Listening on TCP for this command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_tcp_listening: Option<bool>,
+    /// Writing Git's hooks and configuration for this command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_git_control_files: Option<bool>,
+    /// Launching apps for this command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_launching_apps: Option<bool>,
+    /// Paths to `read` or `write` for this command.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub filesystem: BTreeMap<PathKey, FileAccess>,
+    /// Network connections and Unix sockets for this command.
     #[serde(default, skip_serializing_if = "NetworkTable::is_empty")]
     pub network: NetworkTable,
+    /// Mach services for this command.
     #[serde(default, skip_serializing_if = "MacosTable::is_empty")]
     pub macos: MacosTable,
 }
@@ -641,7 +708,7 @@ impl GrantEntries {
 
 /// A built-in set of entries the sandbox starts from. The entries are in `launch/sandbox/policy.rs`; any file can
 /// close one with a `"deny"` or a `false`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     /// Nothing beyond the base.

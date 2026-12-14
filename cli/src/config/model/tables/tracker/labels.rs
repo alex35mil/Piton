@@ -66,17 +66,31 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
+crate::config::model::schema::described!(LabelKey, "LabelKey", {
+    "type": "string",
+    "pattern": "^[a-z][a-z0-9-]*$",
+    "description": "A group or value key: lowercase letters, digits, and `-`, starting with a letter."
+});
+crate::config::model::schema::described!(Color, "Color", {
+    "type": "string",
+    "pattern": "^#[0-9A-Fa-f]{6}$",
+    "description": "A label color: `#` and six hex digits, like \"#1D76DB\"."
+});
+
 /// One tracker label as setup provisions it. Runtime reads only `name`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LabelDefinition {
+    /// The label's name in the tracker.
     pub name: Line,
+    /// Its color.
     pub color: Color,
+    /// Its description in the tracker.
     pub description: String,
 }
 
 /// The workflow items a group applies to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemType {
     Epic,
@@ -84,7 +98,7 @@ pub enum ItemType {
 }
 
 /// How many of a group's values an item carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub enum Cardinality {
     #[serde(rename = "exactlyOne")]
     ExactlyOne,
@@ -97,7 +111,7 @@ pub enum Cardinality {
 }
 
 /// Where a Linear label lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LinearScope {
     Workspace,
@@ -105,7 +119,7 @@ pub enum LinearScope {
 }
 
 /// Linear's two label catalogs: issue labels and Project labels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LinearCatalog {
     Issue,
@@ -132,20 +146,27 @@ impl LinearCatalog {
 }
 
 /// A group's fields every tracker has.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubLabelGroup {
+    /// The workflow items it applies to: `epic`, `deliverable` (Tasks).
     pub applies_to: Vec<ItemType>,
+    /// How many of its values an item carries: `exactlyOne`, `zeroOrOne`, `oneOrMore`, `zeroOrMore`.
     pub cardinality: Cardinality,
+    /// Its values by key, each the label as the tracker names it.
     pub values: IndexMap<LabelKey, LabelDefinition>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearLabelGroup {
+    /// The workflow items it applies to: `epic` (Projects), `deliverable` (issues).
     pub applies_to: Vec<ItemType>,
+    /// How many of its values an item carries: `exactlyOne`, `zeroOrOne`, `oneOrMore`, `zeroOrMore`.
     pub cardinality: Cardinality,
+    /// Its values by key, each the label as the tracker names it.
     pub values: IndexMap<LabelKey, LabelDefinition>,
+    /// Where its labels live: `workspace` or `team`.
     pub scope: LinearScope,
     /// The values' native Linear label group; absent: the values are labels with no group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,36 +174,48 @@ pub struct LinearLabelGroup {
 }
 
 /// A label outside the groups, named on the keep or retired list.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubLabelEntry {
+    /// The label's name.
     pub name: Line,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearLabelEntry {
+    /// The label's name.
     pub name: Line,
+    /// `issue` or `project` labels.
     pub catalog: LinearCatalog,
+    /// `workspace` or `team`.
     pub scope: LinearScope,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+/// Labels outside the groups.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Unmanaged<E> {
+    /// Labels the user chose to keep.
     pub keep: Vec<E>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, bound(deserialize = "G: Deserialize<'de>, E: Deserialize<'de>"))]
+/// The labels workflows manage, and the ones outside them that are accounted for.
 pub struct Labels<G, E> {
+    /// Label groups by key (`kind`, `area`): which items they apply to, how many values an item carries, and the
+    /// values. `kind` takes its value from the item's workflow Kind; `gate` marks where a Task waits for approval.
     #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
     pub groups: Option<IndexMap<LabelKey, G>>,
     /// Labels outside the configuration that the user chose to keep.
     #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
     pub unmanaged: Option<Unmanaged<E>>,
     /// Retired (archived) labels that are accounted for, so runtime doesn't report them.
     #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
     pub retired: Option<Vec<E>>,
 }
 
@@ -194,7 +227,7 @@ pub type GitHubLabels = Labels<GitHubLabelGroup, GitHubLabelEntry>;
 pub type LinearLabels = Labels<LinearLabelGroup, LinearLabelEntry>;
 
 /// One label per Phase.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearPhaseLabels {
     pub planning: LabelDefinition,

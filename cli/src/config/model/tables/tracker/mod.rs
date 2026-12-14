@@ -19,7 +19,7 @@ use crate::config::model::key::{Issue, Key};
 pub type TrackerTable = RoleTable<TrackerProvider>;
 
 /// The tracker's provider and its configuration.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum TrackerProvider {
     GitHub(Box<GitHubTracker>),
@@ -29,6 +29,8 @@ pub enum TrackerProvider {
 impl Providers for TrackerProvider {
     const TABLE: &'static str = "tracker";
     const NAMES: &'static [&'static str] = &["github", "linear"];
+    const ROLE: &'static str = "Where workflow items (Epics and Tasks) live, how their lifecycle, Priority, and Phase map to the \
+                                tracker's fields, and the label groups workflows apply.";
 
     fn read(provider: &str, value: Spanned<DeValue<'_>>) -> Option<Result<Self, ReadError>> {
         match provider {
@@ -48,28 +50,38 @@ impl Providers for TrackerProvider {
 }
 
 /// Issues of one repository on a GitHub Project board.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubTracker {
+    /// `github`.
     pub provider: GitHubProvider,
+    /// The GitHub MCP server the workflows call.
     pub mcp_server: McpServerName,
+    /// The repository whose issues are the items.
     pub repository: Repository,
+    /// The GitHub Project board the items are on.
     pub project: GitHubProject,
     /// Managed labels; applied only when configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<GitHubLabels>,
+    /// The Project's fields workflows set.
     pub fields: GitHubFields,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+/// A GitHub Project (v2) board.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubProject {
+    /// The user or organization that owns the Project.
     pub owner: Text,
+    /// `user` or `org`.
     pub owner_type: OwnerType,
+    /// The Project's number, from its URL.
     pub number: Number,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// Who owns a GitHub Project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OwnerType {
     User,
@@ -77,32 +89,43 @@ pub enum OwnerType {
 }
 
 /// The Project's fields workflows set.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubFields {
+    /// The single-select field that holds an item's lifecycle.
     pub status: StatusField,
     /// Visibility only; without it, workflows track no Phase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<PhaseField>,
+    /// The field that holds an item's Priority.
     pub priority: PriorityField,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+/// A Status field and its option for each lifecycle state.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusField {
+    /// The field's name on the Project.
     pub field: Text,
+    /// The option for each lifecycle state.
     pub values: StatusValues,
 }
 
 /// The tracker's Status option for each lifecycle state.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusValues {
+    /// Potential work, not planned yet.
     pub backlog: Text,
+    /// Planned, not started.
     pub todo: Text,
+    /// Being worked on.
     pub in_progress: Text,
+    /// Submitted: its pull request is open.
     pub in_review: Text,
+    /// Shipped.
     pub done: Text,
+    /// Dropped.
     pub canceled: Text,
 }
 
@@ -119,32 +142,41 @@ impl StatusValues {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseField {
+    /// The field's name on the Project.
     pub field: Text,
+    /// The option for each Phase.
     pub values: PhaseValues,
 }
 
 /// The Phase option for each Phase.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseValues {
+    /// Writing the plan.
     pub planning: Text,
+    /// Implementing it.
     pub execution: Text,
+    /// Reviewing the result before submitting.
     pub self_review: Text,
 }
 
 /// Priority: a field of the issue or of the Project item, with its options from most to least urgent.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PriorityField {
+    /// Where the field is: `issue` (an issue field) or `project` (a Project field).
     pub scope: PriorityScope,
+    /// The field's name.
     pub field: Text,
+    /// Its options, from most to least urgent; never "not set".
     pub values: Vec<Line>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// Where a Priority field is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PriorityScope {
     Issue,
@@ -210,47 +242,59 @@ impl PriorityField {
 }
 
 /// Issues and Projects of one Linear team.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearTracker {
+    /// `linear`.
     pub provider: LinearProvider,
+    /// The Linear MCP server the workflows call.
     pub mcp_server: McpServerName,
     /// The team's name, key, or ID.
     pub team: Text,
     /// Phase label groups; without them, workflows track no Phase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<LinearPhase>,
+    /// Managed labels; applied only when configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<LinearLabels>,
+    /// The workflow state for each lifecycle state, for issues and for Projects.
     pub statuses: LinearStatuses,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub enum LinearProvider {
     #[serde(rename = "linear")]
     Linear,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearStatuses {
+    /// Issues' (Tasks') workflow states.
     pub issues: StatusValues,
+    /// Projects' (Epics') statuses.
     pub projects: StatusValues,
 }
 
 /// One single-select label group per item type, with one label per Phase.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearPhase {
+    /// The Phase labels of issues (Tasks).
     pub issues: LinearPhaseGroup,
+    /// The Phase labels of Projects (Epics).
     pub projects: LinearPhaseGroup,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+/// A Phase label group and its labels.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearPhaseGroup {
+    /// Where the labels live: `workspace` or `team`.
     pub scope: LinearScope,
+    /// The label group.
     pub group: LabelDefinition,
+    /// The label for each Phase.
     pub values: LinearPhaseLabels,
 }
 

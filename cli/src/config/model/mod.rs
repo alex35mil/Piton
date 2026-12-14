@@ -10,5 +10,6 @@ pub mod key;
 pub mod keyboard;
 pub mod level;
 pub mod paths;
+pub mod schema;
 pub mod tables;
 pub mod theme;

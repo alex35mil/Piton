@@ -18,6 +18,8 @@ pub trait Providers: Sized + Serialize {
     const TABLE: &'static str;
     /// Every provider's name, for messages.
     const NAMES: &'static [&'static str];
+    /// What the role is, for the schema.
+    const ROLE: &'static str;
     /// The table of `provider`; `None` when there's no such provider.
     fn read(provider: &str, value: Spanned<DeValue<'_>>) -> Option<Result<Self, ReadError>>;
     /// Values the schema accepts but Piton can't use.
@@ -34,20 +36,21 @@ pub enum RoleTable<P> {
 }
 
 /// `provider = "none"`: the role is off, also over a farther level's table.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Disabled {
+    /// `none`: the role is off.
     pub provider: NoneProvider,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub enum NoneProvider {
     #[serde(rename = "none")]
     None,
 }
 
 /// The `provider` of a table that names it: `github` for both roles' GitHub tables.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub enum GitHubProvider {
     #[serde(rename = "github")]
     GitHub,
@@ -193,12 +196,41 @@ impl<'de> Deserialize<'de> for McpServerName {
 }
 
 /// A GitHub repository.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Repository {
+    /// The user or organization that owns it.
     pub owner: Text,
+    /// The repository's name.
     pub repo: Text,
 }
 
 /// A whole number from 1.
 pub type Number = NonZeroU64;
+
+use crate::config::model::schema::described;
+
+described!(Text, "Text", { "type": "string", "minLength": 1 });
+described!(Line, "Line", { "type": "string", "minLength": 1, "pattern": "^[^\r\n]+$" });
+described!(McpServerName, "McpServerName", {
+    "type": "string",
+    "pattern": "^[A-Za-z0-9_.-]+$",
+    "description": "The name of a registered MCP server (letters, digits, `_`, `.`, `-`), as in the project's mcp.json."
+});
+
+impl<P: Providers + schemars::JsonSchema> schemars::JsonSchema for RoleTable<P> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        format!("{}Table", P::TABLE).into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let off = generator.subschema_for::<Disabled>();
+        let on = generator.subschema_for::<P>();
+        let description = format!(
+            "{} One provider's table ({}), or `provider = \"none\"` to turn it off. Project only: a repository's or a \
+             parent folder's .piton/, never the global tier. The nearest level's table replaces a farther one whole.",
+            P::ROLE,
+            P::NAMES.join(", ")
+        );
+        schemars::json_schema!({ "description": description, "oneOf": [off, on] })
+    }
+}

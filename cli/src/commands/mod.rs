@@ -6,6 +6,7 @@ mod attach;
 mod config;
 mod control;
 mod logging;
+mod mcp;
 mod sandbox;
 mod sessions;
 mod trust;
@@ -106,6 +107,12 @@ enum Cmd {
     Sandbox {
         #[usage(subcommand)]
         action: SandboxAction,
+    },
+    /// Serve Piton's configuration and documentation over MCP on stdin and stdout, for any MCP client.
+    Mcp {
+        /// The workspace its tools read by default (default: current directory).
+        #[usage(long)]
+        workspace: Option<PathBuf>,
     },
     /// Apply the sandbox policy the daemon passes in the environment to this process, then run COMMAND (how the daemon
     /// starts a sandboxed pi).
@@ -426,6 +433,7 @@ pub fn main() -> ExitCode {
     // Commands that need neither the config nor the runtime.
     match &cli.command {
         Cmd::Config { action } => return config::run(action, cli.config_home.as_deref()),
+        Cmd::Mcp { workspace } => return mcp::run(workspace.as_deref(), cli.config_home.as_deref()),
         Cmd::SandboxExec { command } => {
             let command: Vec<std::ffi::OsString> = command.iter().map(Into::into).collect();
             let error = crate::launch::sandbox::exec(&command);
@@ -506,6 +514,7 @@ pub fn main() -> ExitCode {
         },
         Cmd::Daemon
         | Cmd::Config { .. }
+        | Cmd::Mcp { .. }
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
@@ -535,6 +544,7 @@ pub fn main() -> ExitCode {
         | Cmd::Sandbox { .. }
         | Cmd::Service { .. }
         | Cmd::Config { .. }
+        | Cmd::Mcp { .. }
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
@@ -583,6 +593,7 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
         Cmd::Service { .. }
         | Cmd::Completion { .. }
         | Cmd::Config { .. }
+        | Cmd::Mcp { .. }
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }

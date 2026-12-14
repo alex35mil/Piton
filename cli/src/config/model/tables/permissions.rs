@@ -8,43 +8,56 @@ use serde::{Deserialize, Serialize};
 use super::nearer;
 use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PermissionsTable {
+    /// What a tool call no rule matches does: `allow`, `ask` (the default), or `deny`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_mode: Option<PermissionMode>,
     /// Whether loaded skills' `allowed-tools` become allow rules. Off unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_grants: Option<bool>,
+    /// Rules for calls that run without asking: a tool's name (`read`), or a tool with a pattern (`bash(git *)`,
+    /// `edit(src/*)`, `mcp__github__*`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<String>,
+    /// Rules for calls that ask first, in the same form as `allow`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask: Vec<String>,
+    /// Rules for calls that are refused, in the same form as `allow`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
+    /// More rules for host sessions only, applied after this table's.
     #[serde(default, skip_serializing_if = "PermissionRules::is_empty")]
     pub host: PermissionRules,
+    /// More rules for sandboxed sessions only, applied after this table's.
     #[serde(default, skip_serializing_if = "PermissionRules::is_empty")]
     pub sandbox: PermissionRules,
 }
 
 /// Rules for one launch mode.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PermissionRules {
+    /// What a tool call no rule matches does in this runtime: `allow`, `ask`, or `deny`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_mode: Option<PermissionMode>,
+    /// Whether loaded skills' `allowed-tools` become allow rules in this runtime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_grants: Option<bool>,
+    /// Rules for calls that run without asking in this runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<String>,
+    /// Rules for calls that ask first in this runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask: Vec<String>,
+    /// Rules for calls that are refused in this runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// Allow, ask, or deny.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PermissionMode {
     Allow,
