@@ -88,3 +88,24 @@ import Testing
     #expect(roundTrip.model == .exact(short.ref))
     #expect(roundTrip.reviewer == choice.reviewer)
 }
+
+/// The model select never shows a configured name before the list says which model it is.
+@Test func modelLabelWaitsForTheListAndNamesWhatItCan() {
+    let opus = ModelOption(provider: "claude-code", id: "opus", name: "Opus", thinking: [.off])
+    let list = ModelList(
+        providers: ["claude-code"], models: [opus], defaults: .init(model: nil, thinking: .off))
+    let configured = ModelChoice(model: .pattern("claude-code/opus"))
+    let unlisted = ModelChoice(model: .pattern("other/model"))
+    func label(_ load: ModelControls.Load, _ choice: ModelChoice) -> String {
+        ModelMenu.label(current: nil, list: load, choice: choice)
+    }
+    #expect(label(.idle, configured) == "Model")
+    #expect(label(.loading, configured) == "Model")
+    #expect(label(.loaded(list), configured) == "Opus")
+    #expect(label(.loaded(list), unlisted) == "other/model")
+    #expect(label(.loaded(list), .defaults) == "Default model")
+    #expect(label(.failed("offline"), configured) == "claude-code/opus")
+    #expect(label(.failed("offline"), .defaults) == "Default model")
+    // A live session's own model shows before its list ever loads.
+    #expect(ModelMenu.label(current: (opus, .off), list: .idle, choice: .defaults) == "Opus")
+}

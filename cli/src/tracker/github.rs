@@ -18,7 +18,10 @@ use super::{
     Item, ItemKind, LIST_LIMIT, Lifecycle, List, Parent, SEARCH_LIMIT, TrackerError,
     http::{Authorization, Client, at},
 };
-use crate::config::tables::tracker::{GitHubTracker, OwnerType};
+use crate::{
+    config::tables::tracker::{GitHubTracker, OwnerType},
+    relations::TrackerItemId,
+};
 
 pub const HOST: &str = "api.github.com";
 
@@ -133,17 +136,22 @@ pub fn recent_query(config: &GitHubTracker) -> String {
 }
 
 /// How many of the project's worker items are this repository's issues: each page asks for that many more.
-fn active_here(config: &GitHubTracker, active: &[String]) -> usize {
-    let prefix = format!("github:{}#", repository(config));
+fn active_here(config: &GitHubTracker, active: &[TrackerItemId]) -> usize {
     active
         .iter()
-        .filter(|id| id.len() > prefix.len() && id[..prefix.len()].eq_ignore_ascii_case(&prefix))
+        .filter(|id| match id {
+            TrackerItemId::GitHub { owner, repo, .. } => {
+                owner.eq_ignore_ascii_case(config.repository.owner.as_str())
+                    && repo.eq_ignore_ascii_case(config.repository.repo.as_str())
+            }
+            TrackerItemId::LinearIssue { .. } | TrackerItemId::LinearProject { .. } => false,
+        })
         .count()
 }
 
-/// Whether `item` has a worker: compared case-insensitively, as GitHub names repositories.
-fn is_active(item: &Item, active: &[String]) -> bool {
-    active.iter().any(|id| id.eq_ignore_ascii_case(&item.id))
+/// Whether `item` has a worker.
+fn is_active(item: &Item, active: &[TrackerItemId]) -> bool {
+    active.contains(&item.id)
 }
 
 /// One list, from one round trip (the recent list reads another page only when dropped items leave it short).
@@ -151,7 +159,7 @@ pub async fn list(
     client: &Client,
     config: &GitHubTracker,
     list: List,
-    active: &[String],
+    active: &[TrackerItemId],
 ) -> Result<Vec<Item>, TrackerError> {
     match list {
         List::Priority => by_priority(client, config, active).await,
@@ -161,7 +169,11 @@ pub async fn list(
 
 /// One request per Priority group, sent at once: GitHub answers five small queries in parallel faster than one query
 /// that aliases all five (about 1.2 s against 1.5–1.9 s for this repository's Project, measured).
-async fn by_priority(client: &Client, config: &GitHubTracker, active: &[String]) -> Result<Vec<Item>, TrackerError> {
+async fn by_priority(
+    client: &Client,
+    config: &GitHubTracker,
+    active: &[TrackerItemId],
+) -> Result<Vec<Item>, TrackerError> {
     let first = LIST_LIMIT + active_here(config, active);
     let filters = priority_filters(config);
     let groups = futures_util::future::try_join_all(
@@ -216,7 +228,7 @@ async fn project_items(
     Ok(items_of(config, nodes.as_array().map_or(&[][..], Vec::as_slice)))
 }
 
-async fn recent(client: &Client, config: &GitHubTracker, active: &[String]) -> Result<Vec<Item>, TrackerError> {
+async fn recent(client: &Client, config: &GitHubTracker, active: &[TrackerItemId]) -> Result<Vec<Item>, TrackerError> {
     let url = client.endpoints().github.as_str();
     let query = RECENT.replace("NUMBER_FIELDS", ISSUE);
     let first = (LIST_LIMIT + active_here(config, active)).min(100);
@@ -322,7 +334,7 @@ pub fn items_of(config: &GitHubTracker, nodes: &[Value]) -> Vec<Item> {
             let title = content.get("title")?.as_str()?.to_string();
             let kind = kind(content, epic_label.as_deref());
             Some(Item {
-                id: format!("github:{owner_repo}#{number}"),
+                id: TrackerItemId::parse(&format!("github:{owner_repo}#{number}"))?,
                 prompt: super::prompt_for(&kind, Some(&reference), &title),
                 reference: Some(reference),
                 title,
@@ -417,7 +429,7 @@ pub async fn search(
     client: &Client,
     config: &GitHubTracker,
     query: &str,
-    active: &[String],
+    active: &[TrackerItemId],
 ) -> Result<Vec<Item>, TrackerError> {
     if query.is_empty() {
         return Ok(Vec::new());

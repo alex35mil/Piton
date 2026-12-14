@@ -8,7 +8,10 @@ use super::{
     Item, ItemKind, LIST_LIMIT, SEARCH_LIMIT, Status, TrackerError,
     http::{Authorization, Client},
 };
-use crate::config::tables::{forge::GitHubForge, tracker::GitHubProject};
+use crate::{
+    config::tables::{forge::GitHubForge, tracker::GitHubProject},
+    relations::TrackerItemId,
+};
 
 const PULL_REQUESTS: &str = r#"
 query($q: String!, $first: Int!) {
@@ -87,7 +90,7 @@ pub fn items_of(repository: &str, viewer: &str, board: Option<&GitHubProject>, n
             let reference = format!("#{number}");
             let title = node.get("title")?.as_str()?.to_string();
             Some(Item {
-                id: format!("github:{repository}#{number}"),
+                id: TrackerItemId::parse(&format!("github:{repository}#{number}"))?,
                 prompt: super::prompt_for(&ItemKind::PullRequest, Some(&reference), &title),
                 reference: Some(reference),
                 title,
@@ -147,7 +150,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, ItemKind::PullRequest);
         assert_eq!(items[0].prompt, "/pr #9 Add x ");
-        assert_eq!(items[0].id, "github:o/r#9");
+        assert_eq!(items[0].id.to_string(), "github:o/r#9");
         assert_eq!(items[0].board_url, None);
     }
 
