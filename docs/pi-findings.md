@@ -536,6 +536,22 @@ agent directory):
   registered on a `ModelRuntime`. A bare pattern takes the first match: `haiku` is `amazon-bedrock/…haiku…`, not
   `claude-code/…`.
 
+## MCP tool calls and timeouts (pi 1.10.0)
+
+Read in pi 1.10.0's bundle (`dist/bundle/chunks`, its MCP client and tool registration), 2026-12-14. Not yet probed
+against a live pi. What `piton mcp`'s `set` relies on while the user approves a diff:
+
+- A stdio server inherits pi's environment (`{...process.env, ...entry.env}`). In a Piton session that includes
+  `PITON_AGENT_SOCKET` and `PITON_AGENT_TOKEN`, so the server is a process pi started on the agent channel.
+- Every MCP tool's `execute` calls `callTool(name, params, { signal, timeoutMs, onProgress })`. A request with
+  `onProgress` carries `_meta.progressToken` (the request's id).
+- A request times out after the server entry's `timeout` (default 60 s). Each `notifications/progress` for its token
+  restarts that timer. An aborted or timed-out call sends `notifications/cancelled` with the request's id.
+- The client speaks protocol `2025-11-25` by `initialize` (falling back to the stateless `2026-07-28` revision only
+  when the server asks for it).
+
+Re-check after a pi upgrade: `piton mcp`'s tests fake the client side.
+
 ## Reviewer providers
 
 With pi 1.10.0 (`pi/tests/workflow-review-model.test.ts` and the SDK's `core/extensions/runner.js`):

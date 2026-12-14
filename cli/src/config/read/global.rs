@@ -349,7 +349,7 @@ mod tests {
             files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
             [host_file.clone(), global.join("config.client.toml")]
         );
-        let warnings = crate::config::portability_warnings(&files, &home);
+        let warnings = crate::config::check::portability::warnings(&files, &home);
         assert!(
             matches!(&warnings[..], [crate::config::check::portability::Warning::ForeignHome { path, key, .. }] if *path == host_file && key == "roots"),
             "{warnings:?}"

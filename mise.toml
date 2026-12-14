@@ -85,6 +85,7 @@ export PITON_LOGS_DIR="$logs"
 cargo test --quiet
 node tests/e2e/environment.mjs
 node tests/e2e/setup.mjs
+node tests/e2e/mcp.mjs
 '''
 
 [tasks."cli:test:sockets"]

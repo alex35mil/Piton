@@ -5,9 +5,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::{TableValue, permissions::PermissionsTable};
 use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// How the agent's tools behave.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ToolsTable {
+    /// Which tool calls run without asking. Rule lists add up across levels (`deny` and `ask` beat `allow`);
+    /// `default_mode` and `skill_grants` come from the nearest table that sets them. In a sandboxed session the rules
+    /// steer the agent; the sandbox is the boundary.
     #[serde(
         default,
         deserialize_with = "table",

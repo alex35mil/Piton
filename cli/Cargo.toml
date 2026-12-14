@@ -54,6 +54,7 @@ tree-sitter-typescript = "0.23.2"
 tree-sitter-yaml = "0.7.2"
 usage-rs = { version = "7", features = ["completions"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "indexmap2", "preserve_order", "std"] }
 
 [lints.rust]
 # Denied everywhere; the one exception (clonefile(2) in worker.rs) is allowed locally with a SAFETY comment.
@@ -66,3 +67,5 @@ match_wildcard_for_single_variants = "deny"
 [dev-dependencies]
 regex-lite = "0.1.8"
 tempfile = "3.27.0"
+# Paused time, for waits measured in seconds (`piton mcp`'s progress while the user decides).
+tokio = { version = "1.54.1", features = ["full", "test-util"] }

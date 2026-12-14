@@ -12,19 +12,27 @@ use crate::{
     pi::models::{ModelChoice, ModelPattern, ModelSelection, Reviewer, ThinkingLevel},
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// Named model selections, for `sessions.defaults.models` and the apps' model dropdown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ModelsTable {
+    /// Profiles by name; a nearer level's profile of the same name replaces the whole profile.
     pub profiles: BTreeMap<String, Profile>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// A complete model selection: each role optional.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    /// The session's model: `provider/id` and an optional `:thinking` level (`openai-codex/gpt-6.3-astra:high`).
+    /// Unset: pi's own selection.
     #[serde(skip_serializing_if = "Option::is_none")]
     main: Option<String>,
+    /// The model reviews run with: `provider/id[:thinking]`, or `@main` (the session's current model, the default) with
+    /// an optional level (`@main:xhigh`).
     #[serde(skip_serializing_if = "Option::is_none")]
     reviewer: Option<String>,
+    /// The model that titles sessions: `provider/id[:thinking]` or a bare pi model pattern. Unset: pi's own selection.
     #[serde(skip_serializing_if = "Option::is_none")]
     titles: Option<String>,
 }

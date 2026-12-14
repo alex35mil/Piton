@@ -9,17 +9,21 @@ use super::{
     tables::nearer,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostFile {
     /// The daemon's socket: a test and development override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket: Option<String>,
+    /// The daemon's log file (five files, 2 MiB each). Default: `~/.local/state/piton/logs/daemon/current.log`.
+    /// Applies when the daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,
-    /// Where the apps may browse and start sessions.
+    /// Where the apps may browse and start sessions (`["~/Projects"]`); none until you list some. `piton attach` and
+    /// the CLI aren't limited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roots: Option<Vec<String>>,
+    /// Projects the apps' new-session picker offers first (`["~/Projects/app"]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorites: Option<Vec<String>>,
     /// How long an approval (a blocked command, a held connection) waits for an answer before the action doesn't happen.
@@ -28,8 +32,10 @@ pub struct HostFile {
     /// Hold the Mac awake while sessions are live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_awake: Option<bool>,
+    /// How the daemon runs pi.
     #[serde(default, skip_serializing_if = "PiTable::is_empty")]
     pub pi: PiTable,
+    /// The environment sessions start with.
     #[serde(default, skip_serializing_if = "EnvTable::is_empty")]
     pub env: EnvTable,
     #[serde(default, skip_serializing_if = "StopTable::is_empty")]
@@ -43,6 +49,37 @@ pub struct HostFile {
     pub zones: ZonesTable,
     #[serde(default, skip_serializing_if = "VerbsTable::is_empty")]
     pub verbs: VerbsTable,
+    /// What Piton's MCP server (`piton mcp`) may do outside a Piton session.
+    #[serde(default, skip_serializing_if = "McpTable::is_empty")]
+    pub mcp: McpTable,
+}
+
+/// `[mcp]`: what `piton mcp`, Piton's MCP server, may do when it runs outside a Piton session (in an editor or another
+/// tool). Inside a session every change is asked of the user instead.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTable {
+    /// `deny` (the default): outside a session the server only reads. `allow`: it may also change settings that don't
+    /// decide what an agent may do (`[chats]`, `[branches]`, `[workflows]`, `[rules]`, `[web_search]`, the client
+    /// file); never `[sandbox]`, `[tools]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[tracker]`, `[forge]`,
+    /// or this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writes: Option<McpWrites>,
+}
+
+/// Whether `piton mcp` writes outside a session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpWrites {
+    #[default]
+    Deny,
+    Allow,
+}
+
+impl McpTable {
+    fn merge(&mut self, n: Self) {
+        nearer(&mut self.writes, n.writes);
+    }
 }
 
 /// `[verbs]`: the pairs a run's verbs are picked from (`session/runs.rs`):
@@ -52,11 +89,13 @@ pub struct HostFile {
 /// use_defaults = true                          # add to the defaults (true) or replace them (false); unset: true
 /// pairs = [["Brewing coffee", "Brewed coffee"]]  # [active, done]
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerbsTable {
+    /// `true` (the default): your pairs are added to the built-in ones; `false`: they replace them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_defaults: Option<bool>,
+    /// Your pairs of `[active, done]` verbs (`["Brewing coffee", "Brewed coffee"]`); one is picked per run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairs: Option<Vec<[String; 2]>>,
 }
@@ -71,31 +110,37 @@ pub struct VerbsTable {
 /// warning = 70
 /// danger = 90
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ZonesTable {
+    /// The Context widget's window bar. Default: 80 and 90.
     #[serde(default, skip_serializing_if = "ZoneTable::is_empty")]
     pub window: ZoneTable,
+    /// The 5-hour and weekly limits bars. Default: 70 and 90.
     #[serde(default, skip_serializing_if = "ZoneTable::is_empty")]
     pub limits: ZoneTable,
 }
 
 /// One bar's thresholds: from `warning` percent it's yellow, from `danger` red.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ZoneTable {
+    /// From this percent the bar is yellow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<u8>,
+    /// From this percent the bar is red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub danger: Option<u8>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// How the daemon runs pi.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PiTable {
-    /// pi executable and leading arguments.
+    /// pi executable and leading arguments. Default: `["pi"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    /// Arguments added after `--mode rpc`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// The pi package's folder, instead of the one bundled with Piton: a development install's checkout `pi/`.
@@ -103,15 +148,16 @@ pub struct PiTable {
     pub package: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvTable {
+    /// Start each session's environment from `$SHELL -l`. Default: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_shell: Option<bool>,
 }
 
 /// How a session's pi is stopped.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StopTable {
     /// After closing pi's stdin, how long before SIGTERM.
@@ -123,7 +169,7 @@ pub struct StopTable {
 }
 
 /// `[integrations.<name>]` for each external program.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IntegrationsTable {
     #[serde(default, skip_serializing_if = "IntegrationTable::is_empty")]
@@ -135,9 +181,10 @@ pub struct IntegrationsTable {
 }
 
 /// One integration: whether to use it (unset: when it's available) and how to run it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IntegrationTable {
+    /// Whether to use it. Unset: used when installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// The executable and leading arguments, found through the login shell's PATH.
@@ -153,14 +200,16 @@ impl IntegrationTable {
 }
 
 /// `[integrations.tailscale]`: the integration, and how the apps are served on the tailnet while it's used.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TailscaleTable {
     /// Whether Tailscale is used, and so whether the apps are served on the tailnet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// The executable and leading arguments, found through the login shell's PATH. Default: `["tailscale"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    /// The port the apps are served on, on this Mac's tailnet addresses. Default: 7357.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     /// How often to ping each app.
@@ -191,7 +240,7 @@ impl TailscaleTable {
 
 /// Logging, and switches for a development install (the pi package running from a git checkout of piton), the
 /// latter documented in docs/development.md.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DebuggingTable {
     /// Host logging's default level; `piton logging` and the apps switch it until it expires or the daemon restarts.
@@ -221,7 +270,8 @@ is_empty!(
     DebuggingTable,
     ZonesTable,
     ZoneTable,
-    VerbsTable
+    VerbsTable,
+    McpTable
 );
 
 impl HostFile {
@@ -305,6 +355,7 @@ impl HostFile {
         nearer(&mut self.zones.limits.danger, n.zones.limits.danger);
         nearer(&mut self.verbs.use_defaults, n.verbs.use_defaults);
         nearer(&mut self.verbs.pairs, n.verbs.pairs);
+        self.mcp.merge(n.mcp);
     }
 }
 

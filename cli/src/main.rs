@@ -8,6 +8,7 @@ mod daemon;
 mod integrations;
 mod launch;
 mod logging;
+mod mcp;
 mod pi;
 mod project;
 mod relations;

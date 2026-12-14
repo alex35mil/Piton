@@ -35,7 +35,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The devices a block applies to, when it names them: a device section other than `default`, which is a block
 /// without `device`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockDevice {
     Mac,
@@ -397,6 +397,53 @@ named!(ContextName, CONTEXTS, "context");
 named!(ActionName, ACTIONS, "action");
 named!(RowKind, ROW_KIND_NAMES, "row kind");
 
+/// A name from a fixed list: its schema lists them.
+macro_rules! named_schema {
+    ($name:ident, $list:expr, $description:literal) => {
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({ "type": "string", "enum": $list, "description": $description })
+            }
+        }
+    };
+}
+
+named_schema!(
+    ContextName,
+    CONTEXTS,
+    "Where in the apps a block's bindings apply; a list is a path, innermost last."
+);
+named_schema!(ActionName, ACTIONS, "An action of the apps.");
+
+impl schemars::JsonSchema for Binding {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Binding".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let action = schemars::json_schema!({
+            "oneOf": [
+                { "type": "string", "enum": ACTIONS },
+                { "const": false, "description": "Turns the key off here." }
+            ]
+        });
+        schemars::json_schema!({
+            "description": "An action's name, `false` to turn the key off, or, in a context whose rows come in kinds (projects: project, folder; tracker: new, started), a table from kind to an action or `false`.",
+            "oneOf": [
+                action,
+                {
+                    "type": "object",
+                    "minProperties": 1,
+                    "propertyNames": { "enum": ROW_KIND_NAMES },
+                    "additionalProperties": action
+                }
+            ]
+        })
+    }
+}
+
 impl ContextName {
     /// The kinds its rows come in; empty for a context without kinds.
     pub fn row_kinds(self) -> &'static [&'static str] {
@@ -513,7 +560,7 @@ impl<'de> Deserialize<'de> for Binding {
 }
 
 /// One `[[keyboard.shortcuts]]` block.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(try_from = "RawBlock")]
 pub struct KeymapBlock {
     /// The context path its bindings apply in; empty: the window.
@@ -530,15 +577,22 @@ pub struct KeymapBlock {
 }
 
 /// A block as written, before its bindings are checked against its context.
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawBlock {
+    /// Where the bindings apply, as a path of contexts, innermost last (`["picker", "projects"]`). Absent: anywhere in
+    /// the window. The deepest context wins.
     #[serde(default)]
     context: Vec<ContextName>,
+    /// The devices the block applies to: `mac`, `mobile`, `iphone`, or `ipad`. Absent: every device.
     #[serde(default)]
     device: Option<BlockDevice>,
+    /// `true`: the bindings take keys from other actions on purpose, without a warning.
     #[serde(default, rename = "override")]
     overrides: bool,
+    /// Key sequences to actions. A chord is modifiers (`control`, `option`, `shift`, `command`) and one key named by
+    /// its US-layout position, joined by `+` (`command+k`, `shift+command+left_bracket`); a sequence is chords
+    /// separated by spaces (`command+j n`).
     #[serde(default)]
     bindings: IndexMap<String, Binding>,
 }
@@ -590,9 +644,10 @@ impl TryFrom<RawBlock> for KeymapBlock {
 }
 
 /// `[keyboard]`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeyboardGroup {
+    /// Blocks of key bindings layered over the apps' defaults, the later block winning per key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shortcuts: Vec<KeymapBlock>,
 }

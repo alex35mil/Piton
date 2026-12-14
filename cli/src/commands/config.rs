@@ -108,7 +108,7 @@ pub fn run(action: &ConfigAction, config_home: Option<&Path>) -> ExitCode {
             }
         }
         ConfigAction::Get { part, workspace } => match resolve(&view, &paths, workspace.as_deref(), view.runtime()) {
-            Ok(resolved) => match get(&resolved, part) {
+            Ok(resolved) => match resolved.part(part) {
                 Some(Ok(value)) => {
                     println!("{}", serde_json::to_string(&value).unwrap_or_default());
                     ExitCode::SUCCESS
@@ -147,49 +147,26 @@ pub fn run(action: &ConfigAction, config_home: Option<&Path>) -> ExitCode {
         ),
         ConfigAction::Check { workspace } => match resolve(&view, &paths, workspace.as_deref(), view.runtime()) {
             Ok(resolved) => {
-                // The workspace's chain, and the global tier's own files (host and client).
-                let mut errors: Vec<(String, String)> = resolved
-                    .errors()
-                    .into_iter()
-                    .map(|(part, e)| (part.to_string(), e.to_string()))
-                    .collect();
-                let mut ignored = None;
-                match crate::config::host(&paths) {
-                    Ok(host) => ignored = crate::config::DaemonConfig::new(&host, paths.clone()).ignored_socket_note(),
-                    Err(e) => errors.push(("host".into(), e.to_string())),
+                let report = crate::config::check(&paths, &resolved);
+                for error in &report.errors {
+                    eprintln!("piton: {}: {}", error.part, error.message);
                 }
-                if let Err(e) = crate::config::client(&paths) {
-                    errors.push(("client".into(), e.to_string()));
-                }
-                for (part, error) in &errors {
-                    eprintln!("piton: {part}: {error}");
-                }
-                let files: Vec<_> = resolved
-                    .files
-                    .iter()
-                    .cloned()
-                    .chain(crate::config::own_files(&paths))
-                    .collect();
-                println!("workspace: {}", resolved.workspace.display());
-                println!("global tier: {}", resolved.global.display());
-                for file in &files {
+                println!("workspace: {}", report.workspace.display());
+                println!("global tier: {}", report.global.display());
+                for file in &report.files {
                     println!("  {:?}  {}", file.level, file.path.display());
                 }
-                // Portability: warnings only, the files still work here.
-                for warning in crate::config::portability_warnings(&files, &resolved.home) {
+                // Warnings only: the files still work here.
+                for warning in &report.warnings {
                     eprintln!("piton: warning: {warning}");
-                }
-                if let Some(note) = ignored {
-                    eprintln!("piton: warning: {note}");
                 }
                 print_trust(&paths, &resolved);
                 if let Some(line) = workflows_line(&resolved) {
                     println!("{line}");
                 }
-                if errors.is_empty() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::from(EXIT_INVALID)
+                match report.is_valid() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::from(EXIT_INVALID),
                 }
             }
             Err(ErrorBody::Invalid { message } | ErrorBody::Workspace { message }) => {
@@ -297,7 +274,7 @@ fn print_trust(paths: &Paths, resolved: &Resolved) {
     let Ok(inputs) = crate::config::trust_inputs(&workspace, paths) else {
         return;
     };
-    let state = crate::trust::read_state(&state_db(paths), &inputs);
+    let state = crate::trust::read_state(&crate::trust::state_db(paths), &inputs);
     let line = match &state {
         Ok(crate::trust::TrustState::NothingToTrust) => "nothing to trust".to_string(),
         Ok(crate::trust::TrustState::Trusted { .. }) => "trusted".to_string(),
@@ -314,12 +291,6 @@ fn print_trust(paths: &Paths, resolved: &Resolved) {
     }
 }
 
-/// The state database, from the host file's socket (the daemon's state folder), as the daemon finds it.
-fn state_db(paths: &Paths) -> PathBuf {
-    let host = crate::config::host(paths).unwrap_or_default();
-    crate::config::DaemonConfig::new(&host, paths.clone()).state_db()
-}
-
 fn resolve(
     view: &View,
     paths: &Paths,
@@ -333,9 +304,7 @@ fn resolve(
     let workspace =
         crate::launch::resolve_workspace(&path).map_err(|e| ErrorBody::Workspace { message: e.to_string() })?;
     // Inside a session: what its launch kept; outside: the user's recorded decision.
-    let filter = crate::config::trust_inputs(&workspace, paths).map_or(crate::config::GrantFilter::None, |inputs| {
-        crate::trust::current_filter(view, &state_db(paths), &inputs)
-    });
+    let filter = crate::trust::workspace_filter(view, &workspace, paths);
     crate::config::resolve(&workspace, paths, runtime, &filter).map_err(|e| match e {
         ConfigError::Read { .. }
         | ConfigError::Invalid { .. }
@@ -352,24 +321,6 @@ fn resolve(
 fn validate(table: &str, value: &str) -> Result<serde_json::Value, String> {
     let value: serde_json::Value = serde_json::from_str(value).map_err(|e| format!("VALUE isn't JSON: {e}"))?;
     crate::config::validate_table(table, &value).map_err(|e| e.to_string())
-}
-
-/// One resolved part, for tools that need only that: its value, or why its files
-/// can't be used. `None` for a name that isn't a part (each part serializes as `{ok}` or `{error: {message}}`).
-fn get(resolved: &Resolved, part: &str) -> Option<Result<serde_json::Value, String>> {
-    let mut json = serde_json::to_value(resolved).ok()?;
-    let serde_json::Value::Object(mut section) = json.get_mut(part)?.take() else {
-        return None;
-    };
-    Some(match (section.remove("ok"), section.remove("error")) {
-        (Some(value), None) => Ok(value),
-        (None, Some(error)) => Err(error
-            .get("message")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_string()),
-        (Some(_), Some(_)) | (None, None) => return None,
-    })
 }
 
 struct SetRequest<'a> {
@@ -422,24 +373,10 @@ fn set(paths: &Paths, request: &SetRequest) -> ExitCode {
     let key = |text: &str| KeyPath::parse(text);
     let changes: Vec<KeyChange> = match (request.changes, request.unset, request.value) {
         (true, false, None) => match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(request.key) {
-            Ok(map) => {
-                let mut changes = Vec::new();
-                for (text, value) in map {
-                    let value = match value {
-                        serde_json::Value::Null => None,
-                        other @ (serde_json::Value::Bool(_)
-                        | serde_json::Value::Number(_)
-                        | serde_json::Value::String(_)
-                        | serde_json::Value::Array(_)
-                        | serde_json::Value::Object(_)) => Some(other),
-                    };
-                    match key(&text) {
-                        Ok(key) => changes.push(KeyChange { key, value }),
-                        Err(e) => return invalid(e),
-                    }
-                }
-                changes
-            }
+            Ok(map) => match KeyChange::from_changes(map) {
+                Ok(changes) => changes,
+                Err(e) => return invalid(e),
+            },
             Err(e) => return invalid(format!("--changes: a JSON object of keys and values: {e}")),
         },
         (false, true, None) => match key(request.key) {
@@ -460,18 +397,14 @@ fn set(paths: &Paths, request: &SetRequest) -> ExitCode {
         }
     };
     if request.dry_run {
-        let content = match target.plan(paths, &changes) {
-            Ok(content) => content,
-            Err(e) => return invalid(e.to_string()),
-        };
-        let path = match target.path(paths) {
-            Ok(path) => path,
+        let plan = match target.plan(paths, &changes) {
+            Ok(plan) => plan,
             Err(e) => return invalid(e.to_string()),
         };
         let planned = Planned {
             format: RESOLVE_FORMAT,
-            path,
-            content,
+            path: plan.path,
+            content: plan.content,
         };
         println!("{}", serde_json::to_string(&planned).unwrap_or_default());
         return ExitCode::SUCCESS;
@@ -535,17 +468,17 @@ mod tests {
         assert_eq!(json["tools"]["ok"]["permissions"]["merged"]["allow"][0], "read");
         assert!(json.get("permissions").is_none());
         assert_eq!(
-            get(&resolved, "tools").unwrap().unwrap()["permissions"]["merged"]["allow"][0],
+            resolved.part("tools").unwrap().unwrap()["permissions"]["merged"]["allow"][0],
             "read"
         );
         let absent = serde_json::json!({"state": "off", "reason": "absent"});
         assert_eq!(json["tracker"]["ok"], absent);
-        assert_eq!(get(&resolved, "tracker").unwrap().unwrap(), absent);
+        assert_eq!(resolved.part("tracker").unwrap().unwrap(), absent);
         // Unset everywhere: workflows are on.
         assert_eq!(json["workflows"]["ok"], serde_json::json!({"state": "on"}));
         assert_eq!(workflows_line(&resolved).as_deref(), Some("workflows: on"));
-        assert!(get(&resolved, "branches").unwrap().is_err());
-        assert!(get(&resolved, "watch").is_none());
+        assert!(resolved.part("branches").unwrap().is_err());
+        assert!(resolved.part("watch").is_none());
         assert!(
             json["branches"]["error"]["message"]
                 .as_str()

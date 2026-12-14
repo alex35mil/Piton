@@ -442,6 +442,8 @@ pub enum Request {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
     },
+    /// Change configuration keys of one file, after the user approves the diff the daemon plans (`config.rs`).
+    ConfigSet(super::config::ConfigSetRequest),
     /// Run a bash call, a `!` command, or a program from pi's process through the daemon (`run.rs`).
     Run {
         origin: super::run::Origin,
@@ -574,6 +576,7 @@ impl Request {
             Request::Write { .. } => "write",
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
+            Request::ConfigSet(_) => "config_set",
             Request::Run { .. } => "run",
             Request::Launched { .. } => "launched",
             Request::WorkerCreate { .. } => "worker_create",
@@ -607,6 +610,8 @@ impl Request {
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
             Request::Delete { .. } | Request::Rename { .. } => Asks::Always(super::write::ChangeAnswer::OFFERED),
+            // A write of the file the daemon planned; nothing to ask when nothing changes.
+            Request::ConfigSet(_) => Asks::When(super::write::WriteAnswer::OFFERED),
             // A plain call, a typed command, or a run in the session's own sandbox runs as the policy and saved entries
             // say; a rerun, or a widened or host run from pi's process, asks.
             Request::Run { .. } => Asks::When(super::question::Answer::OFFERED),
@@ -649,6 +654,10 @@ pub enum Authorized {
     Protected {
         session: SessionKey,
         request: super::write::ProtectedRequest,
+    },
+    ConfigSet {
+        session: SessionKey,
+        request: super::config::ConfigSetRequest,
     },
     Run {
         session: SessionKey,
@@ -712,6 +721,11 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             request: super::write::ProtectedRequest::Rename(super::write::RenameRequest { from, to }),
         }),
+        // pi, and a process pi started (`piton mcp`): it names keys, never a file's text, and the user approves the
+        // diff. Not a bash call: its sandbox is the session's boundary, as for `write`.
+        (Request::ConfigSet(request), Caller::Pi { session } | Caller::PiChild { session }) => {
+            Ok(Authorized::ConfigSet { session, request })
+        }
         (
             Request::Run {
                 origin,
@@ -921,6 +935,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (request @ Request::Launched { .. }, Caller::Pi { .. } | Caller::PiChild { .. } | Caller::Call { .. }) => {
             Err(not_allowed(&request))
         }
+        (request @ Request::ConfigSet(_), Caller::Call { .. } | Caller::Launcher { .. }) => Err(not_allowed(&request)),
     }
 }
 

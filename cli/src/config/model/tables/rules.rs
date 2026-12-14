@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{Merge, TableValue};
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// Which of the pi package's base rules apply: a rule's name (`claims`, `code-structure`) to `false` to turn it off, or
+/// `true` to turn back on one a farther level turned off. An absent name is on; each name merges on its own.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct RulesTable {
     pub switches: BTreeMap<String, bool>,

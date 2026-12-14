@@ -20,6 +20,8 @@
 //! - [`relations`]: work relations the workflow tools record and read: workflow entities, pull requests, kept state.
 //! - [`queue`]: the queue extension's requests: a message pi would have queued, and the one to hand pi at a boundary.
 //! - [`chats`]: a chat session's requests: its chat's state, history search and reads, and memory.
+//! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
+//!   by the user as a protected write.
 
 pub mod answer;
 pub mod block;
@@ -27,6 +29,7 @@ mod channel;
 mod chats;
 pub mod client;
 mod command;
+pub mod config;
 pub mod facts;
 mod filter;
 mod git;

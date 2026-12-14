@@ -12,7 +12,8 @@ use crate::{
     project::validate_relative,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+/// How workers (copy-on-write clones of a source checkout) are made, and what the daemon may do for them without asking.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkersTable {
     /// Paths relative to the source not copied into a new worker. Union across levels.
@@ -24,7 +25,7 @@ pub struct WorkersTable {
 
 /// `[workers.permissions]`: each key is `"ask"`, `"allow"`, or `"deny"`, and the nearest level that sets it wins.
 /// Unset is `"ask"`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerPermissions {
     /// A session's agent creating a worker (`create_worker`).

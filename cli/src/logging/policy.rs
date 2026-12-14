@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub const FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const FILES: usize = 5;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Policy {
     #[default]
@@ -24,7 +24,7 @@ pub enum Policy {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expiration {
     /// An absolute deadline, so re-reading never extends it.
@@ -34,7 +34,7 @@ pub enum Expiration {
 }
 
 /// The configured default (`[debugging] log_level`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
@@ -84,7 +84,7 @@ impl Policy {
 }
 
 /// What the daemon reports: the policy in effect and the configured default it returns to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct State {
     pub policy: Policy,
     pub default: Mode,

@@ -123,6 +123,50 @@ impl Table {
             | Table::Chats => None,
         }
     }
+
+    /// Whether the table decides what an agent may do: what a tool outside a session may never change on its own
+    /// (`piton mcp`'s writes without a session).
+    pub fn reach(self) -> Reach {
+        match self {
+            // What the sandbox opens, which tools run unasked, what the daemon does for workers without asking, how
+            // a repository's grants are re-checked, where and with which models sessions run, and which MCP servers
+            // workflows call.
+            Table::Sandbox
+            | Table::Workers
+            | Table::Tools
+            | Table::Trust
+            | Table::Sessions
+            | Table::Models
+            | Table::Tracker
+            | Table::Forge => Reach::Agent,
+            Table::Branches | Table::WebSearch | Table::Rules | Table::Workflows | Table::Chats => Reach::Neutral,
+        }
+    }
+}
+
+/// What changing a table can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Changes what an agent may do, or how sessions run: the user decides it in a session or edits it by hand.
+    Agent,
+    /// Changes only behavior inside the bounds the user set.
+    Neutral,
+}
+
+/// Every key with its own placement rule, as the schema shows it. The tables' [`TableValue::ruled_keys`] report the
+/// keys a file sets; a test checks each is listed here. `sessions.defaults.runtime` is ruled only when it's `"host"`.
+pub const RULED_KEYS: [(&str, Rule); 4] = [
+    ("branches.username", Rule::USERS_OWN),
+    ("trust.reconfirm", Rule::USERS_OWN),
+    ("web_search.api_key", Rule::LOCAL),
+    ("sessions.defaults.runtime", Rule::USERS_OWN),
+];
+
+impl Table {
+    /// The tables of a key's first part; `None` for a name that isn't a table.
+    pub fn of_key(key: &crate::config::KeyPath) -> Option<Table> {
+        key.parts().first().and_then(|name| Table::of(name))
+    }
 }
 
 /// Which levels may set a key.
@@ -270,4 +314,52 @@ pub(in crate::config::model) fn nearer<T>(base: &mut Option<T>, nearer: Option<T
 /// Grant paths: absolute, home-relative, or an environment variable the sandbox expands.
 fn is_grant_path(path: &str) -> bool {
     path.starts_with('/') || path.starts_with("~/") || path == "~" || path.starts_with('$')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every key a table rules, set in a file, is listed in [`RULED_KEYS`] with the same rule, so the schema shows it.
+    #[test]
+    fn ruled_keys_are_listed() {
+        let file = "[branches]\nusername = \"a\"\n[trust]\nreconfirm = \"never\"\n[web_search]\napi_key = \"k\"\n\
+                    [sessions.defaults]\nruntime = \"host\"\n";
+        let doc: toml::Table = toml::from_str(file).unwrap();
+        let mut ruled = Vec::new();
+        ruled.extend(
+            doc["branches"]
+                .clone()
+                .try_into::<BranchesTable>()
+                .unwrap()
+                .ruled_keys(),
+        );
+        ruled.extend(doc["trust"].clone().try_into::<TrustTable>().unwrap().ruled_keys());
+        ruled.extend(
+            doc["web_search"]
+                .clone()
+                .try_into::<WebSearchTable>()
+                .unwrap()
+                .ruled_keys(),
+        );
+        ruled.extend(
+            doc["sessions"]
+                .clone()
+                .try_into::<SessionsTable>()
+                .unwrap()
+                .ruled_keys(),
+        );
+        assert_eq!(ruled, RULED_KEYS.to_vec());
+    }
+
+    /// Writes outside a session may change only the tables that don't decide what an agent may do.
+    #[test]
+    fn reach() {
+        let neutral: Vec<_> = Table::ALL
+            .into_iter()
+            .filter(|t| t.reach() == Reach::Neutral)
+            .map(Table::name)
+            .collect();
+        assert_eq!(neutral, ["branches", "web_search", "rules", "workflows", "chats"]);
+    }
 }

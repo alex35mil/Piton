@@ -356,6 +356,32 @@ const tests = {
         assert.equal((await agentRequest(childRelay, token, { type: "delete", path: target })).why, "not_allowed");
         assert.equal(c.model(key).state.dialogs.length, 0, "refusals ask nothing");
 
+        // `config_set` from a process pi started (`piton mcp`): keys, never text. The daemon plans the file's new text
+        // and asks with the write dialog; approved, it writes it; rejected, nothing changes. A bash call can't send it.
+        const config = join(ctx.ws, ".piton", "config.toml");
+        writeFileSync(config, "# kept\n[branches]\nformat = \"identifier-title\"\n");
+        const configSet = (changes) =>
+            agentRequest(childRelay, token, { type: "config_set", level: "repository", changes });
+        const approvedSet = configSet({ "chats.project.stamps": false });
+        const shownSet = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
+        const setDialog = shownSet.change.state.dialogs[0];
+        const setTitle = JSON.parse(setDialog.title);
+        assert.equal(setTitle.toolInput.path, realpathSync(config));
+        assert.match(setTitle.toolInput.content, /^# kept\n[\s\S]*stamps = false/);
+        assert.equal(setTitle.current, "# kept\n[branches]\nformat = \"identifier-title\"\n");
+        await c.req("session.answer", { session: key, request_id: setDialog.id, answer: { value: "Accept" } });
+        assert.deepEqual(await approvedSet, { outcome: "applied", path: realpathSync(config), modified: false });
+        assert.match(readFileSync(config, "utf8"), /stamps = false/);
+        const rejectedSet = configSet({ "chats.project.stamps": true });
+        const shownAgain = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
+        await c.req("session.answer", { session: key, request_id: shownAgain.change.state.dialogs[0].id, answer: { value: "Reject" } });
+        assert.equal((await rejectedSet).outcome, "rejected");
+        assert.match(readFileSync(config, "utf8"), /stamps = false/, "rejected: nothing written");
+        assert.equal((await configSet({ "chats.project.stamps": false })).outcome, "unchanged");
+        const invalidSet = await configSet({ "branches.format": "nope" });
+        assert.equal(invalidSet.outcome, "refused");
+        assert.equal(c.model(key).state.dialogs.length, 0, "an invalid or empty change asks nothing");
+
         // The session ends: its token stops working.
         await c.req("session.stop", { session: key });
         await sleep(300);

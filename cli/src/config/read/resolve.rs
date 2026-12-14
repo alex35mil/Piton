@@ -117,6 +117,45 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// One part by its name in the output (`sandbox`, `tools`, `tracker`, …): its value, or why its files can't be used.
+    /// `None` for a name that isn't a part.
+    pub fn part(&self, part: &str) -> Option<Result<serde_json::Value, String>> {
+        let mut json = serde_json::to_value(self).ok()?;
+        let serde_json::Value::Object(mut section) = json.get_mut(part)?.take() else {
+            return None;
+        };
+        Some(match (section.remove("ok"), section.remove("error")) {
+            (Some(value), None) => Ok(value),
+            (None, Some(error)) => Err(error
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string()),
+            (Some(_), Some(_)) | (None, None) => return None,
+        })
+    }
+
+    /// Every part's name, for messages.
+    pub const PARTS: [&'static str; 17] = [
+        "sandbox",
+        "workers",
+        "tools",
+        "branches",
+        "tracker",
+        "forge",
+        "web_search",
+        "trust",
+        "models",
+        "sessions",
+        "chats",
+        "mcp",
+        "mcp_global",
+        "policies",
+        "instructions",
+        "rules",
+        "workflows",
+    ];
+
     /// Every part that can't be used, by its name in the output.
     pub fn errors(&self) -> Vec<(&'static str, &ConfigError)> {
         let Resolved {

@@ -87,6 +87,17 @@ impl<'de> Deserialize<'de> for ConfigDuration {
     }
 }
 
+super::schema::described!(ConfigDuration, "Duration", {
+    "type": "string",
+    "pattern": "^[0-9]+(ms|s|m|h)$",
+    "description": "A positive length of time: a whole number and one unit (ms, s, m, h), like \"10s\"."
+});
+super::schema::described!(Timeout, "Timeout", {
+    "type": "string",
+    "pattern": "^([0-9]+(ms|s|m|h)|never)$",
+    "description": "A length of time (a whole number and one unit: ms, s, m, h), or \"never\" for no limit."
+});
+
 /// How long something waits: a duration, or `"never"` for no limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timeout {

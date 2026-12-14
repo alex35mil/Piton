@@ -37,7 +37,7 @@ pub use self::model::{
 #[cfg(test)]
 pub use self::read::resolve::McpServer;
 pub use self::{
-    check::portability::warnings as portability_warnings,
+    check::report::check,
     model::{
         client::{AppearanceGroup, Device, DeviceSection, PerDevice, SessionCards, SessionWidget, SessionWidgets},
         daemon::{
@@ -46,9 +46,11 @@ pub use self::{
         },
         duration::{ConfigDuration, Timeout},
         grants::{GrantEntry, GrantFilter, Grants},
+        host::McpWrites,
         key::Location,
         keyboard::{Binding, BlockDevice, ContextName, KeySequence, KeymapBlock},
         paths::{AGENTS_DIR, LOCAL_DIR, PITON_DIR, Paths, Scope, Sharing, expand_home, home},
+        schema::{Family, at as schema_at, family as schema, is_table as schema_is_table, outline as schema_outline},
         tables::{
             AllGrant, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime, Effect, FileAccess,
             Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, PermissionMode, Preset, Profile, Reconfirm,
@@ -60,8 +62,9 @@ pub use self::{
         },
     },
     read::{
+        explain::{ExplainError, chain as explain_chain, explain},
         global::{
-            GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, host, own_files,
+            GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, host,
             resolve_global, themes, themes_dir,
         },
         parse::validate_table,
@@ -72,7 +75,7 @@ pub use self::{
     },
     write::{
         edit::{EditError, Placement},
-        file::{ConfigFile, KeyChange, KeyPath, WriteLevel, set_global},
+        file::{ChangeReach, ConfigFile, KeyChange, KeyPath, WriteLevel, set_global},
         keymap::{BindingChange, BindingEdit, BlockTarget, edit_keymap},
     },
 };

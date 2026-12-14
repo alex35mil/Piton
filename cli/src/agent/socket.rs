@@ -118,6 +118,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::ConfigSet { session, request } => {
+            // Held like a protected write: closing the connection (the MCP call ended) closes the dialog.
+            tokio::select! {
+                outcome = super::config::serve(&daemon, session, request) => {
+                    send(&mut write, &outcome).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::Run { session, request } => {
             // Streams: the output lines, then the end. Closing the connection (the agent's stop or timeout) drops the
             // run, which kills the command's process group.

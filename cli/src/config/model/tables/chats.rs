@@ -10,7 +10,9 @@ use crate::config::{
     model::key::{Issue, Key},
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// How each kind of chat runs: the app's chat (read from the global `config.toml`), each project's, and each Epic's or
+/// parent Task's. Each key merges on its own, the nearest level winning; unset keys take the defaults shown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ChatsTable {
     #[serde(skip_serializing_if = "RotatingChat::is_empty")]
@@ -22,7 +24,7 @@ pub struct ChatsTable {
 }
 
 /// An app or project chat: a chain of pi sessions, rotated after an idle gap or past a token budget.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RotatingChat {
     /// The gap since the last message after which the next prompt starts a new session.
@@ -33,26 +35,31 @@ pub struct RotatingChat {
     pub token_budget: Option<u64>,
     #[serde(skip_serializing_if = "CarryOver::is_empty")]
     pub carry_over: CarryOver,
+    /// Whether each message carries its date and time, and the gap since the last one. Default: true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stamps: Option<bool>,
+    /// The agent's search of the chat's earlier sessions, used when the user refers back.
     #[serde(skip_serializing_if = "HistorySearch::is_empty")]
     pub history_search: HistorySearch,
+    /// The chat's essential memory: a small file of preferences and facts loaded into every session.
     #[serde(skip_serializing_if = "Memory::is_empty")]
     pub memory: Memory,
 }
 
 /// A parent's chat: one session, with pi's own compaction.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ParentChat {
+    /// Whether each message carries its date and time, and the gap since the last one. Default: true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stamps: Option<bool>,
+    /// The chat's essential memory: a small file of preferences and facts loaded into every session.
     #[serde(skip_serializing_if = "Memory::is_empty")]
     pub memory: Memory,
 }
 
 /// What a new session carries over from the one before it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct CarryOver {
     /// The last exchanges carried over.
@@ -63,9 +70,11 @@ pub struct CarryOver {
     pub max_chars: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// The agent's search of the chat's earlier sessions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct HistorySearch {
+    /// Whether the agent can search earlier sessions. Default: true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Hits a search returns at most.
@@ -76,18 +85,20 @@ pub struct HistorySearch {
     pub max_chars: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// The chat's essential memory.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Memory {
     /// The memory file's budget, in estimated tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget: Option<u32>,
+    /// How the agent writes to memory: `autonomous`, `save-explicit` (the default), `always-ask`, or `manual`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_mode: Option<WriteMode>,
 }
 
 /// How a chat's agent writes to its memory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum WriteMode {
     /// Saves what it judges worth keeping, without telling the user.

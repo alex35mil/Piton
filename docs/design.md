@@ -2644,7 +2644,8 @@ process's), elsewhere its credentials. A token presented by the wrong process is
   process as pi's. Until then, the session token is refused.
 - A process pi starts (a `piton config` call, an MCP server, the reviewer pi, and in a host session the agent's bash)
   inherits pi's token and is a caller of its own: the daemon follows the peer's parent processes (`proc_pidinfo` on
-  macOS, `/proc` elsewhere) and finds pi's. It may read facts and nothing else. A process that leaves pi's tree (a new
+  macOS, `/proc` elsewhere) and finds pi's. It may read facts and ask for `config_set` (configuration keys, never a
+  file's text, approved by the user as a diff: what `piton mcp` sends), and nothing else. A process that leaves pi's tree (a new
   parent) is refused. A sandboxed bash call isn't pi's child: the daemon starts it, with a call token.
 
 **Requests.** One request per connection, `{"token": "…", "request": {"type": "…", …}}` on one line, every field
@@ -2656,6 +2657,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | --- | --- | --- | --- |
 | `facts` | pi, a process pi started, a bash call | no | — |
 | `write` | pi | yes (diff) | once |
+| `config_set` | pi, a process pi started | yes (the diff the daemon plans), unless nothing changes | once |
 | `delete`, `rename` | pi | yes (what it does) | once |
 | `run` | pi | for a rerun, or a widened or host run from pi's process | once |
 | `launched` | launch helper | no | — |

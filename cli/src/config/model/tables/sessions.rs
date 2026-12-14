@@ -14,33 +14,43 @@ use crate::{
     launch::SessionRuntime,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// Where a new session runs: the project's `source` checkout, or a `new_worker` cloned from it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Checkout {
     Source,
     NewWorker,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A profile's name from `[models.profiles]`, or a selection written in place (`main`, `reviewer`, `titles`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum Selection {
     Named(String),
     Inline(Profile),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// How new sessions start.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct SessionsTable {
+    /// What the apps and `piton start` use when a new session doesn't choose; each key inherits on its own.
     pub defaults: Defaults,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// The defaults of a new session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Defaults {
+    /// `new_worker` (the default) or `source`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkout: Option<Checkout>,
+    /// `sandbox` (the default) or `host`: no sandbox. `host` only in your own files, never a repository's committed
+    /// `config.toml`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<SessionRuntime>,
+    /// The models: a profile's name, or a selection written in place. The nearest level's replaces the whole
+    /// selection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Selection>,
 }
