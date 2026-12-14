@@ -4,10 +4,8 @@ import SwiftUI
 /// The session's widgets, one view each. Each takes its slice of the session's context and whether it's extended;
 /// `SessionWidgetsView` orders them and hides the ones with nothing to show.
 
-/// What the session works on: its current item (reference, Status, Phase; extended, its plan), its own pull requests
-/// (one flat, several as a sublist), a parent's children with how many are done, its branch row (a working branch into
-/// its target, or the base), and last Work › History when it took up more than one item. Extended adds each pull
-/// request's checks and lists every child and History item.
+/// The current item and its inline PR, then the branch, Tasks and finally History. Extended adds the plan,
+/// checks and the rows under each summary.
 struct WorkWidget: View {
     let work: SessionContext.Work
     let checkedAt: UInt64?
@@ -30,9 +28,21 @@ struct WorkWidget: View {
                 if work.current != nil { PitonWidgetDivider() }
                 switch branch {
                 case .working(let name, let target):
-                    PitonWidgetRow(.flow(from: name, to: target), systemImage: "arrow.branch")
+                    PitonWidgetRow(.flow(from: name, to: target), symbol: .work(.branch))
                 case .base(let name):
-                    PitonWidgetRow(.named("Base", name: name), systemImage: "arrow.branch")
+                    PitonWidgetRow(.named("Base", name: name), symbol: .work(.branch))
+                }
+            }
+            if let children = work.current?.children, !children.isEmpty {
+                PitonWidgetDivider()
+                PitonWidgetRow("Tasks", symbol: .work(.tasks)) {
+                    Text(doneLabel(children)).font(theme.typography.data(.widget(.value))).monospacedDigit()
+                        .foregroundStyle(theme.secondary)
+                }
+                if extended {
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                        childRow(child)
+                    }
                 }
             }
             if let history = work.history {
@@ -46,45 +56,24 @@ struct WorkWidget: View {
         PitonWidgetRow(
             current.item.reference ?? current.item.title,
             detail: current.item.reference == nil ? nil : current.item.title,
-            systemImage: "smallcircle.filled.circle", link: current.item.url
+            symbol: .work(.current), link: current.item.url
         ) {
             if let status = current.item.status { PitonChip(status, role: .accent) }
         }
         if let phase = current.item.phase {
             PitonWidgetDivider()
-            PitonWidgetRow("Phase", systemImage: "circle.lefthalf.filled") { PitonChip(phase) }
+            PitonWidgetRow("Phase", symbol: .work(.phase)) { PitonChip(phase) }
         }
         if extended, let plan = current.plan {
             PitonWidgetDivider()
-            PitonWidgetRow("Plan", systemImage: "list.bullet", link: plan) {
-                Image(systemName: "arrow.up.right").font(.caption)
+            PitonWidgetRow("Plan", symbol: .work(.plan), link: plan) {
+                Text("↗").font(theme.typography.content(.widget(.text))).foregroundStyle(theme.text)
             }
         }
-        switch current.pullRequests.count {
-        case 0:
-            EmptyView()
-        case 1:
+        if let pull = current.pullRequest {
             PitonWidgetDivider()
-            pull(current.pullRequests[0], systemImage: "arrow.triangle.pull", indent: false)
-        default:
-            PitonWidgetDivider()
-            PitonWidgetRow("Pull requests", systemImage: "arrow.triangle.pull")
-            ForEach(current.pullRequests) { pull($0, systemImage: nil, indent: true) }
+            WorkPullRow(pull: pull, placement: .inline(extended: extended))
         }
-        if !current.children.isEmpty {
-            PitonWidgetDivider()
-            PitonWidgetRow("Tasks", systemImage: "checklist") {
-                Text(doneLabel(current.children)).font(theme.typography.data(.widget(.value))).monospacedDigit()
-            }
-            ForEach(Array(listedChildren(current).enumerated()), id: \.offset) { _, child in
-                childRow(child)
-            }
-        }
-    }
-
-    /// The children's rows: all of them when extended; otherwise the default form's (`collapsedChildren`).
-    private func listedChildren(_ current: SessionContext.CurrentItem) -> [SessionContext.WorkChild] {
-        extended ? current.children : current.collapsedChildren
     }
 
     /// How many are done of all, canceled ones left out of both: `3/5 done`.
@@ -117,23 +106,6 @@ struct WorkWidget: View {
         }
     }
 
-    private func pull(_ pull: SessionContext.PullRequest, systemImage: String?, indent: Bool) -> some View {
-        let detail = extended ? pull.checks.map(checks) : nil
-        return PitonWidgetRow(
-            "#\(pull.number)", detail: detail, systemImage: systemImage, link: pull.url, indent: indent
-        ) {
-            if let state = pull.state { PitonChip(state.label, role: state.role) }
-        }
-    }
-
-    private func checks(_ checks: SessionContext.Checks) -> String {
-        switch checks {
-        case .passing: "checks passing"
-        case .failing: "checks failing"
-        case .pending: "checks running"
-        }
-    }
-
     /// What failed, said for a tooltip: each role's message, and that what's shown is the last good read.
     private var problem: String? {
         guard !problems.isEmpty else { return nil }
@@ -151,6 +123,38 @@ struct WorkWidget: View {
 
     private func date(_ ms: UInt64) -> Date {
         Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+    }
+}
+
+/// A pull request beside the current item or nested under its issue in expanded History.
+struct WorkPullRow: View {
+    enum Placement {
+        case inline(extended: Bool)
+        case history
+    }
+
+    let pull: SessionContext.PullRequest
+    let placement: Placement
+
+    var body: some View {
+        let (detail, indent): (String?, Bool) =
+            switch placement {
+            case .inline(let extended): (extended ? pull.checks.map(checks) : nil, false)
+            case .history: (pull.checks.map(checks), true)
+            }
+        PitonWidgetRow(
+            "#\(pull.number)", detail: detail, symbol: .work(.pullRequest), link: pull.url, indent: indent
+        ) {
+            if let state = pull.state { PitonChip(state.label, role: state.role) }
+        }
+    }
+
+    private func checks(_ checks: SessionContext.Checks) -> String {
+        switch checks {
+        case .passing: "checks passing"
+        case .failing: "checks failing"
+        case .pending: "checks running"
+        }
     }
 }
 
@@ -343,7 +347,7 @@ struct EnvironmentWidget: View {
                 // between facts.
                 ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                     if index > 0 { PitonWidgetDivider() }
-                    PitonWidgetRow(group.label, systemImage: group.symbol) {
+                    PitonWidgetRow(group.label, symbol: .system(group.symbol)) {
                         Text(group.value)
                             .font(theme.typography.data(.widget(.value)))
                             .foregroundStyle(group.tint ?? theme.dim)

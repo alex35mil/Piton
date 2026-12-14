@@ -19,8 +19,7 @@ import Testing
     let current = context.work?.current
     #expect(current?.item.reference == "#514")
     #expect(current?.item.status == "In Progress")
-    #expect(current?.pullRequests.map(\.number) == [560, 563])
-    #expect(current?.pullRequests.last?.checks == .passing)
+    #expect(current?.pullRequest == nil, "grouped PRs only appear in History")
     #expect(current?.children.map(\.progress) == [.done, .open])
     #expect(current?.children.first?.pullRequest?.state == .merged, "a child carries its latest PR")
     #expect(context.work?.branch == .working(name: "514-context", target: "main"))
@@ -30,7 +29,9 @@ import Testing
             .open(status: "In Review"), .current,
         ])
     #expect(context.work?.history?.items.first?.pullRequests.map(\.number) == [501], "an item carries its PRs")
-    #expect(context.work?.history.map { [$0.tasks, $0.pullRequests] } == [3, 1])
+    #expect(context.work?.history?.items.last?.pullRequests.map(\.number) == [560, 563])
+    #expect(context.work?.history?.items.last?.pullRequests.last?.checks == .passing)
+    #expect(context.work?.history.map { [$0.tasks, $0.pullRequests] } == [3, 3])
     #expect(context.diff?.added == 412)
     #expect(context.diff?.listed.first?.path == "src/a.rs")
     #expect(context.context?.percent == 41.2)
@@ -60,14 +61,14 @@ private func context(work: JSON = .null, diff: JSON = .null) throws -> SessionCo
     ]).decode(SessionContext.self)
 }
 
-/// A Work slice: the current item (with its plan, pull requests, and children), its branch row, and History.
+/// A Work slice: the current item (with its plan, inline PR, and children), its branch row, and History.
 private func work(
-    plan: JSON = .null, pulls: [JSON] = [], children: [String] = [], current: Bool = true, history: Bool = false
+    plan: JSON = .null, inline: JSON = .null, children: [String] = [], current: Bool = true, history: Bool = false
 ) -> JSON {
     .object([
         "current": current
             ? .object([
-                "item": .object(["title": .string("Fix it")]), "plan": plan, "pull_requests": .array(pulls),
+                "item": .object(["title": .string("Fix it")]), "plan": plan, "pull_request": inline,
                 "children": .array(
                     children.map { .object(["title": .string("Child"), "progress": .string($0)]) }),
             ]) : .null,
@@ -101,7 +102,7 @@ private func diff(listed: Int, files: Int, uncommitted: Int = 0, ahead: Int = 0,
 }
 
 @Test func aWidgetExtendsOnlyWhenItsExtendedFormShowsMore() throws {
-    let bare = try context(work: work(pulls: [pull(1, state: "open")]), diff: diff(listed: 0, files: 0))
+    let bare = try context(work: work(inline: pull(1, state: "open")), diff: diff(listed: 0, files: 0))
     #expect(!SessionWidget.work.extends(in: bare), "one PR without checks, no plan: nothing more")
     #expect(!SessionWidget.diff.extends(in: bare), "no files, no footer: nothing more")
     #expect(!SessionWidget.limits.extends(in: bare), "Limits has no extended form")
@@ -110,13 +111,10 @@ private func diff(listed: Int, files: Int, uncommitted: Int = 0, ahead: Int = 0,
     #expect(!SessionWidget.work.extends(in: try context()), "no work at all")
 
     #expect(SessionWidget.work.extends(in: try context(work: work(plan: .string("https://example.com/plan")))))
-    #expect(SessionWidget.work.extends(in: try context(work: work(pulls: [pull(1, state: "open", checks: "passing")]))))
-    let merged = try context(work: work(pulls: [pull(1, state: "open"), pull(2, state: "merged")]))
-    #expect(!SessionWidget.work.extends(in: merged), "every PR of the current item listed already, merged or not")
-    let finished = try context(work: work(children: ["open", "done", "canceled"]))
-    #expect(SessionWidget.work.extends(in: finished), "finished children the default form leaves out")
-    #expect(finished.work?.current?.collapsedChildren.map(\.progress) == [.open])
-    #expect(!SessionWidget.work.extends(in: try context(work: work(children: ["open", "open"]))), "every child listed")
+    #expect(SessionWidget.work.extends(in: try context(work: work(inline: pull(1, state: "open", checks: "passing")))))
+    let mixed = try context(work: work(children: ["open", "done", "canceled"]))
+    #expect(SessionWidget.work.extends(in: mixed), "Tasks expands to all children")
+    #expect(SessionWidget.work.extends(in: try context(work: work(children: ["open"]))), "even one open child")
     #expect(SessionWidget.work.extends(in: try context(work: work(history: true))), "History's every item")
     #expect(!SessionWidget.work.extends(in: try context(work: work(current: false))), "only the branch row")
 

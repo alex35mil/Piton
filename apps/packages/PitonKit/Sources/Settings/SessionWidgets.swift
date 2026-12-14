@@ -27,27 +27,10 @@ public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
 }
 
 extension SessionContext.Work {
-    /// Extended adds the current item's plan row, its pull requests' checks, and the finished children the default
-    /// form leaves out, and lists every History item (History exists only with more than one, and its default form is
-    /// one row).
+    /// Extended adds the plan and checks, and expands the Tasks and History summaries into lists.
     var extendedAddsDetail: Bool {
-        current?.extendedAddsDetail ?? false || history != nil
-    }
-}
-
-extension SessionContext.CurrentItem {
-    /// The children the default form lists: the open ones, since a parent's finished children can be many.
-    public var collapsedChildren: [SessionContext.WorkChild] {
-        children.filter { child in
-            switch child.progress {
-            case .open: true
-            case .done, .canceled: false
-            }
-        }
-    }
-
-    var extendedAddsDetail: Bool {
-        plan != nil || pullRequests.contains { $0.checks != nil } || collapsedChildren.count < children.count
+        guard let current else { return history != nil }
+        return history != nil || current.plan != nil || current.pullRequest?.checks != nil || !current.children.isEmpty
     }
 }
 

@@ -1302,23 +1302,24 @@ widget with nothing to show is left out.
 - **Work:** what the session works on.
   - **Current item:** the latest item the session took up (`session_tracker_items`: the one it was created for, then each
     Task its workflow tools start or resume), until it takes up another; a shipped item stays current, Done with its
-    PR merged. Its reference and Status (a click opens it), its Phase, and its own pull requests (one as a row,
-    several as a sublist), each with its state. Extended adds the published plan and each PR's checks.
-  - **A parent's children:** an Epic's or parent Task's Work lists its children in plan order, planned and started,
-    each with its Status and its latest PR's number and state; the `Tasks` row counts them (`3/5 done`, canceled ones
-    left out of both). The default shows the open ones; extended shows them all. A grandchild shows under its own
-    parent Task, not the Epic.
+    PR merged. Its reference and Status (a click opens it), its Phase, and a single ordinary PR with its state
+    (`pull_request`). Extended adds the published plan and checks. Part PRs and groups of PRs go only in History.
   - **Branch row:** the checked-out branch flowing into its base (two badges, names as written), or `Base main` on the
     base itself (a worker back on `main` after shipping) or a detached HEAD; `Base` stays whole and a long base name
     (an Epic's umbrella branch) is cut with …. With no item, Work shows only the base;
     with no item and no base, there's no Work widget.
-  - **History** (`WorkHistory`), last, only when the session took up more than one item: one flat list in the order it
-    took them up, the first its main item, the last its current one (`Now` while it's open), each with its pull
-    requests under it and their state. A finished one (Done or Canceled), the current one included, shows its Status
+  - **Tasks:** after the branch, an Epic or parent Task shows one row with its children's progress (`3/5 done`,
+    canceled ones left out of both counts). Extended keeps that row and lists every child in plan order, planned
+    and started, each with its Status and its latest PR's number and state. A grandchild shows under its own
+    parent Task, not the Epic.
+  - **History** (`WorkHistory`), always last, when the session took up multiple items or one item has multiple PRs
+    or even one part PR. Extended lists the items in the order the session took them up, the first its main item,
+    the last its current one (`Now` while it's open), each with its pull requests underneath, their state and any
+    checks. A finished one (Done or Canceled), the current one included, shows its Status
     and when it finished, from the change log (its latest PR's state change, else its Status's); an earlier open one
     its Status. A click opens the issue or the pull
     request. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
-    counts them); extended shows every item. History rows show what's kept; the live read doesn't cover them.
+    counts them). History shows kept values; listing earlier items doesn't extend the live read.
 - **Diff:** the total diff of what would ship: against the merge base of `HEAD` and `origin/<base>` (a worker's
   recorded base, else the source's default branch), with uncommitted and untracked (not ignored) files counted in;
   `+added −removed` and the file count. Extended adds the biggest files, how many are uncommitted, and the branch's
@@ -1341,7 +1342,7 @@ widget with nothing to show is left out.
 
 A click anywhere on a widget's header switches its mode; its mark is a flat chevron (about 41°, flatter than SF Symbols'
 `chevron.down`) that bends into a flat line when Extended. A widget whose extended form would show nothing more (a Work widget without a plan,
-checks, finished children, or History to add; a Diff widget without files or a footer; `SessionWidget.extends(in:)`) has no
+checks, children, or History to add; a Diff widget without files or a footer; `SessionWidget.extends(in:)`) has no
 chevron and its header switches nothing. Tooltips are Piton's, drawn over the window in the menus' colors and never
 taking a click: on the Mac after the pointer rests briefly, gone when it leaves; a click on the view, or a tap on touch,
 toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac

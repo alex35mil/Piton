@@ -64,22 +64,6 @@ struct RobotShape: Shape {
     }
 }
 
-/// A symbol a component shows: an SF Symbol, by name, or the agent's robot. `view(size:weight:)` draws it at `size`
-/// points, in the foreground style.
-enum PitonSymbol {
-    case system(String)
-    case robot
-
-    @ViewBuilder func view(size: CGFloat, weight: Font.Weight = .regular) -> some View {
-        switch self {
-        case .system(let name): Image(systemName: name).font(.system(size: size, weight: weight))
-        // Lifted by 2 of its 24 units: its weight sits low (a thin antenna over a heavy body), so centered it reads
-        // lower than a system symbol beside the same text (checked rendered, next to `ellipsis.bubble`).
-        case .robot: RobotMark(size: size).offset(y: -size * 2 / 24)
-        }
-    }
-}
-
 /// The robot at `size` points, in the foreground style.
 struct RobotMark: View {
     let size: CGFloat

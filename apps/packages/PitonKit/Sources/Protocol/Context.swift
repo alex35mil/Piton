@@ -36,30 +36,30 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     }
 
     /// What the session works on: its current item (the latest it took up) in full, its checkout's branch row, and the
-    /// items it took up (`WorkHistory`, only with more than one).
+    /// items and grouped pull requests it took up (`WorkHistory`).
     public struct Work: Decodable, Sendable, Hashable {
         public let current: CurrentItem?
         public let branch: BranchRow?
         public let history: WorkHistory?
     }
 
-    /// The current item: its Status and Phase, plan, own pull requests, and a parent's children.
+    /// The current item: its Status and Phase, plan, inline PR, and a parent's children.
     public struct CurrentItem: Decodable, Sendable, Hashable {
         public let item: WorkItem
         public let plan: String?
-        public let pullRequests: [PullRequest]
+        public let pullRequest: PullRequest?
         public let children: [WorkChild]
 
         enum CodingKeys: String, CodingKey {
             case item, plan, children
-            case pullRequests = "pull_requests"
+            case pullRequest = "pull_request"
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             item = try c.decode(WorkItem.self, forKey: .item)
             plan = try c.decodeIfPresent(String.self, forKey: .plan)
-            pullRequests = try c.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? []
+            pullRequest = try c.decodeIfPresent(PullRequest.self, forKey: .pullRequest)
             children = try c.decodeIfPresent([WorkChild].self, forKey: .children) ?? []
         }
     }
@@ -80,7 +80,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         }
     }
 
-    /// Where a child stands: the count leaves canceled ones out; the default form lists the open ones.
+    /// Where a child stands: the count leaves canceled ones out.
     public enum ChildProgress: String, Decodable, Sendable, Hashable {
         case open, done, canceled
     }

@@ -157,7 +157,7 @@ enum PitonWidgetLabel {
 /// cut off with … shows in full in a tooltip.
 struct PitonWidgetRow<Trailing: View>: View {
     let label: PitonWidgetLabel
-    var systemImage: String?
+    var symbol: PitonSymbol?
     var link: String?
     var indent = false
     @ViewBuilder var trailing: () -> Trailing
@@ -168,8 +168,8 @@ struct PitonWidgetRow<Trailing: View>: View {
             if indent {
                 Color.clear.frame(width: theme.typography.points(.body))
             }
-            if let systemImage {
-                Image(systemName: systemImage)
+            if let symbol {
+                symbol.view(size: theme.typography.points(.body))
                     .foregroundStyle(theme.secondary)
                     .frame(width: theme.typography.points(.body))
             }
@@ -229,9 +229,7 @@ struct PitonWidgetRow<Trailing: View>: View {
             // rather than squeezing the source to an empty badge.
             SourceTargetLayout(spacing: theme.space.xs) {
                 PitonBadge(from, lettering: .verbatim)
-                Image(systemName: "arrow.right")
-                    .font(theme.typography.data(.label))
-                    .foregroundStyle(theme.dim)
+                Text("→").font(theme.typography.content(.widget(.text))).foregroundStyle(theme.text)
                 PitonBadge(to, lettering: .verbatim)
             }
         }
@@ -276,30 +274,30 @@ private struct SourceTargetLayout: Layout {
 
 extension PitonWidgetRow where Trailing == EmptyView {
     init(
-        _ text: String, detail: String? = nil, systemImage: String? = nil, link: String? = nil, indent: Bool = false
+        _ text: String, detail: String? = nil, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false
     ) {
-        self.init(.text(text, detail: detail), systemImage: systemImage, link: link, indent: indent) { EmptyView() }
+        self.init(.text(text, detail: detail), symbol: symbol, link: link, indent: indent) { EmptyView() }
     }
 
-    init(_ label: PitonWidgetLabel, systemImage: String? = nil, link: String? = nil, indent: Bool = false) {
-        self.init(label, systemImage: systemImage, link: link, indent: indent) { EmptyView() }
+    init(_ label: PitonWidgetLabel, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false) {
+        self.init(label, symbol: symbol, link: link, indent: indent) { EmptyView() }
     }
 }
 
 extension PitonWidgetRow {
     init(
-        _ text: String, detail: String? = nil, systemImage: String? = nil, link: String? = nil, indent: Bool = false,
+        _ text: String, detail: String? = nil, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
-        self.init(.text(text, detail: detail), systemImage: systemImage, link: link, indent: indent, trailing: trailing)
+        self.init(.text(text, detail: detail), symbol: symbol, link: link, indent: indent, trailing: trailing)
     }
 
     init(
-        _ label: PitonWidgetLabel, systemImage: String? = nil, link: String? = nil, indent: Bool = false,
+        _ label: PitonWidgetLabel, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.label = label
-        self.systemImage = systemImage
+        self.symbol = symbol
         self.link = link
         self.indent = indent
         self.trailing = trailing

@@ -1575,13 +1575,13 @@ const tests = {
         assert.equal(pullRequestRecorded.type, "relations", JSON.stringify(pullRequestRecorded));
         const recorded = await c
             .wait(
-                (m) => m.type === "context" && m.session === drafted.key && m.context.work?.current?.pull_requests?.some((p) => p.number === 77),
+                (m) => m.type === "context" && m.session === drafted.key && m.context.work?.current?.pull_request?.number === 77,
                 10000,
             )
             .catch((e) => {
                 throw new Error(`no recorded PR: ${JSON.stringify(contextsOf().at(-1)?.work).slice(0, 600)} (${e.message.slice(0, 80)})`);
             });
-        assert.equal(recorded.context.work.current.pull_requests[0].url, "https://github.com/me/repo/pull/77");
+        assert.equal(recorded.context.work.current.pull_request.url, "https://github.com/me/repo/pull/77");
         // The recorder started no item; its tools starting #12 make it its current item: in its widgets and in the list.
         const taken = await c
             .wait((m) => m.type === "context" && m.session === recorder && m.context.work?.current?.item?.reference === "#12", 10000)
