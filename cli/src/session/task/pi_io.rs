@@ -200,7 +200,7 @@ impl SessionTask {
                 }),
                 Pending::Internal(command) => Some(Pending::Internal(command.clone())),
                 // Native clients don't send `bash`; nothing streams to a view reply.
-                Pending::View { .. } | Pending::Send { .. } => None,
+                Pending::View { .. } | Pending::Send { .. } | Pending::SettledStats => None,
             }),
             None => None,
         };
@@ -233,7 +233,20 @@ impl SessionTask {
                 self.after_response(&command, &record);
                 self.answer_sent(&message, view_result(&record));
             }
-            Some(Pending::Internal(_) | Pending::View { .. } | Pending::Send { .. }) | None => {}
+            Some(Pending::SettledStats) if is_response => {
+                self.after_response("get_session_stats", &record);
+                // Read now, not at the response: a message queued meanwhile starts a run the rotation mustn't cut.
+                if self.view.queue_mut().messages().is_empty() && !self.replay.working() {
+                    let context_tokens = record
+                        .get("data")
+                        .and_then(|d| d.pointer("/contextUsage/tokens"))
+                        .and_then(Value::as_u64);
+                    let key = lock(&self.shared).key;
+                    (self.hooks.settled)(key, crate::session::Settled { context_tokens });
+                }
+            }
+            Some(Pending::Internal(_) | Pending::View { .. } | Pending::Send { .. } | Pending::SettledStats) | None => {
+            }
         }
     }
 

@@ -569,7 +569,8 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
 A Piton session is piton's own: it exists before pi does and after pi stops (`session/record.rs`,
 `session/lifecycle.rs`, `daemon/route.rs`).
 
-- **The record:** piton's session `key` (the identity everywhere: the list, watch, send, stop), the project (its
+- **The record:** piton's session `key` (the identity everywhere: the list, watch, send, stop), its owner
+  (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
   and last changed, and its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart). Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
@@ -692,6 +693,83 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
 The daemon also keeps one task per live pi: its workspace, process, pi's session id and file (from `get_state`,
 refreshed after `switch_session`, `new_session`, `fork`, `clone`), status, connected clients, writer, pending dialogs,
 and the session view (below).
+
+### Chats
+
+A chat is a standing conversation the daemon keeps for a scope (`cli/src/chat/`, `daemon/chats.rs`). It's opened, not
+created: it exists for its scope, and its pi starts on its first prompt, through the creation route ("Sessions").
+
+- **Scope**, a sum type: `app` (Piton itself); `project {source}`; `parent {source, item}`, an Epic or parent Task the
+  project's relations record (anything else is refused, `not_a_parent`). One chat per scope (the state database's
+  `chats`, unique by the scope's key: the app; the source; the source and the item's id).
+- **Where it runs:**
+  - the app's chat: Piton's own folder, `$XDG_DATA_HOME/piton/chat` (else `~/.local/share/piton/chat`), outside the
+    state folder the sandbox closes, made a Git checkout of its own once (every session runs in a checkout);
+    sandboxed;
+  - a project's chat: the source checkout, sandboxed;
+  - a parent's chat: the parent's worker, the source's worker whose `item_id` is the parent's item when one exists,
+    else a new one the route's worker step makes from the item (`Naming::Item`, so its base is the parent's branch);
+    in the project's default runtime. It may commit small changes there.
+- **Its sessions are internal:** created with the chat as their owner (the route's `Caller::Chat`), they're left out of
+  `sessions.list` and its groups, the recent projects, `piton attach`'s join, and a project's History. Every pi file
+  of every chat's chain is the chat's: History leaves it out, and resuming or joining one by its file is refused
+  (`chat_file`). The chat's session key comes back in `chat.open`'s entry, and the per-session requests (watch,
+  answer, decide, abort, models, retry) work on it as on any session. Stopping, resuming, and daemon restarts work as
+  for any session.
+- **The chain:** the chat's pi files in order (`chat_links`), each with when it started, when its last message was
+  (`last_message_at`, from the session's `message_at` while it's current, so a new file starts with none), when it
+  ended, and whether the archive has it. The daemon follows the session's pi file (`pi_identity`): a new file closes
+  the current link and starts one. A link closed without a message was never written by pi (pi writes a session's file
+  at its first run) and is dropped. `pi --session` on a file that doesn't exist yet starts an empty session on that
+  path (`docs/pi-findings.md`), so a restart between a rotation and the next prompt keeps the link.
+- **Rotation** (app and project chats, `chat/rotation.rs`): the daemon sends pi `new_session` (`ViewCommand::
+  NewConversation`, refused while pi works, holds a prompt, or has queued messages) when the current link has a
+  message and one of these holds:
+  - **Budget:** at `agent_settled` with nothing queued, a chat's session asks pi's stats (`get_session_stats`) and
+    reports its context; past `token_budget`, it rotates.
+  - **Idle gap:** before a prompt to an idle (or stopped, resumed first) session, when the gap since the current link's
+    last message passed `idle_gap`.
+  - **Clear Context:** `chat.clear`, at once (refused while it works: `busy`).
+
+  A session with no message never rotates, so one rotated at the budget isn't rotated again by the gap before its
+  first prompt. A parent's chat never rotates (one session, with pi's own compaction); clearing it is refused
+  (`no_rotation`).
+- **Archive** (app and project chats): a closed link's turns (each user message and the assistant text after it, from
+  its active branch; tool calls left out, `chat/archive.rs`) go into a full-text index in the state database
+  (`chat_archive`, FTS5), off the loop; a link left unindexed (the daemon stopped first) is indexed at the next start.
+  pi's files are only read.
+- **Essential memory** (`chat/memory.rs`): one Markdown file per chat in the state folder (`chats/<id>/memory.md`), a
+  list item per entry with its source in a trailing comment (`source=user`, or `source=session file=<pi file> turn=N`)
+  and when it changed. Changes are per entry (`add`, `replace {id}`, `remove {id}`), so the user's edit and the
+  agent's never overwrite each other. Its size is estimated as characters ÷ 4; past the budget, reads carry a
+  `warning`, and the agent may shrink it but not grow it (`over_budget`). With `write_mode = "manual"` every agent
+  write is refused (`manual`); the other modes are the chat extension's behavior.
+- **Settings:** `[chats]` ("Config files" in `docs/daemon.md`), read at each decision: the global file for the app's
+  chat, the project's chain for the others.
+
+The `view` protocol's requests (additive until the apps use them):
+
+- `chat.open {scope}` → `{chat, scope, session?, settings, memory: {size, budget, warning?}}`: `session` is its
+  session's list entry once it has one. No pi starts.
+- `chat.send {chat, message_id, text, draft?}`: the first message creates the session (`{session}`, or
+  `{trust_needed}`); later ones resume a stopped session, rotate after the gap, and send (`{session, sent}`).
+- `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
+- `chat.history {chat, before?, limit?}` → `{sessions: [{file, started_at, ended_at, items}], has_more}`: the chain's
+  earlier sessions, newest first, at most 5 a page, each a dated boundary with its items as the session view makes
+  them (at most the newest 400). The current session's conversation pages with `conversation.history`.
+- `chat.memory {chat}`, `chat.memory_change {chat, change}` (as the user).
+
+A chat session's agent asks over its channel (`agent/chats.rs`, `{type: "chat", op}`, pi's process only):
+
+- `{kind: "state"}` → `{chat, scope, settings, previous?: {file, ended_at}}`: `previous` is the latest closed link
+  with a message, from the saved chain, so the extension learns it after a restart too.
+- `{kind: "history_search", query, after?, before?}` → `{hits: [{file, turn, at, snippet}]}`: ranked by `bm25`, each
+  word of the query a term (its own syntax never applies), capped by `history_search`'s `hits` and `max_chars`.
+- `{kind: "history_read", file, turn, around?}` → `{turns}`: at most 9 turns around `turn` of one of the chat's earlier
+  files (`not_in_chain` otherwise), each side capped at five hits' worth.
+- `{kind: "memory_read"}`, `{kind: "memory_write", change}`: the entry cites the session's current file and turn.
+
+Routing the start of an Epic item to its chat ships with the apps that show chats (#729).
 
 ### Attaching from pi.nvim
 

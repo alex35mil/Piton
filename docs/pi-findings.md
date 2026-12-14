@@ -27,7 +27,10 @@ a model; the Context widget shows no window then (`session/context.rs`).
 
 - `get_state` reports `sessionId` and `sessionFile` immediately, but the file doesn't exist until the first run
   persists messages. `messageCount` is 0 before that.
-- `pi --session <file>` resumes the same file and the same `sessionId`; `get_entries` returns the saved entries.
+- `pi --session <file>` resumes the same file and the same `sessionId`; `get_entries` returns the saved entries. On a
+  file that doesn't exist yet (a session that never had a run), pi starts an empty session on that path: `get_state`
+  names it with `messageCount` 0, and nothing is written until a run (pi 1.10.0, faux model, 2026-12-14). A chat
+  resumed between a rotation and its next prompt relies on it.
 - `pi --session-id <id>` starts an empty session with that id; the file name ends in `_<id>.jsonl`.
 - The session folder is per workspace under `$PI_CODING_AGENT_DIR/sessions/--<escaped cwd>--/`. On macOS the cwd is
   the resolved path (`/private/var/...` for `/var/...`), so Piton must resolve symlinks the same way when it compares

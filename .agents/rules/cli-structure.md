@@ -10,7 +10,8 @@ every new file.
 
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
-  requests, kept state), `code` (highlighting and diffing code for the apps).
+  requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
+  files, rotation, archive turns, and memory).
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
@@ -18,7 +19,8 @@ every new file.
   session's channel), `commands` (the CLI).
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
-  every caller shares), `agent/workers.rs` (what a session's agent may ask).
+  every caller shares), `agent/workers.rs` (what a session's agent may ask). Chats follow the same split: `chat/`,
+  `daemon/chats.rs`, `apps/chats.rs`, `agent/chats.rs`.
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.

@@ -1,0 +1,362 @@
+//! Chats in the state database: each chat by its scope with the session that runs it (`chats`), its chain of pi files
+//! (`chat_links`), and the archive's full-text index of finished files' turns (`chat_archive`, FTS5). Rows decode into
+//! `crate::chat`'s types at this boundary.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{OptionalExtension, params};
+
+use super::{StateError, db::State, sqlite};
+use crate::{
+    chat::{ChainLink, Chat, ChatId, ChatScope, archive::Turn},
+    session::SessionKey,
+};
+
+/// One hit of an archive search.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Hit {
+    pub file: PathBuf,
+    pub turn: u32,
+    /// The turn's time, Unix milliseconds.
+    pub at: u64,
+    pub snippet: String,
+}
+
+impl State {
+    /// The chat for `scope`, saved now when there's none yet.
+    pub fn chat_for(&self, scope: &ChatScope, now: u64) -> Result<Chat, StateError> {
+        let key = scope.key();
+        let found: Option<i64> = self
+            .conn()
+            .query_row("SELECT id FROM chats WHERE scope_key = ?1", params![key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|source| sqlite(self.path(), source))?;
+        let id = match found {
+            Some(id) => id,
+            None => {
+                let scope_json = serde_json::to_string(scope).map_err(|e| self.chat_encoding(e.to_string()))?;
+                self.conn()
+                    .execute(
+                        "INSERT INTO chats (scope_key, scope, created_at) VALUES (?1, ?2, ?3)",
+                        params![key, scope_json, now as i64],
+                    )
+                    .map_err(|source| sqlite(self.path(), source))?;
+                self.conn().last_insert_rowid()
+            }
+        };
+        self.chat(id as ChatId)?
+            .ok_or_else(|| self.chat_encoding(format!("chat {id} vanished")))
+    }
+
+    /// The chat `id`, with its chain.
+    pub fn chat(&self, id: ChatId) -> Result<Option<Chat>, StateError> {
+        let row: Option<(String, Option<i64>)> = self
+            .conn()
+            .query_row(
+                "SELECT scope, session FROM chats WHERE id = ?1",
+                params![id as i64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|source| sqlite(self.path(), source))?;
+        let Some((scope, session)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Chat {
+            id,
+            scope: serde_json::from_str(&scope).map_err(|e| self.chat_encoding(format!("chat scope: {e}")))?,
+            session: session.map(|key| key as SessionKey),
+            chain: self.chain(id)?,
+        }))
+    }
+
+    /// Every chat.
+    pub fn chats(&self) -> Result<Vec<Chat>, StateError> {
+        let ids: Vec<i64> = self
+            .conn()
+            .prepare("SELECT id FROM chats ORDER BY id")
+            .and_then(|mut s| s.query_map([], |row| row.get(0)).and_then(Iterator::collect))
+            .map_err(|source| sqlite(self.path(), source))?;
+        ids.into_iter()
+            .filter_map(|id| self.chat(id as ChatId).transpose())
+            .collect()
+    }
+
+    fn chain(&self, chat: ChatId) -> Result<Vec<ChainLink>, StateError> {
+        self.conn()
+            .prepare(
+                "SELECT file, started_at, last_message_at, ended_at, indexed FROM chat_links WHERE chat = ?1 \
+                 ORDER BY position",
+            )
+            .and_then(|mut s| {
+                s.query_map(params![chat as i64], |row| {
+                    Ok(ChainLink {
+                        file: PathBuf::from(row.get::<_, String>(0)?),
+                        started_at: row.get::<_, i64>(1)? as u64,
+                        last_message_at: row.get::<_, Option<i64>>(2)?.map(|t| t as u64),
+                        ended_at: row.get::<_, Option<i64>>(3)?.map(|t| t as u64),
+                        indexed: row.get(4)?,
+                    })
+                })
+                .and_then(Iterator::collect)
+            })
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// Saves `chat`'s session and its whole chain, replacing what was saved.
+    pub fn put_chat(&self, chat: &Chat) -> Result<(), StateError> {
+        let conn = self.conn();
+        let saved = (|| {
+            conn.execute(
+                "UPDATE chats SET session = ?2 WHERE id = ?1",
+                params![chat.id as i64, chat.session.map(|k| k as i64)],
+            )?;
+            conn.execute("DELETE FROM chat_links WHERE chat = ?1", params![chat.id as i64])?;
+            for (position, link) in chat.chain.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO chat_links (chat, position, file, started_at, last_message_at, ended_at, indexed) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        chat.id as i64,
+                        position as i64,
+                        link.file.to_string_lossy(),
+                        link.started_at as i64,
+                        link.last_message_at.map(|t| t as i64),
+                        link.ended_at.map(|t| t as i64),
+                        link.indexed,
+                    ],
+                )?;
+            }
+            Ok(())
+        })();
+        saved.map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// Sets the session that runs chat `chat`, leaving its chain alone.
+    pub fn set_chat_session(&self, chat: ChatId, session: SessionKey) -> Result<(), StateError> {
+        self.conn()
+            .execute(
+                "UPDATE chats SET session = ?2 WHERE id = ?1",
+                params![chat as i64, session as i64],
+            )
+            .map_err(|source| sqlite(self.path(), source))?;
+        Ok(())
+    }
+
+    /// The chat whose chain has `file`, if any.
+    pub fn chat_with_file(&self, file: &Path) -> Result<Option<ChatId>, StateError> {
+        self.conn()
+            .query_row(
+                "SELECT chat FROM chat_links WHERE file = ?1 LIMIT 1",
+                params![file.to_string_lossy()],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map(|chat| chat.map(|c| c as ChatId))
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// Every pi file of every chat's chain: they're the chats', never a project's History.
+    pub fn chat_files(&self) -> Result<std::collections::HashSet<PathBuf>, StateError> {
+        self.conn()
+            .prepare("SELECT file FROM chat_links")
+            .and_then(|mut s| {
+                s.query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))
+                    .and_then(Iterator::collect)
+            })
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// Puts `turns` of `chat`'s `file` in the archive (replacing what it had of the file) and marks the link indexed.
+    pub fn archive_turns(&self, chat: ChatId, file: &Path, turns: &[Turn]) -> Result<(), StateError> {
+        let conn = self.conn();
+        let file_text = file.to_string_lossy();
+        let saved = (|| {
+            conn.execute(
+                "DELETE FROM chat_archive WHERE chat = ?1 AND file = ?2",
+                params![chat as i64, file_text],
+            )?;
+            for turn in turns {
+                conn.execute(
+                    "INSERT INTO chat_archive (text, chat, file, turn, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![turn.text(), chat as i64, file_text, turn.turn as i64, turn.at as i64],
+                )?;
+            }
+            conn.execute(
+                "UPDATE chat_links SET indexed = 1 WHERE chat = ?1 AND file = ?2",
+                params![chat as i64, file_text],
+            )?;
+            Ok(())
+        })();
+        saved.map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// The archive's best `hits` turns of `chat` for `query` (each word a term; the query's own syntax never applies),
+    /// between `after` and `before` (Unix milliseconds) when given, each with a snippet of about `max_chars`.
+    pub fn search_archive(
+        &self,
+        chat: ChatId,
+        query: &str,
+        after: Option<u64>,
+        before: Option<u64>,
+        hits: u32,
+        max_chars: u32,
+    ) -> Result<Vec<Hit>, StateError> {
+        let terms: Vec<String> = query
+            .split_whitespace()
+            .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
+            .collect();
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        // `snippet` counts tokens, not characters: a word is about six.
+        let tokens = (max_chars / 6).clamp(4, 64) as i64;
+        self.conn()
+            .prepare(
+                "SELECT file, turn, at, snippet(chat_archive, 0, '', '', '…', ?6) FROM chat_archive \
+                 WHERE chat_archive MATCH ?1 AND chat = ?2 AND at >= ?3 AND at <= ?4 ORDER BY bm25(chat_archive) \
+                 LIMIT ?5",
+            )
+            .and_then(|mut s| {
+                s.query_map(
+                    params![
+                        terms.join(" OR "),
+                        chat as i64,
+                        after.unwrap_or(0) as i64,
+                        before.map_or(i64::MAX, |b| b as i64),
+                        hits as i64,
+                        tokens,
+                    ],
+                    |row| {
+                        Ok(Hit {
+                            file: PathBuf::from(row.get::<_, String>(0)?),
+                            turn: row.get::<_, i64>(1)? as u32,
+                            at: row.get::<_, i64>(2)? as u64,
+                            snippet: row.get(3)?,
+                        })
+                    },
+                )
+                .and_then(Iterator::collect)
+            })
+            .map(|hits: Vec<Hit>| {
+                hits.into_iter()
+                    .map(|hit| Hit {
+                        snippet: hit.snippet.chars().take(max_chars as usize).collect(),
+                        ..hit
+                    })
+                    .collect()
+            })
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    fn chat_encoding(&self, reason: String) -> StateError {
+        StateError::Encoding {
+            path: self.path().to_path_buf(),
+            reason,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(turn: u32, at: u64, user: &str, assistant: &str) -> Turn {
+        Turn {
+            turn,
+            at,
+            user: user.into(),
+            assistant: assistant.into(),
+        }
+    }
+
+    #[test]
+    fn a_chat_is_one_per_scope_and_keeps_its_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let mut chat = state.chat_for(&ChatScope::App, 1).unwrap();
+        assert_eq!(state.chat_for(&ChatScope::App, 2).unwrap().id, chat.id);
+        let project = state.chat_for(&ChatScope::Project { source: "/p".into() }, 3).unwrap();
+        assert_ne!(project.id, chat.id);
+        chat.session = Some(7);
+        chat.file_changed(Path::new("/s/a.jsonl"), 10);
+        chat.message_at(11);
+        chat.file_changed(Path::new("/s/b.jsonl"), 20);
+        state.put_chat(&chat).unwrap();
+        let read = state.chat(chat.id).unwrap().unwrap();
+        assert_eq!(read, chat);
+        assert_eq!(state.chat_with_file(Path::new("/s/a.jsonl")).unwrap(), Some(chat.id));
+        assert_eq!(state.chat_with_file(Path::new("/s/c.jsonl")).unwrap(), None);
+        assert_eq!(state.chat_files().unwrap().len(), 2);
+        assert_eq!(state.chats().unwrap().len(), 2);
+        assert!(state.tables_with_state().unwrap().contains(&"chats".to_string()));
+    }
+
+    #[test]
+    fn the_archive_finds_a_chat_s_turns_and_only_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let mut chat = state.chat_for(&ChatScope::App, 1).unwrap();
+        chat.file_changed(Path::new("/s/a.jsonl"), 1);
+        chat.message_at(2);
+        state.put_chat(&chat).unwrap();
+        let other = state.chat_for(&ChatScope::Project { source: "/p".into() }, 1).unwrap();
+        state
+            .archive_turns(
+                chat.id,
+                Path::new("/s/a.jsonl"),
+                &[
+                    turn(0, 100, "set the theme to solarized", "Done: solarized is on."),
+                    turn(1, 200, "what's the weather", "I can't tell."),
+                ],
+            )
+            .unwrap();
+        state
+            .archive_turns(
+                other.id,
+                Path::new("/s/o.jsonl"),
+                &[turn(0, 100, "solarized here too", "")],
+            )
+            .unwrap();
+        assert!(state.chat(chat.id).unwrap().unwrap().chain[0].indexed);
+        let hits = state
+            .search_archive(chat.id, "Solarized theme", None, None, 5, 400)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].turn, hits[0].at), (0, 100));
+        assert!(hits[0].snippet.contains("solarized"), "{}", hits[0].snippet);
+        // Its syntax is never the query's: quotes, operators, and columns are words.
+        for query in ["\"", "NOT", "text:weather", "a AND (", "*"] {
+            state.search_archive(chat.id, query, None, None, 5, 400).unwrap();
+        }
+        assert!(
+            state
+                .search_archive(chat.id, "weather", Some(300), None, 5, 400)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            state
+                .search_archive(chat.id, "weather", None, Some(300), 5, 400)
+                .unwrap()
+                .len(),
+            1
+        );
+        // Indexing a file again replaces it.
+        state
+            .archive_turns(chat.id, Path::new("/s/a.jsonl"), &[turn(0, 100, "nothing", "")])
+            .unwrap();
+        assert!(
+            state
+                .search_archive(chat.id, "solarized", None, None, 5, 400)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            state.search_archive(chat.id, "", None, None, 5, 400).unwrap(),
+            Vec::new()
+        );
+    }
+}

@@ -11,10 +11,22 @@ use super::{
 };
 use crate::{launch::SessionRuntime, relations::TrackerItem};
 
+/// Who a session is for: the user's own (listed, attachable), or a chat's (internal: reached only through its chat).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Owner {
+    #[default]
+    Standalone,
+    Chat {
+        chat: crate::chat::ChatId,
+    },
+}
+
 /// A session as the daemon keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub key: SessionKey,
+    pub owner: Owner,
     /// The project: its source checkout, canonical.
     pub project: PathBuf,
     pub runtime: SessionRuntime,
@@ -168,7 +180,8 @@ impl From<&super::Draft> for ListedDraft {
 }
 
 impl SessionEntry {
-    /// `record`'s entry, or `None` for an archived session (History lists it): `current` is its current item (the latest
+    /// `record`'s entry, whatever its owner (a chat's session has one too, for its chat): `None` for an archived session
+    /// (History lists it). `current` is its current item (the latest
     /// it took up, from the relations; without one, the item it was created for), `live` its running pi's, `draft` its
     /// prompt box's draft.
     pub fn of(
@@ -264,6 +277,7 @@ mod tests {
     fn record(placement: Placement) -> Record {
         Record {
             key: 1,
+            owner: Owner::Standalone,
             project: "/p/app".into(),
             runtime: SessionRuntime::Sandbox,
             reviewer: Default::default(),

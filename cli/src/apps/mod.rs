@@ -8,6 +8,7 @@
 //! (pi's response, a launch, a stop) happens off the connection's loop, so a slow request never holds up the others or
 //! the pushed session list.
 
+mod chats;
 mod protocol;
 mod settings;
 mod tailnet;
@@ -784,6 +785,27 @@ fn handle(
             .map(|()| json!({}))
             .map_err(|e| e.to_string())
             .into(),
+        ViewRequest::ChatOpen { scope } => {
+            crate::log!("view client {watcher}: open a chat");
+            chats::open(daemon, scope)
+        }
+        ViewRequest::ChatSend {
+            chat,
+            message_id,
+            text,
+            draft,
+        } => {
+            crate::log!("view client {watcher}: message received for chat {chat}");
+            chats::send(daemon, chat, message_id, text, draft)
+        }
+        ViewRequest::ChatStop { chat } => chats::stop(daemon, chat),
+        ViewRequest::ChatClear { chat } => {
+            crate::log!("view client {watcher}: clear chat {chat}");
+            chats::clear(daemon, chat)
+        }
+        ViewRequest::ChatHistory { chat, before, limit } => chats::history(daemon, chat, before, limit),
+        ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
+        ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
     }
 }
 

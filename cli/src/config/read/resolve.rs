@@ -16,9 +16,10 @@ use crate::{
             level::{Chain, Level, LevelKind},
             paths::{FilePair, Paths, Sharing},
             tables::{
-                BranchesTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable, RulesTable, SandboxSettings,
-                SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable, WebSearchTable, WorkersTable,
-                Workflows, WorkflowsTable, forge::ForgeProvider, tracker::TrackerProvider,
+                BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable, RulesTable,
+                SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
+                WebSearchTable, WorkersTable, Workflows, WorkflowsTable, forge::ForgeProvider,
+                tracker::TrackerProvider,
             },
         },
     },
@@ -85,6 +86,8 @@ pub struct Resolved {
     pub models: Section<ModelsTable>,
     #[serde(serialize_with = "section")]
     pub sessions: Section<SessionsTable>,
+    #[serde(serialize_with = "section")]
+    pub chats: Section<ChatsTable>,
     /// Every level's servers.
     #[serde(serialize_with = "section")]
     pub mcp: Section<ResolvedMcp>,
@@ -127,6 +130,7 @@ impl Resolved {
             trust,
             models,
             sessions,
+            chats,
             mcp,
             mcp_global,
             policies,
@@ -154,6 +158,7 @@ impl Resolved {
             ("trust", trust.as_ref().err()),
             ("models", models.as_ref().err()),
             ("sessions", sessions.as_ref().err()),
+            ("chats", chats.as_ref().err()),
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
@@ -663,6 +668,7 @@ fn read_chain(
         trust: docs.merged(Table::Trust),
         models,
         sessions,
+        chats: docs.merged(Table::Chats),
         mcp,
         mcp_global,
         policies,

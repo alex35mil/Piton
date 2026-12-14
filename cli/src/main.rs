@@ -1,5 +1,6 @@
 mod agent;
 mod apps;
+mod chat;
 mod code;
 mod commands;
 mod config;

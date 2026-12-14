@@ -7,6 +7,7 @@
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
 
 mod awake;
+mod chats;
 mod context;
 mod control;
 mod credentials;
@@ -41,6 +42,19 @@ use tokio::{
     sync::Notify,
 };
 
+pub use self::{
+    chats::{ChatRequestError, ChatState},
+    credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
+    drafts::TargetRequest as DraftTargetRequest,
+    projects::PROJECT_HISTORY_PAGE,
+    protocol::{
+        AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
+        PROTOCOL_VERSION, WorkerEntry,
+    },
+    refusals::Refusal,
+    route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError, WorkerSessions},
+    workers::{DeleteConsent, DeleteSeen, Deleted},
+};
 #[cfg(test)]
 pub use self::{
     credentials::{
@@ -52,18 +66,6 @@ pub use self::{
         Projects, TrackerState, WorkflowsState,
     },
     workers::{DeleteCheck, DeleteCheckSession, DeleteCheckWorker, SessionFate},
-};
-pub use self::{
-    credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
-    drafts::TargetRequest as DraftTargetRequest,
-    projects::PROJECT_HISTORY_PAGE,
-    protocol::{
-        AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
-        PROTOCOL_VERSION, WorkerEntry,
-    },
-    refusals::Refusal,
-    route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError, WorkerSessions},
-    workers::{DeleteConsent, DeleteSeen, Deleted},
 };
 use crate::{
     config::DaemonConfig,
@@ -253,6 +255,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     });
     daemon.load_sessions()?;
     daemon.resume_restored();
+    daemon.archive_missed();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));
@@ -714,6 +717,7 @@ impl Daemon {
                 let daemon = Arc::downgrade(self);
                 Box::new(move |key, identity| {
                     if let Some(daemon) = daemon.upgrade() {
+                        daemon.chat_identity(key, &identity);
                         daemon.pi_identity(key, identity);
                     }
                 })
@@ -748,7 +752,19 @@ impl Daemon {
                     }
                 })
             },
+            settled: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, settled| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        daemon.chat_session_settled(key, settled);
+                    }
+                })
+            },
         };
+        let settles = self.records.get(key).is_some_and(|record| match record.owner {
+            session::Owner::Chat { .. } => true,
+            session::Owner::Standalone => false,
+        });
         let relation = match &workspace.relation {
             Relation::Source => String::new(),
             Relation::Worker { source, .. } => format!(", worker of {}", source.display()),
@@ -805,6 +821,7 @@ impl Daemon {
             project_trusted: trust.pi_trusts(),
             package,
             name,
+            settles,
             context_runtime: match runtime {
                 SessionRuntime::Host => session::context::RuntimeDetails::Host,
                 SessionRuntime::Sandbox => session::context::RuntimeDetails::Sandbox {

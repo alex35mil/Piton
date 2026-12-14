@@ -56,10 +56,15 @@ pub use self::{
         first as first_step, following as following_step,
     },
     live::{LiveInfo, LiveState, SessionStatus},
-    record::{CheckoutOf, ListedCheckout, ListedDraft, Record, SessionEntry, checkout_of, now_ms},
+    record::{CheckoutOf, ListedCheckout, ListedDraft, Owner, Record, SessionEntry, checkout_of, now_ms},
     task::spawn,
     view::{DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, ViewId},
 };
+
+/// A pi file's conversation as the view's items, for a file no pi runs (a chat's earlier session).
+pub fn file_items(key: SessionKey, file: &std::path::Path) -> Value {
+    View::file_items(key, file)
+}
 use self::{
     prompts::PromptQueue,
     questions::{
@@ -131,6 +136,9 @@ pub enum ViewCommand {
     SetModel(crate::pi::models::ModelRef),
     /// The thinking level pi uses from its next turn (`session.set_thinking`), clamped to the model's.
     SetThinking(crate::pi::models::ThinkingLevel),
+    /// A new conversation in the same pi (`new_session`): a chat's rotation, only between runs. Refused while pi works,
+    /// holds a prompt, or has queued messages; the record follows pi's new file.
+    NewConversation,
 }
 
 /// What a client does with a queued message. The session's prompt box (its draft) is the daemon's: an edit's content
@@ -404,6 +412,9 @@ impl PiEnd {
 /// The refusal of a prompt sent to a session the daemon is restarting.
 pub const RESTARTING: &str = "this session is restarting for new credentials; send again in a moment";
 
+/// The refusal of a new conversation while pi works or holds messages: it starts only between runs.
+pub const BUSY: &str = "the session is working: a new conversation starts only between runs";
+
 #[derive(Debug, Clone, Copy)]
 pub struct StopOutcome {
     pub forced: bool,
@@ -520,6 +531,16 @@ pub struct Hooks {
     /// (`watched: false`): the daemon reads them off the task, debounced, and hands them back (`ContextFacts`). It also
     /// says the provider the session uses now, for its limits.
     pub context_wanted: Box<dyn Fn(SessionKey, ContextWanted) + Send + Sync>,
+    /// A chat's session settled with nothing queued and pi reported its context: the daemon decides its rotation. Only
+    /// a session launched with `settles: true` reports it.
+    pub settled: Box<dyn Fn(SessionKey, Settled) + Send + Sync>,
+}
+
+/// A session's state when its run settled: what a chat's rotation decides from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settled {
+    /// Tokens in the context window; none right after a compaction.
+    pub context_tokens: Option<u64>,
 }
 
 /// What a session asks the daemon for its context.
@@ -570,6 +591,8 @@ pub struct LaunchSpec {
     pub name: Option<String>,
     /// How the Environment widget names where it runs: host, or the sandbox's profile and presets.
     pub context_runtime: context::RuntimeDetails,
+    /// Whether the session reports each settled run's context (`Hooks::settled`): a chat's session, for its rotation.
+    pub settles: bool,
 }
 
 /// What a session with a filtered network starts its gate with.
