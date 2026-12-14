@@ -246,6 +246,38 @@ public struct ModelList: Sendable, Hashable, Decodable {
     }
 }
 
+/// The model names the app has seen in loaded lists, while it runs: what a model select names before its own list
+/// loads, so a session's model keeps its name through every step of its creation. A model is remembered by its
+/// reference and its `provider/id` in lowercase (how `ModelList.option(for:)` matches a configured name), and pi's
+/// default model by project.
+public struct ModelNames: Sendable, Hashable {
+    private var byName: [String: String] = [:]
+    private var defaults: [String: String] = [:]
+
+    public init() {}
+
+    /// Remembers every model `list` names, and its default model as `project`'s.
+    public mutating func remember(_ list: ModelList, project: String) {
+        for model in list.models {
+            byName[Self.key(model.provider, model.id)] = model.name
+        }
+        if let model = list.option(list.defaults.model) { defaults[project] = model.name }
+    }
+
+    /// The name of the model `choice` starts with in `project`: the chosen one, else the project's default.
+    public func name(for choice: ModelChoice, project: String) -> String? {
+        switch choice.model {
+        case .exact(let ref)?: byName[Self.key(ref.provider, ref.id)]
+        case .pattern(let pattern)?: byName[pattern.lowercased()]
+        case nil: defaults[project]
+        }
+    }
+
+    private static func key(_ provider: String, _ id: String) -> String {
+        "\(provider)/\(id)".lowercased()
+    }
+}
+
 /// What `models.list` lists for: a session (live: its pi's; a first run not launched: its project's), or a new
 /// session's target.
 public enum ModelsFor: Sendable, Hashable {

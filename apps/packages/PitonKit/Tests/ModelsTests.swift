@@ -63,6 +63,22 @@ import UniformTypeIdentifiers
     #expect(list.effective(ModelChoice(model: .exact(ModelRef(provider: "gone", id: "x")))).model == nil)
 }
 
+/// A model a list named keeps its name for any later choice of it, exact or configured in another case, and a project's
+/// default for its own choices with no model.
+@Test func modelNamesRememberWhatListsNamed() {
+    let opus = ModelOption(provider: "claude-code", id: "opus", name: "Opus", thinking: [.off])
+    let list = ModelList(
+        providers: [opus.provider], models: [opus], defaults: .init(model: opus.ref, thinking: .off))
+    var names = ModelNames()
+    #expect(names.name(for: ModelChoice(model: .exact(opus.ref)), project: "/p") == nil)
+    names.remember(list, project: "/p")
+    #expect(names.name(for: ModelChoice(model: .exact(opus.ref)), project: "/q") == "Opus")
+    #expect(names.name(for: ModelChoice(model: .pattern("Claude-Code/Opus")), project: "/p") == "Opus")
+    #expect(names.name(for: .defaults, project: "/p") == "Opus")
+    #expect(names.name(for: .defaults, project: "/q") == nil, "another project's default isn't known")
+    #expect(names.name(for: ModelChoice(model: .pattern("other/model")), project: "/p") == nil)
+}
+
 /// The images row's selection by keyboard: ← → move it, ⇧← ⇧→ extend it, ⌘A takes all, and removing what's selected
 /// leaves the image now in its place, or none.
 @Test func imageSelectionMovesExtendsAndRemoves() throws {

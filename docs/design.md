@@ -1311,7 +1311,11 @@ interactive dismissal started only where the finger met the keyboard). Only focu
 hardware keyboard connected (`HardwareKeyboard`), neither takes focus from the box.
 On the row's left are +, then the model and the thinking level (`ModelControls`: the model select searches the list,
 each model with `provider/id` under its name; the thinking select, under the `ellipsis.bubble` that marks thinking in
-the conversation, offers the levels the model supports). Both have Main and Reviewer tabs. The model select offers Profiles
+the conversation, offers the levels the model supports). The model select names the model before its list loads with
+the name an earlier list gave it, kept while the app runs (`ModelNames`), so a new session's model keeps its name
+from the new prompt through creation; with none yet, and for a live session until its state arrives, it shows a
+spinner. Both have Main and
+Reviewer tabs. The model select offers Profiles
 for new prompts and Titles when title generation failed. ⇥ and ⇧⇥ cycle either select's tabs. All model tabs
 share one search: type on Main, then switch to Reviewer to filter its options with the same text. With an empty
 field → and ← cycle too; otherwise they move the caret. Esc and ⌘W close the menu. Neither thinking tab has search,

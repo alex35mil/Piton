@@ -562,10 +562,12 @@ private struct LiveBox: View {
                 messages: store.outbox(for: session), edit: { message in takeBack(message) },
                 delete: { message in delete(message) })
         ) {
+            // A live session's model is its state's: until that comes, nothing names it (no remembered name either: a
+            // live session's choice isn't kept, so the project's default could name another model).
             ModelControls(
-                store: store, source: .live(session),
+                store: store, source: .live(session), project: nil,
                 choice: store.sessions.first { $0.key == session }?.choice ?? .defaults,
-                current: (model?.state?.model, model?.state?.thinkingLevel)
+                current: model?.state.map { ($0.model, $0.thinkingLevel) }
             ) { choice in change(choice) }
         }
     }

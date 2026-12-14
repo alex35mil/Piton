@@ -89,23 +89,29 @@ import Testing
     #expect(roundTrip.reviewer == choice.reviewer)
 }
 
-/// The model select never shows a configured name before the list says which model it is.
+/// The model select never shows a configured name before a list says which model it is: it names what an earlier list
+/// named, and shows nothing (a spinner) when no list has yet.
 @Test func modelLabelWaitsForTheListAndNamesWhatItCan() {
     let opus = ModelOption(provider: "claude-code", id: "opus", name: "Opus", thinking: [.off])
     let list = ModelList(
         providers: ["claude-code"], models: [opus], defaults: .init(model: nil, thinking: .off))
     let configured = ModelChoice(model: .pattern("claude-code/opus"))
     let unlisted = ModelChoice(model: .pattern("other/model"))
-    func label(_ load: ModelControls.Load, _ choice: ModelChoice) -> String {
-        ModelMenu.label(current: nil, list: load, choice: choice)
+    func label(_ load: ModelControls.Load, _ choice: ModelChoice, remembered: String? = nil) -> String? {
+        ModelMenu.label(current: nil, list: load, choice: choice, remembered: remembered)
     }
-    #expect(label(.idle, configured) == "Model")
-    #expect(label(.loading, configured) == "Model")
+    #expect(label(.idle, configured) == nil)
+    #expect(label(.loading, configured) == nil)
+    #expect(label(.loading, configured, remembered: "Opus") == "Opus")
     #expect(label(.loaded(list), configured) == "Opus")
     #expect(label(.loaded(list), unlisted) == "other/model")
     #expect(label(.loaded(list), .defaults) == "Default model")
     #expect(label(.failed("offline"), configured) == "claude-code/opus")
+    #expect(label(.failed("offline"), configured, remembered: "Opus") == "Opus")
     #expect(label(.failed("offline"), .defaults) == "Default model")
-    // A live session's own model shows before its list ever loads.
-    #expect(ModelMenu.label(current: (opus, .off), list: .idle, choice: .defaults) == "Opus")
+    // A live session's own model shows before its list ever loads; a live state without one keeps the remembered name.
+    #expect(ModelMenu.label(current: (opus, .off), list: .idle, choice: .defaults, remembered: nil) == "Opus")
+    #expect(ModelMenu.label(current: (nil, nil), list: .idle, choice: configured, remembered: "Opus") == "Opus")
+    // A live session before its state comes: nothing names it (it passes no remembered name), so the spinner shows.
+    #expect(ModelMenu.label(current: nil, list: .idle, choice: .defaults, remembered: nil) == nil)
 }
