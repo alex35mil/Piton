@@ -42,7 +42,7 @@ struct FileReviewCard: View {
                 switch loaded {
                 case .loading:
                     HStack(spacing: 0) {
-                        PitonSpinner(.inline, label: "Loading diff").padding(.leading, theme.space.s)
+                        PitonSpinner(.inline, tone: .accent, label: "Loading diff").padding(.leading, theme.space.s)
                         note("Loading diff…")
                     }
                 case .rows(let rows):

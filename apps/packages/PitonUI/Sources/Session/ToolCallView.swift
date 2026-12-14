@@ -279,7 +279,7 @@ private struct FileChangeBlock: View {
                 switch loaded {
                 case .loading:
                     HStack(spacing: 0) {
-                        PitonSpinner(.inline, label: "Loading diff").padding(.leading, theme.space.s)
+                        PitonSpinner(.inline, tone: .accent, label: "Loading diff").padding(.leading, theme.space.s)
                         note("Loading diff…")
                     }
                 case .rows(let rows):
@@ -337,7 +337,7 @@ struct ToolStatusLabel: View {
         HStack(spacing: 8) {
             SectionLabel(status.label, color: status.color(theme))
             if case .running = status {
-                PitonSpinner(.inline, label: "Running")
+                PitonSpinner(.inline, tone: .accent, label: "Running")
             }
         }
     }

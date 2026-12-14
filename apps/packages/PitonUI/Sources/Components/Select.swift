@@ -113,7 +113,7 @@ struct PitonSelect<Value: Hashable>: View {
                 if let icon { icon.view(size: theme.typography.points(.footnote)).opacity(0.7) }
                 switch label {
                 case .text(let text): Text(text)
-                case .loading: PitonSpinner(.inline, label: "Loading")
+                case .loading: PitonSpinner(.inline, tone: .muted, label: "Loading")
                 }
                 if isEnabled {
                     Image(systemName: "chevron.up.chevron.down")

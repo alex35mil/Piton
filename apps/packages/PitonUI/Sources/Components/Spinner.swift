@@ -7,8 +7,9 @@ import SwiftUI
     import UIKit
 #endif
 
-/// Work in progress: four accent bars rising and falling out of step, like a level meter, glowing as much as the
-/// palette says. `.standalone` stands alone in an empty area (a loading screen); `.header` sits beside a header's title;
+/// Work in progress: four bars rising and falling out of step, like a level meter. `.accent` bars glow as much as the
+/// palette says; `.muted` ones are dim and don't glow, for a wait that's only a value being filled in (a select's
+/// label). `.standalone` stands alone in an empty area (a loading screen); `.header` sits beside a header's title;
 /// `.inline` in a row, beside a label.
 ///
 /// Core Animation runs the bars (layer animations in a small platform view), so no SwiftUI view, this one's included,
@@ -19,19 +20,30 @@ struct PitonSpinner: View {
         case standalone, header, inline
     }
 
+    enum Tone {
+        case accent, muted
+    }
+
     let size: Size
+    let tone: Tone
     let label: String
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(_ size: Size, label: String = "Working") {
+    init(_ size: Size, tone: Tone, label: String = "Working") {
         self.size = size
+        self.tone = tone
         self.label = label
     }
 
     var body: some View {
         let side = side
-        Bars(color: theme.accent.fg, glow: theme.glow, animated: !reduceMotion)
+        let (color, glow): (Color, Double) =
+            switch tone {
+            case .accent: (theme.accent.fg, theme.glow)
+            case .muted: (theme.dim, 0)
+            }
+        Bars(color: color, glow: glow, animated: !reduceMotion)
             .frame(width: side, height: side)
             .accessibilityElement()
             .accessibilityLabel(label)
