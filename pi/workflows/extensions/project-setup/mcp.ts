@@ -6,7 +6,13 @@ import { Type } from "typebox"
 
 import { compile, parse } from "../../../extensions/__lib/schema.js"
 import { mcpServerKey, readMcpSettings, validateMcpName } from "../../../extensions/__lib/mcp.js"
-import { clearSettingsCache, projectMcpPath, resolveSettings, section } from "../../../extensions/__lib/settings.js"
+import {
+    clearSettingsCache,
+    describeMcpOrigin,
+    projectMcpPath,
+    resolveSettings,
+    section,
+} from "../../../extensions/__lib/settings.js"
 import { writeProtected } from "../../../extensions/__lib/protected.js"
 import { ensureLocalSettingsExclusion } from "./local-settings.js"
 import { setupRoot } from "./root.js"
@@ -88,7 +94,7 @@ export async function configureProjectMcp(cwd: string, input: unknown) {
         )
         if (existing !== undefined || inTarget !== undefined) {
             throw new Error(
-                `MCP server ${JSON.stringify(registration.name)} is already configured in ${existing?.path ?? targetPath}; reuse it or choose another name`,
+                `MCP server ${JSON.stringify(registration.name)} is already configured in ${existing ? describeMcpOrigin(existing.origin) : targetPath}; reuse it or choose another name`,
             )
         }
         additions.push({ registration, config })

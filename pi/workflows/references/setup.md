@@ -256,7 +256,7 @@ Example project registrations produced by `configure_mcp`:
 
 ## Project Policies
 
-`.piton/policies.md` is optional Markdown with user-approved additions or overrides to these workflows for this repository.
+`.piton/POLICIES.md` is optional Markdown with user-approved additions or overrides to these workflows for this repository; `POLICIES.local.md` holds personal ones.
 
 - Each policy names the stage or behavior it affects and says what it adds or replaces.
 - Generic repository instructions belong in `AGENTS.md` or the harness equivalent; provider configuration belongs in `.piton/config.toml`.

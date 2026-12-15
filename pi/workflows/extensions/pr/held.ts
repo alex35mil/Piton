@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process"
-
-import { BIN_ENV, pitonBinary } from "../../../extensions/__lib/settings.js"
+import { BIN_ENV, pitonBinary, runPitonSync, type PitonFailure } from "../../../extensions/__lib/settings.js"
 
 /** The `piton tools --json` format this package understands. */
 const TOOLS_FORMAT = 1
@@ -21,9 +19,9 @@ export function heldPathspecs(): string[] {
     if (cached?.bin === bin) return cached.pathspecs
     let output: string
     try {
-        output = execFileSync(bin, ["tools"], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] })
+        output = runPitonSync(["tools"], "piton tools")
     } catch (error) {
-        const failure = error as NodeJS.ErrnoException & { stderr?: string }
+        const failure = error as PitonFailure
         if (failure.code === "ENOENT")
             throw new Error(`piton's tool registry can't be read: ${JSON.stringify(bin)} wasn't found (set ${BIN_ENV})`)
         throw new Error(`piton tools failed: ${failure.stderr?.trim() || failure.message}`)

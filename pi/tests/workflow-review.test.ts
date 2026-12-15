@@ -894,7 +894,7 @@ describe("workflow reviewer isolation", () => {
                 "- Override Deliverable submission: on a submit request, commit locally, then wait for a separate explicit user request before pushing or creating a PR.",
                 "",
             ].join("\n")
-            fs.writeFileSync(path.join(repository, ".piton", "policies.md"), policies)
+            fs.writeFileSync(path.join(repository, ".piton", "POLICIES.md"), policies)
             fs.writeFileSync(path.join(epicDir, "brief.md"), "# Brief\n")
             const candidate = path.join(epicDir, "epic.md")
             fs.writeFileSync(candidate, "# Candidate\n")
@@ -1498,7 +1498,7 @@ describe("standalone review", () => {
 
             // Project Policies belong to workflows: the standalone review leaves them out.
             fs.mkdirSync(path.join(root, ".piton"), { recursive: true })
-            fs.writeFileSync(path.join(root, ".piton", "policies.md"), "# Project Policies\n\nPOLICY-MARKER\n")
+            fs.writeFileSync(path.join(root, ".piton", "POLICIES.md"), "# Project Policies\n\nPOLICY-MARKER\n")
             assert.doesNotMatch(await prompt({ kind: "paths", paths: ["base.md"] }), /POLICY-MARKER/)
         } finally {
             fs.rmSync(root, { recursive: true, force: true })

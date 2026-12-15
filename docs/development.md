@@ -108,6 +108,14 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   pi:test:unit` prints every test, as Node's default reporter does.
 - The pi test tasks fail a test that runs over 180 s. A test that needs a socket goes in `pi/tests/sockets/` and
   imports `../host-runtime.ts` first; `settings.test.ts` checks both folders.
+- **No `piton` call can wait forever on a daemon.** A test's fake daemon usually lives in the test's own process, and
+  the pi package calls `piton` synchronously, so a call that asks the daemon (`facts`) blocks the only thread that
+  could answer it. Three limits make that fail with a reason instead of hanging the run: `piton`'s agent-socket client
+  gives up on a silent daemon after 10 s (`cli/src/agent/client.rs`); every synchronous `piton` call from the pi
+  package goes through `runPitonSync`, stopped at 20 s (`pi/extensions/__lib/settings.ts`); and code that runs while
+  a session answers requests (a chat's prompt) reads with `resolveSettingsAsync`. A fake daemon a synchronous call
+  must reach runs in a worker thread (`withSessionFacts` in `pi/tests/host-runtime.ts`).
+  `pi/tests/sockets/piton-timeout.test.ts` keeps the first two.
 - Protocol fixtures (`apps/packages/PitonKit/Tests/Fixtures`) are written by the daemon test `fixtures`
   (`cli/src/session/view.rs`), which fails when they're stale. After a protocol change, run
   `PITON_WRITE_FIXTURES=1 cargo test fixtures` in `cli/`, then fix PitonKit until `mise run apps:test` passes.

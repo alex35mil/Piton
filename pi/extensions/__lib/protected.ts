@@ -11,12 +11,11 @@
  * direct change. Only a pi running outside piton (no channel) asks the user itself before the write or edit tool writes.
  */
 
-import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
 import { channel, requestWrite } from "./agent.js"
-import { BIN_ENV, pitonBinary, RESOLVE_FORMAT } from "./settings.js"
+import { BIN_ENV, pitonBinary, RESOLVE_FORMAT, runPitonSync, type PitonFailure } from "./settings.js"
 
 /**
  * Answers by workspace and path: protection depends only on where a path resolves, so asking the binary once per path
@@ -44,12 +43,9 @@ function askBinary(cwd: string, file: string): boolean {
     const bin = pitonBinary()
     let stdout: string
     try {
-        stdout = execFileSync(bin, ["config", "protected", file, "--workspace", cwd], {
-            encoding: "utf-8",
-            stdio: ["ignore", "pipe", "pipe"],
-        })
+        stdout = runPitonSync(["config", "protected", file, "--workspace", cwd], "piton config protected")
     } catch (error) {
-        const failure = error as NodeJS.ErrnoException & { stderr?: string }
+        const failure = error as PitonFailure
         if (failure.code === "ENOENT") {
             throw new Error(
                 `can't tell whether ${file} is protected: ${JSON.stringify(bin)} wasn't found (set ${BIN_ENV})`,

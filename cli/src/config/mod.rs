@@ -8,7 +8,8 @@
 //! - [`check`]: read-only diagnostics beyond errors.
 //!
 //! Each `.piton/` level and the global tier has one `config.toml` and its `config.local.toml` (this machine's values,
-//! never shared), read in that order; `mcp[.local].json` and `policies.md` stay separate files.
+//! never shared), read in that order; `mcp[.local].json`, `POLICIES[.local].md`, and the project agent's
+//! `[APPEND_]PROJECT_AGENT[.local].md` stay separate files.
 
 mod check;
 mod model;
@@ -35,7 +36,7 @@ pub use self::model::{
     theme as theme_value,
 };
 #[cfg(test)]
-pub use self::read::resolve::McpServer;
+pub use self::read::resolve::{McpOrigin, McpServer};
 pub use self::{
     check::report::check,
     model::{

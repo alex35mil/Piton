@@ -12,7 +12,7 @@ import { getMcpToolName, observeMcpTools, type McpToolCatalog } from "../extensi
 import { registerNativeMcp } from "../extensions/mcp/index.ts"
 import registerPermission from "../extensions/permissions/index.ts"
 import { registerWorkflowPublication } from "../workflows/extensions/integrations/publication/signature-mcp.ts"
-import { nativeMcpFixture } from "./native-mcp-fixture.ts"
+import { nativeMcpFixture, PITON_OFF } from "./native-mcp-fixture.ts"
 import { answer, call, nativeSessionFixture } from "./native-session-fixture.ts"
 
 function declarations(context: TranscriptContext) {
@@ -49,8 +49,10 @@ for (const exposure of ["direct", "deferred", "codemode"] as const) {
                 (pi) => registerNativeMcp(pi, peer.nativeOptions),
             ],
             tools: [exposure === "codemode" ? "codemode" : "tool_search", "mcp__*"],
-            setup(root) {
+            setup(root, global) {
                 writePermissions(root, { defaultMode: "allow" })
+                // Only the fixture's server: Piton's built-in one is turned off, as a user does.
+                fs.writeFileSync(path.join(global, "mcp.json"), JSON.stringify({ mcpServers: PITON_OFF }))
                 fs.writeFileSync(
                     path.join(root, ".piton/mcp.json"),
                     JSON.stringify({

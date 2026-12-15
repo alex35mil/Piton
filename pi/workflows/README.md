@@ -121,6 +121,8 @@ Every parent (an Epic, or a Task with subtasks) has one branch relation, and pla
 
 See [branch relation](references/plan-tasks.md#branch-relation), [umbrella branches](references/umbrella.md), and [Epic restore](references/epic.md).
 
+In Piton, each Epic and parent Task has its own chat, which can drive it: once you accept the Task list and ask, it starts the startable Tasks as sessions (with your permission, up front or each time), answers their questions from the plan or asks you, starts what each finished Task unblocks, and finishes the parent. A planned Task whose gates don't wait asks its parent instead of you, and reports what it delivered. See [driving a parent](references/driving.md).
+
 ## Readable tracker and PR bodies
 
 **Plan publication:**

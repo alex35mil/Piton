@@ -20,8 +20,13 @@ A chat's side in pi: active only in a chat's internal session, whose facts from 
 - **History** (`history.ts`, rotating chats with search on): `history_search` finds earlier exchanges (ranked, capped,
   dated; exact words, so it says to retry with other words); `history_read` returns the turns around a hit word for
   word.
-- **Earlier work** (`history.ts`, project and parent chats): a `<piton>` note that the project's plans, decisions,
-  research, and delivered Tasks live in its tracker and forge, so the agent searches there with their tools.
+- **Role** (`role.ts`, every chat): a `<piton>` note on what the agent is for, by scope: the app's chat helps with
+  Piton through its MCP server; a project's is the project's agent (discusses, files work, starts sessions, never
+  implements, by default writes nothing outside `.piton/.local/`); a parent's manages its Epic or parent Task and
+  drives it as the workflows say. The project's and parent's roles add that earlier work lives in the tracker and
+  forge. A project's agent also gets the user's own instructions, read at each run from `piton config resolve`'s
+  `project_agent`: `PROJECT_AGENT[.local].md` replaces the role (a one-line preamble stays),
+  `APPEND_PROJECT_AGENT[.local].md` adds to it, both as the user's content.
 - **Starting sessions** (`starts.ts`, project and parent chats): `start_session` starts work the user asked for, a
   tracker item or a prompt, with the settings the user named; `request_start_permission` asks for this chat's
   permission up front. The daemon resolves the work, checks the chat's limit, and asks the user as

@@ -1,7 +1,7 @@
 // Where a chat looks for the past. Rotating chats get `history_search`, which finds earlier exchanges in the chat's
 // archive (the daemon's full-text index of its earlier sessions), and `history_read`, which returns a verbatim window of
-// turns around a hit. Earlier sessions are never preloaded; the descriptions tell the model when to look. A project's or
-// parent's chat is also told that the project's plans, decisions, and research live in its tracker and forge.
+// turns around a hit. Earlier sessions are never preloaded; the descriptions tell the model when to look. Where the
+// project's earlier work lives is the chat's role note (`role.ts`).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import * as path from "node:path"
@@ -13,38 +13,10 @@ import {
     chatHistorySearch,
     describeChatRefusal,
     type ChatHit,
-    type ChatScope,
     type ChatTurn,
     type SessionChannel,
 } from "../__lib/agent.js"
-import { type Contribution } from "../__lib/piton-context.js"
 import { localTime } from "./stamp.js"
-
-/** Where the note renders in `<piton>`: right after the memory. */
-const EARLIER_WORK_ORDER = 110
-
-/**
- * The `<piton>` note on where the project's earlier work is: a project's or parent's chat searches its tracker and forge
- * for plans, decisions, research, and what Tasks delivered, which its own history doesn't hold. The app's chat has no
- * project.
- */
-export function earlierWorkContribution(scope: ChatScope): Contribution | undefined {
-    switch (scope.kind) {
-        case "app":
-            return undefined
-        case "project":
-        case "parent":
-            return {
-                id: "chat-earlier-work",
-                order: EARLIER_WORK_ORDER,
-                title: "Earlier work",
-                content: {
-                    kind: "note",
-                    text: "The project's plans, decisions, research, and what each Task delivered live in its tracker and forge (issues, their comments, pull requests), not in this chat. When the user asks what was decided or done, search there with the tracker's and forge's tools before answering from memory.",
-                },
-            }
-    }
-}
 
 export const HISTORY_TOOLS = ["history_search", "history_read"] as const
 

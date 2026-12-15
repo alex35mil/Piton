@@ -41,6 +41,8 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
         autoEnableCodemode = configured.autoEnableCodemode
         for (const { name, config } of configured.servers) {
             if (!isMcpRecord(config)) throw new Error(`Invalid MCP registration ${JSON.stringify(name)}`)
+            // Turned off: an entry may say only that, such as `{"piton": {"enabled": false}}` over the built-in server.
+            if (config.enabled === false) continue
             // Native registration validates the remaining fields; references stay unresolved here.
             if (typeof config.command === "string") pi.registerMcpServer(name, { ...config, command: config.command })
             else if (typeof config.url === "string") pi.registerMcpServer(name, { ...config, url: config.url })

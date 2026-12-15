@@ -2,7 +2,7 @@ import * as fs from "node:fs"
 
 import type { ExtensionAPI, ToolDefinition, ToolAnnotations } from "@earendil-works/pi-coding-agent"
 
-import { resolveSettings, section, type LevelKind } from "./settings.js"
+import { resolveSettings, section, type McpOrigin } from "./settings.js"
 
 export const MCP_TOOL_CATALOG_EVENT = "mcp:tool-catalog"
 export const MCP_TOOL_DECORATORS_EVENT = "mcp:tool-decorators"
@@ -39,9 +39,8 @@ export type McpSettings = Record<string, unknown> & {
 export interface ConfiguredMcpServer {
     name: string
     config: unknown
-    /** The file the entry came from, and its level in piton's configuration chain. */
-    path: string
-    level: LevelKind
+    /** Where the entry came from: a file of piton's configuration chain, or Piton's own server. */
+    origin: McpOrigin
 }
 
 export function validateMcpName(kind: "server" | "tool", name: string): void {
@@ -183,11 +182,6 @@ export function readMcpConfiguration(cwd: string, projectTrusted: boolean) {
     const resolved = resolveSettings(cwd)
     // Without trust only the global tier is read, so the project's files can't break it.
     const chosen = section(projectTrusted ? resolved.mcp : resolved.mcp_global)
-    const servers: ConfiguredMcpServer[] = chosen.servers.map(({ name, config, path, level }) => ({
-        name,
-        config,
-        path,
-        level,
-    }))
+    const servers: ConfiguredMcpServer[] = chosen.servers.map(({ name, config, origin }) => ({ name, config, origin }))
     return { servers, autoEnableCodemode: chosen.autoEnableCodemode }
 }

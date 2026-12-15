@@ -822,8 +822,21 @@ with the settings `state` answers:
   `remember` and `forget` follow the write mode (`always-ask` asks in a dialog; `manual` has no tools).
 - **History** (rotating chats with search on): `history_search` and `history_read` over the ops above. The search
   matches words, not meaning (meaning-based search is #740).
-- **Earlier work** (project and parent chats): a `<piton>` note that the project's plans, decisions, research, and
-  delivered Tasks are in its tracker and forge, to search there with their tools.
+- **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by scope. The app's chat is Piton's
+  helper: it answers from Piton's MCP server (built into every session, "MCP server" in `docs/daemon.md`) and changes
+  configuration only through its `set`; its session loads no workflows (below). A project's chat is the project's
+  agent: it discusses what to build, files work, and starts sessions the user asks for; it never implements, and by
+  default it writes nothing in the repository outside `.piton/.local/` (an instruction, not a sandbox rule), unless
+  the user asks for a small change committed directly. Its role is the user's to change: `PROJECT_AGENT[.local].md`
+  at any `.piton/` level replaces Piton's text (one line stays: it starts sessions, which implement), and
+  `APPEND_PROJECT_AGENT[.local].md` adds to it; both render as the user's own content, read at each run. A parent's chat manages its Epic or parent Task: it runs the
+  parent's workflow and, once the user asks, drives it (the workflows' `references/driving.md`: starting Tasks within
+  the grant and the limit, answering children's questions, starting what each Done unblocks, finishing the parent).
+  The project's and the parent's roles say the project's earlier work is in its tracker and forge.
+- **A planned Task reports to its parent** (the workflows' `deliverable/planned-task.md`): once a gate has answered
+  `continue`, it asks its parent with `send_message` where it would ask the user, and tells it about a blocker and
+  what it delivered. A parent's reply that cites its plan or relays the user's decision settles the child's question
+  (the `messages` note); it never passes a gate.
 - **Long-run safety net** (rotating chats): at `turn_end` of a turn with tool calls past `token_budget`, a `compaction`
   entry keeps that turn and replaces what came before with the extension's own summary. pi reports it only as
   `entry_appended`; the session's view rebuilds from entries on it, as after `compaction_end`.
@@ -2300,14 +2313,15 @@ $XDG_CONFIG_HOME/piton/          # global tier (default ~/.config/piton/)
   config.host[.local].toml       # how the daemon runs on this host, this host's preferences, [debugging]
   config.client.toml             # the apps' preferences, per device section (no local file)
   mcp[.local].json               # MCP servers, in the format other harnesses read
-  policies.md
+  POLICIES[.local].md            # workflow policies every project gets
+  [APPEND_]PROJECT_AGENT[.local].md # every project agent's own instructions
   agents/rules/, agents/skills/  # global agent instructions
 <ancestor>/.piton/, .agents/     # shared by every repository below
 <repo>/
   .piton/
     config.toml                  # committed: [sandbox] [workers] [tools] [branches] [tracker] [forge] [rules]; grants gated by trust
     config.local.toml            # not committed: the same tables, plus [branches] username, [web_search] api_key, [trust]
-    mcp[.local].json, policies.md
+    mcp[.local].json, POLICIES[.local].md, [APPEND_]PROJECT_AGENT[.local].md
     .local/                      # workflow artifacts (gitignored); a worker links its source's
   .agents/rules/, skills/
   AGENTS.md
@@ -2417,8 +2431,12 @@ file or placement rules involved.
   - `[tracker]` and `[forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
     including one a farther level sets. Each resolves to a role: `on` with its file and validated config, or `off`
     because no level has the table (`absent`) or the nearest says `provider = "none"` (`disabled`, with its file).
-  - `policies.md` and rules: combined, farthest first. The pi package's base rules come before every level, and a
-    file at the top of a level's rules folder with a base rule's name replaces it.
+  - `POLICIES.md` and rules: combined, farthest first (a level's `POLICIES.local.md` after its `POLICIES.md`). The pi
+    package's base rules come before every level, and a file at the top of a level's rules folder with a base rule's
+    name replaces it.
+  - The project agent's instructions: the nearest `PROJECT_AGENT[.local].md` (a level's local file first), never
+    combined; every `APPEND_PROJECT_AGENT[.local].md`, farthest first ("Chats").
+  - File names are exact, as pi's own `SYSTEM.md` and `AGENTS.md`.
 - **Writes.** The apps and `piton config set` change keys with `toml_edit`, keeping comments and layout
   (`--global` for the global `config.toml`, `--scope host|client` for the host and client files). The pi package
   writes through `piton config set --dry-run`, which returns the file's new text; a protected file then goes through

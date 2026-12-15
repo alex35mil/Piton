@@ -8,6 +8,8 @@ Composes Pi 1.10.0's native MCP support with this package's tool metadata and de
 
 `piton config resolve` merges them farthest first by exact server name; a nearer entry replaces the whole entry. Global servers load independently of project trust; every other level requires trust. In Piton's sessions, project trust is the user's decision in Piton (`piton trust`), passed to pi as `--approve` or `--no-approve`. Names differing only by `-` and `_` conflict rather than overriding one another. A server's `auth` (`{ "provider": "<name>" }`, which sends that pi provider's login to the server's `url`) is accepted only in the global tier's files; in a parent folder's or a repository's, resolution fails, as pi accepts it only in its user-level `mcp.json`. Keep private project registrations outside Git; setup ensures the shared `/.piton/*.local.*` line in `.git/info/exclude`. They are never moved into global configuration.
 
+Before any file, the resolution holds a built-in `piton` server: Piton's own (`<piton> mcp`, run by the binary that resolves the configuration, in a session the daemon's), so every session can explain and configure Piton. Each server carries its `origin`: a file and its level, or `built_in`. A file's `piton` entry replaces it whole; an entry with `"enabled": false` and nothing else is skipped, which turns a server off.
+
 Every effective server is registered through `pi.registerMcpServer()`. The composed native extension consumes those registrations without discovering another set of project files. `/mcp` retains native connection management; enabled/exposure changes to registered servers last for the session. Native `pi mcp` shell commands do not load this adapter or manage its project tiers.
 
 Example for any tier:

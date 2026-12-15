@@ -2,7 +2,7 @@ import { Type } from "typebox"
 
 import { compile } from "../../../extensions/__lib/schema.js"
 import { readMcpConfiguration } from "../../../extensions/__lib/mcp.js"
-import { resolveSettings, section } from "../../../extensions/__lib/settings.js"
+import { resolveSettings, section, type McpOrigin } from "../../../extensions/__lib/settings.js"
 
 export type WorkflowMcpService = "github" | "linear" | "other"
 
@@ -27,15 +27,12 @@ export function inspectProjectMcp(cwd: string, projectTrusted: boolean) {
         const project = resolveSettings(cwd).mcp
         const all = projectTrusted || "error" in project ? [] : project.ok.servers
         return {
-            effectiveServers: configured.servers.map(({ name, config, path, level }) => ({
+            effectiveServers: configured.servers.map(({ name, config, origin }) => ({
                 ...inspectServer(name, config),
-                level,
-                path,
+                origin,
             })),
             // Servers a trusted project would add: shown so setup can explain why they're not loaded.
-            untrustedServers: projectTrusted
-                ? []
-                : all.filter((server) => server.level !== "global").map(({ name, path }) => ({ name, path })),
+            untrustedServers: projectTrusted ? [] : all.flatMap(({ name, origin }) => projectFile(name, origin)),
         }
     } catch (error) {
         return {
@@ -43,6 +40,22 @@ export function inspectProjectMcp(cwd: string, projectTrusted: boolean) {
             untrustedServers: [],
             error: error instanceof Error ? error.message : String(error),
         }
+    }
+}
+
+/** A server only a trusted project loads: one from a file below the global tier. */
+function projectFile(name: string, origin: McpOrigin): Array<{ name: string; path: string }> {
+    switch (origin.kind) {
+        case "file":
+            switch (origin.level) {
+                case "global":
+                    return []
+                case "parent":
+                case "repository":
+                    return [{ name, path: origin.path }]
+            }
+        case "built_in":
+            return []
     }
 }
 

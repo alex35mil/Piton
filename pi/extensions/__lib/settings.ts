@@ -16,7 +16,7 @@
  * swap it), else `piton` on PATH.
  */
 
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 
@@ -40,9 +40,20 @@ export interface ResolvedPermissions {
 export interface ResolvedMcpServer {
     name: string
     config: Record<string, unknown>
-    /** The file the entry came from, and its level. */
-    path: string
-    level: LevelKind
+    origin: McpOrigin
+}
+
+/** Where a resolved server's entry comes from: a file and its level, or Piton's own server (`piton mcp`). */
+export type McpOrigin = { kind: "file"; path: string; level: LevelKind } | { kind: "built_in" }
+
+/** What to name an origin in a message: the file, or Piton itself. */
+export function describeMcpOrigin(origin: McpOrigin): string {
+    switch (origin.kind) {
+        case "file":
+            return origin.path
+        case "built_in":
+            return "Piton (built in)"
+    }
 }
 
 export interface ResolvedMcp {
@@ -85,6 +96,7 @@ const PARTS = [
     "tracker",
     "forge",
     "policies",
+    "project_agent",
     "instructions",
     "rules",
     "workflows",
@@ -142,8 +154,10 @@ export interface ResolvedSettings {
     tracker: Section<ResolvedRole>
     /** The forge: the nearest `[forge]`, whole. */
     forge: Section<ResolvedRole>
-    /** Every `policies.md`, farthest first. */
+    /** Every `POLICIES[.local].md`, farthest first, a level's shared file before its local one. */
     policies: Section<FileValue<string>[]>
+    /** The project's agent's own instructions. */
+    project_agent: Section<ResolvedProjectAgent>
     instructions: Section<{
         /** Rule folders, farthest first. */
         rules: string[]
@@ -156,6 +170,15 @@ export interface ResolvedSettings {
     workflows: Section<ResolvedWorkflows>
     files: { path: string; level: LevelKind }[]
     watch: string[]
+}
+
+/**
+ * A project's agent's own instructions: the nearest `PROJECT_AGENT[.local].md`, which replaces Piton's default role, and
+ * every `APPEND_PROJECT_AGENT[.local].md`, farthest first.
+ */
+export interface ResolvedProjectAgent {
+    replace?: FileValue<string>
+    append: FileValue<string>[]
 }
 
 /** Whether a workspace uses workflows: on unless the nearest `[workflows] enabled = false` (in `path`) turns them off. */
@@ -203,6 +226,27 @@ export function resolveSettings(cwd: string, runtime?: SessionRuntime): Resolved
     const args = ["config", "resolve", "--workspace", workspace]
     if (runtime) args.push("--runtime", runtime)
     const settings = runResolve(args)
+    cache.set(key, { settings, fingerprint: fingerprint(settings.watch) })
+    return settings
+}
+
+/**
+ * {@link resolveSettings} without blocking pi's process: for code that runs while the daemon (or a test's fake one in
+ * this process) must keep answering. Shares the cache.
+ */
+export async function resolveSettingsAsync(cwd: string): Promise<ResolvedSettings> {
+    const workspace = path.resolve(cwd)
+    const key = `current\0${workspace}`
+    const cached = cache.get(key)
+    if (cached && fingerprint(cached.settings.watch) === cached.fingerprint) return cached.settings
+    const command = "piton config resolve"
+    let stdout: string
+    try {
+        stdout = await runPitonAsync(["config", "resolve", "--workspace", workspace], command)
+    } catch (error) {
+        stdout = pitonOutput(error as PitonFailure, command)
+    }
+    const settings = parseOutput(stdout, command) as ResolvedSettings
     cache.set(key, { settings, fingerprint: fingerprint(settings.watch) })
     return settings
 }
@@ -329,26 +373,90 @@ function runResolve(args: string[]): ResolvedSettings {
     return runPiton(args, "piton config resolve") as ResolvedSettings
 }
 
-/** Runs the binary for one JSON result; throws its error (an `{error}` result, or a failure to run it). */
-function runPiton(args: string[], command: string): unknown {
-    const bin = pitonBinary()
-    let stdout: string
+/**
+ * The longest a synchronous `piton` call may block pi's process. The binary answers from files and, in a session, one
+ * request to the daemon, which it gives up on after 10 s; this is the backstop above that, so a stuck call fails with a
+ * reason instead of freezing pi (or a test whose fake daemon lives in this process) forever.
+ */
+export const PITON_TIMEOUT_MS = 20_000
+
+/** A synchronous `piton` call that failed: its stderr and stdout when it ran, and whether it was stopped at the cap. */
+export type PitonFailure = NodeJS.ErrnoException & { stdout?: string; stderr?: string; status?: number }
+
+/**
+ * Runs `piton <args>` synchronously for its stdout, stopped after {@link PITON_TIMEOUT_MS}: every synchronous call of
+ * the binary goes through here. Throws a {@link PitonFailure}; a stopped call throws one whose message says so.
+ */
+export function runPitonSync(args: string[], command: string): string {
     try {
-        stdout = execFileSync(bin, args, {
+        return execFileSync(pitonBinary(), args, {
             encoding: "utf-8",
             stdio: ["ignore", "pipe", "pipe"],
             maxBuffer: 16 * 1024 * 1024,
+            timeout: PITON_TIMEOUT_MS,
+            killSignal: "SIGKILL",
         })
     } catch (error) {
-        const failure = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string; status?: number }
-        if (failure.code === "ENOENT") {
-            throw new Error(
-                `piton's configuration can't be read: ${JSON.stringify(bin)} wasn't found (install piton, or set ${BIN_ENV})`,
+        const failure = error as PitonFailure & { signal?: string }
+        if (failure.code === "ETIMEDOUT" || failure.signal === "SIGKILL") {
+            const stopped: PitonFailure = new Error(
+                `${command} didn't finish within ${PITON_TIMEOUT_MS / 1000} s and was stopped`,
             )
+            stopped.code = "ETIMEDOUT"
+            throw stopped
         }
-        if (typeof failure.stdout === "string" && failure.stdout.trim().length > 0) stdout = failure.stdout
-        else throw new Error(`${command} failed: ${failure.stderr?.trim() || failure.message}`)
+        throw failure
     }
+}
+
+/** {@link runPitonSync} without blocking: the same limit, the same failures. */
+function runPitonAsync(args: string[], command: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        execFile(
+            pitonBinary(),
+            args,
+            { encoding: "utf-8", maxBuffer: 16 * 1024 * 1024, timeout: PITON_TIMEOUT_MS, killSignal: "SIGKILL" },
+            (error, stdout, stderr) => {
+                if (!error) return resolve(stdout)
+                const failure = error as PitonFailure & { killed?: boolean; signal?: string }
+                if (failure.killed || failure.signal === "SIGKILL") {
+                    const stopped: PitonFailure = new Error(
+                        `${command} didn't finish within ${PITON_TIMEOUT_MS / 1000} s and was stopped`,
+                    )
+                    stopped.code = "ETIMEDOUT"
+                    return reject(stopped)
+                }
+                reject(Object.assign(failure, { stdout, stderr }))
+            },
+        )
+    })
+}
+
+/** The output of a call that failed, when it printed a JSON answer (an `{error}`); otherwise why it failed. */
+function pitonOutput(failure: PitonFailure, command: string): string {
+    if (failure.code === "ETIMEDOUT") throw new Error(failure.message)
+    if (failure.code === "ENOENT") {
+        throw new Error(
+            `piton's configuration can't be read: ${JSON.stringify(pitonBinary())} wasn't found (install piton, or set ${BIN_ENV})`,
+        )
+    }
+    if (typeof failure.stdout === "string" && failure.stdout.trim().length > 0) return failure.stdout
+    throw new Error(`${command} failed: ${failure.stderr?.trim() || failure.message}`)
+}
+
+/** Runs the binary for one JSON result; throws its error (an `{error}` result, or a failure to run it). */
+function runPiton(args: string[], command: string): unknown {
+    let stdout: string
+    try {
+        stdout = runPitonSync(args, command)
+    } catch (error) {
+        stdout = pitonOutput(error as PitonFailure, command)
+    }
+    return parseOutput(stdout, command)
+}
+
+/** One JSON result of the binary in the format this client understands; throws an `{error}` result's message. */
+function parseOutput(stdout: string, command: string): unknown {
     let parsed: unknown
     try {
         parsed = JSON.parse(stdout)

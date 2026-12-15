@@ -329,7 +329,7 @@ export default function (pi: ExtensionAPI): void {
 const PROJECT_SETUP_FILES = [
     repositoryConfigFile("shared"),
     repositoryConfigFile("local"),
-    `${PITON_DIR}/policies.md`,
+    `${PITON_DIR}/POLICIES.md`,
     ".gitignore",
     INCOMING_PR_WORKFLOW_PATH,
 ] as const
