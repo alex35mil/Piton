@@ -6,7 +6,7 @@ import { describe, it } from "node:test"
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
 import type { QueueHandover, SessionChannel } from "../extensions/__lib/agent.ts"
-import queue, { endedBy, Handoff } from "../extensions/queue/index.ts"
+import queue, { endedBy, Handoff, MESSAGES_COMMAND } from "../extensions/queue/index.ts"
 
 // The daemon's side, against real pi: cli/tests/e2e/view.mjs ("the queue") and attach.mjs.
 const session: SessionChannel = { kind: "session", socket: "/nowhere", token: "t" }
@@ -16,10 +16,14 @@ type Sent = { content: unknown; options: unknown }
 function harness(answers: { next?: QueueHandover; addFails?: boolean } = {}) {
     const calls: string[] = []
     const sent: Sent[] = []
+    const custom: Sent[] = []
     let releaseAdd: () => void = () => {}
     const added = new Promise<void>((resolve) => (releaseAdd = resolve))
     const handoff = new Handoff(
-        { sendUserMessage: (content, options) => void sent.push({ content, options }) },
+        {
+            sendUserMessage: (content, options) => void sent.push({ content, options }),
+            sendMessage: (message, options) => void custom.push({ content: message, options }),
+        },
         session,
         {
             add: async (_session, lane, text) => {
@@ -33,7 +37,7 @@ function harness(answers: { next?: QueueHandover; addFails?: boolean } = {}) {
             },
         },
     )
-    return { handoff, calls, sent, releaseAdd }
+    return { handoff, calls, sent, custom, releaseAdd }
 }
 
 const working = { isIdle: () => false }
@@ -67,7 +71,7 @@ describe("queue extension", () => {
 
     it("hands pi the daemon's message at the boundary, expanded as pi would, with its images", async () => {
         const image = { type: "image" as const, data: "AA", mimeType: "image/png" }
-        const h = harness({ next: { deliver_as: "steer", text: "a\n\nb", images: [image] } })
+        const h = harness({ next: { kind: "user", deliver_as: "steer", text: "a\n\nb", images: [image] } })
         h.releaseAdd()
         await h.handoff.boundary("turn_end", "normally", working)
         assert.deepEqual(h.sent, [
@@ -79,14 +83,14 @@ describe("queue extension", () => {
     })
 
     it("starts a run with it once pi settled", async () => {
-        const h = harness({ next: { deliver_as: "followUp", text: "later", images: [] } })
+        const h = harness({ next: { kind: "user", deliver_as: "followUp", text: "later", images: [] } })
         h.releaseAdd()
         await h.handoff.boundary("settled", "normally", idle)
         assert.deepEqual(h.sent, [{ content: "later", options: { deliverAs: undefined, expandPromptTemplates: true } }])
     })
 
     it("asks at once for a message added after the run settled", async () => {
-        const h = harness({ next: { deliver_as: "followUp", text: "f", images: [] } })
+        const h = harness({ next: { kind: "user", deliver_as: "followUp", text: "f", images: [] } })
         h.handoff.add("follow_up", "f", [], idle)
         h.releaseAdd()
         await h.handoff.boundary("turn_end", "normally", working)
@@ -99,6 +103,46 @@ describe("queue extension", () => {
         h.releaseAdd()
         await h.handoff.boundary("agent_end", "normally", working)
         assert.deepEqual(h.sent[0], { content: "f", options: { deliverAs: "followUp", expandPromptTemplates: true } })
+    })
+
+    it("hands other agents' messages as Piton's custom message, never a user message", async () => {
+        const details = {
+            messages: [{ id: 4, kind: "question" as const, from: { name: "#12", session: 9 }, text: "/skill:x" }],
+        }
+        const h = harness({
+            next: { kind: "messages", deliver_as: "followUp", custom_type: "piton-message", text: "framed", details },
+        })
+        h.releaseAdd()
+        await h.handoff.boundary("agent_end", "normally", working)
+        assert.deepEqual(h.sent, [], "no user message")
+        assert.deepEqual(h.custom, [
+            {
+                content: { customType: "piton-message", content: "framed", display: true, details },
+                options: { deliverAs: "followUp", triggerTurn: true },
+            },
+        ])
+    })
+
+    it("registers the command that has an idle pi take its messages", async () => {
+        const saved = { socket: process.env.PITON_AGENT_SOCKET, token: process.env.PITON_AGENT_TOKEN }
+        process.env.PITON_AGENT_SOCKET = "/nowhere"
+        process.env.PITON_AGENT_TOKEN = "t"
+        try {
+            const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>()
+            queue({
+                on() {},
+                registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+                    void commands.set(name, options),
+            } as unknown as ExtensionAPI)
+            assert.ok(commands.has(MESSAGES_COMMAND))
+            // While pi works it does nothing: the messages go at the run's end. (It would reach the daemon otherwise.)
+            await commands.get(MESSAGES_COMMAND)?.handler("", working)
+        } finally {
+            if (saved.socket !== undefined) process.env.PITON_AGENT_SOCKET = saved.socket
+            else delete process.env.PITON_AGENT_SOCKET
+            if (saved.token !== undefined) process.env.PITON_AGENT_TOKEN = saved.token
+            else delete process.env.PITON_AGENT_TOKEN
+        }
     })
 
     it("reads how a turn ended from its last message", () => {

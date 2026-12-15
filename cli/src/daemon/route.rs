@@ -520,12 +520,31 @@ impl Daemon {
         records
             .iter()
             .filter_map(|r| {
-                SessionEntry::of(
+                let mut entry = SessionEntry::of(
                     r,
                     current.get(&r.key).cloned(),
                     live.get(&r.key).cloned(),
                     draft_of(r.key),
-                )
+                )?;
+                // A chat's session shows its chat's messages, which it takes.
+                let recipient = match r.owner {
+                    session::Owner::Chat { chat } => crate::messages::Recipient::Chat { chat },
+                    session::Owner::Standalone => crate::messages::Recipient::Session { session: r.key },
+                };
+                let waiting = self.messages_waiting(recipient);
+                entry.messages_waiting = waiting.total;
+                // Messages about to wake it: it isn't done (the gap before their run starts).
+                if waiting.going > 0
+                    && let session::ListedState::Live { live } = &mut entry.state
+                {
+                    match live.status {
+                        session::SessionStatus::Idle => live.status = session::SessionStatus::Working,
+                        session::SessionStatus::Working
+                        | session::SessionStatus::NeedsInput
+                        | session::SessionStatus::Stopping => {}
+                    }
+                }
+                Some(entry)
             })
             .collect()
     }
@@ -1261,7 +1280,8 @@ impl Daemon {
         }
         drop(exits);
         match after {
-            AfterEnd::Stop => {}
+            // A child that stopped tells its parent. (A daemon shutdown or a restart isn't an end.)
+            AfterEnd::Stop => self.child_event(key, crate::messages::events::ChildEvent::Ended),
             AfterEnd::Resume => {
                 crate::log!("session {key}: resuming after its restart");
                 let daemon = self.clone();
@@ -1375,12 +1395,24 @@ impl Daemon {
                 Some(record) => match Self::running_step(&record) {
                     Some(_) => {}
                     None => {
-                        if let Some(Lifecycle::Live { .. }) = record.placement.lifecycle() {
-                            // The prompt is sent: the draft is done.
-                            if first_run && let Some(draft) = self.drafts.of_session(key) {
-                                self.drop_draft(&draft.key)?;
+                        match record.placement.lifecycle() {
+                            Some(Lifecycle::Live { .. }) => {
+                                // The prompt is sent: the draft is done.
+                                if first_run && let Some(draft) = self.drafts.of_session(key) {
+                                    self.drop_draft(&draft.key)?;
+                                }
+                                crate::log!("session {key}: live");
+                                // Messages that waited for it (it may have resumed to take them).
+                                self.messages_live(key);
                             }
-                            crate::log!("session {key}: live");
+                            // A child that failed tells its parent, with why.
+                            Some(Lifecycle::Failed { error, .. }) => self.child_event(
+                                key,
+                                crate::messages::events::ChildEvent::Failed {
+                                    error: error.to_string(),
+                                },
+                            ),
+                            Some(Lifecycle::Creating { .. } | Lifecycle::Stopped { .. }) | None => {}
                         }
                         return Ok(());
                     }

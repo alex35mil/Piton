@@ -92,6 +92,7 @@ private func shape(_ model: SessionModel) -> [String] {
         case .other(let item): "o\(item.id)"
         case .rotation(let item): "d\(item.id)"
         case .carryOver(let item): "c\(item.id)"
+        case .agentMessage(let item): "m\(item.id)"
         }
     }
 }

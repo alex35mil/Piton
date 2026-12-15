@@ -164,6 +164,14 @@ pub struct SessionEntry {
     /// Unix milliseconds of its conversation's newest message; absent until it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_at: Option<u64>,
+    /// Other agents' messages and the daemon's notices its pi doesn't have yet (`crate::messages`): while there are
+    /// some, it isn't done. Absent at none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub messages_waiting: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A draft as the list carries it: its key (the client saves under it) and text, and when it was typed.
@@ -254,6 +262,8 @@ impl SessionEntry {
             draft,
             updated_at: record.updated_at,
             message_at: record.message_at,
+            // The daemon's to count: `daemon/route.rs` fills it.
+            messages_waiting: 0,
         })
     }
 }

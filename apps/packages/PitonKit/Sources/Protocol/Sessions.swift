@@ -86,6 +86,9 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public let updatedAt: UInt64
     /// Unix milliseconds of its conversation's newest message: when it last moved. Nil until it has one.
     public let messageAt: UInt64?
+    /// Messages from other agents (and Piton's notices) its pi doesn't have yet. The daemon shows a live session with
+    /// some as working, not idle, until they're delivered.
+    public let messagesWaiting: Int
 
     public var id: SessionKey { key }
 
@@ -101,6 +104,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         case key, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates
         case updatedAt = "updated_at"
         case messageAt = "message_at"
+        case messagesWaiting = "messages_waiting"
     }
 
     public init(from decoder: Decoder) throws {
@@ -119,6 +123,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         gates = try c.decode(Gates.self, forKey: .gates)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
+        messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0
         state = try SessionState(from: decoder)
     }
 }

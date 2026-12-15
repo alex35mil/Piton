@@ -9,6 +9,7 @@ mod integrations;
 mod launch;
 mod logging;
 mod mcp;
+mod messages;
 mod pi;
 mod project;
 mod relations;

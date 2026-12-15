@@ -689,6 +689,7 @@ impl SessionTask {
             SessionCmd::QueueChange { command, reply } => {
                 let _ = reply.send(self.queue_change(command));
             }
+            SessionCmd::Messages { waiting } => self.messages_waiting(waiting),
             SessionCmd::Stop { .. } => unreachable!("handled in run"),
         }
     }
@@ -751,6 +752,9 @@ impl SessionTask {
         };
         if status_changed {
             self.hooks.status_changed.notify_one();
+            // A child waiting for the user tells its parent (`daemon/messages.rs`).
+            let key = lock(&self.shared).key;
+            (self.hooks.status)(key, status);
             // The view state has the status, and what it allows (a queued message's Send Now only while idle).
             self.publish_view_state();
         }

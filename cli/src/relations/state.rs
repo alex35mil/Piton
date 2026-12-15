@@ -86,6 +86,42 @@ pub enum Keeping<T> {
     Held { until: u64 },
 }
 
+/// What keeping a value did, for its caller: it changed to this value, stayed the same, or a read was held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptItem<T> {
+    Changed(T),
+    Same,
+    /// A read that differs from a young intent, until (Unix ms) a read then decides.
+    Held {
+        until: u64,
+    },
+}
+
+impl<T> KeptItem<T> {
+    /// The value it changed to, when it did: what a parent hears about (`crate::messages::events`).
+    pub fn changed(self) -> Option<T> {
+        match self {
+            KeptItem::Changed(value) => Some(value),
+            KeptItem::Same | KeptItem::Held { .. } => None,
+        }
+    }
+
+    /// When a held read's hold ends.
+    pub fn held(&self) -> Option<u64> {
+        match self {
+            KeptItem::Held { until } => Some(*until),
+            KeptItem::Changed(_) | KeptItem::Same => None,
+        }
+    }
+}
+
+/// What keeping a live read of an item did: when the latest hold it met ends, and the Status it changed to, when it did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemRead {
+    pub held: Option<u64>,
+    pub status: Option<TrackerItemStatus>,
+}
+
 /// Whether `new` replaces what's kept. A value that differs replaces it and is a change, unless it's a read and what's
 /// kept is an intent younger than [`INTENT_HOLDS_MS`] (its write may not have landed yet); the same value from a read
 /// confirms it; the same value from an intent changes nothing (the time stays the first report's).

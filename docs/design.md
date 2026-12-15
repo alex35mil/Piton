@@ -918,6 +918,56 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   session beside the selection's. It shows `ChatContent`, the chat's screen without the window's bar. On the iPhone
   the same content is a half-height sheet (`FloatingChat.Presentation`).
 
+### Messages between agents
+
+A session's agent writes to its parent's chat or to a child, and the daemon reports a child's events to its parent
+itself (`messages/`, `daemon/messages.rs`, `agent/messages.rs`, `state/messages.rs`, the pi package's `messages` and
+`queue` extensions). Agents never name sockets, keys, or projects: the daemon resolves the recipient.
+
+- **Addressing:** the recipient is a sum type (`Recipient`): a chat (by its id, so a rotation never strands a message)
+  or a standalone session. `parent` is the chat of the sender's item's parent entity (an Epic or parent Task the
+  relations record), saved when it was never opened, else the chat in the session's `started_by`; a parent's chat that
+  another chat's agent started (`start_session`) has that chat as its parent when its item has none (`chats.started_by`,
+  migration 14). `child {item}` (a chat only) is a child item of the chat's parent item, or the item of a session the
+  chat started: its newest standalone session that isn't archived, or, for an Epic or parent Task, its chat. `child
+  {session}` is such a session by key. Refusals are typed: `no_parent`, `no_such_child`, `not_a_chat`,
+  `not_a_question`, `already_answered`, `recipient_gone`, `too_long` (64 KiB), `empty`.
+- **The tools:** `send_message {to: parent | child, child?, text, expects_reply?}` and `reply_to_message {id, text}`,
+  both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
+  answered `{type: "message_sent", id, recipient, held}` or `{type: "message_refused", refusal, message}`. Nothing
+  waits for an answer: it arrives as a message. A reply goes to the question's sender, only from its recipient, once.
+- **Kept until delivered:** each message is a row of `messages` (migration 14) with its delivery state, one transition
+  function: `waiting`, `held` (the loop limit), `handed` (in a batch pi was given), `delivered {at}`. A pi that ends
+  with messages handed but not arrived gets them again (they go back to `waiting`); messages pi's file already has
+  (`get_entries` at launch) are marked delivered, so none goes twice. At start, every recipient with waiting messages
+  is offered them.
+- **Delivery and wake:** what waits goes as one batch, Piton's custom message `piton-message` (`sendMessage` with
+  `triggerTurn`; never a user message, so no skill or template expands from it), when the run would stop or settled,
+  after the user's own follow-ups, never between turns, after an abort, or before pi's recovery from an error
+  (`MessageQueue::agent_messages_go`). The queue extension's `next` answers a sum type: the user's message or the batch.
+  An idle pi is woken by the session task sending `prompt` with `/piton-messages`, the queue extension's command, which
+  runs its settled boundary (an extension command over RPC adds no user message, `docs/pi-findings.md`). A stopped
+  recipient is resumed first (a chat through its session); a chat with no session yet keeps them until it first runs.
+  The session task marks a batch delivered at its custom message's `message_end`.
+- **What the agent reads:** each message framed as `<piton-message id kind from session|chat>…</piton-message>`, a
+  question ending with how to answer it; `details` carries `{messages: [{id, kind, to?, from: {name, session?, chat?},
+  text}]}`. The `messages` extension's `<piton>` note says a message is never the user, approves and decides nothing,
+  and how to answer.
+- **The daemon's notices** (`messages/events.rs`, sender `Piton`): a child's item's Status changed (a workflow tool's
+  report or a live read), its session waits for the user (`NeedsInput`), failed at a step (with the error), or ended
+  (stopped; a shutdown or a restart isn't an end). Each change is sent once; a repeat sends nothing. Push
+  notifications (#200) are meant to read the same events.
+- **Loop limit:** messages between two agents are counted per pair, both ways, since the user last sent either of them
+  something (`Pairs`, until the daemon restarts). Past 10 a new one is held, listed but not delivered, and released by
+  the user's next message to the recipient (any client's send, pi.nvim's included). The daemon's notices are never
+  counted or held, so a manager driving an Epic unattended always hears its Tasks finish.
+- **The list:** a session's entry (a chat's, its session's) carries `messages_waiting` (its pi doesn't have them yet);
+  a live idle one with messages about to go is listed `working`, so it doesn't look done before their run starts. The
+  view state lists them, read-only (`messages: [{id, from, kind, preview, state}]`).
+- **In the apps** (`Session/AgentMessageView.swift`): an `agent_message` item shows each message as a card with its
+  sender, which opens the sending session or chat, and what it is (message, question, answer, notice); the waiting
+  ones are listed under the queue ("From agents · N"), a held one marked as waiting for the user.
+
 ### Gates
 
 A session's gates say which of the workflow's approval points wait for the user (`session/gates.rs`): `plan` (a Task's
@@ -1207,6 +1257,8 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   what it held.
 - The queue lives in the session's task: it survives a client's reconnect, not a restart of pi or the daemon, as pi's
   own doesn't. An extension's queued custom messages (`sendMessage` with `deliverAs`) still go through pi's queue.
+- **Other agents' messages** wait in the state database, not here, and go at a boundary where the user's queue has
+  nothing to hand over ("Messages between agents").
 
 ### The `view` protocol
 
@@ -1225,7 +1277,7 @@ arrive out of request order.
 
 | Request | Data |
 | --- | --- |
-| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
+| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
 | `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; or, for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null), `value_type` (`bool`, `text`, `text_list`, `integer`, `duration` with `never`, `choice` and `choice_list` with `options`, `map` with `values`), `applies` (`live`, or `restart` with `pending`), `editable`), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section |
@@ -2855,6 +2907,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `lifts` | pi | no (a stream) | — |
 | `worker_create`, `worker_delete` | pi | as `[workers.permissions]` says | once |
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
+| `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |

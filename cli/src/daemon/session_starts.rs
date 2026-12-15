@@ -456,6 +456,10 @@ impl Daemon {
                 let chat = self
                     .start_parent(&planned.project, item, planned.text, planned.choice, planned.gates)
                     .await?;
+                // Its messages to its parent come back here when its item has no parent of its own.
+                if let Err(e) = lock(&self.state).set_chat_started_by(chat, planned.chat) {
+                    crate::log!("chat {chat}: can't record that chat {} started it: {e}", planned.chat);
+                }
                 Ok(Started::Chat { chat })
             }
             Planned::Task { item } => {

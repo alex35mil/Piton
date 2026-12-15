@@ -224,6 +224,10 @@ struct ConversationView: View {
                         queue: queue, markdown: model?.queuedMarkdown ?? [:], session: session, images: images,
                         highlighter: CodeHighlighter(store), change: { change($0) }, edit: { open($0) })
                 }
+                // Other agents' messages, until the agent takes them: read-only.
+                if let waiting = model?.state?.messages, !waiting.isEmpty {
+                    WaitingMessagesView(messages: waiting)
+                }
                 // What pi is doing now: a compaction (also one inside a run) says so over the run's verb.
                 if let compaction = model?.state?.compaction {
                     ActiveCompactionView(compaction: compaction)

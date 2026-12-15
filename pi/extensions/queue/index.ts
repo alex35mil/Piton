@@ -12,11 +12,18 @@ import {
     type SessionChannel,
 } from "../__lib/agent.js"
 
+/**
+ * The command the daemon sends an idle pi (an RPC prompt of it runs it and adds no user message) when other agents'
+ * messages wait for it: it asks for them as at a settled run (`cli/src/session/task/handover.rs`).
+ */
+export const MESSAGES_COMMAND = "piton-messages"
+
 // Piton holds the session's queue (the daemon's `session/queue.rs`), so every client shows each queued message and can
 // edit, remove, or switch it until it's delivered. This extension is the hand-off: it takes each message pi would have
 // queued and gives it to the daemon, and at each of pi's boundaries it asks the daemon for the one message to deliver
 // there and gives it to pi, which delivers it at that same boundary (pi awaits these handlers before it reads its own
-// queue). Outside a session the daemon launched, it does nothing and pi queues as it always does.
+// queue). The daemon may hand other agents' messages instead, as one custom message. Outside a session the daemon
+// launched, it does nothing and pi queues as it always does.
 export default function queue(pi: ExtensionAPI): void {
     const session = channel()
     switch (session.kind) {
@@ -36,6 +43,13 @@ export default function queue(pi: ExtensionAPI): void {
     pi.on("turn_end", (event, ctx) => handoff.boundary("turn_end", endedBy(event.message), ctx))
     pi.on("agent_end", (event, ctx) => handoff.boundary("agent_end", endedBy(event.messages.at(-1)), ctx))
     pi.on("agent_settled", (event, ctx) => handoff.boundary("settled", event.aborted ? "aborted" : "normally", ctx))
+    pi.registerCommand(MESSAGES_COMMAND, {
+        description: "Piton: take the messages other agents sent this session (the daemon sends it)",
+        handler: async (_args, ctx) => {
+            // During a run they go at its end, when the daemon offers them there.
+            if (ctx.isIdle()) await handoff.boundary("settled", "normally", ctx)
+        },
+    })
 }
 
 /**
@@ -46,7 +60,7 @@ export class Handoff {
     private adding: Promise<void> = Promise.resolve()
 
     constructor(
-        private readonly pi: Pick<ExtensionAPI, "sendUserMessage">,
+        private readonly pi: Pick<ExtensionAPI, "sendUserMessage" | "sendMessage">,
         private readonly session: SessionChannel,
         private readonly api: {
             add: typeof queueAdd
@@ -84,10 +98,29 @@ export class Handoff {
             return
         }
         if (!handover) return
-        // A settled run starts again with it; during a run it goes at this boundary. Skills and prompt templates expand
-        // as pi expands a queued message.
-        const deliverAs = boundary === "settled" && ctx.isIdle() ? undefined : handover.deliver_as
-        this.pi.sendUserMessage(content(handover.text, handover.images), { deliverAs, expandPromptTemplates: true })
+        // A settled run starts again with it; during a run it goes at this boundary.
+        const idle = boundary === "settled" && ctx.isIdle()
+        switch (handover.kind) {
+            case "user":
+                // Skills and prompt templates expand as pi expands a queued message.
+                this.pi.sendUserMessage(content(handover.text, handover.images), {
+                    deliverAs: idle ? undefined : handover.deliver_as,
+                    expandPromptTemplates: true,
+                })
+                return
+            case "messages":
+                // Never a user message: nothing in it expands or runs.
+                this.pi.sendMessage(
+                    {
+                        customType: handover.custom_type,
+                        content: handover.text,
+                        display: true,
+                        details: handover.details,
+                    },
+                    { deliverAs: handover.deliver_as, triggerTurn: true },
+                )
+                return
+        }
     }
 }
 

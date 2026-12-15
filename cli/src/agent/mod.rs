@@ -22,6 +22,7 @@
 //! - [`chats`]: a chat session's requests: its chat's state, history search and reads, and memory.
 //! - [`session_starts`]: sessions a chat's agent starts for the user: `[sessions.permissions]`, the user's question,
 //!   and the start.
+//! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
 //!   by the user as a protected write.
 
@@ -36,6 +37,7 @@ pub mod facts;
 mod filter;
 mod git;
 pub mod lift;
+mod messages;
 pub mod open;
 mod protected;
 pub mod question;

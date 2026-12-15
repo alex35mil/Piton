@@ -1,6 +1,7 @@
 //! The queue extension's requests (`queue`): pi's process hands the daemon each message pi would have queued, and asks,
-//! at each of pi's boundaries, for the one message to hand pi. The session owns the queue (`session/queue.rs`); this
-//! file is the channel's side of it. Neither asks the user.
+//! at each of pi's boundaries, for the one message to hand pi: the user's, or a batch of other agents' messages
+//! (`crate::messages`). The session owns the queue (`session/queue.rs`); this file is the channel's side of it.
+//! Neither asks the user.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,19 +36,31 @@ pub enum QueueOp {
 pub enum QueueResponse {
     /// Queued.
     Added,
-    /// The message to hand pi now (`sendUserMessage` with `deliverAs` the lane, images as pi's blocks), or none.
+    /// The message to hand pi now, or none.
     Next { handover: Option<Handover> },
     /// The session ended.
     Ended,
 }
 
-/// The message handed to pi, as the extension sends it.
+/// The message handed to pi, as the extension sends it. `deliver_as` is pi's `steer` or `followUp`; at `settled` the
+/// extension starts a run with it instead.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Handover {
-    /// pi's `deliverAs`: `steer` or `followUp`. At `settled` the extension starts a run with it instead.
-    pub deliver_as: &'static str,
-    pub text: String,
-    pub images: Vec<Value>,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Handover {
+    /// The user's: `sendUserMessage`, images as pi's blocks.
+    User {
+        deliver_as: &'static str,
+        text: String,
+        images: Vec<Value>,
+    },
+    /// Other agents' messages: one `sendMessage` of Piton's custom type, never a user message (no template or skill
+    /// expands from it). `details` is what the apps show and what tells the daemon they arrived.
+    Messages {
+        deliver_as: &'static str,
+        custom_type: &'static str,
+        text: String,
+        details: crate::messages::BatchDetails,
+    },
 }
 
 /// Hands the request to the session and waits for its answer.

@@ -11,7 +11,8 @@ every new file.
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
-  files, rotation, archive turns, and memory).
+  files, rotation, archive turns, and memory), `messages` (messages between agents: recipients, delivery state, batches,
+  the loop limit, and a child's events).
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
@@ -26,7 +27,9 @@ every new file.
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. Sessions a chat's agent starts:
   `session/started_by.rs` (the model and the limit's slot rule), `daemon/session_starts.rs` (resolving, the limit,
-  per-chat answers, creating), `agent/session_starts.rs` (the requests and the user's question).
+  per-chat answers, creating), `agent/session_starts.rs` (the requests and the user's question). Messages between
+  agents: `messages/` (the model; `events.rs` a child's events), `daemon/messages.rs` (resolving, storing, delivering,
+  waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs` (the table).
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.

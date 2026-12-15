@@ -157,6 +157,7 @@ impl SessionTask {
                 if !images.is_empty() {
                     rpc["images"] = Value::Array(images);
                 }
+                self.user_sent();
                 self.remember_sent(message.clone(), Sent::Waiting(vec![reply]));
                 let command = command_type(rpc.as_object().expect("an object"));
                 (rpc, Pending::Send { command, message })
@@ -317,6 +318,7 @@ impl SessionTask {
                 // A send resumes what an abort kept.
                 self.view.queue_mut().resume();
                 self.queue_changed();
+                self.user_sent();
             }
             "abort" | "bash" => self.writer = Some(client),
             _ => {}
@@ -335,6 +337,12 @@ impl SessionTask {
             },
         );
         self.send_to_pi(&Value::Object(command));
+    }
+
+    /// The user sent this session something: the daemon starts the loop limit's counts again and releases what it held.
+    pub(super) fn user_sent(&self) {
+        let key = lock(&self.shared).key;
+        (self.hooks.messages)(key, crate::session::MessagesHook::UserSent);
     }
 
     /// A warning in the session view (the apps) and as a notification to attached clients (pi.nvim).

@@ -572,6 +572,8 @@ pub enum Request {
     SessionStart(crate::daemon::StartRequest),
     /// A project's or a parent's chat asks for its permission to start sessions before it needs it.
     SessionStartPermission(super::session_starts::PermissionRequest),
+    /// The agent sends a message to its parent or a child, or answers a question it got (`messages.rs`).
+    MessageSend(super::messages::MessageSend),
 }
 
 impl Request {
@@ -606,6 +608,7 @@ impl Request {
             Request::Chat { .. } => "chat",
             Request::SessionStart(_) => "session_start",
             Request::SessionStartPermission(_) => "session_start_permission",
+            Request::MessageSend(_) => "message_send",
         }
     }
 
@@ -654,6 +657,8 @@ impl Request {
                 session: true,
                 always: true,
             }),
+            // The daemon decides who receives it; the recipient's own gates and permissions decide what it does.
+            Request::MessageSend(_) => Asks::Never,
         }
     }
 }
@@ -710,6 +715,10 @@ pub enum Authorized {
     SessionStart {
         session: SessionKey,
         ask: super::session_starts::StartAsk,
+    },
+    MessageSend {
+        session: SessionKey,
+        request: super::messages::MessageSend,
     },
 }
 
@@ -789,6 +798,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             ask: super::session_starts::StartAsk::Permission { reason: request.reason },
         }),
+        (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
         (
             Request::WorkflowEntityStarted {
                 directory,
@@ -942,6 +952,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Chat { .. }
             | Request::SessionStart(_)
             | Request::SessionStartPermission(_)
+            | Request::MessageSend(_)
             | Request::WorkerCreate { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }

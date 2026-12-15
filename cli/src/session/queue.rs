@@ -447,6 +447,25 @@ impl MessageQueue {
         }
     }
 
+    /// Whether messages from other agents go at `boundary`, after a turn or run that `ended` so, when the user's own
+    /// queue had nothing to hand over there: when the run would stop or has settled, after the user's follow-ups and
+    /// never with a user's message still waiting or with pi, and never after an abort (the user stopped the agent: the
+    /// next thing it hears is the user's) or before pi's own recovery from an error.
+    pub fn agent_messages_go(&self, boundary: Boundary, ended: Ended) -> bool {
+        match (boundary, ended) {
+            (Boundary::TurnEnd, _) | (_, Ended::Aborted) => false,
+            (Boundary::AgentEnd, Ended::Error | Ended::Length) => false,
+            (Boundary::AgentEnd, Ended::Normally)
+            | (Boundary::Settled, Ended::Normally | Ended::Error | Ended::Length) => {
+                // Paused messages wait for the user, who resumes them by sending: they hold nothing else back.
+                self.messages.iter().all(|m| match m.held {
+                    Held::Paused => true,
+                    Held::Waiting | Held::Editing { .. } | Held::Handed => false,
+                })
+            }
+        }
+    }
+
     /// Whether a message of `lane` is open in the prompt box: it and what's after it in its lane are held.
     fn editing_in(&self, lane: Lane) -> bool {
         self.messages
@@ -778,6 +797,43 @@ mod tests {
             assert_eq!(q.next(Boundary::AgentEnd, ended), None);
         }
         assert_eq!(text(q.next(Boundary::Settled, Ended::Error)).as_deref(), Some("s"));
+    }
+
+    /// Agent messages go when the run would stop or settled, after the user's own, never after an abort or before pi's
+    /// recovery.
+    #[test]
+    fn agent_messages_go_after_the_user_s_queue() {
+        let empty = MessageQueue::default();
+        assert!(
+            !empty.agent_messages_go(Boundary::TurnEnd, Ended::Normally),
+            "not between turns"
+        );
+        assert!(empty.agent_messages_go(Boundary::AgentEnd, Ended::Normally));
+        assert!(empty.agent_messages_go(Boundary::Settled, Ended::Normally));
+        assert!(
+            !empty.agent_messages_go(Boundary::AgentEnd, Ended::Error),
+            "pi may retry"
+        );
+        assert!(empty.agent_messages_go(Boundary::Settled, Ended::Error));
+        assert!(
+            !empty.agent_messages_go(Boundary::Settled, Ended::Aborted),
+            "the user stopped it"
+        );
+        let mut q = queue(&[(Lane::FollowUp, "f")]);
+        assert!(
+            !q.agent_messages_go(Boundary::AgentEnd, Ended::Normally),
+            "the user's follow-up first"
+        );
+        q.next(Boundary::AgentEnd, Ended::Normally);
+        assert!(!q.agent_messages_go(Boundary::AgentEnd, Ended::Normally), "with pi");
+        q.delivered("f");
+        assert!(q.agent_messages_go(Boundary::AgentEnd, Ended::Normally));
+        let mut paused = queue(&[(Lane::FollowUp, "f")]);
+        paused.next(Boundary::Settled, Ended::Aborted);
+        assert!(
+            paused.agent_messages_go(Boundary::Settled, Ended::Normally),
+            "what an abort kept waits for the user, not the agents"
+        );
     }
 
     #[test]

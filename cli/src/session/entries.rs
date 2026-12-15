@@ -57,7 +57,8 @@ fn joins(item: &Item) -> bool {
         | Item::Run { .. }
         | Item::Other { .. }
         | Item::Rotation { .. }
-        | Item::CarryOver { .. } => false,
+        | Item::CarryOver { .. }
+        | Item::AgentMessage { .. } => false,
     }
 }
 
@@ -71,7 +72,8 @@ fn is_call(item: &Item) -> bool {
         | Item::Run { .. }
         | Item::Other { .. }
         | Item::Rotation { .. }
-        | Item::CarryOver { .. } => false,
+        | Item::CarryOver { .. }
+        | Item::AgentMessage { .. } => false,
     }
 }
 

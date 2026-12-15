@@ -577,7 +577,7 @@ impl Daemon {
     /// Keeps what a live read found: each item's facts, Status, and Phase, its part PRs (the ones the relations don't
     /// have become its Task's parts), and each recorded pull request's state and checks. A role that failed found
     /// nothing, so what's kept stays.
-    fn keep_read(&self, local: &Local, live: crate::tracker::live::Live, at: u64) -> Option<u64> {
+    fn keep_read(self: &Arc<Self>, local: &Local, live: crate::tracker::live::Live, at: u64) -> Option<u64> {
         let mut held = None;
         for (item, parts) in &live.parts {
             held = held.max(self.parts_read(&local.source, item, parts, at));
@@ -588,7 +588,7 @@ impl Daemon {
                 url: state.url.or(item.url),
                 ..item
             };
-            held = held.max(self.tracker_item_read(&facts, state.status, state.phase, at));
+            held = held.max(self.tracker_item_read(&local.source, &facts, state.status, state.phase, at));
         }
         if let Some((repository, pulls)) = live.pulls {
             held = held.max(self.pull_requests_read(

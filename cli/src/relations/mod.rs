@@ -22,7 +22,7 @@ pub mod workflow_entity;
 pub use self::state::INTENT_HOLDS_MS;
 pub use self::{
     refusal::{RelationError, RelationRefusal},
-    state::{Change, Keeping, Kept, Lifecycle, Phase, PhaseRead, Source, TrackerItemStatus, keep},
+    state::{Change, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Phase, PhaseRead, Source, TrackerItemStatus, keep},
     tracker_item::{TrackerItem, TrackerItemId, TrackerItemView},
     work::{ChildRecord, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase, WorkRecord},
     workflow_entity::{

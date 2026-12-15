@@ -309,16 +309,7 @@ impl Daemon {
             message: e.to_string(),
         })?;
         if matches!(handle.snapshot().status, SessionStatus::Idle) && matches!(mode, session::SendMode::Prompt) {
-            let settings = self.chat_settings(&chat.scope);
-            let decision = rotation::decide(
-                &settings,
-                chat.current(),
-                Moment::BeforePrompt { now: session::now_ms() },
-            )?;
-            match decision {
-                Decision::Rotate(reason) => self.rotate(&chat, &handle, reason).await?,
-                Decision::Keep => {}
-            }
+            self.rotate_before_prompt(&chat, &handle).await?;
         }
         let images = match draft.as_ref().map(|key| self.images_for_pi(key)).transpose() {
             Ok(images) => images.unwrap_or_default(),
@@ -345,6 +336,21 @@ impl Daemon {
             .map_err(|message| ChatError::Failed { message })?;
         self.message_sent(key);
         Ok(json!({"session": key, "sent": sent}))
+    }
+
+    /// Before a prompt starts a run in the chat's idle session (the user's message, or other agents' messages that wake
+    /// it): a new session when the gap since the last message passed the idle gap.
+    pub(super) async fn rotate_before_prompt(&self, chat: &Chat, handle: &session::SessionHandle) -> Result<()> {
+        let settings = self.chat_settings(&chat.scope);
+        let decision = rotation::decide(
+            &settings,
+            chat.current(),
+            Moment::BeforePrompt { now: session::now_ms() },
+        )?;
+        match decision {
+            Decision::Rotate(reason) => self.rotate(chat, handle, reason).await,
+            Decision::Keep => Ok(()),
+        }
     }
 
     fn chat_failed(&self, message: &str) -> ChatRequestError {

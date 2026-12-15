@@ -11,6 +11,7 @@ import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
 import { START_TOOLS } from "../extensions/chat/starts.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
+import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
 import { registerWorkerTools } from "../extensions/workers/index.ts"
 import { claudeCodeSchema } from "./claude-code-schema-fixture.ts"
 import { codingFactories, workflowFactories } from "./workflow-tools-fixture.ts"
@@ -37,6 +38,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     for (const factory of [...codingFactories, ...workflowFactories]) await factory(pi)
     registerWorkerTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerChat(
         pi,
         { kind: "session", socket: "/nowhere", token: "t" },
@@ -79,7 +81,14 @@ describe("every registered tool's schema", () => {
 
     it("includes the worker tools, one per operation", async () => {
         const names = (await registeredTools()).map((t) => t.name)
-        for (const name of [...WORKER_TOOLS, ...PROTECTED_TOOLS, ...MEMORY_TOOLS, ...HISTORY_TOOLS, ...START_TOOLS])
+        for (const name of [
+            ...WORKER_TOOLS,
+            ...PROTECTED_TOOLS,
+            ...MEMORY_TOOLS,
+            ...HISTORY_TOOLS,
+            ...START_TOOLS,
+            ...MESSAGE_TOOLS,
+        ])
             assert.ok(names.includes(name), name)
     })
 })

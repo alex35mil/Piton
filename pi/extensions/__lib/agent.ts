@@ -1092,11 +1092,30 @@ export interface PiImage {
     mimeType: string
 }
 
-/** The one message to hand pi at a boundary: `deliverAs` is pi's (`steer` or `followUp`). */
-export interface QueueHandover {
-    deliver_as: "steer" | "followUp"
-    text: string
-    images: PiImage[]
+/**
+ * The one message to hand pi at a boundary: `deliver_as` is pi's (`steer` or `followUp`). The user's goes as a user
+ * message; other agents' messages go as one custom message of Piton's type (never a user message, so no skill or
+ * template expands from it), its `details` what the apps show and what tells the daemon they arrived.
+ */
+export type QueueHandover =
+    | { kind: "user"; deliver_as: "steer" | "followUp"; text: string; images: PiImage[] }
+    | {
+          kind: "messages"
+          deliver_as: "steer" | "followUp"
+          custom_type: string
+          text: string
+          details: AgentMessageBatch
+      }
+
+/** A batch of agent messages, as the daemon sends it and pi's file keeps it (`cli/src/messages/mod.rs`). */
+export interface AgentMessageBatch {
+    messages: Array<{
+        id: number
+        kind: "message" | "question" | "reply" | "notice"
+        to?: number
+        from: { name: string; session?: number; chat?: number }
+        text: string
+    }>
 }
 
 type QueueLine = { type: "added" } | { type: "next"; handover: QueueHandover | null } | { type: "ended" }
@@ -1135,6 +1154,66 @@ export function queueNext(
             }
         },
     )
+}
+
+// Messages between agents (`cli/src/agent/messages.rs`): a session's agent writes to its parent or a child, or answers
+// a question it got. The daemon resolves the recipient and delivers it; nothing waits for an answer.
+
+/** Who a message is for: the session's parent, or (from a chat) one of its children by item or session. */
+export type MessageAddress =
+    | { kind: "parent" }
+    | { kind: "child"; child: { kind: "item"; item: string } | { kind: "session"; session: number } }
+
+/** Why the daemon didn't send it: its `kind`, and what it carries. */
+export type MessageRefusal = { kind: string } & Record<string, unknown>
+
+export type MessageOutcome =
+    | { kind: "sent"; id: number; recipient: string; held: boolean }
+    | { kind: "refused"; refusal: MessageRefusal; message: string }
+
+type MessageLine =
+    | { type: "message_sent"; id: number; recipient: string; held: boolean }
+    | { type: "message_refused"; refusal: MessageRefusal; message: string }
+
+function messageRequest(
+    session: SessionChannel,
+    request: Record<string, unknown>,
+    signal?: AbortSignal,
+): Promise<MessageOutcome> {
+    return send<MessageLine, MessageOutcome>(
+        session,
+        { type: "message_send", ...request },
+        (line) => {
+            switch (line.type) {
+                case "message_sent":
+                    return { done: { kind: "sent", id: line.id, recipient: line.recipient, held: line.held } }
+                case "message_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
+/** Sends `text` to `to`; a question when `expectsReply`, whose answer arrives later as a message. */
+export function sendMessage(
+    session: SessionChannel,
+    to: MessageAddress,
+    text: string,
+    expectsReply: boolean,
+    signal?: AbortSignal,
+): Promise<MessageOutcome> {
+    return messageRequest(session, { kind: "send", to, text, expects_reply: expectsReply }, signal)
+}
+
+/** Answers question `question` this session got: the answer goes to whoever asked. */
+export function replyToMessage(
+    session: SessionChannel,
+    question: number,
+    text: string,
+    signal?: AbortSignal,
+): Promise<MessageOutcome> {
+    return messageRequest(session, { kind: "reply", question, text }, signal)
 }
 
 // Chats (`cli/src/agent/chats.rs`): what a chat session's pi asks about its chat. Only pi's own process of a chat's

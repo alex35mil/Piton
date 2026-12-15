@@ -210,6 +210,18 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::MessageSend { session, request } => {
+            // The state database and the records: off the runtime. Once stored, it's delivered whatever the connection.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::messages::serve(&daemon, session, request)).await
+            };
+            let answer = answer.unwrap_or_else(|e| super::messages::MessageResponse::MessageRefused {
+                message: e.to_string(),
+                refusal: crate::messages::MessageRefusal::Failed { message: e.to_string() },
+            });
+            send(&mut write, &answer).await;
+        }
     }
 }
 

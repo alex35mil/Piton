@@ -1,0 +1,703 @@
+//! Messages between agents: a session's agent writes to its parent's chat or to a child, and the daemon reports a
+//! child's events to its parent itself. The daemon resolves who receives a message ([`Recipient`]), keeps it in the
+//! state database until pi takes it ([`Delivery`]), and hands a recipient everything waiting at once, as one custom
+//! message ([`Batch`]). Two agents can't keep each other running: past [`LOOP_LIMIT`] messages between them with no
+//! message from the user, new ones are held ([`Pairs`]). See "Messages between agents" in docs/design.md.
+
+pub mod events;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    chat::ChatId,
+    relations::{TrackerItem, TrackerItemId},
+    session::{SessionKey, StartedBy},
+};
+
+/// A message's identity in the state database.
+pub type MessageId = u64;
+
+/// pi's `customType` for a batch of messages: never a user message, so no template or skill expands from it.
+pub const CUSTOM_TYPE: &str = "piton-message";
+
+/// A message's longest text, in bytes.
+pub const MAX_TEXT: usize = 64 * 1024;
+
+/// How many messages two agents exchange with no message from the user before new ones between them are held. A parent
+/// and a child normally exchange a few questions and a done; the figure T3 Code proposes for the same case.
+pub const LOOP_LIMIT: u32 = 10;
+
+/// Who receives a message: a chat (by its id, so a rotation never strands it) or a standalone session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Recipient {
+    Chat { chat: ChatId },
+    Session { session: SessionKey },
+}
+
+/// Who a message is for, as the agent names it. The daemon resolves it ([`parent`], [`child`]); agents never name
+/// sockets, keys of other projects, or chats.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Address {
+    /// The sender's parent: its item's parent entity's chat, else the chat that started it.
+    Parent,
+    /// One of a chat's children.
+    Child { child: Child },
+}
+
+/// A chat's child, as its agent names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Child {
+    /// By its item: a reference (`#12`, `ENG-12`), its link, or its id.
+    Item { item: String },
+    /// By its session's key.
+    Session { session: SessionKey },
+}
+
+/// Where a session's parent is, before the daemon finds its chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParentFound {
+    /// The chat of this Epic or parent Task: the sender's item's parent entity.
+    Item { item: TrackerItem },
+    /// The chat that started the sender.
+    StartedBy { chat: ChatId },
+}
+
+/// A session's parent: its item's parent entity (`item_parent`, from the relations) first, else the chat that started
+/// it.
+pub fn parent(item_parent: Option<TrackerItem>, started_by: StartedBy) -> Result<ParentFound, MessageRefusal> {
+    match (item_parent, started_by) {
+        (Some(item), _) => Ok(ParentFound::Item { item }),
+        (None, StartedBy::Chat { chat }) => Ok(ParentFound::StartedBy { chat }),
+        (None, StartedBy::User) => Err(MessageRefusal::NoParent),
+    }
+}
+
+/// One of a parent chat's child items: a Task of its plan, or a session's item it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildItem {
+    pub item: TrackerItem,
+    pub kind: ChildKind,
+}
+
+/// What a child item starts: a session, or (an Epic or parent Task) its own chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChildKind {
+    Task,
+    Parent,
+}
+
+/// A session that's one of a chat's children: it started it, or its item is one of the chat's child items. Never
+/// archived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildSession {
+    pub key: SessionKey,
+    /// Its current item.
+    pub item: Option<TrackerItem>,
+    /// When it last changed (Unix ms): the newest of an item's sessions is the one addressed.
+    pub updated_at: u64,
+}
+
+/// Who a child address names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChildFound {
+    Session {
+        key: SessionKey,
+    },
+    /// An Epic's or a parent Task's item: its chat.
+    ParentItem {
+        item: TrackerItem,
+    },
+}
+
+/// The child `wanted` names among a chat's `items` and `sessions`. An item that's a parent goes to its chat; any other
+/// item to its newest session.
+pub fn child(wanted: &Child, items: &[ChildItem], sessions: &[ChildSession]) -> Result<ChildFound, MessageRefusal> {
+    match wanted {
+        Child::Session { session } => match sessions.iter().any(|s| s.key == *session) {
+            true => Ok(ChildFound::Session { key: *session }),
+            false => Err(MessageRefusal::NoSuchChild {
+                child: format!("session {session}"),
+            }),
+        },
+        Child::Item { item: reference } => {
+            let named = |item: &TrackerItem| names(item, reference.trim());
+            let not_found = || MessageRefusal::NoSuchChild {
+                child: reference.clone(),
+            };
+            let id: TrackerItemId = match items.iter().find(|c| named(&c.item)) {
+                Some(ChildItem {
+                    item,
+                    kind: ChildKind::Parent,
+                }) => return Ok(ChildFound::ParentItem { item: item.clone() }),
+                Some(ChildItem {
+                    item,
+                    kind: ChildKind::Task,
+                }) => item.id.clone(),
+                None => sessions
+                    .iter()
+                    .filter_map(|s| s.item.as_ref())
+                    .find(|item| named(item))
+                    .map(|item| item.id.clone())
+                    .ok_or_else(not_found)?,
+            };
+            sessions
+                .iter()
+                .filter(|s| s.item.as_ref().is_some_and(|item| item.id == id))
+                .max_by_key(|s| (s.updated_at, s.key))
+                .map(|s| ChildFound::Session { key: s.key })
+                .ok_or_else(not_found)
+        }
+    }
+}
+
+/// Whether `reference` names `item`: its reference, its link, or its id.
+fn names(item: &TrackerItem, reference: &str) -> bool {
+    item.reference.as_deref() == Some(reference)
+        || item.url.as_deref() == Some(reference)
+        || item.id.to_string() == reference
+}
+
+/// Who sent a message: an agent in a session (a chat's session carries its chat, which a reply goes to), or the
+/// daemon's own notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Sender {
+    Agent { session: SessionKey, chat: Option<ChatId> },
+    Piton,
+}
+
+impl Sender {
+    /// Where an answer to this sender goes; none for the daemon.
+    pub fn recipient(&self) -> Option<Recipient> {
+        match self {
+            Sender::Agent { chat: Some(chat), .. } => Some(Recipient::Chat { chat: *chat }),
+            Sender::Agent { session, chat: None } => Some(Recipient::Session { session: *session }),
+            Sender::Piton => None,
+        }
+    }
+}
+
+/// What a message is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MessageKind {
+    /// Expects nothing back ("all done").
+    Message,
+    /// Asks for an answer, which comes back as a `reply`.
+    Question,
+    /// The answer to question `to`.
+    Reply { to: MessageId },
+    /// The daemon's report of a child's event.
+    Notice { event: events::ChildEvent },
+}
+
+/// Where a message is in its delivery. Changes only through [`Delivery::after`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Delivery {
+    /// Waiting for the recipient's pi.
+    Waiting,
+    /// Past the loop limit: shown, not delivered, until the user sends the recipient something.
+    Held,
+    /// Given to pi in a batch, until pi's custom message shows it arrived.
+    Handed,
+    /// pi has it. Unix milliseconds.
+    Delivered { at: u64 },
+}
+
+/// What happens to a message's delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryEvent {
+    /// Handed to pi in a batch.
+    HandOver,
+    /// pi's custom message with it arrived, at this time.
+    Arrived { at: u64 },
+    /// The pi it was handed to ended before it arrived: it goes again.
+    Lost,
+    /// The user sent the recipient something: a held message goes.
+    Release,
+}
+
+/// Why a delivery state doesn't take an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a {state:?} message can't take {event:?}")]
+pub struct WrongDelivery {
+    pub state: Delivery,
+    pub event: DeliveryEvent,
+}
+
+impl Delivery {
+    /// The state after `event`.
+    pub fn after(self, event: DeliveryEvent) -> Result<Delivery, WrongDelivery> {
+        let wrong = Err(WrongDelivery { state: self, event });
+        match (self, event) {
+            (Delivery::Waiting, DeliveryEvent::HandOver) => Ok(Delivery::Handed),
+            // pi's file may show a message the daemon never saw arrive (it ended right after): it has it.
+            (Delivery::Waiting | Delivery::Handed, DeliveryEvent::Arrived { at }) => Ok(Delivery::Delivered { at }),
+            (Delivery::Handed, DeliveryEvent::Lost) => Ok(Delivery::Waiting),
+            (Delivery::Held, DeliveryEvent::Release) => Ok(Delivery::Waiting),
+            (Delivery::Waiting, DeliveryEvent::Release | DeliveryEvent::Lost) => Ok(Delivery::Waiting),
+            (
+                Delivery::Delivered { .. },
+                DeliveryEvent::Arrived { .. } | DeliveryEvent::Lost | DeliveryEvent::Release,
+            ) => Ok(self),
+            (Delivery::Held, DeliveryEvent::HandOver | DeliveryEvent::Arrived { .. } | DeliveryEvent::Lost)
+            | (Delivery::Handed, DeliveryEvent::HandOver | DeliveryEvent::Release)
+            | (Delivery::Delivered { .. }, DeliveryEvent::HandOver) => wrong,
+        }
+    }
+}
+
+/// One stored message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub id: MessageId,
+    pub recipient: Recipient,
+    pub sender: Sender,
+    /// The sender's name as the recipient sees it: a chat's name, a session's title with its item's reference, "Piton".
+    pub from: String,
+    pub kind: MessageKind,
+    pub text: String,
+    /// Unix milliseconds.
+    pub sent_at: u64,
+    pub delivery: Delivery,
+}
+
+/// A message about to be stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMessage {
+    pub recipient: Recipient,
+    pub sender: Sender,
+    pub from: String,
+    pub kind: MessageKind,
+    pub text: String,
+}
+
+/// Why a message isn't sent, for the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MessageRefusal {
+    #[error("this session has no parent: its item has no Epic or parent Task, and no chat started it")]
+    NoParent,
+    #[error("{child} isn't one of this chat's children")]
+    NoSuchChild { child: String },
+    #[error("only a chat's agent messages its children")]
+    NotAChat,
+    #[error("message {id} isn't a question sent to this session")]
+    NotAQuestion { id: MessageId },
+    #[error("question {id} is answered already")]
+    AlreadyAnswered { id: MessageId },
+    #[error("the recipient's session is gone (archived or deleted)")]
+    RecipientGone,
+    #[error("the message is longer than {max} bytes")]
+    TooLong { max: usize },
+    #[error("the message is empty")]
+    Empty,
+    #[error("{message}")]
+    Failed { message: String },
+}
+
+/// The messages handed to a recipient's pi at once, as one custom message: `text` for the model, `details` for the
+/// view (the conversation item) and for knowing which arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Batch {
+    pub ids: Vec<MessageId>,
+    pub text: String,
+    pub details: BatchDetails,
+}
+
+/// A batch's structured form, kept in pi's file with the custom message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchDetails {
+    pub messages: Vec<ShownMessage>,
+}
+
+impl BatchDetails {
+    pub fn ids(&self) -> Vec<MessageId> {
+        self.messages.iter().map(|m| m.id).collect()
+    }
+}
+
+/// One message of a batch, as the recipient sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownMessage {
+    pub id: MessageId,
+    #[serde(flatten)]
+    pub kind: ShownKind,
+    pub from: From,
+    pub text: String,
+}
+
+/// A shown message's kind: what the view and the model are told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ShownKind {
+    Message,
+    Question,
+    Reply { to: MessageId },
+    Notice,
+}
+
+/// Who a shown message is from: a name, and the session or chat it links to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct From {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatId>,
+}
+
+impl Batch {
+    /// The batch of `messages`, in the order they were sent.
+    pub fn of(messages: &[Message]) -> Option<Batch> {
+        if messages.is_empty() {
+            return None;
+        }
+        let shown: Vec<ShownMessage> = messages
+            .iter()
+            .map(|m| ShownMessage {
+                id: m.id,
+                kind: match &m.kind {
+                    MessageKind::Message => ShownKind::Message,
+                    MessageKind::Question => ShownKind::Question,
+                    MessageKind::Reply { to } => ShownKind::Reply { to: *to },
+                    MessageKind::Notice { .. } => ShownKind::Notice,
+                },
+                from: match &m.sender {
+                    Sender::Agent { session, chat } => From {
+                        name: m.from.clone(),
+                        session: Some(*session),
+                        chat: *chat,
+                    },
+                    Sender::Piton => From {
+                        name: m.from.clone(),
+                        session: None,
+                        chat: None,
+                    },
+                },
+                text: m.text.clone(),
+            })
+            .collect();
+        let text = shown.iter().map(frame).collect::<Vec<_>>().join("\n\n");
+        Some(Batch {
+            ids: shown.iter().map(|m| m.id).collect(),
+            text,
+            details: BatchDetails { messages: shown },
+        })
+    }
+}
+
+/// One message as the model reads it: its sender and kind in a `<piton-message>` tag, and how to answer a question.
+fn frame(message: &ShownMessage) -> String {
+    let kind = match &message.kind {
+        ShownKind::Message => "message".to_string(),
+        ShownKind::Question => "question".to_string(),
+        ShownKind::Reply { to } => format!("reply\" to=\"{to}"),
+        ShownKind::Notice => "notice".to_string(),
+    };
+    let link = match (message.from.chat, message.from.session) {
+        (Some(chat), _) => format!(" chat=\"{chat}\""),
+        (None, Some(session)) => format!(" session=\"{session}\""),
+        (None, None) => String::new(),
+    };
+    let tail = match &message.kind {
+        ShownKind::Question => format!("\n\nAnswer with reply_to_message id={}.", message.id),
+        ShownKind::Message | ShownKind::Reply { .. } | ShownKind::Notice => String::new(),
+    };
+    format!(
+        "<piton-message id=\"{}\" kind=\"{kind}\" from=\"{}\"{link}>\n{}{tail}\n</piton-message>",
+        message.id,
+        attribute(&message.from.name),
+        message.text.trim_end()
+    )
+}
+
+/// A name as an attribute value: quotes and angle brackets can't end the tag.
+fn attribute(name: &str) -> String {
+    name.replace('"', "'").replace(['<', '>'], "")
+}
+
+/// Two agents, in either order: the pair the loop limit counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Pair(Recipient, Recipient);
+
+impl Pair {
+    pub fn of(a: Recipient, b: Recipient) -> Pair {
+        match a <= b {
+            true => Pair(a, b),
+            false => Pair(b, a),
+        }
+    }
+
+    pub fn has(&self, side: Recipient) -> bool {
+        self.0 == side || self.1 == side
+    }
+}
+
+/// Whether a new message between two agents goes or waits for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    Deliver,
+    Hold,
+}
+
+/// The loop limit's counts: messages between each pair of agents since the user last sent either of them something.
+/// Kept by the daemon until it restarts: a restart starts every count again.
+#[derive(Debug, Default)]
+pub struct Pairs(std::collections::HashMap<Pair, u32>);
+
+impl Pairs {
+    /// A message between `from` and `to`: counted, and held past the limit.
+    pub fn admit(&mut self, from: Recipient, to: Recipient) -> Admission {
+        let count = self.0.entry(Pair::of(from, to)).or_insert(0);
+        *count += 1;
+        match *count > LOOP_LIMIT {
+            true => Admission::Hold,
+            false => Admission::Deliver,
+        }
+    }
+
+    /// The user sent `side` something: every count it's part of starts again.
+    pub fn user_sent(&mut self, side: Recipient) {
+        self.0.retain(|pair, _| !pair.has(side));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(n: u32) -> TrackerItem {
+        TrackerItem {
+            id: format!("github:o/r#{n}").parse().unwrap(),
+            reference: Some(format!("#{n}")),
+            title: format!("Item {n}"),
+            url: Some(format!("https://github.com/o/r/issues/{n}")),
+        }
+    }
+
+    #[test]
+    fn a_parent_is_the_item_s_parent_entity_else_the_starting_chat() {
+        assert_eq!(
+            parent(Some(item(1)), StartedBy::Chat { chat: 9 }),
+            Ok(ParentFound::Item { item: item(1) }),
+            "the work's parent wins over who started it"
+        );
+        assert_eq!(
+            parent(None, StartedBy::Chat { chat: 9 }),
+            Ok(ParentFound::StartedBy { chat: 9 })
+        );
+        assert_eq!(parent(None, StartedBy::User), Err(MessageRefusal::NoParent));
+    }
+
+    #[test]
+    fn a_child_is_named_by_its_item_or_session() {
+        let items = [
+            ChildItem {
+                item: item(12),
+                kind: ChildKind::Task,
+            },
+            ChildItem {
+                item: item(20),
+                kind: ChildKind::Parent,
+            },
+            ChildItem {
+                item: item(13),
+                kind: ChildKind::Task,
+            },
+        ];
+        let session = |key, n: Option<u32>, at| ChildSession {
+            key,
+            item: n.map(item),
+            updated_at: at,
+        };
+        let sessions = [
+            session(5, Some(12), 100),
+            session(6, Some(12), 200),
+            session(7, None, 50),
+            session(8, Some(30), 10),
+        ];
+        let found = |wanted: Child| child(&wanted, &items, &sessions);
+        assert_eq!(
+            found(Child::Item { item: "#12".into() }),
+            Ok(ChildFound::Session { key: 6 }),
+            "the item's newest session"
+        );
+        assert_eq!(
+            found(Child::Item {
+                item: "https://github.com/o/r/issues/12".into()
+            }),
+            Ok(ChildFound::Session { key: 6 })
+        );
+        assert_eq!(
+            found(Child::Item { item: "#20".into() }),
+            Ok(ChildFound::ParentItem { item: item(20) }),
+            "an Epic or parent Task: its chat"
+        );
+        assert_eq!(
+            found(Child::Item { item: "#30".into() }),
+            Ok(ChildFound::Session { key: 8 }),
+            "a session the chat started, by its item"
+        );
+        assert!(
+            matches!(
+                found(Child::Item { item: "#13".into() }),
+                Err(MessageRefusal::NoSuchChild { .. })
+            ),
+            "a planned Task with no session yet"
+        );
+        assert!(matches!(
+            found(Child::Item { item: "#99".into() }),
+            Err(MessageRefusal::NoSuchChild { .. })
+        ));
+        assert_eq!(found(Child::Session { session: 7 }), Ok(ChildFound::Session { key: 7 }));
+        assert!(
+            matches!(
+                found(Child::Session { session: 40 }),
+                Err(MessageRefusal::NoSuchChild { .. })
+            ),
+            "not one of the chat's"
+        );
+    }
+
+    #[test]
+    fn addresses_parse_strictly() {
+        let parent: Address = serde_json::from_value(serde_json::json!({"kind": "parent"})).unwrap();
+        assert_eq!(parent, Address::Parent);
+        let child: Address =
+            serde_json::from_value(serde_json::json!({"kind": "child", "child": {"kind": "session", "session": 4}}))
+                .unwrap();
+        assert_eq!(
+            child,
+            Address::Child {
+                child: Child::Session { session: 4 }
+            }
+        );
+        assert!(
+            serde_json::from_value::<Address>(serde_json::json!({"kind": "session", "session": 4})).is_err(),
+            "no address names an arbitrary session"
+        );
+    }
+
+    fn message(id: MessageId, kind: MessageKind, sender: Sender) -> Message {
+        Message {
+            id,
+            recipient: Recipient::Chat { chat: 1 },
+            sender,
+            from: "Task #12 Fix \"login\"".into(),
+            kind,
+            text: "done\n".into(),
+            sent_at: 0,
+            delivery: Delivery::Waiting,
+        }
+    }
+
+    #[test]
+    fn delivery_moves_only_forward_and_back_to_waiting_when_lost() {
+        use Delivery::*;
+        use DeliveryEvent::*;
+        assert_eq!(Waiting.after(HandOver), Ok(Handed));
+        assert_eq!(Handed.after(Arrived { at: 5 }), Ok(Delivered { at: 5 }));
+        assert_eq!(Handed.after(Lost), Ok(Waiting));
+        assert_eq!(Held.after(Release), Ok(Waiting));
+        assert_eq!(Waiting.after(Arrived { at: 1 }), Ok(Delivered { at: 1 }));
+        assert!(Held.after(HandOver).is_err(), "a held message waits for the user");
+        assert!(Handed.after(HandOver).is_err());
+        assert!(Delivered { at: 1 }.after(HandOver).is_err());
+        assert_eq!(Delivered { at: 1 }.after(Arrived { at: 2 }), Ok(Delivered { at: 1 }));
+    }
+
+    #[test]
+    fn a_batch_frames_each_message_with_its_sender_and_how_to_answer() {
+        let agent = Sender::Agent {
+            session: 87,
+            chat: None,
+        };
+        let batch = Batch::of(&[
+            message(41, MessageKind::Question, agent.clone()),
+            message(
+                42,
+                MessageKind::Notice {
+                    event: events::ChildEvent::Ended,
+                },
+                Sender::Piton,
+            ),
+        ])
+        .unwrap();
+        assert_eq!(batch.ids, vec![41, 42]);
+        assert!(batch.text.starts_with(
+            "<piton-message id=\"41\" kind=\"question\" from=\"Task #12 Fix 'login'\" session=\"87\">\ndone\n\nAnswer with reply_to_message id=41.\n</piton-message>"
+        ));
+        assert!(
+            batch
+                .text
+                .contains("<piton-message id=\"42\" kind=\"notice\" from=\"Task #12 Fix 'login'\">")
+        );
+        assert_eq!(batch.details.ids(), vec![41, 42]);
+        assert!(Batch::of(&[]).is_none());
+        let json = serde_json::to_value(&batch.details).unwrap();
+        assert_eq!(json["messages"][0]["kind"], "question");
+        assert_eq!(json["messages"][0]["from"]["session"], 87);
+        let back: BatchDetails = serde_json::from_value(json).unwrap();
+        assert_eq!(back, batch.details);
+    }
+
+    #[test]
+    fn a_reply_names_its_question() {
+        let batch = Batch::of(&[message(
+            43,
+            MessageKind::Reply { to: 41 },
+            Sender::Agent {
+                session: 9,
+                chat: Some(2),
+            },
+        )])
+        .unwrap();
+        assert!(batch.text.contains("kind=\"reply\" to=\"41\""));
+        assert!(batch.text.contains("chat=\"2\""));
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_sender_s_chat_else_its_session() {
+        assert_eq!(
+            Sender::Agent {
+                session: 3,
+                chat: Some(7)
+            }
+            .recipient(),
+            Some(Recipient::Chat { chat: 7 })
+        );
+        assert_eq!(
+            Sender::Agent { session: 3, chat: None }.recipient(),
+            Some(Recipient::Session { session: 3 })
+        );
+        assert_eq!(Sender::Piton.recipient(), None);
+    }
+
+    #[test]
+    fn the_loop_limit_counts_each_pair_both_ways_until_the_user_sends() {
+        let parent = Recipient::Chat { chat: 1 };
+        let child = Recipient::Session { session: 5 };
+        let other = Recipient::Session { session: 6 };
+        let mut pairs = Pairs::default();
+        for n in 0..LOOP_LIMIT {
+            let (from, to) = match n % 2 {
+                0 => (child, parent),
+                _ => (parent, child),
+            };
+            assert_eq!(pairs.admit(from, to), Admission::Deliver, "message {n}");
+        }
+        assert_eq!(pairs.admit(child, parent), Admission::Hold);
+        assert_eq!(
+            pairs.admit(other, parent),
+            Admission::Deliver,
+            "another pair has its own count"
+        );
+        pairs.user_sent(child);
+        assert_eq!(pairs.admit(parent, child), Admission::Deliver);
+    }
+}

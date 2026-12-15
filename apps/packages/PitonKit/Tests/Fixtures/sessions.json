@@ -35,7 +35,8 @@
         "updated_at": 4
       },
       "updated_at": 2,
-      "message_at": 1700000000500
+      "message_at": 1700000000500,
+      "messages_waiting": 2
     },
     {
       "key": 8,

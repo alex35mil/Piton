@@ -13,6 +13,7 @@ public enum ItemDisplay: Sendable, Hashable, Identifiable {
     case other(OtherItem)
     case rotation(RotationItem)
     case carryOver(CarryOverItem)
+    case agentMessage(AgentMessageItem)
 
     public init(_ item: Item) {
         self.init(item, previous: nil)
@@ -26,7 +27,8 @@ public enum ItemDisplay: Sendable, Hashable, Identifiable {
             let before: AssistantDisplay? =
                 switch previous {
                 case .assistant(let display)?: display
-                case .user?, .tool?, .summary?, .notice?, .run?, .other?, .rotation?, .carryOver?, nil: nil
+                case .user?, .tool?, .summary?, .notice?, .run?, .other?, .rotation?, .carryOver?, .agentMessage?, nil:
+                    nil
                 }
             self = .assistant(AssistantDisplay(message, previous: before))
         case .tool(let tool): self = .tool(ToolDisplay(tool))
@@ -36,6 +38,7 @@ public enum ItemDisplay: Sendable, Hashable, Identifiable {
         case .other(let other): self = .other(other)
         case .rotation(let rotation): self = .rotation(rotation)
         case .carryOver(let carried): self = .carryOver(carried)
+        case .agentMessage(let messages): self = .agentMessage(messages)
         }
     }
 
@@ -51,6 +54,7 @@ public enum ItemDisplay: Sendable, Hashable, Identifiable {
         case .other(let item): .other(item)
         case .rotation(let item): .rotation(item)
         case .carryOver(let item): .carryOver(item)
+        case .agentMessage(let item): .agentMessage(item)
         }
     }
 
@@ -65,6 +69,7 @@ public enum ItemDisplay: Sendable, Hashable, Identifiable {
         case .other(let item): item.id
         case .rotation(let item): item.id
         case .carryOver(let item): item.id
+        case .agentMessage(let item): item.id
         }
     }
 }
