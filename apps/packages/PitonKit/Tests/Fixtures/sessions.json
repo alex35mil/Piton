@@ -199,8 +199,12 @@
         "title": "Login rework",
         "kind": "epic"
       },
-      "session": 7,
+      "chat": 3,
       "children": [
+        {
+          "kind": "session",
+          "session": 7
+        },
         {
           "kind": "session",
           "session": 8
@@ -214,8 +218,11 @@
               "title": "Sessions API",
               "kind": "task"
             },
-            "session": 9,
             "children": [
+              {
+                "kind": "session",
+                "session": 9
+              },
               {
                 "kind": "session",
                 "session": 10
@@ -224,6 +231,63 @@
           }
         }
       ]
+    }
+  ],
+  "chats": [
+    {
+      "chat": 1,
+      "scope": {
+        "kind": "app"
+      },
+      "name": "Piton",
+      "favorite": false
+    },
+    {
+      "chat": 2,
+      "scope": {
+        "kind": "project",
+        "source": "/Users/me/Projects/app"
+      },
+      "name": "app's Agent",
+      "session": {
+        "key": 13,
+        "project": "/Users/me/Projects/app",
+        "checkout": {
+          "kind": "source"
+        },
+        "workspace": "/Users/me/Projects/app",
+        "runtime": "sandbox",
+        "reviewer": {
+          "kind": "follow"
+        },
+        "state": "live",
+        "status": "working",
+        "active_at": 1700000000000,
+        "clients": 2,
+        "pid": 4242,
+        "pi_id": "01a1-session",
+        "pi_file": "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl",
+        "updated_at": 2,
+        "message_at": 1793350000000
+      },
+      "message_at": 1793350000000,
+      "favorite": true
+    },
+    {
+      "chat": 3,
+      "scope": {
+        "kind": "parent",
+        "source": "/Users/me/Projects/app",
+        "item": {
+          "id": "github:me/app#10",
+          "reference": "#10",
+          "title": "Login rework"
+        }
+      },
+      "name": "Login rework",
+      "parent": "epic",
+      "message_at": 1793340000000,
+      "favorite": false
     }
   ]
 }

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::{StateError, db::State, sqlite};
 use crate::{
@@ -181,6 +181,19 @@ impl State {
             )
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())
+    }
+
+    /// Whether a session was ever created in `source`.
+    pub fn project_used(&self, source: &Path) -> Result<bool, StateError> {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM projects WHERE source = ?1",
+                params![source.to_string_lossy()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(|source| sqlite(self.path(), source))
     }
 
     /// The `limit` most recently used projects, newest first.
@@ -436,9 +449,11 @@ mod tests {
     fn recent_projects_newest_first() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
+        assert!(!state.project_used(Path::new("/a")).unwrap());
         state.use_project(Path::new("/a"), 1).unwrap();
         state.use_project(Path::new("/b"), 2).unwrap();
         state.use_project(Path::new("/a"), 3).unwrap();
+        assert!(state.project_used(Path::new("/a")).unwrap());
         let recent: Vec<_> = state
             .recent_projects(10)
             .unwrap()

@@ -1,0 +1,35 @@
+{
+  "type": "conversation_history",
+  "session": 1,
+  "items": [
+    {
+      "type": "user",
+      "id": 4294967297,
+      "timestamp": 1793340000000,
+      "content": "remember solarized"
+    },
+    {
+      "type": "rotation",
+      "id": 8589934591,
+      "started_at": 1793350000000,
+      "reason": "clear"
+    },
+    {
+      "type": "rotation",
+      "id": 12884901887,
+      "started_at": 1793360000000
+    },
+    {
+      "type": "carry_over",
+      "id": 12884901888,
+      "exchanges": [
+        {
+          "user": "remember solarized",
+          "assistant": "Saved."
+        }
+      ],
+      "ended": 1793340000500
+    }
+  ],
+  "has_more": false
+}

@@ -1,20 +1,28 @@
 //! Chat operations, one function each, for every caller: the apps' view protocol (`apps/chats.rs`) and a chat
 //! session's channel (`agent/chats.rs`). A chat runs through the creation route like any session, owned by the chat
 //! (`Caller::Chat`); the daemon follows its pi's files into the chain, rotates it between runs, and archives what it
-//! leaves. See "Chats" in docs/design.md.
+//! leaves. See "Chats" in docs/design.md. The apps' list of chats is [`list`]; an Epic's or parent Task's work starting in
+//! its chat is [`parents`].
+
+mod history;
+mod list;
+mod parents;
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+pub use list::ChatEntry;
+pub(in crate::daemon) use list::chat_name;
+pub(in crate::daemon) use parents::ItemStart;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Caller, Created, Daemon, RouteError, route::CreateRequest};
 use crate::{
     chat::{
-        ChainChange, Chat, ChatError, ChatId, ChatScope, Settings,
+        ChainChange, Chat, ChatError, ChatId, ChatScope, Place, Rotation, Settings,
         archive::{self, Turn},
         memory::{self, Memory, MemoryView},
         rotation::{self, Decision, Moment},
@@ -60,22 +68,6 @@ pub struct Previous {
     pub ended_at: u64,
 }
 
-/// One page of a chat's earlier sessions, newest first: each with its dated boundary and its items.
-#[derive(Debug, Clone, Serialize)]
-pub struct HistoryPage {
-    pub sessions: Vec<HistorySession>,
-    pub has_more: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct HistorySession {
-    pub file: PathBuf,
-    pub started_at: u64,
-    pub ended_at: u64,
-    /// The session view's items, as `conversation.history` carries them.
-    pub items: Value,
-}
-
 /// Why a chat request is refused: the chat's own refusal, or the route's.
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(untagged)]
@@ -105,13 +97,17 @@ pub fn app_chat_folder(home: &Path, env: &crate::launch::Env) -> PathBuf {
     data.join("piton/chat")
 }
 
+/// How much of each side of a memory entry's source exchange the apps get.
+const SOURCE_CHARS: usize = 2_000;
+
 /// How long the rotation before a prompt waits for pi to name its new file.
 const ROTATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Daemon {
-    /// Opens the chat of `scope`: checks its project (the apps' roots; a parent's item against the project's
-    /// relations), finds or saves the chat. No pi starts.
-    pub fn open_chat(&self, scope: ChatScope, caller: Caller) -> Result<ChatView> {
+    /// Opens the chat of `scope`: checks its project (the apps' roots) and a parent's item (what starting it would
+    /// start, `item_start`: the relations' kind, else the tracker's, so an Epic not recorded yet opens too), finds or
+    /// saves the chat. No pi starts.
+    pub async fn open_chat(self: &Arc<Self>, scope: ChatScope, caller: Caller) -> Result<ChatView> {
         let scope = match scope {
             ChatScope::App => ChatScope::App,
             ChatScope::Project { source } => ChatScope::Project {
@@ -119,17 +115,56 @@ impl Daemon {
             },
             ChatScope::Parent { source, item } => {
                 let source = self.chat_source(&source, caller)?;
-                if !self.parents(&source).iter().any(|parent| parent.item == item.id) {
-                    return Err(ChatError::NotAParent {
-                        reference: item.reference.clone().unwrap_or_else(|| item.title.clone()),
+                match self.item_start(&source, &item).await? {
+                    ItemStart::ParentChat => {}
+                    ItemStart::Session => {
+                        return Err(ChatError::NotAParent {
+                            reference: item.reference.clone().unwrap_or_else(|| item.title.clone()),
+                        }
+                        .into());
                     }
-                    .into());
                 }
                 ChatScope::Parent { source, item }
             }
         };
-        let chat = lock(&self.state).chat_for(&scope, session::now_ms())?;
-        self.chat_view(&chat)
+        let daemon = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let chat = daemon.save_chat(&scope)?;
+            daemon.chat_view(&chat)
+        })
+        .await
+        .map_err(|e| self.chat_failed(&e.to_string()))?
+    }
+
+    /// The chat of `scope` to use now: saved when it's new, and listed again when it was in History (opening or starting
+    /// a parent whose worker was deleted is working on it again, as Restore would). The list is sent again for either.
+    fn save_chat(&self, scope: &ChatScope) -> Result<Chat> {
+        let (chat, new) = {
+            let state = lock(&self.state);
+            let known = state.chat_known(scope)?;
+            (state.chat_for(scope, session::now_ms())?, !known)
+        };
+        let chat = self.in_use(chat)?;
+        if new {
+            // A chat the list didn't have.
+            let _ = self.list_changed.send(());
+        }
+        Ok(chat)
+    }
+
+    /// `chat`, used now: one in History is listed again (and the list sent), so a chat never runs unlisted, whoever
+    /// sends to it (an open, a parent's Start, a message an outbox kept).
+    pub(super) fn in_use(&self, mut chat: Chat) -> Result<Chat> {
+        match chat.place {
+            Place::Listed => {}
+            Place::InHistory { .. } => {
+                chat.place = Place::Listed;
+                lock(&self.state).put_chat(&chat)?;
+                crate::log!("chat {}: back from History: it's in use again", chat.id);
+                let _ = self.list_changed.send(());
+            }
+        }
+        Ok(chat)
     }
 
     /// A project's source checkout, as a chat names it: the checkout the path is in, held to the roots for the apps.
@@ -138,7 +173,7 @@ impl Daemon {
         Ok(source)
     }
 
-    fn chat(&self, id: ChatId) -> Result<Chat> {
+    pub(super) fn chat(&self, id: ChatId) -> Result<Chat> {
         lock(&self.state)
             .chat(id)?
             .ok_or(ChatRequestError::Chat(ChatError::Unknown { chat: id }))
@@ -185,15 +220,18 @@ impl Daemon {
     }
 
     /// Sends a message to the chat: its session is created on the first one (through the creation route, where the
-    /// chat runs), resumed when it stopped, and rotated first when the gap since its last message passed the idle gap.
+    /// chat runs), resumed when it stopped, and rotated first when the gap since its last message passed the idle gap
+    /// (only before a prompt to an idle session: a steer or follow-up joins the run going on). `mode` is as in
+    /// `session.send`.
     pub async fn chat_send(
         self: &Arc<Self>,
         id: ChatId,
         message_id: String,
         text: String,
+        mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
-        let chat = self.chat(id)?;
+        let chat = self.in_use(self.chat(id)?)?;
         let record = chat.session.and_then(|key| self.records.get(key));
         let key = match record {
             // A session it can run: live, or stopped, which resumes.
@@ -208,14 +246,14 @@ impl Daemon {
             }
             // None yet, or its worker was deleted: a new one.
             Some(_) | None => {
-                return self.start_chat_session(&chat, text).await;
+                return self.start_chat_session(&chat, text, draft).await;
             }
         };
         let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
             state: "chat",
             message: e.to_string(),
         })?;
-        if matches!(handle.snapshot().status, SessionStatus::Idle) {
+        if matches!(handle.snapshot().status, SessionStatus::Idle) && matches!(mode, session::SendMode::Prompt) {
             let settings = self.chat_settings(&chat.scope);
             let decision = rotation::decide(
                 &settings,
@@ -223,7 +261,7 @@ impl Daemon {
                 Moment::BeforePrompt { now: session::now_ms() },
             )?;
             match decision {
-                Decision::Rotate => self.rotate(&chat, &handle).await?,
+                Decision::Rotate(reason) => self.rotate(&chat, &handle, reason).await?,
                 Decision::Keep => {}
             }
         }
@@ -238,7 +276,7 @@ impl Daemon {
                 message: message_id,
                 text,
                 images,
-                mode: session::SendMode::Prompt,
+                mode,
             },
             reply,
         };
@@ -261,8 +299,14 @@ impl Daemon {
     }
 
     /// A chat's first session (or a new one after its worker was deleted), created through the route with the first
-    /// message as its prompt, where the chat runs.
-    async fn start_chat_session(self: &Arc<Self>, chat: &Chat, text: String) -> Result<Value> {
+    /// message as its prompt, where the chat runs. A new session's draft (an Epic's first prompt, `parents`) is moved
+    /// to where the chat runs and created from, so its images go with the prompt; any other message is sent as text.
+    async fn start_chat_session(
+        self: &Arc<Self>,
+        chat: &Chat,
+        text: String,
+        draft: Option<session::DraftKey>,
+    ) -> Result<Value> {
         let (project, checkout, runtime, item) = self.chat_placement(&chat.scope).await?;
         let target = super::drafts::TargetRequest::NewSession {
             project,
@@ -271,35 +315,40 @@ impl Daemon {
             item,
             choice: None,
         };
-        let title = Some(match &chat.scope {
-            ChatScope::App => "Piton".to_string(),
-            ChatScope::Project { source } => format!(
-                "{} chat",
-                source
-                    .file_name()
-                    .map_or_else(|| source.display().to_string(), |n| n.to_string_lossy().into_owned())
-            ),
-            ChatScope::Parent { item, .. } => item.title.clone(),
+        let caller = Caller::Chat { chat: chat.id };
+        let new_session_draft = draft.and_then(|key| self.drafts.get(&key)).filter(|d| match d.target {
+            session::DraftTarget::NewSession { .. } => true,
+            session::DraftTarget::Session { .. } => false,
         });
-        let created = self
-            .create_session(
-                CreateRequest::Direct {
-                    target: Box::new(target),
-                    text,
-                    title,
-                },
-                Caller::Chat { chat: chat.id },
-            )
-            .await?;
+        let request = match new_session_draft {
+            // Titled from its item by the route: a parent's chat is named by its item's title too.
+            Some(kept) => {
+                let moved = self.retarget_draft(&kept.key, target, caller)?;
+                CreateRequest::Draft {
+                    draft: moved.key,
+                    expected: Box::new(moved.target),
+                }
+            }
+            None => CreateRequest::Direct {
+                target: Box::new(target),
+                text,
+                title: Some(list::chat_name(&chat.scope)),
+            },
+        };
+        let created = self.create_session(request, caller).await?;
         match created {
             Created::Session(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
                 lock(&self.state).set_chat_session(chat.id, entry.key)?;
                 crate::log!("chat {}: session {} created", chat.id, entry.key);
+                // The list carries the chat's session.
+                let _ = self.list_changed.send(());
                 Ok(json!({"session": entry.key}))
             }
             Created::TrustNeeded(needed) => Ok(json!({"trust_needed": needed})),
+            // A chat's own session is never rerouted (`create_session` matches its caller).
+            Created::Chat(other) => Err(self.chat_failed(&format!("the session went to chat {other}"))),
         }
     }
 
@@ -374,7 +423,7 @@ impl Daemon {
             // Nothing runs: the next message starts a new session on its own only when there's none; a stopped one
             // resumes, so it's resumed here to clear it.
             None => match chat.session.and_then(|key| self.records.get(key)) {
-                Some(record) if record.workspace().is_some() && decision == Decision::Rotate => {
+                Some(record) if record.workspace().is_some() && matches!(decision, Decision::Rotate(_)) => {
                     self.resume_session(record.key, Caller::Chat { chat: id }).await?;
                     self.await_live(record.key).await.map_err(|e| RouteError::WrongState {
                         state: "chat",
@@ -385,19 +434,22 @@ impl Daemon {
             },
         };
         match decision {
-            Decision::Rotate => {
+            Decision::Rotate(reason) => {
                 if !matches!(handle.snapshot().status, SessionStatus::Idle) {
                     return Err(ChatError::Busy.into());
                 }
-                self.rotate(&chat, &handle).await?;
+                self.rotate(&chat, &handle, reason).await?;
                 Ok(json!({"cleared": true}))
             }
             Decision::Keep => Ok(json!({"cleared": false})),
         }
     }
 
-    /// Starts a new conversation in the chat's pi and waits until the record follows its file.
-    async fn rotate(&self, chat: &Chat, handle: &session::SessionHandle) -> Result<()> {
+    /// Starts a new conversation in the chat's pi for `reason`, waits until the chain follows its file, and records why
+    /// the new link started.
+    async fn rotate(&self, chat: &Chat, handle: &session::SessionHandle, reason: Rotation) -> Result<()> {
+        // The new conversation's items take the next place's range, before pi switches and the view rebuilds.
+        self.number_next_conversation(chat, handle);
         let (reply, rx) = tokio::sync::oneshot::channel();
         handle
             .tx
@@ -417,9 +469,15 @@ impl Daemon {
         let mut changed = self.list_changed.subscribe();
         let deadline = tokio::time::Instant::now() + ROTATION_TIMEOUT;
         loop {
-            let now = self.chat(chat.id)?;
-            if now.current().map(|link| &link.file) != before.as_ref() {
-                crate::log!("chat {}: rotated", chat.id);
+            let mut now = self.chat(chat.id)?;
+            if let Some(file) = now.current().map(|link| link.file.clone())
+                && Some(&file) != before.as_ref()
+            {
+                if now.rotated(&file, reason) {
+                    lock(&self.state).put_chat(&now)?;
+                    let _ = self.list_changed.send(());
+                }
+                crate::log!("chat {}: rotated ({})", chat.id, reason.as_str());
                 return Ok(());
             }
             if tokio::time::timeout_at(deadline, changed.recv()).await.is_err() {
@@ -441,9 +499,9 @@ impl Daemon {
                 context_tokens: settled.context_tokens,
             };
             match rotation::decide(&settings, current.current(), moment) {
-                Ok(Decision::Rotate) => {
+                Ok(Decision::Rotate(reason)) => {
                     if let Some(handle) = daemon.session(key)
-                        && let Err(e) = daemon.rotate(&current, &handle).await
+                        && let Err(e) = daemon.rotate(&current, &handle, reason).await
                     {
                         crate::log!("chat {chat}: can't rotate past its budget: {e}");
                     }
@@ -484,6 +542,20 @@ impl Daemon {
             crate::log!("chat {id}: can't save its chain: {e}");
         }
         drop(state);
+        if changed {
+            // The list carries the chat's session and its last message.
+            let _ = self.list_changed.send(());
+            self.tell_earlier(&chat);
+        }
+        // A new file the daemon didn't ask for (pi's own new conversation, from an extension): the view numbers its
+        // next rebuild from the file's place. A daemon rotation set it before asking (`rotate`), so this repeats it.
+        if closed.is_some()
+            && let Some(handle) = self.session(key)
+        {
+            let _ = handle.tx.send(SessionCmd::NumberNextFrom {
+                base: session::chat_base(chat.chain.len() - 1),
+            });
+        }
         if let Some(file) = closed {
             self.spawn_archive(id, chat.scope.clone(), file);
         }
@@ -542,36 +614,7 @@ impl Daemon {
         }
     }
 
-    /// A page of the chat's earlier sessions, newest first, older than `before` (a file's `ended_at`) when given. The
-    /// current session's own conversation pages through `conversation.history`.
-    pub async fn chat_history(&self, id: ChatId, before: Option<u64>, limit: usize) -> Result<HistoryPage> {
-        let chat = self.chat(id)?;
-        let mut earlier: Vec<_> = chat
-            .chain
-            .iter()
-            .filter_map(|link| link.ended_at.map(|ended| (link.clone(), ended)))
-            .filter(|(link, ended)| link.last_message_at.is_some() && before.is_none_or(|b| *ended < b))
-            .collect();
-        earlier.reverse();
-        let has_more = earlier.len() > limit;
-        let page: Vec<_> = earlier.into_iter().take(limit).collect();
-        let key = chat.session.unwrap_or_default();
-        let sessions = tokio::task::spawn_blocking(move || {
-            page.into_iter()
-                .map(|(link, ended_at)| HistorySession {
-                    items: session::file_items(key, &link.file),
-                    file: link.file,
-                    started_at: link.started_at,
-                    ended_at,
-                })
-                .collect()
-        })
-        .await
-        .map_err(|e| self.chat_failed(&e.to_string()))?;
-        Ok(HistoryPage { sessions, has_more })
-    }
-
-    fn memory_path(&self, chat: ChatId) -> PathBuf {
+    pub(super) fn memory_path(&self, chat: ChatId) -> PathBuf {
         self.config()
             .state_dir()
             .join("chats")
@@ -589,6 +632,38 @@ impl Daemon {
         let chat = self.chat(id)?;
         let settings = self.chat_settings(&chat.scope);
         Ok(self.load_memory(id)?.view(settings.memory()))
+    }
+
+    /// The exchange memory entry `entry` cites, for the apps' memory editor: the turn of the chat's pi file the agent
+    /// saved it from, capped like a history read. `None` for an entry the user wrote; refused for one whose file isn't
+    /// in the chat's chain any more (`not_in_chain`) or can't be read.
+    pub async fn chat_memory_exchange(&self, id: ChatId, entry: u32) -> Result<Option<Turn>> {
+        let chat = self.chat(id)?;
+        let memory = self.load_memory(id)?;
+        let found = memory
+            .entries
+            .iter()
+            .find(|e| e.id == entry)
+            .ok_or(ChatError::from(memory::MemoryError::NoEntry { id: entry }))?;
+        let (name, turn) = match &found.source {
+            memory::Source::User => return Ok(None),
+            memory::Source::Session { file, turn } => (file.clone(), *turn),
+        };
+        // The entry names its file by name: the chain has its path.
+        let file = chat
+            .chain
+            .iter()
+            .map(|link| link.file.clone())
+            .find(|path| path.file_name().is_some_and(|n| n.to_string_lossy() == name))
+            .ok_or(ChatError::NotInChain { file: name.into() })?;
+        let read = tokio::task::spawn_blocking(move || archive::turns_of(&file))
+            .await
+            .map_err(|e| self.chat_failed(&e.to_string()))?
+            .map_err(|e| self.chat_failed(&format!("can't read the entry's session: {e}")))?;
+        Ok(read
+            .into_iter()
+            .find(|t| t.turn == turn)
+            .map(|t| t.capped(SOURCE_CHARS)))
     }
 
     /// Changes one entry of the chat's memory, as `writer`.

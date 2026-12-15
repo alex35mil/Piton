@@ -68,6 +68,26 @@ pub struct ParentRecord {
     pub kind: ParentKind,
     /// Its children's items, planned and started, in plan order.
     pub children: Vec<TrackerItemId>,
+    /// Its item's Status as last kept; none when nothing has said.
+    pub status: Option<super::TrackerItemStatus>,
+}
+
+impl ParentRecord {
+    /// Whether its work is still going: not Done or Canceled. A Status nothing has said, or one the configuration
+    /// doesn't map, counts as going.
+    pub fn open(&self) -> bool {
+        use super::{Lifecycle, TrackerItemStatus};
+        match &self.status {
+            Some(TrackerItemStatus::Lifecycle {
+                lifecycle: Lifecycle::Done | Lifecycle::Canceled,
+            }) => false,
+            Some(TrackerItemStatus::Lifecycle {
+                lifecycle: Lifecycle::Backlog | Lifecycle::Todo | Lifecycle::InProgress | Lifecycle::InReview,
+            })
+            | Some(TrackerItemStatus::Unmapped { .. })
+            | None => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -75,4 +95,28 @@ pub struct ParentRecord {
 pub enum ParentKind {
     Epic,
     Task,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relations::{Lifecycle, TrackerItemStatus};
+
+    #[test]
+    fn a_parent_is_going_until_done_or_canceled() {
+        let parent = |status| ParentRecord {
+            item: "github:o/r#1".parse().unwrap(),
+            reference: Some("#1".into()),
+            title: "E".into(),
+            kind: ParentKind::Epic,
+            children: Vec::new(),
+            status,
+        };
+        let lifecycle = |lifecycle| Some(TrackerItemStatus::Lifecycle { lifecycle });
+        assert!(parent(None).open(), "nothing said yet");
+        assert!(parent(lifecycle(Lifecycle::InProgress)).open());
+        assert!(parent(Some(TrackerItemStatus::Unmapped { name: "Blocked".into() })).open());
+        assert!(!parent(lifecycle(Lifecycle::Done)).open());
+        assert!(!parent(lifecycle(Lifecycle::Canceled)).open());
+    }
 }

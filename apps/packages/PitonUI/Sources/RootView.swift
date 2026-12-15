@@ -128,9 +128,12 @@ public struct RootView: View {
         // The new-session flow, a picker over the window like the palette: it joins the modal stack itself.
         .overlay {
             if let start = actions.picking {
-                NewSessionPicker(store: store, start: start) { chosen in
+                NewSessionPicker(store: store, start: start) { outcome in
                     actions.picking = nil
-                    actions.selected = .newSession(NewPrompt(chosen))
+                    switch outcome {
+                    case .prompt(let chosen): actions.selected = .newSession(NewPrompt(chosen))
+                    case .projectChat(let project): Task { await actions.openChat(.project(source: project)) }
+                    }
                 } showSession: { key in
                     actions.picking = nil
                     actions.select(key)
@@ -158,6 +161,23 @@ public struct RootView: View {
                 .modalKeys()
         }
         .modalDismissal(isPresented: actions.refreshingCredentials) { actions.refreshingCredentials = false }
+        .sheet(item: $actions.editingMemory) { chat in
+            MemoryEditorView(store: store, chat: chat) { actions.editingMemory = nil }
+                .modalKeys()
+        }
+        .modalDismissal(isPresented: actions.editingMemory != nil) { actions.editingMemory = nil }
+        // The floating chat on the iPhone: a half-height sheet (elsewhere it floats over the main area).
+        .sheet(
+            isPresented: Binding(
+                get: { actions.floating != nil && FloatingChat.Presentation.current == .sheet },
+                set: { if !$0 { actions.floating = nil } })
+        ) {
+            if let chat = actions.floating {
+                FloatingChat(store: store, chat: chat, presentation: .sheet)
+                    .presentationDetents([.medium, .large])
+                    .modalKeys()
+            }
+        }
         .overlay {
             // It joins the modal stack itself (`PitonPicker`), under the id its key handling checks.
             if let path = actions.palette {
@@ -204,11 +224,26 @@ public struct RootView: View {
             if let old { store.unwatch(old) }
             if let new { store.watch(new) }
         }
+        // The floating chat's session, while it shows a live one: watched beside the selection (the store counts
+        // screens, so the same session on both is one watch).
+        .onChange(of: floatingWatched, initial: true) { old, new in
+            guard old != new else { return }
+            if let old { store.unwatch(old) }
+            if let new { store.watch(new) }
+        }
     }
 
-    /// The selected session while it's live.
+    /// The floating chat's session while it's live.
+    private var floatingWatched: SessionKey? {
+        guard let chat = actions.floating, let session = store.chat(chat)?.session, session.live != nil else {
+            return nil
+        }
+        return session.key
+    }
+
+    /// The selected session while it's live: a chat's too.
     private var watched: SessionKey? {
-        guard let selection, store.sessions.first(where: { $0.key == selection })?.live != nil else { return nil }
+        guard let selection, store.entry(selection)?.live != nil else { return nil }
         return selection
     }
 
@@ -245,9 +280,17 @@ public struct RootView: View {
         }
     }
 
-    /// The selected session in the conversation column, with its widgets (`SessionLayout`).
+    /// The selected session in the conversation column, with its widgets (`SessionLayout`), and the floating chat over
+    /// it: the main area only, so the sidebar stays as it is.
     private var sessionDetail: some View {
         SessionLayout(store: store, session: shownSession) { selectedDetail }
+            .overlay {
+                if let chat = actions.floating, FloatingChat.Presentation.current == .floating {
+                    FloatingChat(store: store, chat: chat, presentation: .floating)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: actions.floating)
     }
 
     /// The session whose context the widgets show: the selected one while its conversation shows (it's live). A session
@@ -260,15 +303,25 @@ public struct RootView: View {
                 if case .newSession(let shown) = actions.selected, shown.id == prompt.id {
                     actions.selected = .newSession(shown.sent)
                 }
-            } created: { key in
-                actions.select(key)
+            } created: { shown in
+                switch shown {
+                case .session(let key): actions.select(key)
+                case .chat(let chat): actions.select(chat: chat)
+                case .newSession: break
+                }
             }
             .id(prompt.id)
             .canvasBars()
             #if os(iOS)
                 .toolbar(.hidden, for: .tabBar)
             #endif
-        } else if let selection, store.sessions.contains(where: { $0.key == selection }) {
+        } else if let chat = actions.selectedChat {
+            ChatView(store: store, chat: chat)
+                .canvasBars()
+                #if os(iOS)
+                    .toolbar(.hidden, for: .tabBar)
+                #endif
+        } else if let selection, store.entry(selection) != nil {
             SessionView(store: store, session: selection)
                 .id(selection)
                 .canvasBars()

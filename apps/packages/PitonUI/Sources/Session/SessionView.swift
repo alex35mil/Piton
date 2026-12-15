@@ -2,10 +2,20 @@ import PitonKit
 import SwiftUI
 
 /// One session: a live one's conversation; otherwise its state (`SessionStateView`): its progress, a failure, or
-/// Resume.
+/// Resume. A standalone session has its title and its menu in the toolbar; a chat's session shows the chat's own
+/// (`ChatView`), so it leaves them out (`chrome: .none`).
 public struct SessionView: View {
+    /// What the session puts in the window's bar.
+    enum Chrome {
+        /// Its title and its menu (`SessionMenuItems`).
+        case session
+        /// Nothing: the screen around it has its own (a chat's).
+        case none
+    }
+
     let store: Store
     let session: SessionKey
+    var chrome: Chrome = .session
     @Environment(ActionHandler.self) private var actions
     @Environment(\.imageLibraries) private var images
 
@@ -14,9 +24,22 @@ public struct SessionView: View {
         self.session = session
     }
 
-    private var entry: SessionEntry? { store.sessions.first { $0.key == session } }
+    init(store: Store, session: SessionKey, chrome: Chrome) {
+        self.store = store
+        self.session = session
+        self.chrome = chrome
+    }
+
+    private var entry: SessionEntry? { store.entry(session) }
 
     public var body: some View {
+        switch chrome {
+        case .session: content.sessionChrome(store: store, entry: entry, actions: actions)
+        case .none: content
+        }
+    }
+
+    private var content: some View {
         Group {
             if let entry, entry.live == nil {
                 // One view per run: a first run's box stays put (and keeps what's typed) from its steps to its failure
@@ -28,35 +51,42 @@ public struct SessionView: View {
                     images: images?.library(for: session) ?? ImageLibrary(store: store))
             }
         }
-        .navigationTitle(entry?.displayTitle ?? "Session")
-        #if os(iOS)
-            // Inline: a large title stays over the conversation's top and never collapses, since the conversation's scroll view
-            // isn't the one the navigation bar tracks.
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .toolbar {
-            // Everything that can be done to the session, in one menu.
-            ToolbarItem(placement: .primaryAction) {
-                if let entry {
-                    Menu {
-                        #if os(iOS)
-                            // Here, not in `SessionMenuItems`: the list's rows show those too, for a session that
-                            // may not be on screen. Only beside a conversation: a centered screen has no panel. The Mac's
-                            // panel is always shown.
-                            if entry.live != nil {
-                                Button("Context", systemImage: "sidebar.right") {
-                                    withAnimation(.easeOut(duration: 0.2)) { actions.contextShown = true }
+    }
+}
+
+extension View {
+    /// A standalone session's bar: its title, and every action on it in one menu.
+    fileprivate func sessionChrome(store: Store, entry: SessionEntry?, actions: ActionHandler) -> some View {
+        self
+            .navigationTitle(entry?.displayTitle ?? "Session")
+            #if os(iOS)
+                // Inline: a large title stays over the conversation's top and never collapses, since the conversation's scroll view
+                // isn't the one the navigation bar tracks.
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                // Everything that can be done to the session, in one menu.
+                ToolbarItem(placement: .primaryAction) {
+                    if let entry {
+                        Menu {
+                            #if os(iOS)
+                                // Here, not in `SessionMenuItems`: the list's rows show those too, for a session that
+                                // may not be on screen. Only beside a conversation: a centered screen has no panel. The Mac's
+                                // panel is always shown.
+                                if entry.live != nil {
+                                    Button("Context", systemImage: "sidebar.right") {
+                                        withAnimation(.easeOut(duration: 0.2)) { actions.contextShown = true }
+                                    }
+                                    Divider()
                                 }
-                                Divider()
-                            }
-                        #endif
-                        SessionMenuItems(store: store, session: entry)
-                    } label: {
-                        Label("Session", systemImage: "ellipsis.circle")
+                            #endif
+                            SessionMenuItems(store: store, session: entry)
+                        } label: {
+                            Label("Session", systemImage: "ellipsis.circle")
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -136,7 +166,7 @@ struct ConversationView: View {
     }
 
     private var model: SessionModel? { store.models[session] }
-    private var live: LiveSession? { store.sessions.first { $0.key == session }?.live }
+    private var live: LiveSession? { store.entry(session)?.live }
 
     var body: some View {
         // The box over the conversation's bottom (a safe-area inset), so the conversation shows through around it: the conversation's
@@ -566,7 +596,7 @@ private struct LiveBox: View {
             // live session's choice isn't kept, so the project's default could name another model).
             ModelControls(
                 store: store, source: .live(session), project: nil,
-                choice: store.sessions.first { $0.key == session }?.choice ?? .defaults,
+                choice: store.entry(session)?.choice ?? .defaults,
                 current: model?.state.map { ($0.model, $0.thinkingLevel) }
             ) { choice in change(choice) }
         }
@@ -577,7 +607,7 @@ private struct LiveBox: View {
     private func takeBack(_ message: Store.Outgoing) {
         guard store.withdraw(message.id, for: .edit) != nil else { return }
         if message.draft != nil {
-            attachments.follow(store.sessions.first { $0.key == session }?.draft?.images)
+            attachments.follow(store.entry(session)?.draft?.images)
             attachments.restore()
         }
         draft.edit(message.text)
@@ -599,7 +629,7 @@ private struct LiveBox: View {
     }
 
     private var isWorking: Bool {
-        let live = store.sessions.first { $0.key == session }?.live
+        let live = store.entry(session)?.live
         switch model?.state?.status ?? live?.status ?? .idle {
         case .working, .needsInput: return true
         case .idle, .stopping: return false
@@ -610,7 +640,7 @@ private struct LiveBox: View {
     private func change(_ choice: ModelChoice) {
         let current = model?.state
         Task {
-            if choice.reviewer != store.sessions.first(where: { $0.key == session })?.choice.reviewer {
+            if choice.reviewer != store.entry(session)?.choice.reviewer {
                 _ = await store.setReviewer(session, choice.reviewer)
             } else if case .exact(let ref) = choice.model, ref != current?.model?.ref {
                 _ = await store.setModel(session, ref)

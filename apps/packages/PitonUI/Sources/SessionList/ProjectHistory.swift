@@ -2,14 +2,15 @@ import PitonKit
 import SwiftUI
 
 /// A project's history: every stopped conversation, newest first, recorded by Piton or found in pi's session files
-/// (older sessions, ones run outside Piton), and the archived ones whose worker was deleted. Resuming one starts pi on
-/// it and opens it; `done` gets its key, or nil. Each can be deleted for good.
+/// (older sessions, ones run outside Piton), the archived ones whose worker was deleted, and the parents' chats whose
+/// worker was deleted. Resuming a session starts pi on it and opens it; restoring a chat lists it again and opens it.
+/// `done` gets what to show, or nil. Each can be deleted for good.
 struct ProjectHistoryView: View {
     @Environment(\.theme) private var theme
     let store: Store
     let project: String
     let name: String
-    let done: (SessionKey?) -> Void
+    let done: (Selected?) -> Void
     @State private var sessions: [ProjectHistoryEntry] = []
     @State private var hasMore = false
     @State private var failed: String?
@@ -41,6 +42,9 @@ struct ProjectHistoryView: View {
                         case .session, .file:
                             Button("Resume") { Task { await resume(session) } }
                                 .disabled(busy)
+                        case .chat:
+                            Button("Restore") { Task { await resume(session) } }
+                                .disabled(busy)
                         case .archived:
                             EmptyView()
                         }
@@ -62,7 +66,7 @@ struct ProjectHistoryView: View {
             }
             .task { await load(more: false) }
             .alert(
-                "Delete this session?",
+                deleting?.deleteQuestion ?? "",
                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                 presenting: deleting
             ) { session in
@@ -92,6 +96,8 @@ struct ProjectHistoryView: View {
                 case .file(_, _, let checkout, _):
                     Text(checkout.label)
                     Text("pi session")
+                case .chat(_, _, let parent, _):
+                    Text("\(parent?.label ?? "Parent") chat · worker deleted")
                 }
             }
             .font(typography.data(.caption))
@@ -120,9 +126,11 @@ struct ProjectHistoryView: View {
         defer { busy = false }
         switch session {
         case .session(let key, _, _, _):
-            if await store.resume(key) { done(key) }
+            if await store.resume(key) { done(.session(key)) }
         case .file(let file, _, _, _):
-            if let key = await store.resume(project: project, file: file) { done(key) }
+            if let key = await store.resume(project: project, file: file) { done(.session(key)) }
+        case .chat(let chat, _, _, _):
+            if await store.restoreChat(chat) { done(.chat(chat)) }
         case .archived:
             break
         }
@@ -135,7 +143,18 @@ struct ProjectHistoryView: View {
             switch session {
             case .session(let key, _, _, _), .archived(let key, _, _, _): await store.deleteSession(key)
             case .file(let file, _, _, _): await store.deleteSessionFile(project: project, file: file)
+            case .chat(let chat, _, _, _): await store.deleteChat(chat)
             }
         if deleted { sessions.removeAll { $0.id == session.id } }
+    }
+}
+
+extension ProjectHistoryEntry {
+    /// The delete confirmation's question.
+    fileprivate var deleteQuestion: String {
+        switch self {
+        case .session, .archived, .file: "Delete this session?"
+        case .chat: "Delete this chat?"
+        }
     }
 }

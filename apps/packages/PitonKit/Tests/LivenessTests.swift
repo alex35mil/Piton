@@ -60,6 +60,21 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
     #expect(await connection.isOpen == false)
 }
 
+/// What `session.create` came to: a session, the parent's chat an Epic's first prompt went to, or the trust question.
+@Test func creationRepliesAreReadAsTheDaemonSendsThem() async throws {
+    let transport = FakeTransport { type, _ in
+        type == "session.create" ? .ok(.object(["chat": .integer(7)])) : .ok(.object([:]))
+    }
+    let connection = try await connect(transport)
+    let target = DraftTarget.newSession(
+        NewSession(project: "/p", checkout: .source, runtime: .host, item: nil))
+    let outcome = try await connection.create(draft: "d1", expected: target)
+    #expect(outcome == .chat(7))
+    #expect(outcome.created == nil, "no session: the chat has it")
+    #expect(throws: Connection.RequestError.self) { try outcome.session() }
+    await connection.close()
+}
+
 @Test func anAnsweringConnectionStaysOpen() async throws {
     let transport = FakeTransport()
     let connection = try await connect(transport)

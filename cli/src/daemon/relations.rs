@@ -9,8 +9,8 @@ use crate::{
     relations::{
         FoundPart, Kept, ParentRecord, Phase, PhaseRead, PullRequestFacts, PullRequestView, RelationError, Repository,
         SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
-        WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityRef, WorkflowEntitySummary, WorkflowEntityView,
-        WorkflowState,
+        WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
+        WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{
         SessionKey,
@@ -22,19 +22,64 @@ use crate::{
 type Result<T> = std::result::Result<T, RelationError>;
 
 impl super::Daemon {
-    /// An entity started in `source` by `session`, which takes its item up.
+    /// An entity started in `source` by `session`, which takes its item up. A Task started as a parent (its plan lists
+    /// subtasks) moves its session into its chat.
     pub fn workflow_entity_started(
-        &self,
+        self: &std::sync::Arc<Self>,
         source: &Path,
         facts: &WorkflowEntityFacts,
         session: SessionKey,
     ) -> Result<WorkflowEntityView> {
-        lock(&self.state).start_workflow_entity(source, facts, session, now_ms())
+        let before = self.entity_kind(source, &facts.owner);
+        let view = lock(&self.state).start_workflow_entity(source, facts, session, now_ms())?;
+        self.became_parent(source, &facts.owner, before, facts.shape.kind());
+        Ok(view)
     }
 
-    /// A recorded entity's facts changed.
-    pub fn workflow_entity_changed(&self, source: &Path, facts: &WorkflowEntityFacts) -> Result<WorkflowEntityView> {
-        lock(&self.state).change_workflow_entity(source, facts)
+    /// A recorded entity's facts changed. A Task that became a parent moves its session into its chat.
+    pub fn workflow_entity_changed(
+        self: &std::sync::Arc<Self>,
+        source: &Path,
+        facts: &WorkflowEntityFacts,
+    ) -> Result<WorkflowEntityView> {
+        let before = self.entity_kind(source, &facts.owner);
+        let view = lock(&self.state).change_workflow_entity(source, facts)?;
+        self.became_parent(source, &facts.owner, before, facts.shape.kind());
+        Ok(view)
+    }
+
+    /// The recorded kind of the entity `owner` names, when it's a tracked one already started.
+    fn entity_kind(&self, source: &Path, owner: &WorkflowEntityOwner) -> Option<WorkflowEntityKind> {
+        match owner {
+            WorkflowEntityOwner::Tracked { item } => logged(
+                source,
+                "entity kind",
+                lock(&self.state).workflow_entity_kind(source, &item.id),
+            ),
+            WorkflowEntityOwner::Local { .. } => None,
+        }
+    }
+
+    /// A tracked Task recorded as a parent now, and not before: its session moves into its chat.
+    fn became_parent(
+        self: &std::sync::Arc<Self>,
+        source: &Path,
+        owner: &WorkflowEntityOwner,
+        before: Option<WorkflowEntityKind>,
+        now: WorkflowEntityKind,
+    ) {
+        let WorkflowEntityOwner::Tracked { item } = owner else {
+            return;
+        };
+        match (before, now) {
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::ParentTask) => {
+                self.task_became_parent(source, item)
+            }
+            (
+                Some(WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask) | None,
+                WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask,
+            ) => {}
+        }
     }
 
     /// A started entity's workflow state, over the revision the tool read.
@@ -236,9 +281,11 @@ impl super::Daemon {
     }
 
     /// A session's workflow tools recorded a relation in `source`: every watched session there reads its context
-    /// again, and the session list (its groups) is sent again.
+    /// again, a newly recorded Epic or parent Task gets its chat (listed, no pi), and the session list (its groups) is
+    /// sent again.
     pub fn relations_changed(self: &std::sync::Arc<Self>, source: &Path) {
         self.context_relations_changed(source);
+        self.ensure_listed_chats();
         let _ = self.list_changed.send(());
     }
 

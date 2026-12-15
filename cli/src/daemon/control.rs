@@ -17,6 +17,7 @@ impl Daemon {
             }
             ControlRequest::Create(request) => match self.create_session(request, super::Caller::Cli).await {
                 Ok(super::Created::Session(session)) => ControlResponse::Created { session },
+                Ok(super::Created::Chat(chat)) => ControlResponse::StartedInChat { chat },
                 Ok(super::Created::TrustNeeded(needed)) => ControlResponse::TrustNeeded { needed },
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },

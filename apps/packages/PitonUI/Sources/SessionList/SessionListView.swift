@@ -30,10 +30,18 @@ struct SessionListView: View {
         if case .session(let key) = selected { key } else { nil }
     }
 
+    /// The selected chat's id.
+    private var chatSelection: ChatID? {
+        if case .chat(let chat) = selected { chat } else { nil }
+    }
+
     public var body: some View {
         ScrollViewReader { proxy in
             List(selection: nativeSelection) {
-                if store.sessions.isEmpty && store.drafts.isEmpty {
+                if let app = store.appChat {
+                    chatRow(app).listRowStyle()
+                }
+                if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
                     PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -44,6 +52,9 @@ struct SessionListView: View {
                     ProjectHeader(project: project) { anchor in projectMenu(project, anchor) }
                         .listRowStyle()
                         .selectionDisabled()
+                    if let chat = project.chat {
+                        chatRow(chat).listRowStyle()
+                    }
                     ForEach(project.drafts) { draft in draftRow(draft) }
                     let stopped = project.checkouts.flatMap(\.sessions).filter(\.isStopped)
                     ForEach(actions.shownRows(in: project)) { projectRow in
@@ -83,9 +94,9 @@ struct SessionListView: View {
             #endif
         }
         .sheet(item: $history) { project in
-            ProjectHistoryView(store: store, project: project.path, name: project.name) { key in
+            ProjectHistoryView(store: store, project: project.path, name: project.name) { shown in
                 history = nil
-                if let key { selected = .session(key) }
+                if let shown { selected = shown }
             }
             .modalKeys()
         }
@@ -93,14 +104,14 @@ struct SessionListView: View {
         .navigationTitle("Sessions")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("New session", systemImage: "plus") { actions.perform(.newSession, on: Self.path) }
-                    .disabled(!actions.canRun(.newSession, on: Self.path))
+                Button("New session", systemImage: "plus") { actions.perform(.startSession, on: Self.path) }
+                    .disabled(!actions.canRun(.startSession, on: Self.path))
             }
             #if os(iOS)
                 // The palette without a keyboard.
                 ToolbarItem(placement: .secondaryAction) {
                     Button("Command Palette", systemImage: "command") {
-                        actions.perform(.commandPalette, on: Self.path)
+                        actions.perform(.openCommandPalette, on: Self.path)
                     }
                 }
             #endif
@@ -110,9 +121,10 @@ struct SessionListView: View {
     /// The list's buttons run in its context.
     private static let path = KeymapContext.sessionList.path
 
-    /// A row's identity in the native list: a session, or a draft.
+    /// A row's identity in the native list: a session, a chat, or a draft.
     enum RowKey: Hashable {
         case session(SessionKey)
+        case chat(ChatID)
         case draft(String)
     }
 
@@ -127,6 +139,7 @@ struct SessionListView: View {
                 get: {
                     switch selected {
                     case .session(let key)?: .session(key)
+                    case .chat(let chat)?: .chat(chat)
                     case .newSession(let prompt)?: .draft(prompt.id)
                     case nil: nil
                     }
@@ -134,6 +147,7 @@ struct SessionListView: View {
                 set: { key in
                     switch key {
                     case .session(let session)?: selected = .session(session)
+                    case .chat(let chat)?: selected = .chat(chat)
                     case .draft(let key)?:
                         // The open prompt's own row keeps its unsaved state; another draft opens from the host's copy.
                         if case .newSession(let prompt)? = selected, prompt.id == key { return }
@@ -188,26 +202,52 @@ struct SessionListView: View {
             }
     }
 
-    /// A parent's group: one list row holding the parent's own card (or its header) and its children's cards, each
+    /// A parent's group: one list row holding its head (the parent's chat, or a header) and its children's cards, each
     /// selected on its own: a click on the Mac, a tap on touch.
     private func groupRow(_ group: GroupedSessions) -> some View {
-        parentCard(group).listRowStyle()
+        parentGroup(group).listRowStyle()
     }
 
-    /// A parent's card and what it holds: its children's cards, and a nested parent Task's card inside it. Erased:
-    /// a view that contains itself has no static type.
-    private func parentCard(_ group: GroupedSessions) -> AnyView {
+    /// A parent's group and what it holds: its sessions' cards, and a nested parent Task's group inside it. Erased: a
+    /// view that contains itself has no static type.
+    private func parentGroup(_ group: GroupedSessions) -> AnyView {
         AnyView(
-            ParentCard(parent: group.parent, hasSession: group.session != nil) {
-                if let own = group.session { nestedCard(own) }
-            } children: {
-                ForEach(group.children) { child in
-                    switch child {
-                    case .session(let session): nestedCard(session)
-                    case .group(let nested): parentCard(nested)
-                    }
+            ParentGroup(children: group.children) {
+                if let chat = group.chat {
+                    nestedChat(chat)
+                } else {
+                    ParentHeader(parent: group.parent)
+                }
+            } child: { child in
+                switch child {
+                case .session(let session): nestedCard(session)
+                case .group(let nested): parentGroup(nested)
                 }
             })
+    }
+
+    /// A chat's row, selecting it: a button on the Mac; on touch the native list's row selection.
+    private func chatRow(_ chat: ChatEntry) -> some View {
+        Group {
+            #if os(macOS)
+                nestedChat(chat)
+            #else
+                ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(RowKey.chat(chat.chat))
+            #endif
+        }
+        .id(RowKey.chat(chat.chat))
+    }
+
+    /// A chat inside a row of its own button (a group's head is part of the group's one list row).
+    private func nestedChat(_ chat: ChatEntry) -> some View {
+        Button {
+            selected = .chat(chat.chat)
+        } label: {
+            ChatRow(chat: chat, selected: chatSelection == chat.chat)
+        }
+        .buttonStyle(.plain)
+        .id(RowKey.chat(chat.chat))
+        .contextMenu { ChatMenuItems(store: store, chat: chat) }
     }
 
     /// A card inside a group. The native list selects whole rows, so a nested card selects by its own button

@@ -163,12 +163,61 @@ fn millis<S: serde::Serializer>(duration: &Duration, serializer: S) -> Result<S:
     serializer.serialize_u64(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Why a chat's session started a new pi file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rotation {
+    /// A prompt came after the idle gap.
+    IdleGap,
+    /// The settled conversation passed the token budget.
+    TokenBudget,
+    /// The user's Clear Context.
+    Clear,
+    /// pi's own new conversation (an extension's `new_session`), not the daemon's.
+    Pi,
+}
+
+impl Rotation {
+    /// The reason a rotation at `moment` records.
+    pub(super) fn of(moment: &rotation::Moment) -> Self {
+        match moment {
+            rotation::Moment::Settled { .. } => Rotation::TokenBudget,
+            rotation::Moment::BeforePrompt { .. } => Rotation::IdleGap,
+            rotation::Moment::Clear => Rotation::Clear,
+        }
+    }
+
+    /// Its name in the state database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Rotation::IdleGap => "idle_gap",
+            Rotation::TokenBudget => "token_budget",
+            Rotation::Clear => "clear",
+            Rotation::Pi => "pi",
+        }
+    }
+
+    /// The reason a stored name is; none for a name this version doesn't know.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "idle_gap" => Some(Rotation::IdleGap),
+            "token_budget" => Some(Rotation::TokenBudget),
+            "clear" => Some(Rotation::Clear),
+            "pi" => Some(Rotation::Pi),
+            _ => None,
+        }
+    }
+}
+
 /// One pi file of a chat's chain, and when it was the chat's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChainLink {
     pub file: PathBuf,
     /// Unix milliseconds.
     pub started_at: u64,
+    /// Why it started: none for a chat's first file, and for one recorded before reasons were kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Rotation>,
     /// Its newest message's time; none until it has one (pi writes a new session's file only at its first run).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message_at: Option<u64>,
@@ -189,6 +238,18 @@ pub struct Chat {
     pub session: Option<SessionKey>,
     /// Its pi files, oldest first; the last one is current while it has no `ended_at`.
     pub chain: Vec<ChainLink>,
+    pub place: Place,
+}
+
+/// Where a chat is: in the apps' list, or in its project's History (a parent's chat whose worker was deleted: its work
+/// is done). Resuming it from History lists it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Listed,
+    /// Since then, Unix milliseconds.
+    InHistory {
+        since: u64,
+    },
 }
 
 /// What a change of the chat's pi file does to its chain.
@@ -235,9 +296,12 @@ impl Chat {
             },
             Some(_) | None => None,
         };
+        // A file after another is pi's own new conversation until the daemon's rotation says otherwise (`rotated`).
+        let reason = closed.as_ref().map(|_| Rotation::Pi);
         self.chain.push(ChainLink {
             file: file.to_path_buf(),
             started_at: now,
+            reason,
             last_message_at: None,
             ended_at: None,
             indexed: false,
@@ -245,6 +309,18 @@ impl Chat {
         match closed {
             Some(closed) => ChainChange::Rotated { closed },
             None => ChainChange::Started,
+        }
+    }
+
+    /// The daemon rotated the chat for `reason`, and pi is on `file` now: the link it started records why. Whether it
+    /// changed.
+    pub fn rotated(&mut self, file: &Path, reason: Rotation) -> bool {
+        match self.chain.last_mut() {
+            Some(link) if link.file == file && link.reason != Some(reason) => {
+                link.reason = Some(reason);
+                true
+            }
+            Some(_) | None => false,
         }
     }
 
@@ -309,6 +385,7 @@ mod tests {
             scope: ChatScope::App,
             session: None,
             chain: Vec::new(),
+            place: Place::Listed,
         }
     }
 
@@ -360,6 +437,31 @@ mod tests {
         chat.file_changed(Path::new("/c"), 5);
         assert_eq!(chat.previous().map(|l| l.file.as_path()), Some(Path::new("/b")));
         assert_eq!(chat.previous().and_then(|l| l.ended_at), Some(5));
+    }
+
+    /// A chat's first file has no reason; a file after another is pi's own until the daemon's rotation names its reason.
+    #[test]
+    fn a_new_file_records_why_it_started() {
+        let mut chat = chat();
+        chat.file_changed(Path::new("/a"), 1);
+        assert_eq!(chat.current().and_then(|l| l.reason), None, "the first file");
+        chat.message_at(2);
+        chat.file_changed(Path::new("/b"), 3);
+        assert_eq!(chat.current().and_then(|l| l.reason), Some(Rotation::Pi));
+        assert!(chat.rotated(Path::new("/b"), Rotation::Clear));
+        assert!(
+            !chat.rotated(Path::new("/b"), Rotation::Clear),
+            "no change the second time"
+        );
+        assert!(
+            !chat.rotated(Path::new("/x"), Rotation::IdleGap),
+            "another file isn't this rotation's"
+        );
+        assert_eq!(chat.current().and_then(|l| l.reason), Some(Rotation::Clear));
+        for reason in [Rotation::IdleGap, Rotation::TokenBudget, Rotation::Clear, Rotation::Pi] {
+            assert_eq!(Rotation::parse(reason.as_str()), Some(reason));
+        }
+        assert_eq!(Rotation::parse("later"), None);
     }
 
     #[test]

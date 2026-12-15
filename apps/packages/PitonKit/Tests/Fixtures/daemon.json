@@ -235,7 +235,7 @@
     "keyboard_shortcuts": [
       {
         "bindings": {
-          "command+k": "command_palette",
+          "command+k": "app.open_command_palette",
           "command+p": false
         }
       },
@@ -246,18 +246,18 @@
         "device": "ipad",
         "override": true,
         "bindings": {
-          "j": "next_session",
-          "command+j x": "stop_session"
+          "j": "app.select_next_session",
+          "command+j x": "app.stop_session"
         }
       },
       {
         "context": [
           "picker",
-          "projects"
+          "project_picker"
         ],
         "bindings": {
           "return": {
-            "project": "project_choose",
+            "project": "project_picker.choose_project",
             "folder": false
           }
         }

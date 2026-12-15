@@ -330,6 +330,9 @@ pub enum ViewRequest {
         chat: crate::chat::ChatId,
         message_id: String,
         text: String,
+        /// As in `session.send`; a rotation happens only before a prompt to an idle session.
+        #[serde(default)]
+        mode: SendModeWire,
         #[serde(default)]
         draft: Option<crate::session::DraftKey>,
     },
@@ -339,16 +342,6 @@ pub enum ViewRequest {
     /// Clear Context: an app or project chat starts a new session now (refused for a parent's chat, and while it works).
     #[serde(rename = "chat.clear")]
     ChatClear { chat: crate::chat::ChatId },
-    /// A page of the chat's earlier sessions, newest first, each with its dated boundary: those that ended before
-    /// `before` (Unix ms, the last page's oldest `ended_at`) when given.
-    #[serde(rename = "chat.history")]
-    ChatHistory {
-        chat: crate::chat::ChatId,
-        #[serde(default)]
-        before: Option<u64>,
-        #[serde(default)]
-        limit: Option<usize>,
-    },
     /// The chat's essential memory: its entries, size, budget, and write mode.
     #[serde(rename = "chat.memory")]
     ChatMemory { chat: crate::chat::ChatId },
@@ -358,6 +351,15 @@ pub enum ViewRequest {
         chat: crate::chat::ChatId,
         change: crate::chat::memory::Change,
     },
+    /// The exchange a memory entry cites: `{turn}` (`{turn, at, user, assistant}`), or `{}` for an entry the user wrote.
+    #[serde(rename = "chat.memory_source")]
+    ChatMemorySource { chat: crate::chat::ChatId, entry: u32 },
+    /// Lists a chat in History again (a parent's, whose worker was deleted): `{}`.
+    #[serde(rename = "chat.restore")]
+    ChatRestore { chat: crate::chat::ChatId },
+    /// Deletes a chat in History for good, with its conversation: `{}`.
+    #[serde(rename = "chat.delete")]
+    ChatDelete { chat: crate::chat::ChatId },
 }
 
 /// A client's copy of a session view: the view it's of, and the last change it has.
@@ -532,10 +534,10 @@ mod tests {
     fn keyboard_edits_carry_names_false_tables_of_kinds_and_removals() {
         use crate::config::{Binding, BindingChange, BindingEdit};
         let request = parse(serde_json::json!({
-            "id": 1, "type": "keyboard.edit", "context": ["picker", "projects"],
+            "id": 1, "type": "keyboard.edit", "context": ["picker", "project_picker"],
             "changes": [
-                {"sequence": "return", "binding": {"project": "project_choose", "folder": false}},
-                {"sequence": "command+c", "binding": "copy_absolute_path"},
+                {"sequence": "return", "binding": {"project": "project_picker.choose_project", "folder": false}},
+                {"sequence": "command+c", "binding": "project_picker.copy_absolute_path"},
                 {"sequence": "command+x", "binding": false},
                 {"sequence": "command+y", "binding": null},
             ]

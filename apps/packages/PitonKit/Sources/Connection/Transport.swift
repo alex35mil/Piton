@@ -69,11 +69,16 @@ public actor UnixSocketTransport: Transport {
         self.fd = fd
         let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
         self.lines = stream
+        // The reader owns the descriptor's lifetime: it closes it once its loop ends. Closing it elsewhere while the
+        // reader is between two reads would free the number for the next socket opened, and the reader's next read would
+        // take that socket's lines (a reply another connection waits for, forever).
         let thread = Thread {
+            defer { Darwin.close(fd) }
             var pending = Data()
             var buffer = [UInt8](repeating: 0, count: 65536)
             while true {
                 let n = read(fd, &buffer, buffer.count)
+                if n < 0, errno == EINTR { continue }
                 if n <= 0 { break }
                 pending.append(contentsOf: buffer[0..<n])
                 while let newline = pending.firstIndex(of: 0x0A) {
@@ -118,8 +123,7 @@ public actor UnixSocketTransport: Transport {
     public func close() {
         guard !closed else { return }
         closed = true
-        // Wakes the reader thread (read returns 0), which finishes the stream.
+        // Wakes the reader thread (read returns 0), which finishes the stream and closes the descriptor.
         shutdown(fd, SHUT_RDWR)
-        Darwin.close(fd)
     }
 }

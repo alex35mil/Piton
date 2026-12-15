@@ -398,6 +398,51 @@ public struct OtherItem: Codable, Sendable, Hashable {
     public let message: JSON
 }
 
+/// Why a chat went on in a new pi session.
+public enum RotationReason: String, Codable, Sendable {
+    /// A message came after the idle gap.
+    case idleGap = "idle_gap"
+    /// The conversation passed the token budget.
+    case tokenBudget = "token_budget"
+    /// The user's Clear Context.
+    case clear
+    /// pi's own new conversation (an extension's).
+    case pi
+}
+
+/// Where a chat's conversation went on in a new pi session: before the newer session's items, with when it started
+/// and why (nil when the reason wasn't kept). Only a chat's history carries it.
+public struct RotationItem: Codable, Sendable, Hashable {
+    public let id: ItemID
+    /// Unix milliseconds.
+    public let startedAt: UInt64
+    public let reason: RotationReason?
+
+    enum CodingKeys: String, CodingKey {
+        case id, reason
+        case startedAt = "started_at"
+    }
+}
+
+/// One exchange a chat's carry-over brings: the user's message and the agent's reply, capped as the agent got them.
+public struct CarriedExchange: Codable, Sendable, Hashable {
+    public let user: String
+    public let assistant: String
+
+    public init(user: String, assistant: String) {
+        self.user = user
+        self.assistant = assistant
+    }
+}
+
+/// The exchanges a chat's new session carried over from the one before, shown folded under the rotation's divider.
+public struct CarryOverItem: Codable, Sendable, Hashable {
+    public let id: ItemID
+    public let exchanges: [CarriedExchange]
+    /// When the previous conversation ended, Unix milliseconds.
+    public let ended: UInt64?
+}
+
 public enum Item: Sendable, Hashable, Identifiable {
     case user(UserItem)
     case assistant(AssistantItem)
@@ -406,6 +451,8 @@ public enum Item: Sendable, Hashable, Identifiable {
     case notice(NoticeItem)
     case run(RunItem)
     case other(OtherItem)
+    case rotation(RotationItem)
+    case carryOver(CarryOverItem)
 
     public var id: ItemID {
         switch self {
@@ -416,6 +463,8 @@ public enum Item: Sendable, Hashable, Identifiable {
         case .notice(let i): i.id
         case .run(let i): i.id
         case .other(let i): i.id
+        case .rotation(let i): i.id
+        case .carryOver(let i): i.id
         }
     }
 }
@@ -440,6 +489,8 @@ extension Item: Codable {
         case "notice": self = .notice(try NoticeItem(from: decoder))
         case "run": self = .run(try RunItem(from: decoder))
         case "other": self = .other(try OtherItem(from: decoder))
+        case "rotation": self = .rotation(try RotationItem(from: decoder))
+        case "carry_over": self = .carryOver(try CarryOverItem(from: decoder))
         default: throw UnknownVariant(kind: "item", value: type)
         }
     }
@@ -467,6 +518,12 @@ extension Item: Codable {
             try i.encode(to: encoder)
         case .other(let i):
             try container.encode("other", forKey: .type)
+            try i.encode(to: encoder)
+        case .rotation(let i):
+            try container.encode("rotation", forKey: .type)
+            try i.encode(to: encoder)
+        case .carryOver(let i):
+            try container.encode("carry_over", forKey: .type)
             try i.encode(to: encoder)
         }
     }

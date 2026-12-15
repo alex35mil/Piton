@@ -84,6 +84,7 @@
     }
   ],
   "has_more": false,
+  "first_id": 1,
   "state": {
     "status": "needs_input",
     "workspace": "/Users/me/Projects/app",

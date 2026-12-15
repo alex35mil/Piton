@@ -23,7 +23,8 @@ every new file.
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Chats follow the same split: `chat/`,
-  `daemon/chats.rs`, `apps/chats.rs`, `agent/chats.rs`.
+  `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
+  `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`.
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.

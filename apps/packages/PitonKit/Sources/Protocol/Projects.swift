@@ -57,6 +57,13 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
     public let workflows: WorkflowsState
     public let tracker: TrackerAvailability
     public let defaults: Defaults
+    /// Piton has never worked in it (no session, no chat): choosing it opens its chat, not a new session's prompt.
+    public let firstOpen: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case path, name, workflows, tracker, defaults
+        case firstOpen = "first_open"
+    }
 
     public struct Defaults: Decodable, Sendable, Hashable {
         public let checkout: CheckoutChoice
@@ -105,7 +112,7 @@ public enum ProjectHistoryEntry: Sendable, Hashable, Identifiable, Decodable {
     /// When it last changed: the next page asks for older ones than the last page's oldest.
     public var updatedAt: UInt64 {
         switch self {
-        case .session(_, _, _, let at), .archived(_, _, _, let at), .file(_, _, _, let at): at
+        case .session(_, _, _, let at), .archived(_, _, _, let at), .file(_, _, _, let at), .chat(_, _, _, let at): at
         }
     }
 
@@ -115,22 +122,27 @@ public enum ProjectHistoryEntry: Sendable, Hashable, Identifiable, Decodable {
     case archived(key: SessionKey, title: String?, worker: String, updatedAt: UInt64)
     /// A pi session file no record has, resumed by its file.
     case file(file: String, title: String?, checkout: Checkout, updatedAt: UInt64)
+    /// A parent's chat whose worker was deleted, with its whole conversation: restored to the list (`chat.restore`) or
+    /// deleted. `updatedAt`: when it moved here.
+    case chat(chat: ChatID, name: String, parent: SessionGroup.Kind?, updatedAt: UInt64)
 
     public var id: String {
         switch self {
         case .session(let key, _, _, _), .archived(let key, _, _, _): "session:\(key)"
         case .file(let file, _, _, _): "file:\(file)"
+        case .chat(let chat, _, _, _): "chat:\(chat)"
         }
     }
 
     public var title: String? {
         switch self {
         case .session(_, let title, _, _), .archived(_, let title, _, _), .file(_, let title, _, _): title
+        case .chat(_, let name, _, _): name
         }
     }
 
     private enum Keys: String, CodingKey {
-        case kind, key, file, title, checkout, worker
+        case kind, key, file, title, checkout, worker, chat, name, parent
         case updatedAt = "updated_at"
     }
 
@@ -151,6 +163,10 @@ public enum ProjectHistoryEntry: Sendable, Hashable, Identifiable, Decodable {
             self = .file(
                 file: try c.decode(String.self, forKey: .file), title: title,
                 checkout: try c.decode(Checkout.self, forKey: .checkout), updatedAt: updatedAt)
+        case "chat":
+            self = .chat(
+                chat: try c.decode(ChatID.self, forKey: .chat), name: try c.decode(String.self, forKey: .name),
+                parent: try c.decodeIfPresent(SessionGroup.Kind.self, forKey: .parent), updatedAt: updatedAt)
         case let kind: throw UnknownVariant(kind: "history entry", value: kind)
         }
     }
@@ -182,8 +198,15 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         case removed
     }
 
+    /// The parent's chat that runs in the worker: it moves to the project's History with it.
+    public struct Chat: Decodable, Sendable, Hashable {
+        public let chat: ChatID
+        public let name: String
+    }
+
     public let worker: Worker
     public let sessions: [Session]
+    public let chat: Chat?
     /// Uncommitted changes and unpushed commits.
     public let leftovers: [String]
     public let seen: JSON

@@ -7,8 +7,8 @@
 //! device = "ipad"                # absent: every device
 //! override = true                # takes keys from other actions on purpose
 //! bindings = {
-//!     j = "next_session",
-//!     "command+j u" = "stop_session",
+//!     j = "app.select_next_session",
+//!     "command+j u" = "app.stop_session",
 //!     "command+p" = false,
 //! }
 //! ```
@@ -20,8 +20,8 @@
 //!
 //! ```toml
 //! [[keyboard.shortcuts]]
-//! context = ["picker", "projects"]
-//! bindings = { return = { project = "project_choose", folder = "folder_toggle" } }
+//! context = ["picker", "project_picker"]
+//! bindings = { return = { project = "project_picker.choose_project", folder = "project_picker.toggle_folder" } }
 //! ```
 //!
 //! The apps own the defaults, precedence, and every rule that needs them (an action outside its context or kind,
@@ -152,7 +152,23 @@ pub const KEYS: &[&str] = &[
     "page_down",
 ];
 
-/// The contexts a block may name: every one below the window (the window itself is a block without `context`).
+/// The contexts a block may name: every one below the window (the window itself is a block without `context`), each
+/// with the context it's inside (none: the window). A block's path names each from the outside in.
+pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
+    ("session_list", None),
+    ("conversation", None),
+    ("picker", None),
+    ("prompt", Some("conversation")),
+    ("new_session_prompt", Some("prompt")),
+    ("inspector", None),
+    ("session_picker", Some("picker")),
+    ("project_picker", Some("picker")),
+    ("tracker_picker", Some("picker")),
+    ("worker_picker", Some("picker")),
+    ("command_palette", Some("picker")),
+];
+
+/// The contexts' names, in order.
 pub const CONTEXTS: &[&str] = &[
     "session_list",
     "conversation",
@@ -160,83 +176,238 @@ pub const CONTEXTS: &[&str] = &[
     "prompt",
     "new_session_prompt",
     "inspector",
-    "projects",
-    "tracker",
-    "workers",
+    "session_picker",
+    "project_picker",
+    "tracker_picker",
+    "worker_picker",
     "command_palette",
 ];
 
+/// The window: what an action's context is when it runs anywhere, and an action's name prefix.
+pub const WINDOW: &str = "app";
+
 /// The picker contexts whose rows come in kinds, with their kinds: a block whose innermost context is one of these
 /// may bind a key per kind.
-pub const ROW_KINDS: &[(&str, &[&str])] = &[("projects", &["project", "folder"]), ("tracker", &["new", "started"])];
+pub const ROW_KINDS: &[(&str, &[&str])] = &[
+    ("project_picker", &["project", "folder"]),
+    ("tracker_picker", &["new", "started"]),
+];
 
 /// Every row kind's name, of any context.
 const ROW_KIND_NAMES: &[&str] = &["project", "folder", "new", "started"];
 
-/// The app actions a binding may run.
-pub const ACTIONS: &[&str] = &[
-    "new_session",
-    "new_session_from_tracker",
-    "new_session_in_current_project",
-    "new_session_from_tracker_in_current_project",
-    "change_project",
-    "rename_session",
-    "stop_session",
-    "refresh_credentials",
-    "command_palette",
-    "switch_session",
-    "next_session",
-    "previous_session",
-    "picker_show_actions",
-    "picker_show_menu",
-    "session_show",
-    "project_choose",
-    "project_prompt_in_new_worker",
-    "project_prompt_in_source",
-    "project_pick_tracker_issue",
-    "project_prompt_in_existing_worker",
-    "project_toggle_favorite",
-    "project_select_parent_folder",
-    "folder_toggle",
-    "folder_open",
-    "folder_close",
-    "copy_absolute_path",
-    "copy_home_relative_path",
-    "copy_folder_name",
-    "item_start_session",
-    "item_edit_prompt",
-    "item_switch_to_session",
-    "item_prompt_in_its_worker",
-    "item_open_page",
-    "item_copy_link",
-    "item_open_board_page",
-    "item_copy_board_link",
-    "tracker_prompt_in_new_worker",
-    "tracker_next_tab",
-    "tracker_previous_tab",
-    "worker_prompt_here",
-    "palette_run_command",
-    "change_model",
-    "change_thinking",
-    "change_checkout",
-    "change_runtime",
-    "attach_images",
-    "focus_images",
-    "steer",
-    "follow_up",
-    "edit_queued",
-    "cancel_edit",
-    "scroll_line_up",
-    "scroll_line_down",
-    "scroll_lines_up",
-    "scroll_lines_down",
-    "scroll_to_bottom",
-    "scroll_to_first_response",
-    "scroll_to_last_response",
-    "close_inspector",
-    "toggle_inspector_view",
-    "copy_inspected",
+/// The app actions a binding may run, each named `<context>.<verb>_<object>` (the context it runs in, `app` for the
+/// window), with what it does. A binding may name an action only in a block whose path reaches its context: the
+/// context itself, or one inside it.
+pub const ACTION_TABLE: &[(&str, &str)] = &[
+    (
+        "app.start_session",
+        "Picks a project, then opens an empty prompt in its default checkout.",
+    ),
+    (
+        "app.start_session_from_tracker",
+        "Picks a project, then lists its tracker issues.",
+    ),
+    (
+        "app.start_session_in_current_project",
+        "Opens an empty prompt for the project on screen.",
+    ),
+    (
+        "app.start_session_from_tracker_in_current_project",
+        "Lists the tracker issues of the project on screen.",
+    ),
+    ("app.rename_session", "Renames the selected session."),
+    (
+        "app.stop_session",
+        "Stops the selected session (or chat's session), after asking.",
+    ),
+    (
+        "app.clear_context",
+        "Starts the selected app or project chat on a new session, the last exchanges carried over.",
+    ),
+    ("app.edit_chat_memory", "Opens the selected chat's memory editor."),
+    (
+        "app.open_floating_chat",
+        "Opens a chat over the window without leaving what's open.",
+    ),
+    (
+        "app.refresh_credentials",
+        "Clears rotated secrets from the credential proxy and restarts the sessions that use them.",
+    ),
+    ("app.open_command_palette", "Opens the command palette."),
+    (
+        "app.switch_session",
+        "Opens the session picker: chats, sessions, and drafts.",
+    ),
+    ("app.select_next_session", "Selects the next row in the sidebar."),
+    (
+        "app.select_previous_session",
+        "Selects the previous row in the sidebar.",
+    ),
+    ("picker.show_actions", "Lists the selected row's actions."),
+    ("picker.show_menu", "Opens the picker's own menu."),
+    (
+        "picker.change_project",
+        "In the new-session flow: shows the projects over the current step.",
+    ),
+    (
+        "session_picker.show_session",
+        "Shows the selected chat or session, or opens the selected draft.",
+    ),
+    (
+        "project_picker.choose_project",
+        "Goes on with the selected project, where the flow's trigger asked.",
+    ),
+    (
+        "project_picker.open_prompt_in_new_worker",
+        "Opens an empty prompt for the project in a new worker.",
+    ),
+    (
+        "project_picker.open_prompt_in_source",
+        "Opens an empty prompt for the project in its source checkout.",
+    ),
+    (
+        "project_picker.pick_tracker_issue",
+        "Lists the project's tracker issues.",
+    ),
+    (
+        "project_picker.open_prompt_in_existing_worker",
+        "Lists the project's workers, to open a prompt in one.",
+    ),
+    (
+        "project_picker.toggle_favorite",
+        "Adds the project to the favorites, or removes it.",
+    ),
+    (
+        "project_picker.select_parent_folder",
+        "Selects the folder the project is in.",
+    ),
+    ("project_picker.toggle_folder", "Opens or closes the selected folder."),
+    ("project_picker.open_folder", "Opens the selected folder."),
+    ("project_picker.close_folder", "Closes the selected folder."),
+    (
+        "project_picker.copy_absolute_path",
+        "Copies the project's or folder's path.",
+    ),
+    (
+        "project_picker.copy_home_relative_path",
+        "Copies the path from the home folder (`~/…`).",
+    ),
+    (
+        "project_picker.copy_folder_name",
+        "Copies the project's or folder's name.",
+    ),
+    (
+        "tracker_picker.start_item_session",
+        "Starts a session for the new item from its prompt.",
+    ),
+    (
+        "tracker_picker.edit_item_prompt",
+        "Opens the new item's prompt to edit before sending.",
+    ),
+    (
+        "tracker_picker.switch_to_item_session",
+        "Shows the latest session of the started item's worker.",
+    ),
+    (
+        "tracker_picker.open_prompt_in_item_worker",
+        "Opens an empty prompt in the started item's worker.",
+    ),
+    ("tracker_picker.open_item_page", "Opens the item's page in the browser."),
+    ("tracker_picker.copy_item_link", "Copies the item's link."),
+    (
+        "tracker_picker.open_item_board_page",
+        "Opens the item's GitHub Project board pane in the browser.",
+    ),
+    (
+        "tracker_picker.copy_item_board_link",
+        "Copies the item's board pane link.",
+    ),
+    (
+        "tracker_picker.open_prompt_in_new_worker",
+        "Opens an empty prompt for the project in a new worker, without an item.",
+    ),
+    (
+        "tracker_picker.select_next_tab",
+        "Selects the next tab (Priority, Recent).",
+    ),
+    ("tracker_picker.select_previous_tab", "Selects the previous tab."),
+    (
+        "worker_picker.open_prompt",
+        "Opens an empty prompt in the selected worker.",
+    ),
+    ("command_palette.run_command", "Runs the selected command."),
+    ("prompt.change_model", "Opens the prompt box's model menu."),
+    ("prompt.change_thinking", "Opens the prompt box's thinking-level menu."),
+    (
+        "new_session_prompt.change_checkout",
+        "Opens the new session's checkout menu.",
+    ),
+    (
+        "new_session_prompt.change_runtime",
+        "Opens the new session's sandbox-or-host menu.",
+    ),
+    ("prompt.attach_images", "Opens the file picker for images."),
+    (
+        "prompt.select_images",
+        "Selects the prompt box's images, to move over and delete.",
+    ),
+    (
+        "prompt.send_or_steer",
+        "Sends the prompt box: a steer while the agent works.",
+    ),
+    (
+        "prompt.send_or_follow_up",
+        "Sends the prompt box: a follow-up while the agent works.",
+    ),
+    (
+        "prompt.edit_last_queued",
+        "In an empty box: opens the queued message closest to it for editing.",
+    ),
+    (
+        "prompt.cancel_edit",
+        "Leaves the queued message open in the box as it was.",
+    ),
+    ("conversation.scroll_line_up", "Scrolls the conversation up one line."),
+    (
+        "conversation.scroll_line_down",
+        "Scrolls the conversation down one line.",
+    ),
+    ("conversation.scroll_lines_up", "Scrolls the conversation up 15 lines."),
+    (
+        "conversation.scroll_lines_down",
+        "Scrolls the conversation down 15 lines.",
+    ),
+    (
+        "conversation.scroll_to_bottom",
+        "Scrolls to the conversation's end and follows it again.",
+    ),
+    (
+        "conversation.scroll_to_first_response",
+        "Scrolls the latest turn's first response to the top.",
+    ),
+    (
+        "conversation.scroll_to_last_response",
+        "Scrolls the latest turn's last response to the top.",
+    ),
+    ("inspector.close", "Closes the Inspector."),
+    (
+        "inspector.toggle_view",
+        "Switches the Inspector between its views (a diagram's drawing and source).",
+    ),
+    ("inspector.copy", "Copies what the Inspector shows."),
 ];
+
+/// The actions' names, in order.
+pub const ACTIONS: &[&str] = &{
+    let mut names = [""; ACTION_TABLE.len()];
+    let mut i = 0;
+    while i < ACTION_TABLE.len() {
+        names[i] = ACTION_TABLE[i].0;
+        i += 1;
+    }
+    names
+};
 
 /// One chord: a set of modifiers and one key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -416,21 +587,37 @@ named_schema!(
     CONTEXTS,
     "Where in the apps a block's bindings apply; a list is a path, innermost last."
 );
-named_schema!(ActionName, ACTIONS, "An action of the apps.");
+/// Each action as its own schema entry, with what it does: `<context>.<verb>_<object>`.
+fn action_schemas() -> Vec<serde_json::Value> {
+    ACTIONS
+        .iter()
+        .map(|name| ActionName(name))
+        .map(|action| serde_json::json!({ "const": action.as_str(), "description": action.description() }))
+        .collect()
+}
+
+impl schemars::JsonSchema for ActionName {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ActionName".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "An action of the apps, named `<context>.<verb>_<object>`: it runs in that context (`app`: anywhere in the window) and may be bound only in a block that applies there.",
+            "oneOf": action_schemas()
+        })
+    }
+}
 
 impl schemars::JsonSchema for Binding {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "Binding".into()
     }
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let action = schemars::json_schema!({
-            "oneOf": [
-                { "type": "string", "enum": ACTIONS },
-                { "const": false, "description": "Turns the key off here." }
-            ]
-        });
+        let mut choices = action_schemas();
+        choices.push(serde_json::json!({ "const": false, "description": "Turns the key off here." }));
+        let action = schemars::json_schema!({ "oneOf": choices });
         schemars::json_schema!({
-            "description": "An action's name, `false` to turn the key off, or, in a context whose rows come in kinds (projects: project, folder; tracker: new, started), a table from kind to an action or `false`.",
+            "description": "An action's name (`<context>.<verb>_<object>`, run only in that context or one inside it), `false` to turn the key off, or, in a context whose rows come in kinds (project_picker: project, folder; tracker_picker: new, started), a table from kind to an action or `false`.",
             "oneOf": [
                 action,
                 {
@@ -441,6 +628,41 @@ impl schemars::JsonSchema for Binding {
                 }
             ]
         })
+    }
+}
+
+impl ActionName {
+    /// The context it runs in: its name's prefix (`app`, the window, or a context).
+    pub fn context(self) -> &'static str {
+        self.0.split_once('.').map_or(WINDOW, |(context, _)| context)
+    }
+
+    /// What it does, in a line.
+    pub fn description(self) -> &'static str {
+        ACTION_TABLE
+            .iter()
+            .find(|(name, _)| *name == self.0)
+            .map_or("", |(_, description)| description)
+    }
+
+    /// Whether a block whose innermost context is `innermost` (none: the window) may bind it: the block's context is
+    /// the action's or inside it. A binding outside its action's context would never run.
+    pub fn runs_in(self, innermost: Option<&str>) -> bool {
+        let target = self.context();
+        if target == WINDOW {
+            return true;
+        }
+        let mut at = innermost;
+        while let Some(context) = at {
+            if context == target {
+                return true;
+            }
+            at = CONTEXT_TREE
+                .iter()
+                .find(|(name, _)| *name == context)
+                .and_then(|(_, parent)| *parent);
+        }
+        false
     }
 }
 
@@ -580,8 +802,8 @@ pub struct KeymapBlock {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawBlock {
-    /// Where the bindings apply, as a path of contexts, innermost last (`["picker", "projects"]`). Absent: anywhere in
-    /// the window. The deepest context wins.
+    /// Where the bindings apply, as a path of contexts from the outside in (`["picker", "project_picker"]`), or the
+    /// innermost alone (`["project_picker"]`). Absent: anywhere in the window. The deepest context wins.
     #[serde(default)]
     context: Vec<ContextName>,
     /// The devices the block applies to: `mac`, `mobile`, `iphone`, or `ipad`. Absent: every device.
@@ -604,10 +826,32 @@ impl TryFrom<RawBlock> for KeymapBlock {
     /// kinds only where the block's innermost context has those kinds.
     fn try_from(raw: RawBlock) -> Result<Self, String> {
         let kinds = raw.context.last().map_or(&[][..], |context| context.row_kinds());
+        let innermost = raw.context.last().map(|context| context.as_str());
+        check_path(&raw.context)?;
         let mut bindings = IndexMap::new();
         for (key, binding) in raw.bindings {
             let sequence: KeySequence = key.parse().map_err(|e: ChordError| format!("{key:?}: {e}"))?;
             let canonical = sequence.to_string();
+            // Every action it names must run where the block applies.
+            let actions: Vec<ActionName> = match &binding {
+                Binding::Every(KeyAction::Action(action)) => vec![*action],
+                Binding::Every(KeyAction::Off) => Vec::new(),
+                Binding::PerKind(per_kind) => per_kind
+                    .values()
+                    .filter_map(|action| match action {
+                        KeyAction::Action(action) => Some(*action),
+                        KeyAction::Off => None,
+                    })
+                    .collect(),
+            };
+            if let Some(outside) = actions.iter().find(|action| !action.runs_in(innermost)) {
+                return Err(format!(
+                    "{canonical:?}: {} runs only in {}, and this block applies in {}",
+                    outside.as_str(),
+                    outside.context(),
+                    innermost.unwrap_or("the whole window (no context)")
+                ));
+            }
             match &binding {
                 Binding::Every(_) => {}
                 Binding::PerKind(per_kind) => {
@@ -641,6 +885,32 @@ impl TryFrom<RawBlock> for KeymapBlock {
             bindings,
         })
     }
+}
+
+/// A block's context path must name each context from the outside in: every one inside the one before it.
+fn check_path(path: &[ContextName]) -> Result<(), String> {
+    let mut outer: Option<&str> = None;
+    for context in path {
+        let parent = CONTEXT_TREE
+            .iter()
+            .find(|(name, _)| *name == context.as_str())
+            .and_then(|(_, parent)| *parent);
+        // A context directly in the window may start a path; one deeper may also be named alone.
+        let fits = match outer {
+            None => true,
+            Some(outer) => parent == Some(outer),
+        };
+        if !fits {
+            return Err(format!(
+                "context {:?}: {} isn't inside {}",
+                path.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
+                context.as_str(),
+                outer.unwrap_or(WINDOW)
+            ));
+        }
+        outer = Some(context.as_str());
+    }
+    Ok(())
 }
 
 /// `[keyboard]`.
@@ -705,9 +975,9 @@ mod tests {
     #[test]
     fn blocks_parse_with_every_field() {
         let file = parse(
-            "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"command_palette\", \"command+p\" = false }\n\n\
+            "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
              [[keyboard.shortcuts]]\ncontext = [\"conversation\"]\ndevice = \"ipad\"\noverride = true\n\
-             bindings = { \"Command+J u\" = \"stop_session\" }\n",
+             bindings = { \"Command+J u\" = \"app.stop_session\" }\n",
         )
         .unwrap();
         let blocks = file.keyboard.shortcuts;
@@ -726,16 +996,17 @@ mod tests {
             Some(Binding::Every(KeyAction::Action(_)))
         ));
         // Multi-line inline tables (TOML 1.1).
-        let multiline =
-            parse("[[keyboard.shortcuts]]\nbindings = {\n  j = \"next_session\",\n  k = \"previous_session\",\n}\n");
+        let multiline = parse(
+            "[[keyboard.shortcuts]]\nbindings = {\n  j = \"app.select_next_session\",\n  k = \"app.select_previous_session\",\n}\n",
+        );
         assert!(multiline.is_ok(), "{multiline:?}");
     }
 
     #[test]
     fn a_picker_with_row_kinds_binds_a_key_per_kind() {
         let file = parse(
-            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"projects\"]\n\
-             bindings = { return = { project = \"project_choose\", folder = false }, \"command+c\" = \"copy_absolute_path\" }\n",
+            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\n\
+             bindings = { return = { project = \"project_picker.choose_project\", folder = false }, \"command+c\" = \"project_picker.copy_absolute_path\" }\n",
         )
         .unwrap();
         let block = &file.keyboard.shortcuts[0];
@@ -748,7 +1019,7 @@ mod tests {
             [
                 (
                     "project",
-                    KeyAction::Action(ActionName::parse("project_choose").unwrap())
+                    KeyAction::Action(ActionName::parse("project_picker.choose_project").unwrap())
                 ),
                 ("folder", KeyAction::Off)
             ]
@@ -758,7 +1029,7 @@ mod tests {
         let json = serde_json::to_value(block).unwrap();
         assert_eq!(
             json["bindings"]["return"],
-            serde_json::json!({"project": "project_choose", "folder": false})
+            serde_json::json!({"project": "project_picker.choose_project", "folder": false})
         );
     }
 
@@ -766,27 +1037,27 @@ mod tests {
     fn a_table_of_kinds_needs_a_context_with_those_kinds() {
         for (text, says) in [
             (
-                "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"workers\"]\nbindings = { return = { project = \"worker_prompt_here\" } }\n",
+                "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"worker_picker\"]\nbindings = { return = { project = \"worker_picker.open_prompt\" } }\n",
                 "needs a context whose rows come in kinds",
             ),
             (
-                "[[keyboard.shortcuts]]\nbindings = { return = { project = \"project_choose\" } }\n",
+                "[[keyboard.shortcuts]]\ncontext = [\"picker\"]\nbindings = { return = { project = \"picker.show_actions\" } }\n",
                 "needs a context whose rows come in kinds",
             ),
             (
-                "[[keyboard.shortcuts]]\ncontext = [\"projects\"]\nbindings = { return = { new = \"item_start_session\" } }\n",
+                "[[keyboard.shortcuts]]\ncontext = [\"project_picker\"]\nbindings = { return = { new = \"project_picker.choose_project\" } }\n",
                 "\"new\" isn't a row kind here",
             ),
             (
-                "[[keyboard.shortcuts]]\ncontext = [\"tracker\"]\nbindings = { return = { done = \"item_start_session\" } }\n",
+                "[[keyboard.shortcuts]]\ncontext = [\"tracker_picker\"]\nbindings = { return = { done = \"tracker_picker.start_item_session\" } }\n",
                 "done",
             ),
             (
-                "[[keyboard.shortcuts]]\ncontext = [\"tracker\"]\nbindings = { return = { new = \"fly\" } }\n",
+                "[[keyboard.shortcuts]]\ncontext = [\"tracker_picker\"]\nbindings = { return = { new = \"fly\" } }\n",
                 "fly",
             ),
             (
-                "[[keyboard.shortcuts]]\ncontext = [\"tracker\"]\nbindings = { return = {} }\n",
+                "[[keyboard.shortcuts]]\ncontext = [\"tracker_picker\"]\nbindings = { return = {} }\n",
                 "empty",
             ),
         ] {
@@ -803,7 +1074,7 @@ mod tests {
             ("[[keyboard.shortcuts]]\ndevice = \"tv\"\n", "tv"),
             ("[[keyboard.shortcuts]]\ndevice = \"default\"\n", "default"),
             (
-                "[[keyboard.shortcuts]]\nbindings = { \"cmd+k\" = \"new_session\" }\n",
+                "[[keyboard.shortcuts]]\nbindings = { \"cmd+k\" = \"app.start_session\" }\n",
                 "cmd",
             ),
             (
@@ -813,13 +1084,67 @@ mod tests {
             ("[[keyboard.shortcuts]]\nbindings = { \"command+k\" = true }\n", "true"),
             ("[[keyboard.shortcuts]]\nwhen = \"x\"\n", "when"),
             (
-                "[[keyboard.shortcuts]]\nbindings = { \"command+shift+k\" = \"new_session\", \"shift+command+k\" = false }\n",
+                "[[keyboard.shortcuts]]\nbindings = { \"command+shift+k\" = \"app.start_session\", \"shift+command+k\" = false }\n",
                 "twice",
             ),
             ("[keyboard]\nnew_session = \"command+n\"\n", "new_session"),
+            // An old name isn't one any more.
+            (
+                "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"new_session\" }\n",
+                "new_session",
+            ),
         ] {
             let error = parse(text).unwrap_err().to_string();
             assert!(error.contains(says), "{text}: {error}");
+        }
+    }
+
+    /// An action runs in its context or any inside it: a block elsewhere can't bind it, and says where it runs.
+    #[test]
+    fn an_action_is_bound_only_where_it_runs() {
+        for text in [
+            "[[keyboard.shortcuts]]\nbindings = { j = \"app.select_next_session\" }\n",
+            "[[keyboard.shortcuts]]\ncontext = [\"session_list\"]\nbindings = { j = \"app.select_next_session\" }\n",
+            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\nbindings = { \"command+k\" = \"picker.show_actions\" }\n",
+            "[[keyboard.shortcuts]]\ncontext = [\"project_picker\"]\nbindings = { return = \"project_picker.toggle_folder\" }\n",
+            "[[keyboard.shortcuts]]\ncontext = [\"new_session_prompt\"]\nbindings = { \"command+b\" = \"conversation.scroll_to_bottom\" }\n",
+        ] {
+            assert!(parse(text).is_ok(), "{text}: {:?}", parse(text));
+        }
+        for (text, says) in [
+            (
+                "[[keyboard.shortcuts]]\nbindings = { return = \"project_picker.toggle_folder\" }\n",
+                "project_picker.toggle_folder runs only in project_picker, and this block applies in the whole window",
+            ),
+            (
+                "[[keyboard.shortcuts]]\ncontext = [\"tracker_picker\"]\nbindings = { return = \"project_picker.toggle_folder\" }\n",
+                "runs only in project_picker, and this block applies in tracker_picker",
+            ),
+            (
+                "[[keyboard.shortcuts]]\ncontext = [\"conversation\"]\nbindings = { \"command+m\" = \"prompt.change_model\" }\n",
+                "runs only in prompt",
+            ),
+            (
+                "[[keyboard.shortcuts]]\ncontext = [\"project_picker\"]\nbindings = { return = { project = \"tracker_picker.start_item_session\" } }\n",
+                "runs only in tracker_picker",
+            ),
+            (
+                "[[keyboard.shortcuts]]\ncontext = [\"conversation\", \"project_picker\"]\n",
+                "project_picker isn't inside conversation",
+            ),
+        ] {
+            let error = parse(text).unwrap_err().to_string();
+            assert!(error.contains(says), "{text}: {error}");
+        }
+        // Every action says what it does, and its prefix is a context or the window.
+        for name in ACTIONS {
+            let action = ActionName::parse(name).unwrap();
+            assert!(!action.description().is_empty(), "{name}");
+            assert!(
+                action.context() == WINDOW || CONTEXTS.contains(&action.context()),
+                "{name}: {}",
+                action.context()
+            );
         }
     }
 }

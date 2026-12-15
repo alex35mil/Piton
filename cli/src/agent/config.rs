@@ -162,6 +162,7 @@ mod tests {
                 checkout: source.to_path_buf(),
                 relation: super::super::facts::FactRelation::Source,
             },
+            owner: super::super::facts::FactOwner::Standalone,
         }
     }
 

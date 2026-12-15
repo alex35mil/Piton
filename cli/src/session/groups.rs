@@ -1,15 +1,16 @@
-//! The session list's groups: sessions whose work item is an Epic's Task or a parent Task's subtask, under that parent,
-//! with the parent's own session when it has one. The daemon decides them from the work relations (`State::parents`)
-//! and sends them with the list; the apps draw what it sends.
+//! The session list's groups: an Epic's or parent Task's sessions under that parent, headed by the parent's chat when
+//! it has one. The daemon decides them from the work relations (`State::parents`) and the chats, and sends them with
+//! the list; the apps draw what it sends.
 //!
 //! Groups are a tree that mirrors the work: an Epic's group holds its Tasks' sessions, and a parent Task under it is a
-//! group of its own nested in the Epic's (its own session on top, its subtasks' sessions inside). Subtasks are leaves,
-//! so the tree is at most two levels deep, but the model doesn't depend on it.
+//! group of its own nested in the Epic's. Subtasks are leaves, so the tree is at most two levels deep, but the model
+//! doesn't depend on it.
 //!
-//! - Every session appears once: as a group's own session, or as a child of its nearest parent.
-//! - A parent's own session is its latest session for the parent's item (live first, then the newest).
-//! - A group exists only when it holds another session: a parent with only its own session is an ordinary card (or an
-//!   ordinary child of its own parent).
+//! - Every session appears once, as a child of its nearest parent. A session for the parent's own item (an Epic's
+//!   `/epic` session from before chats) is an ordinary child of the parent's group, before its children's.
+//! - A group's head is the parent's chat when it has one; else the apps draw a header from the parent's kind,
+//!   reference, and title.
+//! - A group exists when it holds a session (its own or a nested group's) or its parent has a chat.
 //! - Groups never cross projects: a parent's records are its source checkout's.
 
 use std::collections::BTreeMap;
@@ -17,15 +18,21 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::{SessionEntry, SessionKey};
-use crate::relations::{ParentKind, ParentRecord, TrackerItemId};
+use crate::{
+    chat::ChatId,
+    relations::{ParentKind, ParentRecord, TrackerItemId},
+};
+
+/// The parents' chats, by source checkout and the parent's item.
+pub type ParentChats = BTreeMap<(std::path::PathBuf, TrackerItemId), ChatId>;
 
 /// One group of the session list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SessionGroup {
     pub parent: GroupParent,
-    /// The parent's own session, drawn as the group's top card; absent when the parent has none.
+    /// The parent's chat, drawn as the group's head; absent when the parent has none yet.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub session: Option<SessionKey>,
+    pub chat: Option<ChatId>,
     /// What it holds: its children's sessions, and its child parents' groups (a parent Task under an Epic).
     pub children: Vec<GroupChild>,
 }
@@ -47,18 +54,21 @@ pub struct GroupParent {
     pub kind: ParentKind,
 }
 
-/// The top-level groups of `sessions`, from each project's parents (`parents` by source checkout).
+/// The top-level groups of `sessions`, from each project's parents (`parents` by source checkout) and their chats.
 pub fn groups(
     sessions: &[SessionEntry],
     parents: &BTreeMap<std::path::PathBuf, Vec<ParentRecord>>,
+    chats: &ParentChats,
 ) -> Vec<SessionGroup> {
     let mut groups = Vec::new();
     for (project, records) in parents {
         let mut here: Vec<&SessionEntry> = sessions.iter().filter(|s| &s.project == project).collect();
         here.sort_by_key(|s| s.key);
         let tree = Tree {
+            project,
             records,
             sessions: &here,
+            chats,
         };
         // The top: parents that no other parent lists as a child.
         for parent in records.iter().filter(|p| tree.parent_of(&p.item).is_none()) {
@@ -70,10 +80,12 @@ pub fn groups(
     groups
 }
 
-/// One project's parents and sessions.
+/// One project's parents, sessions, and parents' chats.
 struct Tree<'a> {
+    project: &'a std::path::Path,
     records: &'a [ParentRecord],
     sessions: &'a [&'a SessionEntry],
+    chats: &'a ParentChats,
 }
 
 impl Tree<'_> {
@@ -94,62 +106,43 @@ impl Tree<'_> {
         self.records.iter().find(|p| &p.item == item)
     }
 
-    /// `parent`'s own session: its latest for the parent's item, live first.
-    fn own_session(&self, parent: &ParentRecord) -> Option<SessionKey> {
-        self.sessions
-            .iter()
-            .filter(|s| s.item.as_ref().is_some_and(|item| item.id == parent.item))
-            .max_by_key(|s| (is_live(s), s.key))
-            .map(|s| s.key)
+    /// `parent`'s chat, when it has one.
+    fn chat_of(&self, parent: &ParentRecord) -> Option<ChatId> {
+        self.chats
+            .get(&(self.project.to_path_buf(), parent.item.clone()))
+            .copied()
     }
 
-    /// `parent`'s group, or `None` when it holds no session but its own.
+    /// `parent`'s group, or `None` when it holds no session and has no chat.
     fn group(&self, parent: &ParentRecord) -> Option<SessionGroup> {
-        let own = self.own_session(parent);
-        let mut children = Vec::new();
-        let mut nested = std::collections::BTreeSet::new();
-        for session in self.sessions {
-            let Some(item) = session.item.as_ref().map(|item| &item.id) else {
-                continue;
-            };
-            if Some(session.key) == own {
-                continue;
-            }
-            match self.parent_of(item) {
-                Some(nearest) if nearest.item == parent.item => {}
-                Some(_) | None => continue,
-            }
-            match self.record_of(item) {
-                // A child that is a parent itself: its group, nested here, once; or, holding nothing but its own
-                // session, that session as an ordinary child.
-                Some(child_parent) => {
-                    if !nested.insert(child_parent.item.clone()) {
-                        continue;
-                    }
-                    match self.group(child_parent) {
-                        Some(group) => children.push(GroupChild::Group { group: Box::new(group) }),
-                        None => {
-                            if let Some(key) = self.own_session(child_parent) {
-                                children.push(GroupChild::Session { session: key });
-                            }
-                        }
-                    }
-                }
-                None => children.push(GroupChild::Session { session: session.key }),
-            }
-        }
-        // A child parent with no session of its own but sessions under it: its group still nests here.
+        let item_of = |s: &SessionEntry| s.item.as_ref().map(|item| item.id.clone());
+        // The parent's own sessions first, then its children's that aren't parents themselves, in session order.
+        let own = self
+            .sessions
+            .iter()
+            .filter(|s| item_of(s).as_ref() == Some(&parent.item));
+        let children_sessions = self.sessions.iter().filter(|s| {
+            item_of(s).is_some_and(|item| {
+                item != parent.item
+                    && self.record_of(&item).is_none()
+                    && self.parent_of(&item).is_some_and(|nearest| nearest.item == parent.item)
+            })
+        });
+        let mut children: Vec<GroupChild> = own
+            .chain(children_sessions)
+            .map(|s| GroupChild::Session { session: s.key })
+            .collect();
+        // The child parents: each its own group, nested here, in record order.
         for child_parent in self.records.iter().filter(|p| {
-            !nested.contains(&p.item)
-                && self
-                    .parent_of(&p.item)
-                    .is_some_and(|nearest| nearest.item == parent.item)
+            self.parent_of(&p.item)
+                .is_some_and(|nearest| nearest.item == parent.item)
         }) {
             if let Some(group) = self.group(child_parent) {
                 children.push(GroupChild::Group { group: Box::new(group) });
             }
         }
-        if children.is_empty() {
+        let chat = self.chat_of(parent);
+        if children.is_empty() && chat.is_none() {
             return None;
         }
         Some(SessionGroup {
@@ -159,18 +152,9 @@ impl Tree<'_> {
                 title: parent.title.clone(),
                 kind: parent.kind,
             },
-            session: own,
+            chat,
             children,
         })
-    }
-}
-
-fn is_live(session: &SessionEntry) -> bool {
-    match session.state {
-        super::record::ListedState::Live { .. } => true,
-        super::record::ListedState::Creating { .. }
-        | super::record::ListedState::Failed { .. }
-        | super::record::ListedState::Stopped => false,
     }
 }
 
@@ -219,6 +203,7 @@ mod tests {
             title: format!("parent {id}"),
             kind,
             children: children.iter().map(|c| c.parse().unwrap()).collect(),
+            status: None,
         }
     }
 
@@ -226,9 +211,13 @@ mod tests {
         BTreeMap::from([(std::path::PathBuf::from("/p/app"), records)])
     }
 
-    /// Every session key in a group, own and nested, in order.
+    fn no_chats() -> ParentChats {
+        ParentChats::new()
+    }
+
+    /// Every session key in a group, nested ones included, in order.
     fn keys(group: &SessionGroup) -> Vec<SessionKey> {
-        let mut out: Vec<SessionKey> = group.session.into_iter().collect();
+        let mut out = Vec::new();
         for child in &group.children {
             match child {
                 GroupChild::Session { session } => out.push(*session),
@@ -239,8 +228,9 @@ mod tests {
     }
 
     /// Epic #10 with Tasks #11 and #12, and #20, a parent Task with subtask #21 (the Epic's records list it as a
-    /// planned Task too). The parent Task's group nests in the Epic's, with its own session on top; every session
-    /// appears once. Another project's sessions and a session with no item stay out; #30 has no child session.
+    /// planned Task too). The parent Task's group nests in the Epic's; each parent's own sessions are its group's first
+    /// children; every session appears once. Another project's sessions and a session with no item stay out; #30 has
+    /// no session and no chat.
     #[test]
     fn a_parent_task_nests_in_its_epic_and_every_session_appears_once() {
         let sessions = [
@@ -269,6 +259,7 @@ mod tests {
                 parent("github:me/app#20", ParentKind::Task, &["github:me/app#21"]),
                 parent("github:me/app#30", ParentKind::Epic, &["github:me/app#31"]),
             ]),
+            &no_chats(),
         );
         assert_eq!(
             groups.len(),
@@ -276,10 +267,12 @@ mod tests {
             "one top-level group: the parent Task is inside the Epic; #30 holds nothing"
         );
         let epic = &groups[0];
-        assert_eq!(epic.session, Some(8), "the Epic's newest session");
+        assert_eq!(epic.chat, None);
         assert_eq!(
             epic.children,
             [
+                GroupChild::Session { session: 1 },
+                GroupChild::Session { session: 8 },
                 GroupChild::Session { session: 2 },
                 GroupChild::Session { session: 3 },
                 GroupChild::Group {
@@ -290,23 +283,37 @@ mod tests {
                             title: "parent github:me/app#20".into(),
                             kind: ParentKind::Task,
                         },
-                        session: Some(4),
-                        children: vec![GroupChild::Session { session: 5 }],
+                        chat: None,
+                        children: vec![GroupChild::Session { session: 4 }, GroupChild::Session { session: 5 }],
                     })
                 },
             ]
         );
         let mut all = keys(epic);
         all.sort();
-        assert_eq!(
-            all,
-            [2, 3, 4, 5, 8],
-            "each once; session 1, the Epic's older session, is a card of its own"
-        );
+        assert_eq!(all, [1, 2, 3, 4, 5, 8], "each once");
     }
 
-    /// A parent Task under an Epic with no subtask session is an ordinary child of the Epic; one with subtask sessions
-    /// but no session of its own still nests, as a header.
+    /// A parent's chat heads its group, and makes the group even with no session in it.
+    #[test]
+    fn a_parents_chat_heads_its_group() {
+        let records = app(vec![
+            parent("github:me/app#10", ParentKind::Epic, &["github:me/app#11"]),
+            parent("github:me/app#30", ParentKind::Epic, &["github:me/app#31"]),
+        ]);
+        let chats = ParentChats::from([
+            (("/p/app".into(), "github:me/app#10".parse().unwrap()), 7),
+            (("/p/app".into(), "github:me/app#30".parse().unwrap()), 9),
+        ]);
+        let groups = groups(&[session(2, "/p/app", Some("github:me/app#11"))], &records, &chats);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].chat, Some(7));
+        assert_eq!(groups[0].children, [GroupChild::Session { session: 2 }]);
+        assert_eq!(groups[1].chat, Some(9), "a chat alone makes the group");
+        assert!(groups[1].children.is_empty());
+    }
+
+    /// A parent Task under an Epic nests as its own group whether it holds only its own session or only a subtask's.
     #[test]
     fn a_parent_task_without_children_or_own_session() {
         let records = || {
@@ -325,16 +332,23 @@ mod tests {
                 session(2, "/p/app", Some("github:me/app#11")),
             ],
             &records(),
+            &no_chats(),
         );
-        assert_eq!(
-            only_task[0].children,
-            [GroupChild::Session { session: 2 }, GroupChild::Session { session: 4 }]
-        );
-        let only_subtask = groups(&[session(5, "/p/app", Some("github:me/app#21"))], &records());
         assert_eq!(only_task.len(), 1);
+        match &only_task[0].children[..] {
+            [GroupChild::Session { session: 2 }, GroupChild::Group { group }] => {
+                assert_eq!(group.children, [GroupChild::Session { session: 4 }]);
+            }
+            other => panic!("expected #11's session, then the parent Task's group, got {other:?}"),
+        }
+        let only_subtask = groups(
+            &[session(5, "/p/app", Some("github:me/app#21"))],
+            &records(),
+            &no_chats(),
+        );
         match &only_subtask[0].children[..] {
             [GroupChild::Group { group }] => {
-                assert_eq!(group.session, None);
+                assert_eq!(group.chat, None);
                 assert_eq!(group.children, [GroupChild::Session { session: 5 }]);
             }
             other => panic!("expected the parent Task's group, got {other:?}"),
@@ -350,11 +364,12 @@ mod tests {
                 ParentKind::Epic,
                 &["github:me/app#11"],
             )]),
+            &ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), 7)]),
         );
         assert_eq!(
             serde_json::to_value(&groups[0]).unwrap(),
             serde_json::json!({"parent": {"id": "github:me/app#10", "reference": "#10",
-                "title": "parent github:me/app#10", "kind": "epic"},
+                "title": "parent github:me/app#10", "kind": "epic"}, "chat": 7,
                 "children": [{"kind": "session", "session": 2}]})
         );
     }

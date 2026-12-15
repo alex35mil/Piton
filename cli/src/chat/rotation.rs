@@ -3,7 +3,7 @@
 //! the idle gap, or when the user clears it; a parent chat keeps one session. A session with no message yet never
 //! rotates: pi hasn't written its file, and there's nothing to carry over.
 
-use super::{ChainLink, ChatError, Settings};
+use super::{ChainLink, ChatError, Rotation, Settings};
 
 /// When the daemon asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,8 @@ pub enum Moment {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    Rotate,
+    /// A new pi file, for this reason: the new link records it.
+    Rotate(Rotation),
     Keep,
 }
 
@@ -43,7 +44,7 @@ pub fn decide(settings: &Settings, current: Option<&ChainLink>, moment: Moment) 
         Moment::Clear => true,
     };
     Ok(match rotate {
-        true => Decision::Rotate,
+        true => Decision::Rotate(Rotation::of(&moment)),
         false => Decision::Keep,
     })
 }
@@ -61,6 +62,7 @@ mod tests {
         ChainLink {
             file: "/f".into(),
             started_at: 0,
+            reason: None,
             last_message_at,
             ended_at: None,
             indexed: false,
@@ -76,7 +78,7 @@ mod tests {
             at(Moment::Settled {
                 context_tokens: Some(101)
             }),
-            Decision::Rotate
+            Decision::Rotate(Rotation::TokenBudget)
         );
         assert_eq!(
             at(Moment::Settled {
@@ -85,9 +87,12 @@ mod tests {
             Decision::Keep
         );
         assert_eq!(at(Moment::Settled { context_tokens: None }), Decision::Keep);
-        assert_eq!(at(Moment::BeforePrompt { now: 11_001 }), Decision::Rotate);
+        assert_eq!(
+            at(Moment::BeforePrompt { now: 11_001 }),
+            Decision::Rotate(Rotation::IdleGap)
+        );
         assert_eq!(at(Moment::BeforePrompt { now: 11_000 }), Decision::Keep);
-        assert_eq!(at(Moment::Clear), Decision::Rotate);
+        assert_eq!(at(Moment::Clear), Decision::Rotate(Rotation::Clear));
     }
 
     /// Rotated at the budget, then a prompt after the gap: the new session has no message, so it isn't rotated again.

@@ -323,6 +323,8 @@ fn handle(
                 async move {
                     match daemon.create_session(request, crate::daemon::Caller::Apps).await {
                         Ok(crate::daemon::Created::Session(entry)) => Ok(json!({"session": entry})),
+                        // An Epic's or a parent Task's item: its first prompt went to the parent's chat.
+                        Ok(crate::daemon::Created::Chat(chat)) => Ok(json!({"chat": chat})),
                         // Not a failure: the user decides (`trust.decide`), then the app creates it again.
                         Ok(crate::daemon::Created::TrustNeeded(needed)) => Ok(json!({"trust_needed": needed})),
                         Err(e) => Err(e.to_string()),
@@ -590,11 +592,31 @@ fn handle(
             Ok(json!({})).into()
         }
         ViewRequest::ConversationHistory { session, before, limit } => {
-            ask(find(session), |reply| SessionCmd::ConversationHistory {
-                before,
-                limit: limit.unwrap_or(DEFAULT_VIEW_WINDOW),
-                reply,
-            })
+            let limit = limit.unwrap_or(DEFAULT_VIEW_WINDOW);
+            // A chat's session pages on into its chain's earlier files; any other pages its own view.
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    match daemon.chat_conversation_history(session, before, limit).await {
+                        Some(page) => page,
+                        None => {
+                            let handle = daemon
+                                .session(session)
+                                .ok_or_else(|| format!("no live session {session}"))?;
+                            let (reply, rx) = oneshot::channel();
+                            if handle
+                                .tx
+                                .send(SessionCmd::ConversationHistory { before, limit, reply })
+                                .is_err()
+                            {
+                                return Err("session ended".to_string());
+                            }
+                            rx.await.map_err(|_| "session ended".to_string())?
+                        }
+                    }
+                }
+                .boxed(),
+            )
         }
         ViewRequest::SessionToolOutput { session, call_id } => {
             ask(find(session), |reply| SessionCmd::ToolOutput { call_id, reply })
@@ -793,19 +815,27 @@ fn handle(
             chat,
             message_id,
             text,
+            mode,
             draft,
         } => {
             crate::log!("view client {watcher}: message received for chat {chat}");
-            chats::send(daemon, chat, message_id, text, draft)
+            let mode = match mode {
+                SendModeWire::Prompt => SendMode::Prompt,
+                SendModeWire::Steer => SendMode::Steer,
+                SendModeWire::FollowUp => SendMode::FollowUp,
+            };
+            chats::send(daemon, chat, message_id, text, mode, draft)
         }
         ViewRequest::ChatStop { chat } => chats::stop(daemon, chat),
         ViewRequest::ChatClear { chat } => {
             crate::log!("view client {watcher}: clear chat {chat}");
             chats::clear(daemon, chat)
         }
-        ViewRequest::ChatHistory { chat, before, limit } => chats::history(daemon, chat, before, limit),
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
+        ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),
+        ViewRequest::ChatRestore { chat } => chats::restore(daemon, chat),
+        ViewRequest::ChatDelete { chat } => chats::delete(daemon, chat),
     }
 }
 
@@ -885,8 +915,9 @@ fn ask(
 
 fn sessions_value(daemon: &Daemon) -> Value {
     let sessions = daemon.session_entries();
-    let groups = daemon.session_groups(&sessions);
-    json!({"sessions": sessions, "drafts": daemon.new_session_drafts(), "groups": groups})
+    let chats = daemon.chat_entries();
+    let groups = daemon.session_groups(&sessions, &chats);
+    json!({"sessions": sessions, "drafts": daemon.new_session_drafts(), "groups": groups, "chats": chats})
 }
 
 fn sessions_line(daemon: &Daemon) -> String {

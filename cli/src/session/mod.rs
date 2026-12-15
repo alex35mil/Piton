@@ -58,12 +58,13 @@ pub use self::{
     live::{LiveInfo, LiveState, SessionStatus},
     record::{CheckoutOf, ListedCheckout, ListedDraft, Owner, Record, SessionEntry, checkout_of, now_ms},
     task::spawn,
-    view::{DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, ViewId},
+    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Item, ItemId, ViewId, chat_base},
 };
 
-/// A pi file's conversation as the view's items, for a file no pi runs (a chat's earlier session).
-pub fn file_items(key: SessionKey, file: &std::path::Path) -> Value {
-    View::file_items(key, file)
+/// A pi file's conversation as the view's items, numbered from `first_id`, for a file no pi runs (a chat's earlier
+/// session).
+pub fn file_items(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Value {
+    View::file_items(key, file, first_id)
 }
 use self::{
     prompts::PromptQueue,
@@ -257,6 +258,12 @@ pub enum SessionCmd {
         limit: usize,
         reply: ViewReply,
     },
+    /// A chat's next conversation (its rotation, about to be asked of pi) numbers its items from `base`.
+    NumberNextFrom {
+        base: view::ItemId,
+    },
+    /// Whether a chat's earlier sessions have history before this view's items (its snapshots say there's more).
+    Earlier(bool),
     ToolOutput {
         call_id: String,
         reply: ViewReply,
@@ -593,6 +600,18 @@ pub struct LaunchSpec {
     pub context_runtime: context::RuntimeDetails,
     /// Whether the session reports each settled run's context (`Hooks::settled`): a chat's session, for its rotation.
     pub settles: bool,
+    /// How its view numbers its items: from 1, or from a chat session's place in its chain.
+    pub numbering: Numbering,
+}
+
+/// How a session's view numbers its items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Numbering {
+    /// From 1: a session that isn't a chat's.
+    Session,
+    /// From `base` (`view::chat_base` of its file's place in the chain), so the chat's history puts earlier sessions
+    /// before them; `earlier` says whether the chain has history before it, so the first snapshot says there's more.
+    Chat { base: view::ItemId, earlier: bool },
 }
 
 /// What a session with a filtered network starts its gate with.

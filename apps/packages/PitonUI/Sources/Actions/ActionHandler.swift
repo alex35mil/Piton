@@ -37,6 +37,10 @@ public final class ActionHandler {
     var deletingWorker: WorkerToDelete?
     /// The Refresh Credentials sheet is open.
     var refreshingCredentials = false
+    /// The chat whose memory editor is open.
+    var editingMemory: ChatEntry?
+    /// The floating chat over the window, while it's open: the chat it shows.
+    var floating: ChatID?
     /// The dialog over the whole window, while one is open (`.windowDialog` draws it).
     var dialog: WindowDialog?
     /// A select's open menu, over the whole window (`.windowMenu` draws it).
@@ -87,30 +91,81 @@ public final class ActionHandler {
         }
     }
 
-    /// The selected session's key, when a session is selected.
+    /// The selected session's key, when a session is selected: a chat's while it has one.
     var selection: SessionKey? {
         switch selected {
         case .session(let key): key
+        case .chat(let chat): store.chat(chat)?.session?.key
         case .newSession, nil: nil
         }
     }
 
-    /// The selected session, in any state.
+    /// The selected session, in any state: a chat's too (what's watched, scrolled, and stopped).
     var selectedSession: SessionEntry? {
-        selection.flatMap { key in store.sessions.first { $0.key == key } }
+        selection.flatMap { store.entry($0) }
     }
 
-    /// The project of what's on screen: a session's, or a new session's. The picker starts on it.
+    /// The selected standalone session: what the session-only actions act on (Rename). A chat's session is reached
+    /// only through its chat, which the daemon names.
+    var selectedStandaloneSession: SessionEntry? {
+        switch selected {
+        case .session: selectedSession
+        case .chat, .newSession, nil: nil
+        }
+    }
+
+    /// The selected chat, when a chat is selected.
+    var selectedChat: ChatEntry? {
+        switch selected {
+        case .chat(let chat): store.chat(chat)
+        case .session, .newSession, nil: nil
+        }
+    }
+
+    /// The project of what's on screen: a session's, a chat's, or a new session's. The picker starts on it.
     var shownProject: String? {
         switch selected {
         case .session: selectedSession?.project
+        case .chat: selectedChat?.scope.project
         case .newSession(let prompt): prompt.session.project
         case nil: nil
         }
     }
 
-    /// Shows `key`.
-    func select(_ key: SessionKey) { selected = .session(key) }
+    /// Shows `key`: its chat, when it's a chat's session.
+    func select(_ key: SessionKey) {
+        if let chat = store.chat(running: key) {
+            selected = .chat(chat.chat)
+        } else {
+            selected = .session(key)
+        }
+    }
+
+    /// Shows `chat`.
+    func select(chat: ChatID) { selected = .chat(chat) }
+
+    /// What the floating chat opens for: the chat on screen, else the session or new prompt on screen.
+    private var floatingFocus: Store.FloatingFocus {
+        switch selected {
+        case .chat(let chat): .chat(chat)
+        case .session(let key): .session(key)
+        case .newSession(let prompt): .project(prompt.session.project)
+        case nil: .nothing
+        }
+    }
+
+    /// The floating chat's target menu: the chats around what's on screen, then the others.
+    var floatingTargets: (around: [ChatEntry], others: [ChatEntry]) {
+        store.floatingTargets(for: floatingFocus)
+    }
+
+    /// Opens the chat of `scope` (found, or saved now) and shows it. False when it failed (`store.lastError`).
+    @discardableResult
+    func openChat(_ scope: ChatScope) async -> Bool {
+        guard let chat = await store.openChat(scope) else { return false }
+        selected = .chat(chat)
+        return true
+    }
 
     /// The selected session, while it's live.
     var activeSession: SessionEntry? {
@@ -121,37 +176,42 @@ public final class ActionHandler {
     func canRun(_ action: AppAction, on path: [KeymapContext]) -> Bool {
         guard action.devices.contains(store.device), path.contains(action.context) else { return false }
         switch action {
-        case .newSession, .newSessionFromTracker: return store.link == .connected
+        case .startSession, .startSessionFromTracker: return store.link == .connected
         // The project on screen's: none, nothing to start in.
-        case .newSessionInCurrentProject, .newSessionFromTrackerInCurrentProject:
+        case .startSessionInCurrentProject, .startSessionFromTrackerInCurrentProject:
             return store.link == .connected && shownProject != nil
-        case .renameSession: return store.link == .connected && selectedSession != nil
+        case .renameSession: return store.link == .connected && selectedStandaloneSession != nil
         case .stopSession: return activeSession != nil
+        // An app or project chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
+        case .clearContext:
+            return modals.isEmpty && selectedChat.map { $0.scope.rotates && $0.session != nil } ?? false
+        case .editChatMemory: return store.link == .connected && modals.isEmpty && selectedChat != nil
+        case .openFloatingChat: return store.link == .connected && floating == nil && !store.chats.isEmpty
         case .refreshCredentials: return store.link == .connected
-        case .commandPalette: return palette == nil
+        case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
-        case .nextSession, .previousSession: return !sessionOrder.isEmpty
+        case .selectNextSession, .selectPreviousSession: return !sessionOrder.isEmpty
         // The open picker's, while it's the topmost modal: its own moves (menus, folders, tabs), or the selected row's
         // or the page menu's entry for it (a row without one does nothing).
-        case .changeProject, .pickerShowActions, .pickerShowMenu, .sessionShow, .projectChoose,
-            .projectPromptInNewWorker,
-            .projectPromptInSource, .projectPickTrackerIssue, .projectPromptInExistingWorker, .projectToggleFavorite,
-            .projectSelectParentFolder,
-            .folderToggle, .folderOpen, .folderClose, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName,
-            .itemStartSession, .itemEditPrompt,
-            .itemSwitchToSession, .itemPromptInItsWorker, .itemOpenPage, .itemCopyLink, .itemOpenBoardPage,
-            .itemCopyBoardLink, .trackerPromptInNewWorker, .trackerNextTab, .trackerPreviousTab, .workerPromptHere,
-            .paletteRunCommand:
+        case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+            .openPromptInNewWorker,
+            .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
+            .selectParentFolder,
+            .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName,
+            .startItemSession, .editItemPrompt,
+            .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
+            .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
+            .runCommand:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
-        case .changeModel, .changeThinking, .attachImages, .focusImages: return modals.isEmpty
+        case .changeModel, .changeThinking, .attachImages, .selectImages: return modals.isEmpty
         case .changeCheckout, .changeRuntime:
             guard case .newSession = selected else { return false }
             return modals.isEmpty
         // The box on the focus path sends, unless a menu or a modal is open.
-        case .steer, .followUp: return modals.isEmpty && menu == nil
+        case .sendOrSteer, .sendOrFollowUp: return modals.isEmpty && menu == nil
         // The box on the focus path is empty, and its session has a queued message to open.
-        case .editQueued: return modals.isEmpty && menu == nil && promptBox.editable
+        case .editLastQueued: return modals.isEmpty && menu == nil && promptBox.editable
         // The box on the focus path holds a queued message.
         case .cancelEdit: return modals.isEmpty && menu == nil && promptBox.editing
         // The conversation on screen: a live session's, with no modal over it.
@@ -166,43 +226,46 @@ public final class ActionHandler {
     func perform(_ action: AppAction, on path: [KeymapContext]) {
         guard canRun(action, on: path) else { return }
         switch action {
-        case .newSession:
+        case .startSession:
             picking = PickerStart(goal: .defaults, start: .projects(selected: shownProject))
-        case .newSessionFromTracker:
+        case .startSessionFromTracker:
             picking = PickerStart(goal: .tracker, start: .projects(selected: shownProject))
-        case .newSessionInCurrentProject:
+        case .startSessionInCurrentProject:
             guard let project = shownProject else { return }
             picking = PickerStart(goal: .defaults, start: .currentProject(project))
-        case .newSessionFromTrackerInCurrentProject:
+        case .startSessionFromTrackerInCurrentProject:
             guard let project = shownProject else { return }
             picking = PickerStart(goal: .tracker, start: .currentProject(project))
-        case .changeProject, .pickerShowActions, .pickerShowMenu, .sessionShow, .projectChoose,
-            .projectPromptInNewWorker,
-            .projectPromptInSource, .projectPickTrackerIssue, .projectPromptInExistingWorker, .projectToggleFavorite,
-            .projectSelectParentFolder,
-            .folderToggle, .folderOpen, .folderClose, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName,
-            .itemStartSession, .itemEditPrompt,
-            .itemSwitchToSession, .itemPromptInItsWorker, .itemOpenPage, .itemCopyLink, .itemOpenBoardPage,
-            .itemCopyBoardLink, .trackerPromptInNewWorker, .trackerNextTab, .trackerPreviousTab, .workerPromptHere,
-            .paletteRunCommand:
+        case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+            .openPromptInNewWorker,
+            .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
+            .selectParentFolder,
+            .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName,
+            .startItemSession, .editItemPrompt,
+            .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
+            .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
+            .runCommand:
             activePicker?.model.run(action)
-        case .renameSession: renaming = selectedSession
+        case .renameSession: renaming = selectedStandaloneSession
         case .stopSession: stopping = activeSession
+        case .clearContext: if let chat = selectedChat { confirmClear(chat) }
+        case .editChatMemory: editingMemory = selectedChat
+        case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
         case .refreshCredentials: refreshingCredentials = true
-        case .commandPalette: palette = path
+        case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
-        case .nextSession: moveSelection(by: 1)
-        case .previousSession: moveSelection(by: -1)
+        case .selectNextSession: moveSelection(by: 1)
+        case .selectPreviousSession: moveSelection(by: -1)
         case .changeModel: promptRequests.model += 1
         case .changeThinking: promptRequests.thinking += 1
         case .changeCheckout: promptRequests.checkout += 1
         case .changeRuntime: promptRequests.runtime += 1
         case .attachImages: promptRequests.images += 1
-        case .focusImages: promptRequests.focusImages += 1
-        case .editQueued: promptRequests.editQueued += 1
+        case .selectImages: promptRequests.focusImages += 1
+        case .editLastQueued: promptRequests.editQueued += 1
         case .cancelEdit: promptRequests.cancelEdit += 1
-        case .steer: promptRequests.send = PromptRequests.Send(mode: .steer, count: promptRequests.send.count + 1)
-        case .followUp:
+        case .sendOrSteer: promptRequests.send = PromptRequests.Send(mode: .steer, count: promptRequests.send.count + 1)
+        case .sendOrFollowUp:
             promptRequests.send = PromptRequests.Send(mode: .followUp, count: promptRequests.send.count + 1)
         case .scrollLineUp: scroll(.lines(-1))
         case .scrollLineDown: scroll(.lines(1))
@@ -251,6 +314,34 @@ public final class ActionHandler {
     func perform(_ action: AppAction) { perform(action, on: path) }
 
     func canRun(_ action: AppAction) -> Bool { canRun(action, on: path) }
+
+    /// Asks before Clear Context, then clears: the chat starts a new session, the last exchanges carried over. A running
+    /// chat refuses it until its run is done; the reason shows in the window's dialog.
+    func confirmClear(_ chat: ChatEntry) {
+        showDialog(
+            title: "Clear context of \(chat.name)?",
+            message: "The agent starts fresh, with the last exchanges carried over. The conversation stays here, "
+                + "and the agent can still search it.",
+            actions: [DialogAction(title: "Clear Context", primary: true) { [weak self] in self?.clear(chat) }])
+    }
+
+    private func clear(_ chat: ChatEntry) {
+        dialog = nil
+        Task {
+            guard !(await store.clearChat(chat.chat)) else { return }
+            showDialog(
+                title: "Clear Context didn't run",
+                message: store.lastError ?? "The chat couldn't start fresh.", actions: [])
+        }
+    }
+
+    /// A message in the window's dialog, with `actions` beside Cancel.
+    private func showDialog(title: String, message: String, actions: [DialogAction]) {
+        let close: () -> Void = { [weak self] in self?.dialog = nil }
+        dialog = WindowDialog(
+            PitonDialog(title: title, message: message, actions: actions, content: EmptyView(), cancel: close),
+            cancel: close)
+    }
 
     /// Asks before stopping a session other than the active one (a list row's menu): the same confirmation.
     func confirmStop(_ session: SessionEntry) {
@@ -360,14 +451,17 @@ public final class ActionHandler {
         matcher.cancel()
     }
 
-    /// The rows the session list shows, in its order: each project's drafts, then its sessions, its stopped ones only
-    /// while it's unfolded.
+    /// The rows the session list shows, in its order: the app's chat, then in each project its chat, its drafts, then
+    /// its rows (a group's chat before its sessions), its stopped ones only while it's unfolded.
     private var sessionOrder: [SessionListRow] {
-        store.projects.flatMap { project in
-            let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionListRow.draft) }
-            let sessions = shownRows(in: project).flatMap(\.sessions).map { SessionListRow.session($0.key) }
-            return drafts + sessions
-        }
+        let app = store.appChat.map { [SessionListRow.chat($0.chat)] } ?? []
+        return app
+            + store.projects.flatMap { project in
+                let chat = project.chat.map { [SessionListRow.chat($0.chat)] } ?? []
+                let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionListRow.draft) }
+                let rows = shownRows(in: project).flatMap(\.listRows)
+                return chat + drafts + rows
+            }
     }
 
     /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too;
@@ -402,6 +496,7 @@ public final class ActionHandler {
         let next = index.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
         switch rows[next] {
         case .session(let key): selected = .session(key)
+        case .chat(let chat): selected = .chat(chat)
         case .draft(let prompt):
             // The open draft keeps its unsaved state.
             guard !rows[next].matches(selected) else { return }
@@ -410,24 +505,52 @@ public final class ActionHandler {
     }
 }
 
-/// A row the session list shows: a session, or a draft (a session not created yet).
+/// A row the session list shows: a session, a chat, or a draft (a session not created yet).
 enum SessionListRow {
     case session(SessionKey)
+    case chat(ChatID)
     case draft(NewPrompt)
 
     /// Whether it's what the detail shows.
     func matches(_ selected: Selected?) -> Bool {
         switch (self, selected) {
         case (.session(let key), .session(let shown)?): key == shown
+        case (.chat(let chat), .chat(let shown)?): chat == shown
         case (.draft(let prompt), .newSession(let shown)?): prompt.id == shown.id
-        case (.session, .newSession?), (.session, nil), (.draft, .session?), (.draft, nil): false
+        case (.session, .chat?), (.session, .newSession?), (.session, nil), (.chat, .session?),
+            (.chat, .newSession?), (.chat, nil), (.draft, .session?), (.draft, .chat?), (.draft, nil):
+            false
         }
+    }
+}
+
+extension ProjectRow {
+    /// The list rows it shows, top to bottom: a session; a group's chat, then its sessions and nested groups.
+    var listRows: [SessionListRow] {
+        switch self {
+        case .session(let session): [.session(session.key)]
+        case .group(let group): group.listRows
+        }
+    }
+}
+
+extension GroupedSessions {
+    var listRows: [SessionListRow] {
+        (chat.map { [SessionListRow.chat($0.chat)] } ?? [])
+            + children.flatMap { child -> [SessionListRow] in
+                switch child {
+                case .session(let session): [.session(session.key)]
+                case .group(let group): group.listRows
+                }
+            }
     }
 }
 
 /// What the detail shows.
 enum Selected: Hashable {
     case session(SessionKey)
+    /// A chat: its session's conversation once it has one, else its empty state.
+    case chat(ChatID)
     /// A session not created yet: its prompt, saved as a draft once it has text.
     case newSession(NewPrompt)
 }

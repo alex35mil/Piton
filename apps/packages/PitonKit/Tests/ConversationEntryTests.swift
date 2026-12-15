@@ -67,7 +67,8 @@ private func notice(_ id: ItemID) throws -> Item {
 
 private func conversation(_ items: [Item], hasMore: Bool = false) throws -> SessionModel {
     var model = SessionModel(session: session)
-    try model.apply(Snapshot(session: session, view: view, seq: 0, items: items, hasMore: hasMore, state: nil))
+    try model.apply(
+        Snapshot(session: session, view: view, seq: 0, items: items, hasMore: hasMore, firstID: 1, state: nil))
     return model
 }
 
@@ -89,6 +90,8 @@ private func shape(_ model: SessionModel) -> [String] {
         case .notice(let item): "n\(item.id)"
         case .run(let item): "r\(item.id)"
         case .other(let item): "o\(item.id)"
+        case .rotation(let item): "d\(item.id)"
+        case .carryOver(let item): "c\(item.id)"
         }
     }
 }

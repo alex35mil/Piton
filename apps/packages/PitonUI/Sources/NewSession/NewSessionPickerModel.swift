@@ -5,7 +5,7 @@ import SwiftUI
 /// things go) and what the host lists. Where the flow goes is its trigger's (`PickerStart.goal`: an empty prompt in a new
 /// worker, or the tracker step). The projects page (`ProjectsPage`) is the root when it starts there (the project on
 /// screen preselected); the "in current project" triggers open the project on screen instead, and its first step is the
-/// root. A project row's ↩ is Choose Project (`project_choose`), titled with where it goes: the trigger's goal, or on a
+/// root. A project row's ↩ is Choose Project (`project_picker.choose_project`), titled with where it goes: the trigger's goal, or on a
 /// Change Project page the step it was opened over. The other ways to start keep their keys (⌘↩ new worker, ⌥↩ source,
 /// ⌃↩ tracker, ⌥⌘↩ existing worker), all but the one ↩ already is. The tracker step lists the project's items, new or
 /// started (a worker is for them), Priority or Recent from the tabs, and searches the host as it's typed. The existing workers are a step too. Esc goes back one
@@ -51,7 +51,7 @@ final class NewSessionPickerModel {
     }
 
     init(
-        store: Store, start: PickerStart, open: @escaping (ChosenPrompt) -> Void,
+        store: Store, start: PickerStart, open: @escaping (FlowOutcome) -> Void,
         showSession: @escaping (SessionKey) -> Void, close: @escaping () -> Void
     ) {
         self.store = store
@@ -72,7 +72,8 @@ final class NewSessionPickerModel {
         self.steps = steps
         projects = ProjectsPage(store: store, shown: start.project)
         model = PickerModel(
-            PickerPage(context: .projects, title: "New Session", sections: [], status: .loading), keymap: store.keymap)
+            PickerPage(context: .projectPicker, title: "New Session", sections: [], status: .loading),
+            keymap: store.keymap)
         projects.changed = { [weak self] in self?.refreshProjects() }
         if startsOnProjects {
             model.update(projectsPage(depth: 0))
@@ -160,10 +161,10 @@ final class NewSessionPickerModel {
 
     /// The ways to start in a project: each concrete action, where it goes, and its symbol.
     private static let ways: [(action: AppAction, goal: NewSessionFlow.Goal, symbol: String)] = [
-        (.projectPromptInNewWorker, .prompt(.newWorker), "plus.square.on.square"),
-        (.projectPromptInSource, .prompt(.source), "folder"),
-        (.projectPickTrackerIssue, .tracker, "checklist"),
-        (.projectPromptInExistingWorker, .existingWorker, "arrow.triangle.branch"),
+        (.openPromptInNewWorker, .prompt(.newWorker), "plus.square.on.square"),
+        (.openPromptInSource, .prompt(.source), "folder"),
+        (.pickTrackerIssue, .tracker, "checklist"),
+        (.openPromptInExistingWorker, .existingWorker, "arrow.triangle.branch"),
     ]
 
     /// A project row's own actions: Choose Project (↩), titled with where `choose` goes, then the other ways to start
@@ -171,7 +172,7 @@ final class NewSessionPickerModel {
     func projectActions(_ project: ProjectEntry, choose: NewSessionFlow.Goal) -> [PickerAction] {
         let same = Self.ways.first { $0.goal == choose }
         let first = PickerAction(
-            .projectChoose, title: same?.action.title ?? "New Session",
+            .chooseProject, title: same?.action.title ?? "New Session",
             systemImage: same?.symbol ?? "arrow.right"
         ) { [weak self] in self?.go(project, choose) }
         return [first]
@@ -342,7 +343,7 @@ final class NewSessionPickerModel {
                 .loading
             } else { .ready }
         return PickerPage(
-            context: .tracker, title: opened.name, placeholder: "Filter, search, #12, or paste a link",
+            context: .trackerPicker, title: opened.name, placeholder: "Filter, search, #12, or paste a link",
             sections: sections,
             search: .combined(found: PickerSection("From Tracker", items: more.map(trackerItem))) {
                 [weak self] query in self?.searchTracker(opened, query)
@@ -351,7 +352,7 @@ final class NewSessionPickerModel {
             // What the step offers besides an item: an empty session for the project, another project (the tabs switch
             // with ← →).
             menu: [
-                PickerAction(.trackerPromptInNewWorker, systemImage: "square.and.pencil") { [weak self] in
+                PickerAction(.openTrackerPromptInNewWorker, systemImage: "square.and.pencil") { [weak self] in
                     self?.steps.emptyPrompt()
                 },
                 changeProject,
@@ -410,10 +411,10 @@ final class NewSessionPickerModel {
             actions =
                 [
                     // ↩ starts at once with the item's prompt; ⌘↩ opens it to edit first.
-                    PickerAction(.itemStartSession, systemImage: "play") { [weak self] in
+                    PickerAction(.startItemSession, systemImage: "play") { [weak self] in
                         self?.steps.chose(item: item, sending: .now)
                     },
-                    PickerAction(.itemEditPrompt, systemImage: "square.and.pencil") { [weak self] in
+                    PickerAction(.editItemPrompt, systemImage: "square.and.pencil") { [weak self] in
                         self?.steps.chose(item: item, sending: .afterEditing)
                     },
                 ] + Self.linkActions(item)
@@ -435,19 +436,19 @@ final class NewSessionPickerModel {
             case .epic, .task, .unclassified: item.id.hasPrefix("linear:") ? "Linear" : "Issue"
             }
         var actions = [
-            PickerAction(.itemOpenPage, title: "Open \(page) Page", systemImage: "safari", group: "Links") {
+            PickerAction(.openItemPage, title: "Open \(page) Page", systemImage: "safari", group: "Links") {
                 Browser.open(item.url)
             },
-            PickerAction(.itemCopyLink, title: "Copy \(page) Link", systemImage: "link", group: "Links") {
+            PickerAction(.copyItemLink, title: "Copy \(page) Link", systemImage: "link", group: "Links") {
                 Pasteboard.copy(item.url)
             },
         ]
         if let board = item.boardURL {
             actions += [
-                PickerAction(.itemOpenBoardPage, systemImage: "rectangle.split.3x1", group: "Links") {
+                PickerAction(.openItemBoardPage, systemImage: "rectangle.split.3x1", group: "Links") {
                     Browser.open(board)
                 },
-                PickerAction(.itemCopyBoardLink, systemImage: "link", group: "Links") { Pasteboard.copy(board) },
+                PickerAction(.copyItemBoardLink, systemImage: "link", group: "Links") { Pasteboard.copy(board) },
             ]
         }
         return actions
@@ -458,13 +459,13 @@ final class NewSessionPickerModel {
     private func workerActions(_ worker: String) -> [PickerAction] {
         let name = URL(fileURLWithPath: worker).lastPathComponent
         let newSession = PickerAction(
-            .itemPromptInItsWorker, title: "New Session in \(name)", systemImage: "plus.square.on.square"
+            .openPromptInItemWorker, title: "New Session in \(name)", systemImage: "plus.square.on.square"
         ) { [weak self] in self?.steps.newSession(inWorker: name) }
         let latest = store.sessions
             .filter { $0.workspace == worker }
             .max { $0.updatedAt < $1.updatedAt }
         guard let latest else { return [newSession] }
-        let show = PickerAction(.itemSwitchToSession, systemImage: "arrow.right.circle") { [weak self] in
+        let show = PickerAction(.switchToItemSession, systemImage: "arrow.right.circle") { [weak self] in
             guard let self, !closed else { return }
             showSession(latest.key)
         }
@@ -553,7 +554,7 @@ final class NewSessionPickerModel {
 
     private func workersPage(_ workers: [ProjectWorker]) -> PickerPage {
         PickerPage(
-            context: .workers, title: "Existing Worker", placeholder: "Search workers",
+            context: .workerPicker, title: "Existing Worker", placeholder: "Search workers",
             sections: [
                 PickerSection(
                     nil,
@@ -562,7 +563,7 @@ final class NewSessionPickerModel {
                             id: worker.path, title: worker.label.isEmpty ? worker.name : worker.label,
                             subtitle: worker.name, systemImage: "arrow.triangle.branch", keywords: [worker.name],
                             actions: [
-                                PickerAction(.workerPromptHere) { [weak self] in self?.steps.chose(worker: worker) }
+                                PickerAction(.openPromptInWorker) { [weak self] in self?.steps.chose(worker: worker) }
                             ])
                     })
             ],

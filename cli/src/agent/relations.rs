@@ -234,7 +234,12 @@ pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: Rela
 }
 
 /// Answers one request in the session's `checkouts`.
-fn answer(daemon: &Daemon, session: SessionKey, checkouts: &Checkouts, request: RelationRequest) -> RelationAnswer {
+fn answer(
+    daemon: &std::sync::Arc<Daemon>,
+    session: SessionKey,
+    checkouts: &Checkouts,
+    request: RelationRequest,
+) -> RelationAnswer {
     let source = checkouts.source.clone();
     let intent = Source::Intent { session };
     let workflow_entity = |view: Result<WorkflowEntityView, RelationError>| match view {

@@ -17,12 +17,14 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// The Inspector: the full-window view of one part of a session (a diagram). Active while it shows, wherever
     /// keyboard focus is; a later kind (code, a diff) is a context inside it that binds its keys its own way.
     case inspector
+    /// The session picker (⌘T): chats, sessions, and drafts.
+    case sessionPicker = "session_picker"
     /// The new-session flow's projects: its root, or Change Project over a step. Its rows are projects and folders.
-    case projects
+    case projectPicker = "project_picker"
     /// The new-session flow's tracker step. Its rows are items, new or started (a worker is for them already).
-    case tracker
+    case trackerPicker = "tracker_picker"
     /// The new-session flow's existing workers.
-    case workers
+    case workerPicker = "worker_picker"
     /// The command palette.
     case commandPalette = "command_palette"
 
@@ -41,7 +43,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
         case .newSessionPrompt: .prompt
-        case .projects, .tracker, .workers, .commandPalette: .picker
+        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette: .picker
         }
     }
 
@@ -64,7 +66,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // The composer.
         case .conversation: true
         // Its search field has focus.
-        case .picker, .projects, .tracker, .workers, .commandPalette: true
+        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette: true
         // The box's text.
         case .prompt, .newSessionPrompt: true
         // A diagram: nothing to type in.
@@ -98,9 +100,10 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .prompt: "Prompt box"
         case .newSessionPrompt: "New session prompt"
         case .inspector: "Inspector"
-        case .projects: "Projects picker"
-        case .tracker: "Tracker picker"
-        case .workers: "Existing workers picker"
+        case .sessionPicker: "Session picker"
+        case .projectPicker: "Project picker"
+        case .trackerPicker: "Tracker picker"
+        case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
         }
     }
@@ -131,8 +134,8 @@ public enum PickerRowKind: String, CaseIterable, Sendable, Hashable {
     /// The picker its rows are in.
     public var context: KeymapContext {
         switch self {
-        case .project, .folder: .projects
-        case .new, .started: .tracker
+        case .project, .folder: .projectPicker
+        case .new, .started: .trackerPicker
         }
     }
 
@@ -169,120 +172,126 @@ public enum PickerMove: Sendable, Hashable {
 /// context, devices, and a handler before it compiles. Default keys live in `Keymap.defaults`, not here.
 public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// The projects, then an empty prompt in a new worker for the one chosen.
-    case newSession = "new_session"
+    case startSession = "app.start_session"
     /// The projects, then the tracker issues of the one chosen.
-    case newSessionFromTracker = "new_session_from_tracker"
+    case startSessionFromTracker = "app.start_session_from_tracker"
     /// An empty prompt in a new worker for the project on screen, without the projects.
-    case newSessionInCurrentProject = "new_session_in_current_project"
+    case startSessionInCurrentProject = "app.start_session_in_current_project"
     /// The tracker issues of the project on screen, without the projects.
-    case newSessionFromTrackerInCurrentProject = "new_session_from_tracker_in_current_project"
-    /// In the new-session flow, the projects over the current step: another project, then on with that step.
-    case changeProject = "change_project"
+    case startSessionFromTrackerInCurrentProject = "app.start_session_from_tracker_in_current_project"
     /// Renames the active session.
-    case renameSession = "rename_session"
+    case renameSession = "app.rename_session"
     /// Stops the active session: the one selected and shown.
-    case stopSession = "stop_session"
+    case stopSession = "app.stop_session"
+    /// The selected chat starts a new session now, the last exchanges carried over: an app's or a project's chat.
+    case clearContext = "app.clear_context"
+    /// The selected chat's essential memory, in its editor.
+    case editChatMemory = "app.edit_chat_memory"
+    /// A chat over what's open, without leaving it: the chat for what's selected, switchable to any other.
+    case openFloatingChat = "app.open_floating_chat"
     /// Picks up rotated credentials: the host clears the chosen secrets from its credential proxy's cache and restarts
     /// the sessions that use them, once they're idle.
-    case refreshCredentials = "refresh_credentials"
-    case commandPalette = "command_palette"
+    case refreshCredentials = "app.refresh_credentials"
+    case openCommandPalette = "app.open_command_palette"
     /// The session picker: the live sessions, the ones needing input first, then working, then idle.
-    case switchSession = "switch_session"
-    case nextSession = "next_session"
-    case previousSession = "previous_session"
+    case switchSession = "app.switch_session"
+    case selectNextSession = "app.select_next_session"
+    case selectPreviousSession = "app.select_previous_session"
     /// A picker's selected row: every action, in a menu.
-    case pickerShowActions = "picker_show_actions"
+    case showPickerActions = "picker.show_actions"
     /// A picker's own menu: what it offers besides the rows (filters, other places), when it has one.
-    case pickerShowMenu = "picker_show_menu"
+    case showPickerMenu = "picker.show_menu"
+    /// In the new-session flow, the projects over the current step: another project, then on with that step.
+    case changeProject = "picker.change_project"
     /// The session picker's row: shows the session, or opens the draft.
-    case sessionShow = "session_show"
+    case showSession = "session_picker.show_session"
     /// A project row: this project, then on with what the trigger asked for (an empty prompt, its tracker issues, the
     /// step Change Project was opened over).
-    case projectChoose = "project_choose"
+    case chooseProject = "project_picker.choose_project"
     /// A project row: an empty prompt in a new worker.
-    case projectPromptInNewWorker = "project_prompt_in_new_worker"
+    case openPromptInNewWorker = "project_picker.open_prompt_in_new_worker"
     /// A project row: an empty prompt in the source checkout.
-    case projectPromptInSource = "project_prompt_in_source"
+    case openPromptInSource = "project_picker.open_prompt_in_source"
     /// A project row: its tracker step, to pick an issue.
-    case projectPickTrackerIssue = "project_pick_tracker_issue"
+    case pickTrackerIssue = "project_picker.pick_tracker_issue"
     /// A project row: a prompt in one of its existing workers.
-    case projectPromptInExistingWorker = "project_prompt_in_existing_worker"
+    case openPromptInExistingWorker = "project_picker.open_prompt_in_existing_worker"
     /// A project row: adds it to the favorites, or removes it.
-    case projectToggleFavorite = "project_toggle_favorite"
+    case toggleFavorite = "project_picker.toggle_favorite"
     /// A project row in the folder tree: selects the folder it's in.
-    case projectSelectParentFolder = "project_select_parent_folder"
+    case selectParentFolder = "project_picker.select_parent_folder"
     /// A folder row: opens or closes it.
-    case folderToggle = "folder_toggle"
+    case toggleFolder = "project_picker.toggle_folder"
     /// A folder row: opens it.
-    case folderOpen = "folder_open"
+    case openFolder = "project_picker.open_folder"
     /// A folder row: closes it.
-    case folderClose = "folder_close"
+    case closeFolder = "project_picker.close_folder"
     /// A project's or folder's path, copied.
-    case copyAbsolutePath = "copy_absolute_path"
+    case copyAbsolutePath = "project_picker.copy_absolute_path"
     /// The same from the home folder (`~/…`).
-    case copyHomeRelativePath = "copy_home_relative_path"
+    case copyHomeRelativePath = "project_picker.copy_home_relative_path"
     /// Its folder's name, copied.
-    case copyFolderName = "copy_folder_name"
+    case copyFolderName = "project_picker.copy_folder_name"
     /// A new tracker item: its session, created at once from its prompt.
-    case itemStartSession = "item_start_session"
+    case startItemSession = "tracker_picker.start_item_session"
     /// A new tracker item: its prompt, opened to edit first.
-    case itemEditPrompt = "item_edit_prompt"
+    case editItemPrompt = "tracker_picker.edit_item_prompt"
     /// A started tracker item: its worker's latest session.
-    case itemSwitchToSession = "item_switch_to_session"
+    case switchToItemSession = "tracker_picker.switch_to_item_session"
     /// A started tracker item: a new session in its worker.
-    case itemPromptInItsWorker = "item_prompt_in_its_worker"
+    case openPromptInItemWorker = "tracker_picker.open_prompt_in_item_worker"
     /// A tracker item's page (its issue's, pull request's, Linear item's), in the browser.
-    case itemOpenPage = "item_open_page"
+    case openItemPage = "tracker_picker.open_item_page"
     /// A tracker item's page link, copied.
-    case itemCopyLink = "item_copy_link"
+    case copyItemLink = "tracker_picker.copy_item_link"
     /// A tracker item's GitHub Project board pane, in the browser.
-    case itemOpenBoardPage = "item_open_board_page"
+    case openItemBoardPage = "tracker_picker.open_item_board_page"
     /// A tracker item's board pane link, copied.
-    case itemCopyBoardLink = "item_copy_board_link"
+    case copyItemBoardLink = "tracker_picker.copy_item_board_link"
     /// The tracker step's menu: an empty prompt for the project.
-    case trackerPromptInNewWorker = "tracker_prompt_in_new_worker"
+    case openTrackerPromptInNewWorker = "tracker_picker.open_prompt_in_new_worker"
     /// The tracker step's next or previous tab (Priority, Recent), wrapping.
-    case trackerNextTab = "tracker_next_tab"
-    case trackerPreviousTab = "tracker_previous_tab"
+    case selectNextTab = "tracker_picker.select_next_tab"
+    case selectPreviousTab = "tracker_picker.select_previous_tab"
     /// The existing workers' row: a prompt in that worker.
-    case workerPromptHere = "worker_prompt_here"
+    case openPromptInWorker = "worker_picker.open_prompt"
     /// The command palette's row: runs its action.
-    case paletteRunCommand = "palette_run_command"
+    case runCommand = "command_palette.run_command"
     /// The prompt box's model select, opened.
-    case changeModel = "change_model"
+    case changeModel = "prompt.change_model"
     /// The prompt box's thinking-level select, opened.
-    case changeThinking = "change_thinking"
-    case changeCheckout = "change_checkout"
-    case changeRuntime = "change_runtime"
+    case changeThinking = "prompt.change_thinking"
+    case changeCheckout = "new_session_prompt.change_checkout"
+    case changeRuntime = "new_session_prompt.change_runtime"
     /// The prompt box's file picker for images.
-    case attachImages = "attach_images"
+    case attachImages = "prompt.attach_images"
     /// The prompt box's images, by keyboard: the first one selected, to move over and delete.
-    case focusImages = "focus_images"
+    case selectImages = "prompt.select_images"
     /// Sends the prompt box: a steer while the agent works, a message when it's idle.
-    case steer
+    case sendOrSteer = "prompt.send_or_steer"
     /// Sends the prompt box as a follow-up while the agent works (after its run), a message when it's idle.
-    case followUp = "follow_up"
+    case sendOrFollowUp = "prompt.send_or_follow_up"
     /// In an empty prompt box: opens the queued message closest to the box for editing.
-    case editQueued = "edit_queued"
+    case editLastQueued = "prompt.edit_last_queued"
     /// While a queued message is open in the prompt box: leaves it as it was, and the box gets back what it had.
-    case cancelEdit = "cancel_edit"
+    case cancelEdit = "prompt.cancel_edit"
     /// The conversation on screen, up or down by one line (`ConversationMove`).
-    case scrollLineUp = "scroll_line_up"
-    case scrollLineDown = "scroll_line_down"
+    case scrollLineUp = "conversation.scroll_line_up"
+    case scrollLineDown = "conversation.scroll_line_down"
     /// The conversation on screen, up or down by `AppAction.scrollStep` lines.
-    case scrollLinesUp = "scroll_lines_up"
-    case scrollLinesDown = "scroll_lines_down"
+    case scrollLinesUp = "conversation.scroll_lines_up"
+    case scrollLinesDown = "conversation.scroll_lines_down"
     /// The conversation on screen to its end, following it again.
-    case scrollToBottom = "scroll_to_bottom"
+    case scrollToBottom = "conversation.scroll_to_bottom"
     /// The first or last agent response of the latest turn to the top of the conversation on screen.
-    case scrollToFirstResponse = "scroll_to_first_response"
-    case scrollToLastResponse = "scroll_to_last_response"
+    case scrollToFirstResponse = "conversation.scroll_to_first_response"
+    case scrollToLastResponse = "conversation.scroll_to_last_response"
     /// Back to the session from the Inspector.
-    case closeInspector = "close_inspector"
+    case closeInspector = "inspector.close"
     /// The Inspector's other view of what it shows (a diagram's drawing or source).
-    case toggleInspectorView = "toggle_inspector_view"
+    case toggleInspectorView = "inspector.toggle_view"
     /// Copies what the Inspector shows (a diagram's source).
-    case copyInspected = "copy_inspected"
+    case copyInspected = "inspector.copy"
 
     /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll.
     public static let scrollStep = 15
@@ -291,56 +300,59 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
 
     public var title: String {
         switch self {
-        case .newSession: "New Session"
-        case .newSessionFromTracker: "New Session from Tracker"
-        case .newSessionInCurrentProject: "New Session in Current Project"
-        case .newSessionFromTrackerInCurrentProject: "New Session from Tracker in Current Project"
+        case .startSession: "New Session"
+        case .startSessionFromTracker: "New Session from Tracker"
+        case .startSessionInCurrentProject: "New Session in Current Project"
+        case .startSessionFromTrackerInCurrentProject: "New Session from Tracker in Current Project"
         case .changeProject: "Change Project…"
         case .renameSession: "Rename Session"
         case .stopSession: "Stop Session"
+        case .clearContext: "Clear Context"
+        case .editChatMemory: "Chat Memory…"
+        case .openFloatingChat: "Floating Chat"
         case .refreshCredentials: "Refresh Credentials…"
-        case .commandPalette: "Command Palette"
+        case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
-        case .nextSession: "Next Session"
-        case .previousSession: "Previous Session"
-        case .pickerShowActions: "Show Actions"
-        case .pickerShowMenu: "Show Menu"
-        case .sessionShow: "Show Session"
-        case .projectChoose: "Choose Project"
-        case .projectPromptInNewWorker: "Empty Prompt in New Worker"
-        case .projectPromptInSource: "Empty Prompt in Source"
-        case .projectPickTrackerIssue: "Pick Tracker Issue…"
-        case .projectPromptInExistingWorker: "Empty Prompt in Existing Worker…"
-        case .projectToggleFavorite: "Toggle Favorite"
-        case .projectSelectParentFolder: "Select Parent Folder"
-        case .folderToggle: "Open or Close Folder"
-        case .folderOpen: "Open Folder"
-        case .folderClose: "Close Folder"
+        case .selectNextSession: "Next Session"
+        case .selectPreviousSession: "Previous Session"
+        case .showPickerActions: "Show Actions"
+        case .showPickerMenu: "Show Menu"
+        case .showSession: "Show Session"
+        case .chooseProject: "Choose Project"
+        case .openPromptInNewWorker: "Empty Prompt in New Worker"
+        case .openPromptInSource: "Empty Prompt in Source"
+        case .pickTrackerIssue: "Pick Tracker Issue…"
+        case .openPromptInExistingWorker: "Empty Prompt in Existing Worker…"
+        case .toggleFavorite: "Toggle Favorite"
+        case .selectParentFolder: "Select Parent Folder"
+        case .toggleFolder: "Open or Close Folder"
+        case .openFolder: "Open Folder"
+        case .closeFolder: "Close Folder"
         case .copyAbsolutePath: "Copy Absolute Path"
         case .copyHomeRelativePath: "Copy Path from Home (~/…)"
         case .copyFolderName: "Copy Folder Name"
-        case .itemStartSession: "Start Session"
-        case .itemEditPrompt: "Edit Prompt"
-        case .itemSwitchToSession: "Switch to Its Session"
-        case .itemPromptInItsWorker: "Empty Prompt in Its Worker"
-        case .itemOpenPage: "Open Page"
-        case .itemCopyLink: "Copy Link"
-        case .itemOpenBoardPage: "Open Project Board Page"
-        case .itemCopyBoardLink: "Copy Project Board Link"
-        case .trackerPromptInNewWorker: "Empty Prompt in New Worker"
-        case .trackerNextTab: "Next Tab"
-        case .trackerPreviousTab: "Previous Tab"
-        case .workerPromptHere: "Empty Prompt Here"
-        case .paletteRunCommand: "Run Command"
+        case .startItemSession: "Start Session"
+        case .editItemPrompt: "Edit Prompt"
+        case .switchToItemSession: "Switch to Its Session"
+        case .openPromptInItemWorker: "Empty Prompt in Its Worker"
+        case .openItemPage: "Open Page"
+        case .copyItemLink: "Copy Link"
+        case .openItemBoardPage: "Open Project Board Page"
+        case .copyItemBoardLink: "Copy Project Board Link"
+        case .openTrackerPromptInNewWorker: "Empty Prompt in New Worker"
+        case .selectNextTab: "Next Tab"
+        case .selectPreviousTab: "Previous Tab"
+        case .openPromptInWorker: "Empty Prompt Here"
+        case .runCommand: "Run Command"
         case .changeModel: "Change Model…"
         case .changeThinking: "Change Thinking Level…"
         case .changeCheckout: "Change Checkout…"
         case .changeRuntime: "Change Runtime…"
         case .attachImages: "Attach Images…"
-        case .focusImages: "Select Images"
-        case .steer: "Send or Steer"
-        case .followUp: "Send or Follow Up"
-        case .editQueued: "Edit Last Queued Message"
+        case .selectImages: "Select Images"
+        case .sendOrSteer: "Send or Steer"
+        case .sendOrFollowUp: "Send or Follow Up"
+        case .editLastQueued: "Edit Last Queued Message"
         case .cancelEdit: "Cancel Editing Queued Message"
         case .scrollLineUp: "Scroll Up One Line"
         case .scrollLineDown: "Scroll Down One Line"
@@ -355,53 +367,37 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         }
     }
 
-    /// The context it runs in. It can be bound there or in any context inside it, never outside.
+    /// The context it runs in: its name's prefix (`app.…` the window). It can be bound there or in any context inside
+    /// it, never outside; the daemon refuses a binding elsewhere.
     public var context: KeymapContext {
-        switch self {
-        case .newSession, .newSessionInCurrentProject, .newSessionFromTracker, .newSessionFromTrackerInCurrentProject,
-            .renameSession, .stopSession,
-            .refreshCredentials, .commandPalette, .switchSession, .nextSession, .previousSession:
-            .app
-        case .changeProject, .pickerShowActions, .pickerShowMenu, .sessionShow: .picker
-        case .projectChoose, .projectPromptInNewWorker, .projectPromptInSource, .projectPickTrackerIssue,
-            .projectPromptInExistingWorker,
-            .projectToggleFavorite, .projectSelectParentFolder, .folderToggle, .folderOpen, .folderClose,
-            .copyAbsolutePath, .copyHomeRelativePath,
-            .copyFolderName:
-            .projects
-        case .itemStartSession, .itemEditPrompt, .itemSwitchToSession, .itemPromptInItsWorker, .itemOpenPage,
-            .itemCopyLink,
-            .itemOpenBoardPage, .itemCopyBoardLink, .trackerPromptInNewWorker, .trackerNextTab, .trackerPreviousTab:
-            .tracker
-        case .workerPromptHere: .workers
-        case .paletteRunCommand: .commandPalette
-        case .changeCheckout, .changeRuntime: .newSessionPrompt
-        case .changeModel, .changeThinking, .attachImages, .focusImages, .steer, .followUp, .editQueued, .cancelEdit:
-            .prompt
-        case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse,
-            .scrollToLastResponse:
-            .conversation
-        case .closeInspector, .toggleInspectorView, .copyInspected: .inspector
+        let prefix = String(rawValue.prefix { $0 != "." })
+        // Every name starts with its context: a test reads each one, and the keyboard fixture checks them against the
+        // daemon's. A name that doesn't is a programming error, never a window action by default.
+        guard let context = KeymapContext(rawValue: prefix) else {
+            preconditionFailure("action \(rawValue) doesn't start with a context")
         }
+        return context
     }
 
     /// Where it applies; elsewhere it isn't offered, bound, or shown.
     public var devices: Set<ClientDevice> {
         switch self {
-        case .newSession, .newSessionInCurrentProject, .newSessionFromTracker, .newSessionFromTrackerInCurrentProject,
+        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+            .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .refreshCredentials, .commandPalette, .switchSession, .nextSession,
-            .previousSession, .pickerShowActions, .pickerShowMenu, .sessionShow, .projectChoose,
-            .projectPromptInNewWorker,
-            .projectPromptInSource, .projectPickTrackerIssue, .projectPromptInExistingWorker, .projectToggleFavorite,
-            .projectSelectParentFolder,
-            .folderToggle, .folderOpen, .folderClose, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName,
-            .itemStartSession, .itemEditPrompt,
-            .itemSwitchToSession, .itemPromptInItsWorker, .itemOpenPage, .itemCopyLink, .itemOpenBoardPage,
-            .itemCopyBoardLink, .trackerPromptInNewWorker, .trackerNextTab, .trackerPreviousTab, .workerPromptHere,
-            .paletteRunCommand,
-            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .focusImages, .steer,
-            .followUp, .editQueued, .cancelEdit,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials,
+            .openCommandPalette, .switchSession, .selectNextSession,
+            .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+            .openPromptInNewWorker,
+            .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
+            .selectParentFolder,
+            .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName,
+            .startItemSession, .editItemPrompt,
+            .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
+            .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
+            .runCommand,
+            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
+            .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             Set(ClientDevice.allCases)
@@ -412,24 +408,26 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// or one outside such a picker), which a binding applies to whatever row is selected.
     public var rowKinds: [PickerRowKind] {
         switch self {
-        case .projectChoose, .projectPromptInNewWorker, .projectPromptInSource, .projectPickTrackerIssue,
-            .projectPromptInExistingWorker,
-            .projectToggleFavorite, .projectSelectParentFolder:
+        case .chooseProject, .openPromptInNewWorker, .openPromptInSource, .pickTrackerIssue,
+            .openPromptInExistingWorker,
+            .toggleFavorite, .selectParentFolder:
             [.project]
-        case .folderToggle, .folderOpen, .folderClose: [.folder]
+        case .toggleFolder, .openFolder, .closeFolder: [.folder]
         case .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName: [.project, .folder]
-        case .itemStartSession, .itemEditPrompt: [.new]
-        case .itemSwitchToSession, .itemPromptInItsWorker: [.started]
-        case .itemOpenPage, .itemCopyLink, .itemOpenBoardPage, .itemCopyBoardLink: [.new, .started]
-        case .newSession, .newSessionInCurrentProject, .newSessionFromTracker, .newSessionFromTrackerInCurrentProject,
+        case .startItemSession, .editItemPrompt: [.new]
+        case .switchToItemSession, .openPromptInItemWorker: [.started]
+        case .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink: [.new, .started]
+        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+            .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .refreshCredentials, .commandPalette, .switchSession, .nextSession,
-            .previousSession, .pickerShowActions, .pickerShowMenu, .sessionShow, .trackerPromptInNewWorker,
-            .trackerNextTab,
-            .trackerPreviousTab, .workerPromptHere, .paletteRunCommand, .changeModel, .changeThinking, .changeCheckout,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials,
+            .openCommandPalette, .switchSession, .selectNextSession,
+            .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .openTrackerPromptInNewWorker,
+            .selectNextTab,
+            .selectPreviousTab, .openPromptInWorker, .runCommand, .changeModel, .changeThinking, .changeCheckout,
             .changeRuntime, .attachImages,
-            .focusImages,
-            .steer, .followUp, .editQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
+            .selectImages,
+            .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
             .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeInspector,
             .toggleInspectorView, .copyInspected:
             []
@@ -439,26 +437,28 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// How a picker runs it.
     public var pickerUse: PickerUse {
         switch self {
-        case .pickerShowActions: .move(.showActions)
-        case .pickerShowMenu: .move(.showMenu)
-        case .folderOpen: .move(.openFolder)
-        case .folderClose: .move(.closeFolder)
-        case .projectSelectParentFolder: .move(.selectFolder)
-        case .trackerNextTab: .move(.nextTab)
-        case .trackerPreviousTab: .move(.previousTab)
-        case .changeProject, .sessionShow, .projectChoose, .projectPromptInNewWorker, .projectPromptInSource,
-            .projectPickTrackerIssue,
-            .projectPromptInExistingWorker, .projectToggleFavorite, .folderToggle, .copyAbsolutePath,
+        case .showPickerActions: .move(.showActions)
+        case .showPickerMenu: .move(.showMenu)
+        case .openFolder: .move(.openFolder)
+        case .closeFolder: .move(.closeFolder)
+        case .selectParentFolder: .move(.selectFolder)
+        case .selectNextTab: .move(.nextTab)
+        case .selectPreviousTab: .move(.previousTab)
+        case .changeProject, .showSession, .chooseProject, .openPromptInNewWorker, .openPromptInSource,
+            .pickTrackerIssue,
+            .openPromptInExistingWorker, .toggleFavorite, .toggleFolder, .copyAbsolutePath,
             .copyHomeRelativePath,
-            .copyFolderName, .itemStartSession,
-            .itemEditPrompt, .itemSwitchToSession, .itemPromptInItsWorker, .itemOpenPage, .itemCopyLink,
-            .itemOpenBoardPage, .itemCopyBoardLink, .trackerPromptInNewWorker, .workerPromptHere, .paletteRunCommand:
+            .copyFolderName, .startItemSession,
+            .editItemPrompt, .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink,
+            .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand:
             .entry
-        case .newSession, .newSessionInCurrentProject, .newSessionFromTracker, .newSessionFromTrackerInCurrentProject,
+        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+            .startSessionFromTrackerInCurrentProject,
             .renameSession,
-            .stopSession, .refreshCredentials, .commandPalette, .switchSession, .nextSession, .previousSession,
-            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .focusImages, .steer,
-            .followUp, .editQueued, .cancelEdit,
+            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials, .openCommandPalette,
+            .switchSession, .selectNextSession, .selectPreviousSession,
+            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
+            .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             .none
@@ -470,22 +470,24 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// on iOS hides the keyboard; → and ← move a picker field's caret while a query is typed).
     public var passesThroughWhenUnavailable: Bool {
         switch self {
-        case .editQueued, .cancelEdit, .folderOpen, .folderClose, .projectSelectParentFolder, .trackerNextTab,
-            .trackerPreviousTab:
+        case .editLastQueued, .cancelEdit, .openFolder, .closeFolder, .selectParentFolder, .selectNextTab,
+            .selectPreviousTab:
             true
-        case .newSession, .newSessionInCurrentProject, .newSessionFromTracker, .newSessionFromTrackerInCurrentProject,
+        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+            .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .refreshCredentials, .commandPalette, .switchSession, .nextSession,
-            .previousSession, .pickerShowActions, .pickerShowMenu, .sessionShow, .projectChoose,
-            .projectPromptInNewWorker,
-            .projectPromptInSource, .projectPickTrackerIssue, .projectPromptInExistingWorker, .projectToggleFavorite,
-            .folderToggle, .copyAbsolutePath,
-            .copyHomeRelativePath, .copyFolderName, .itemStartSession, .itemEditPrompt, .itemSwitchToSession,
-            .itemPromptInItsWorker,
-            .itemOpenPage, .itemCopyLink, .itemOpenBoardPage, .itemCopyBoardLink, .trackerPromptInNewWorker,
-            .workerPromptHere, .paletteRunCommand, .changeModel, .changeThinking, .changeCheckout, .changeRuntime,
-            .attachImages, .focusImages, .steer,
-            .followUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials,
+            .openCommandPalette, .switchSession, .selectNextSession,
+            .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+            .openPromptInNewWorker,
+            .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
+            .toggleFolder, .copyAbsolutePath,
+            .copyHomeRelativePath, .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession,
+            .openPromptInItemWorker,
+            .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
+            .openPromptInWorker, .runCommand, .changeModel, .changeThinking, .changeCheckout, .changeRuntime,
+            .attachImages, .selectImages, .sendOrSteer,
+            .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             false
         }

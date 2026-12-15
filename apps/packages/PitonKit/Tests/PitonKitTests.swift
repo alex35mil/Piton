@@ -158,7 +158,7 @@ private let decoder = JSONDecoder()
     // The copy has only the last two items (a window), as one opened on a long conversation has.
     let window = Snapshot(
         session: 7, view: snapshot.view, seq: snapshot.seq, items: Array(items.suffix(2)), hasMore: true,
-        state: snapshot.state)
+        firstID: 1, state: snapshot.state)
     try model.apply(window)
     let catchUp = CatchUp(
         session: 7, view: snapshot.view, seq: snapshot.seq + 3, items: [items[0], items[items.count - 1]],
@@ -262,6 +262,100 @@ private let decoder = JSONDecoder()
     try model.apply(snapshot)
     model.prepend(page)
     #expect(model.items.count == snapshot.items.count, "known items aren't duplicated")
+}
+
+/// A chat's history across a rotation, as the daemon pages it: the earlier session's message, a divider per rotation
+/// (with its reason, or none when it wasn't kept), and the next session's carry-over, each its own entry, in id order.
+/// An empty chat session's snapshot pages back from its first id.
+/// The floating chat opens on the chat nearest what's on screen and lists the chats around it first: for a session, the
+/// chat of the nearest group holding it, then its project's, then the app's; the others after.
+@Test func theFloatingChatsTargetsStartNearestWhatsOnScreen() {
+    let item = SessionItem(id: "github:o/r#10", reference: "#10", title: "Epic")
+    let app = ChatEntry(chat: 1, scope: .app, name: "Piton")
+    let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
+    let epic = ChatEntry(chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
+    let task = ChatEntry(
+        chat: 4, scope: .parent(source: "/p/app", item: SessionItem(id: "github:o/r#20", reference: "#20", title: "T")),
+        name: "T", parentKind: .task)
+    let other = ChatEntry(chat: 5, scope: .project(source: "/p/site"), name: "site's Agent")
+    let chats = [app, project, epic, task, other]
+    // Epic #10 holds session 7 and parent Task #20, which holds session 8.
+    let nested = SessionGroup(
+        parent: .init(id: "github:o/r#20", reference: "#20", title: "T", kind: .task), chat: 4, children: [.session(8)])
+    let groups = [
+        SessionGroup(
+            parent: .init(id: item.id, reference: "#10", title: "Epic", kind: .epic), chat: 3,
+            children: [.session(7), .group(nested)])
+    ]
+    let targets = { (focus: Store.FloatingFocus) in
+        Store.floatingTargets(for: focus, chats: chats, groups: groups, project: { _ in "/p/app" })
+    }
+    #expect(
+        targets(.session(8)).around.map(\.chat) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
+    #expect(targets(.session(7)).around.map(\.chat) == [3, 2, 1])
+    #expect(targets(.session(9)).around.map(\.chat) == [2, 1], "a session in no group: its project's")
+    #expect(targets(.chat(5)).around.map(\.chat) == [5, 1], "a chat itself first")
+    #expect(targets(.project("/p/app")).around.map(\.chat) == [2, 1])
+    #expect(targets(.nothing).around.map(\.chat) == [1])
+    #expect(targets(.session(8)).others.map(\.chat) == [3, 5], "the rest, as the list has them")
+}
+
+/// A chat's memory as the daemon sends it: entries with their sources, the size against the budget, the write mode, and
+/// the warning; a change is sent as the daemon reads it.
+@Test func memoryDecodesAndChangesEncode() throws {
+    let memory = try JSON.object([
+        "entries": .array([
+            .object([
+                "id": .integer(1), "text": .string("Keep replies short"), "at": .integer(5),
+                "source": .object(["kind": .string("user")]),
+            ]),
+            .object([
+                "id": .integer(2), "text": .string("Backlog, no Priority"), "at": .integer(6),
+                "source": .object(["kind": .string("session"), "file": .string("a.jsonl"), "turn": .integer(3)]),
+            ]),
+        ]),
+        "size": .integer(1640), "budget": .integer(1500), "write_mode": .string("save-explicit"),
+        "warning": .string("memory is at 1640 of its 1500 tokens"),
+    ]).decode(MemoryView.self)
+    #expect(memory.entries.map(\.source) == [.user, .session(file: "a.jsonl", turn: 3)])
+    #expect(memory.writeMode == .saveExplicit)
+    #expect(memory.warning != nil)
+    #expect(
+        Request.chatMemoryChange(7, .replace(id: 2, text: "x")).json(id: "c")["change"]
+            == .object(["kind": .string("replace"), "id": .integer(2), "text": .string("x")]))
+    #expect(Request.chatMemorySource(7, entry: 2).json(id: "c")["type"] == .string("chat.memory_source"))
+}
+
+@Test func aChatsHistoryDecodesItsDividersAndCarryOver() throws {
+    let page = try decoder.decode(ConversationHistory.self, from: fixture("chat-history.json"))
+    #expect(page.items.map(\.id) == page.items.map(\.id).sorted())
+    guard case .rotation(let cleared) = page.items[1], case .rotation(let unknown) = page.items[2],
+        case .carryOver(let carried) = page.items[3]
+    else {
+        Issue.record("expected two dividers and a carry-over: \(page.items)")
+        return
+    }
+    #expect(cleared.reason == .clear)
+    #expect(unknown.reason == nil)
+    #expect(carried.exchanges == [CarriedExchange(user: "remember solarized", assistant: "Saved.")])
+    #expect(carried.ended == 1_793_340_000_500)
+    let session: SessionKey = 1
+    var model = SessionModel(session: session)
+    try model.apply(
+        Snapshot(
+            session: session, view: 1, seq: 0, items: [], hasMore: true, firstID: carried.id + 1, state: nil))
+    #expect(model.earliest == carried.id + 1, "an empty view pages back from its first id")
+    model.prepend(page)
+    #expect(model.earliest == page.items[0].id)
+    #expect(
+        model.entries.map { entry -> String in
+            switch entry {
+            case .user: "u"
+            case .rotation: "d"
+            case .carryOver: "c"
+            case .assistant, .tools, .summary, .notice, .run, .other: "?"
+            }
+        } == ["u", "d", "d", "c"], "each its own entry")
 }
 
 @Test func decodesSetupReport() throws {
@@ -427,16 +521,20 @@ private let decoder = JSONDecoder()
     #expect(groups[1].drafts.map(\.text) == ["later"])
     #expect(groups[1].sessionCount == 1)
     // States changing move nothing: the same sessions, every one now needing input or stopped, keep their places.
-    // A daemon group (Epic #10 with its own session 1 and a child session 2 in worker "fix") gathers where its first
-    // session is; the sessions it doesn't name stay rows of their own.
-    // A daemon group: Epic #10 (its own session 1) with a Task's session 2 and parent Task #20 (session 3) holding its
-    // subtask's session 4, nested. It gathers where its first session is; each session appears once.
+    // A daemon group: Epic #10, headed by its chat 7, with its own earlier session 1, a Task's session 2, and parent
+    // Task #20 (no chat) holding its own session 3 and its subtask's session 4, nested. It gathers where its first
+    // session is; each session appears once.
     let task = SessionGroup(
-        parent: .init(id: "github:me/app#20", reference: "#20", title: "API", kind: .task), session: 3,
-        children: [.session(4)])
+        parent: .init(id: "github:me/app#20", reference: "#20", title: "API", kind: .task), chat: nil,
+        children: [.session(3), .session(4)])
     let epic = SessionGroup(
-        parent: .init(id: "github:me/app#10", reference: "#10", title: "Rollout", kind: .epic), session: 1,
-        children: [.session(2), .group(task)])
+        parent: .init(id: "github:me/app#10", reference: "#10", title: "Rollout", kind: .epic), chat: 7,
+        children: [.session(1), .session(2), .group(task)])
+    let epicChat = ChatEntry(
+        chat: 7,
+        scope: .parent(source: "/p/app", item: SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")),
+        name: "Rollout")
+    let projectChat = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
     let grouped = Store.group(
         [
             try session(1, "/p/app", nil, live("idle")),
@@ -444,20 +542,36 @@ private let decoder = JSONDecoder()
             try session(3, "/p/app", "api", live("idle")),
             try session(4, "/p/app", "api", live("idle")),
             try session(5, "/p/app", nil, live("working")),
-        ], groups: [epic])[0]
+        ], groups: [epic], chats: [projectChat, epicChat])[0]
+    #expect(grouped.chat == projectChat, "the project's chat, its first row")
     #expect(grouped.rows.map(\.id) == ["session:5", "group:github:me/app#10"])
     #expect(grouped.rows[1].sessions.map(\.key) == [1, 2, 3, 4], "each once: own first, then children, nested")
-    guard case .group(let drawn) = grouped.rows[1], case .group(let nested) = drawn.children[1] else {
+    guard case .group(let drawn) = grouped.rows[1], case .group(let nested) = drawn.children[2] else {
         Issue.record("expected the parent Task's group nested in the Epic's")
         return
     }
-    #expect(nested.session?.key == 3)
-    #expect(nested.children.map(\.id) == ["session:4"])
+    #expect(drawn.chat == epicChat, "the Epic's chat heads its group")
+    #expect(nested.chat == nil)
+    #expect(nested.children.map(\.id) == ["session:3", "session:4"])
     // Only session 4 shown (the rest filtered out): the nested group stays, as a header over it.
     let onlySubtask = drawn.filtered { $0.key == 4 }
     #expect(onlySubtask?.sessions.map(\.key) == [4])
-    #expect(drawn.filtered { _ in false } == nil)
+    #expect(drawn.filtered { _ in false }?.sessions == [], "its chat keeps the Epic's group")
+    #expect(nested.filtered { _ in false } == nil, "no session and no chat: gone")
     #expect(grouped.sessionCount == 5)
+    // A group with no session here shows for its chat alone, after the sessions; a favorite with nothing running is
+    // listed for its chat.
+    let chatOnly = Store.group(
+        [try session(5, "/p/app", nil, live("working"))], groups: [epic],
+        chats: [
+            projectChat, epicChat,
+            ChatEntry(chat: 3, scope: .project(source: "/p/quiet"), name: "quiet's Agent", favorite: true),
+            ChatEntry(chat: 4, scope: .project(source: "/p/old"), name: "old's Agent"),
+        ])
+    #expect(chatOnly.map(\.name) == ["app", "quiet"], "a favorite is listed; a non-favorite with nothing isn't")
+    #expect(chatOnly[0].rows.map(\.id) == ["session:5", "group:github:me/app#10"])
+    #expect(chatOnly[1].rows.isEmpty)
+    #expect(chatOnly[1].chat?.chat == 3)
 
     let later = Store.group([
         try session(1, "/p/app", nil, live("needs_input")),
@@ -555,17 +669,28 @@ private let decoder = JSONDecoder()
             == ModelChoice(model: .exact(ModelRef(provider: "anthropic", id: "claude-sonnet-4")), thinking: .high))
     #expect(sessions[1].workspace == nil)
     #expect(sessions[1].item == SessionItem(id: "github:me/app#12", reference: "#12", title: "Fix login"))
-    // The daemon's groups: session 8 (#12) under its Epic #10, whose own session is 7.
+    // The daemon's groups: Epic #10, headed by its chat 3, with its own session 7 and its Task's session 8.
     #expect(list.groups.count == 1)
     #expect(list.groups[0].parent.kind == .epic)
     #expect(list.groups[0].parent.reference == "#10")
-    #expect(list.groups[0].session == 7)
-    #expect(list.groups[0].keys == [7, 8, 9, 10], "its Task, and a parent Task's group with its subtask, nested")
-    guard case .group(let nested) = list.groups[0].children[1] else {
+    #expect(list.groups[0].chat == 3)
+    #expect(list.groups[0].keys == [7, 8, 9, 10], "its own, its Task's, and a parent Task's group, nested")
+    guard case .group(let nested) = list.groups[0].children[2] else {
         Issue.record("expected a nested group")
         return
     }
     #expect(nested.parent.kind == .task)
+    #expect(nested.chat == nil)
+    // The chats: the app's (never used), the favorite project's (running in session 13, which isn't in `sessions`),
+    // and the Epic's.
+    #expect(list.chats.map(\.name) == ["Piton", "app's Agent", "Login rework"])
+    #expect(list.chats[0].scope == .app)
+    #expect(list.chats[0].session == nil && list.chats[0].messageAt == nil)
+    #expect(list.chats[1].scope == .project(source: "/Users/me/Projects/app"))
+    #expect(list.chats[1].favorite)
+    #expect(list.chats[1].session?.key == 13 && list.chats[1].live != nil)
+    #expect(!sessions.contains { $0.key == 13 }, "a chat's session is listed only with its chat")
+    #expect(list.chats[2].scope.rotates == false)
     #expect(sessions[2].state == .creating(run: .first, step: .launch))
     #expect(sessions[2].checkout == .source)
     #expect(sessions[3].draft?.text == "go")
@@ -596,10 +721,12 @@ private let decoder = JSONDecoder()
             .file(
                 file: "/Users/me/.config/pi/agent/sessions/--app--/old.jsonl", title: nil, checkout: .source,
                 updatedAt: 3),
+            .chat(chat: 4, name: "Endless chats", parent: .epic, updatedAt: 2),
         ])
     let check = try decoder.decode(WorkerDeleteCheck.self, from: fixture("worker-delete-check.json"))
     #expect(check.worker.name == "fix-login")
     #expect(check.sessions.map(\.fate) == [.stops, .archived, .removed])
+    #expect(check.chat == WorkerDeleteCheck.Chat(chat: 4, name: "Fix login"), "the parent's chat moves to History")
     #expect(check.leftovers.first == "Uncommitted changes:")
     #expect(check.seen["sessions"] == .array([.integer(7), .integer(11), .integer(15)]))
     let workers = try #require(

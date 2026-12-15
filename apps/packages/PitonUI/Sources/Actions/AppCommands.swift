@@ -15,28 +15,29 @@ public struct AppCommands: Commands {
 
     /// The actions with a menu item: their chords are registered by the menus, never twice (iOS).
     static let menuActions: [AppAction] = [
-        .newSession, .newSessionFromTracker, .newSessionInCurrentProject, .newSessionFromTrackerInCurrentProject,
+        .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
+        .startSessionFromTrackerInCurrentProject,
         .renameSession, .stopSession,
-        .commandPalette, .switchSession,
-        .nextSession, .previousSession,
+        .openCommandPalette, .switchSession,
+        .selectNextSession, .selectPreviousSession,
     ]
 
     public var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            item(.newSession, title: "New Session…")
-            item(.newSessionFromTracker, title: "New Session from Tracker…")
-            item(.newSessionInCurrentProject)
-            item(.newSessionFromTrackerInCurrentProject, title: "New Session from Tracker in Current Project…")
+            item(.startSession, title: "New Session…")
+            item(.startSessionFromTracker, title: "New Session from Tracker…")
+            item(.startSessionInCurrentProject)
+            item(.startSessionFromTrackerInCurrentProject, title: "New Session from Tracker in Current Project…")
             item(.renameSession, title: "Rename Session…")
             item(.stopSession)
         }
         CommandGroup(after: .toolbar) {
-            item(.commandPalette, title: "Command Palette…")
+            item(.openCommandPalette, title: "Command Palette…")
         }
         CommandMenu("Go") {
             item(.switchSession)
-            item(.nextSession)
-            item(.previousSession)
+            item(.selectNextSession)
+            item(.selectPreviousSession)
         }
     }
 

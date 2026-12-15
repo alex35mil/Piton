@@ -104,6 +104,24 @@ public enum Request: Sendable, Hashable {
     case credentialsRefresh(CredentialSecrets, wait: Bool)
     /// Cancels the refresh that waits.
     case credentialsCancel
+    /// Opens the chat of a scope: finds or saves it; no pi starts.
+    case chatOpen(ChatScope)
+    /// Sends a message to a chat: its session starts on the first one.
+    case chatSend(ChatID, messageID: String, text: String, mode: SendMode, draft: String?)
+    /// Stops a chat's session; the next message resumes it.
+    case chatStop(ChatID)
+    /// Clear Context: an app's or project's chat starts a new session now.
+    case chatClear(ChatID)
+    /// A chat's essential memory.
+    case chatMemory(ChatID)
+    /// Changes one memory entry, as the user.
+    case chatMemoryChange(ChatID, MemoryChange)
+    /// The exchange a memory entry cites.
+    case chatMemorySource(ChatID, entry: UInt32)
+    /// Lists a chat in History again.
+    case chatRestore(ChatID)
+    /// Deletes a chat in History for good.
+    case chatDelete(ChatID)
 
     /// Whether the reply can be large (an image's data): such a reply holds the connection's probe back while it
     /// arrives (`Liveness.largeReply`).
@@ -120,7 +138,9 @@ public enum Request: Sendable, Hashable {
             .workerDelete, .trustDecide, .sessionStop, .sessionWatch, .sessionUnwatch, .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
-            .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel:
+            .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
+            .chatSend, .chatStop, .chatClear, .chatMemory, .chatMemoryChange, .chatMemorySource, .chatRestore,
+            .chatDelete:
             false
         }
     }
@@ -198,6 +218,16 @@ public enum Request: Sendable, Hashable {
         case .projectOpen(let project):
             fields["type"] = .string("project.open")
             fields["project"] = .string(project)
+        case .chatOpen(let scope):
+            fields["type"] = .string("chat.open")
+            fields["scope"] = scope.json
+        case .chatSend(let chat, let messageID, let text, let mode, let draft):
+            fields["type"] = .string("chat.send")
+            fields["chat"] = .integer(Int64(chat))
+            fields["message_id"] = .string(messageID)
+            fields["text"] = .string(text)
+            fields["mode"] = .string(mode.rawValue)
+            if let draft { fields["draft"] = .string(draft) }
         case .draftSave(let key, let target, let text, let at):
             fields["type"] = .string("draft.save")
             fields["draft"] = .string(key)
@@ -337,6 +367,29 @@ public enum Request: Sendable, Hashable {
             fields["text"] = .string(text)
             fields["mode"] = .string(mode.rawValue)
             if let draft { fields["draft"] = .string(draft) }
+        case .chatStop(let chat):
+            fields["type"] = .string("chat.stop")
+            fields["chat"] = .integer(Int64(chat))
+        case .chatClear(let chat):
+            fields["type"] = .string("chat.clear")
+            fields["chat"] = .integer(Int64(chat))
+        case .chatRestore(let chat):
+            fields["type"] = .string("chat.restore")
+            fields["chat"] = .integer(Int64(chat))
+        case .chatDelete(let chat):
+            fields["type"] = .string("chat.delete")
+            fields["chat"] = .integer(Int64(chat))
+        case .chatMemory(let chat):
+            fields["type"] = .string("chat.memory")
+            fields["chat"] = .integer(Int64(chat))
+        case .chatMemoryChange(let chat, let change):
+            fields["type"] = .string("chat.memory_change")
+            fields["chat"] = .integer(Int64(chat))
+            fields["change"] = change.json
+        case .chatMemorySource(let chat, let entry):
+            fields["type"] = .string("chat.memory_source")
+            fields["chat"] = .integer(Int64(chat))
+            fields["entry"] = .integer(Int64(entry))
         case .sessionAbort(let key):
             fields["type"] = .string("session.abort")
             session(key)

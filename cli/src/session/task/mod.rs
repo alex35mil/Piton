@@ -156,7 +156,14 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         session_grants: HashMap::new(),
     });
     let window_zones = config.zones.window;
-    let mut view = View::new(spec.key);
+    let mut view = match spec.numbering {
+        super::Numbering::Session => View::new(spec.key),
+        super::Numbering::Chat { base, earlier } => {
+            let mut view = View::numbered_from(spec.key, base);
+            view.set_earlier(earlier);
+            view
+        }
+    };
     view.set_verbs(config.verbs.clone());
     let task = SessionTask {
         config,
@@ -618,6 +625,8 @@ impl SessionTask {
             SessionCmd::ConversationHistory { before, limit, reply } => {
                 let _ = reply.send(Ok(self.view.conversation_history(before, limit)));
             }
+            SessionCmd::NumberNextFrom { base } => self.view.number_next_from(base),
+            SessionCmd::Earlier(earlier) => self.view.set_earlier(earlier),
             SessionCmd::ToolOutput { call_id, reply } => {
                 let _ = reply.send(
                     self.view
@@ -759,7 +768,10 @@ impl SessionTask {
         };
         if self.identity.as_ref() != Some(&identity) {
             self.identity = Some(identity.clone());
-            (self.hooks.identity)(lock(&self.shared).key, identity);
+            // The key read first: the hook runs with no lock of the session's held, since the daemon's side takes its
+            // own (the sessions' table), which a list read holds while it reads each session's shared state.
+            let key = lock(&self.shared).key;
+            (self.hooks.identity)(key, identity);
         }
     }
 }

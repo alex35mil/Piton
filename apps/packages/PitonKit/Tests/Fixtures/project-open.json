@@ -16,7 +16,8 @@
       "path": "/Users/me/Projects/app",
       "name": "app",
       "workflows": "ready",
-      "tracker": "available"
+      "tracker": "available",
+      "first_open": false
     }
   },
   {
@@ -36,7 +37,8 @@
       "path": "/Users/me/Projects/new",
       "name": "new",
       "workflows": "not_set_up",
-      "tracker": "none"
+      "tracker": "none",
+      "first_open": true
     }
   }
 ]

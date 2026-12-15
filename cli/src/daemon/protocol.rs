@@ -130,6 +130,10 @@ pub enum ControlResponse {
     Created {
         session: Box<crate::session::SessionEntry>,
     },
+    /// An Epic's or a parent Task's item: its first prompt went to the parent's chat.
+    StartedInChat {
+        chat: crate::chat::ChatId,
+    },
     /// The saved draft.
     Drafted {
         draft: crate::session::Draft,

@@ -38,13 +38,17 @@ struct EntryView: View {
                         store.models[session]?.displays.last { $0.id == copy.message }.map { display in
                             switch display {
                             case .assistant(let message): message.item.text
-                            case .user, .tool, .summary, .notice, .run, .other: ""
+                            case .user, .tool, .summary, .notice, .run, .other, .rotation, .carryOver: ""
                             }
                         } ?? ""
                     }
                 })
         case .other(let other):
             SectionLabel(other.role)
+        case .rotation(let rotation):
+            RotationDivider(rotation: rotation)
+        case .carryOver(let carried):
+            CarryOverView(carried: carried)
         }
     }
 }

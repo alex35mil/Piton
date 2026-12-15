@@ -50,6 +50,9 @@ pub struct DeleteCheck {
     pub worker: DeleteCheckWorker,
     /// Every session in the worker, with what the deletion does to it.
     pub sessions: Vec<DeleteCheckSession>,
+    /// The parent's chat that runs in the worker (its item's), which moves to the project's History with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<DeleteCheckChat>,
     /// Uncommitted changes and unpushed commits, as lines.
     pub leftovers: Vec<String>,
     /// What the confirmation sends back.
@@ -62,6 +65,13 @@ pub struct DeleteCheckWorker {
     pub path: PathBuf,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+}
+
+/// The parent's chat a worker deletion moves to History: its id and the name the apps show.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheckChat {
+    pub chat: crate::chat::ChatId,
+    pub name: String,
 }
 
 /// A session in a worker being deleted.
@@ -199,10 +209,18 @@ impl Daemon {
         let worker = blocking(move || daemon.worker_info(&path)).await?;
         let name = worker_name(&worker)?;
         let live: std::collections::BTreeSet<SessionKey> = lock(&self.sessions).keys().copied().collect();
+        let chat = self
+            .worker_parent_chat(&worker.source, worker.item_id.as_deref())
+            .map(|chat| DeleteCheckChat {
+                chat: chat.id,
+                name: crate::daemon::chats::chat_name(&chat.scope),
+            });
+        // A chat's own session is the chat's: it goes to History with it (`chat`), never deleted with the worker's.
         let sessions: Vec<DeleteCheckSession> = self
             .records
             .in_worker(&worker.source, &name)
             .into_iter()
+            .filter(standalone)
             .filter_map(|record| {
                 let fate = match &record.placement {
                     Placement::Worker {
@@ -238,6 +256,7 @@ impl Daemon {
                 label: Some(worker.label).filter(|l| !l.is_empty()),
             },
             sessions,
+            chat,
             leftovers,
             seen,
         })
@@ -304,10 +323,15 @@ impl Daemon {
         while stops.join_next().await.is_some() {}
         // Leftovers were checked above (or forced); the sessions just stopped can't have added commits worth keeping
         // without the user seeing them, but check again unless forced.
+        let retiring = self.worker_parent_chat(&worker.source, worker.item_id.as_deref());
         let warning =
             blocking(move || crate::project::remove_worker(&removal, mise.as_ref(), source_git(&git))).await?;
         self.worker_deleted(&worker.path);
         self.archive_worker_sessions(&name, held, sessions);
+        // The parent's work is done: its chat goes to the project's History with the worker's sessions.
+        if let Some(chat) = retiring {
+            self.retire_chat(chat);
+        }
         Ok(Deleted { stopped, warning })
     }
 
@@ -317,6 +341,7 @@ impl Daemon {
             .records
             .in_worker(&worker.source, name)
             .into_iter()
+            .filter(standalone)
             .filter(|r| {
                 !matches!(
                     r.placement,
@@ -364,6 +389,14 @@ impl Daemon {
         .map_err(|e| WorkerRefusal::InvalidConfiguration {
             message: format!("can't sandbox Git for {}: {e}", workspace.checkout.display()),
         })
+    }
+}
+
+/// Whether a record is the user's own session, not a chat's: only those are in a deletion's confirmation.
+fn standalone(record: &crate::session::Record) -> bool {
+    match record.owner {
+        crate::session::Owner::Standalone => true,
+        crate::session::Owner::Chat { .. } => false,
     }
 }
 

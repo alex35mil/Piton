@@ -13,9 +13,6 @@ use crate::{
     daemon::{Caller, Daemon},
 };
 
-/// The most earlier sessions one `chat.history` page carries.
-const HISTORY_PAGE: usize = 5;
-
 fn reply<T: serde::Serialize, E: std::fmt::Display>(result: Result<T, E>) -> Result<Value, String> {
     result
         .map_err(|e| e.to_string())
@@ -24,15 +21,8 @@ fn reply<T: serde::Serialize, E: std::fmt::Display>(result: Result<T, E>) -> Res
 
 pub(super) fn open(daemon: &Arc<Daemon>, scope: ChatScope) -> Handled {
     let daemon = daemon.clone();
-    // Reads the project's configuration and relations: off the connection's loop.
-    Handled::Later(
-        async move {
-            tokio::task::spawn_blocking(move || reply(daemon.open_chat(scope, Caller::Apps)))
-                .await
-                .map_err(|e| e.to_string())?
-        }
-        .boxed(),
-    )
+    // A parent's item may be read from the tracker: off the connection's loop.
+    Handled::Later(async move { reply(daemon.open_chat(scope, Caller::Apps).await) }.boxed())
 }
 
 pub(super) fn send(
@@ -40,10 +30,21 @@ pub(super) fn send(
     chat: ChatId,
     message_id: String,
     text: String,
+    mode: crate::session::SendMode,
     draft: Option<crate::session::DraftKey>,
 ) -> Handled {
     let daemon = daemon.clone();
-    Handled::Later(async move { reply(daemon.chat_send(chat, message_id, text, draft).await) }.boxed())
+    Handled::Later(async move { reply(daemon.chat_send(chat, message_id, text, mode, draft).await) }.boxed())
+}
+
+pub(super) fn restore(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
+    let daemon = daemon.clone();
+    Handled::Later(async move { reply(daemon.restore_chat(chat).await.map(|()| json!({}))) }.boxed())
+}
+
+pub(super) fn delete(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
+    let daemon = daemon.clone();
+    Handled::Later(async move { reply(daemon.delete_chat(chat).await.map(|()| json!({}))) }.boxed())
 }
 
 pub(super) fn stop(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
@@ -56,12 +57,6 @@ pub(super) fn clear(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
     Handled::Later(async move { reply(daemon.chat_clear(chat).await) }.boxed())
 }
 
-pub(super) fn history(daemon: &Arc<Daemon>, chat: ChatId, before: Option<u64>, limit: Option<usize>) -> Handled {
-    let daemon = daemon.clone();
-    let limit = limit.unwrap_or(HISTORY_PAGE).clamp(1, HISTORY_PAGE);
-    Handled::Later(async move { reply(daemon.chat_history(chat, before, limit).await) }.boxed())
-}
-
 pub(super) fn memory(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
     let daemon = daemon.clone();
     Handled::Later(
@@ -69,6 +64,20 @@ pub(super) fn memory(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
             tokio::task::spawn_blocking(move || reply(daemon.chat_memory(chat)))
                 .await
                 .map_err(|e| e.to_string())?
+        }
+        .boxed(),
+    )
+}
+
+pub(super) fn memory_source(daemon: &Arc<Daemon>, chat: ChatId, entry: u32) -> Handled {
+    let daemon = daemon.clone();
+    Handled::Later(
+        async move {
+            match daemon.chat_memory_exchange(chat, entry).await {
+                Ok(Some(turn)) => reply(Ok::<_, String>(json!({"turn": turn}))),
+                Ok(None) => Ok(json!({})),
+                Err(e) => Err(e.to_string()),
+            }
         }
         .boxed(),
     )

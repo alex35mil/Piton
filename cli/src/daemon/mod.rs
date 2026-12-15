@@ -43,7 +43,7 @@ use tokio::{
 };
 
 pub use self::{
-    chats::{ChatRequestError, ChatState},
+    chats::{ChatEntry, ChatRequestError, ChatState},
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     projects::PROJECT_HISTORY_PAGE,
@@ -65,7 +65,7 @@ pub use self::{
         OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
         Projects, TrackerState, WorkflowsState,
     },
-    workers::{DeleteCheck, DeleteCheckSession, DeleteCheckWorker, SessionFate},
+    workers::{DeleteCheck, DeleteCheckChat, DeleteCheckSession, DeleteCheckWorker, SessionFate},
 };
 use crate::{
     config::DaemonConfig,
@@ -256,6 +256,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.load_sessions()?;
     daemon.resume_restored();
     daemon.archive_missed();
+    daemon.ensure_listed_chats();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));
@@ -483,6 +484,8 @@ impl Daemon {
                 if let Some(verbs) = verbs {
                     self.verbs_changed(&verbs);
                 }
+                // A new favorite's chat, so the list has it.
+                self.ensure_listed_chats();
                 crate::log!("config: reloaded the global files");
             }
             Err(e) => {
@@ -766,6 +769,7 @@ impl Daemon {
             session::Owner::Chat { .. } => true,
             session::Owner::Standalone => false,
         });
+        let numbering = self.chat_numbering(key);
         let relation = match &workspace.relation {
             Relation::Source => String::new(),
             Relation::Worker { source, .. } => format!(", worker of {}", source.display()),
@@ -823,6 +827,7 @@ impl Daemon {
             package,
             name,
             settles,
+            numbering,
             context_runtime: match runtime {
                 SessionRuntime::Host => session::context::RuntimeDetails::Host,
                 SessionRuntime::Sandbox => session::context::RuntimeDetails::Sandbox {

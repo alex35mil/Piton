@@ -26,6 +26,13 @@ public struct ChosenPrompt: Equatable, Sendable {
     }
 }
 
+/// Where the new-session flow ends: a prompt it chose, or a project's chat (a project Piton has never worked in, chosen
+/// for a new session: its chat is its first stop).
+public enum FlowOutcome: Equatable, Sendable {
+    case prompt(ChosenPrompt)
+    case projectChat(project: String)
+}
+
 /// The new-session flow's steps, without any view: choosing a project (its trust question asked when it's chosen),
 /// picking a tracker item for it, or opening a prompt. Where it goes is the trigger's (`Goal`), never the project's: a
 /// row always says what it does. The views (PitonUI's picker) render it and run its actions.
@@ -98,15 +105,15 @@ public final class NewSessionFlow {
     public private(set) var error: String?
     private var pendingGoal = Goal.defaults
     private let host: Host
-    /// Opens the chosen prompt, while the flow is open (`closed` drops it).
-    private let opener: (ChosenPrompt) -> Void
+    /// Opens what the flow ends on, while the flow is open (`closed` drops it).
+    private let opener: (FlowOutcome) -> Void
     /// The flow closed (Esc, ⌘W, a click outside): what's still in flight (an opening's reply) opens nothing.
     public private(set) var closed = false
 
     /// `startsOnProjects`: the projects are the root (New Session, New Session from Tracker); else (the "in current
     /// project" triggers) the flow opens `selected` and its first step is the root.
     public init(
-        host: Host, selected: String?, startsOnProjects: Bool = true, open: @escaping (ChosenPrompt) -> Void
+        host: Host, selected: String?, startsOnProjects: Bool = true, open: @escaping (FlowOutcome) -> Void
     ) {
         self.host = host
         self.selected = selected
@@ -128,7 +135,7 @@ public final class NewSessionFlow {
 
     private func open(_ prompt: ChosenPrompt) {
         guard !closed else { return }
-        opener(prompt)
+        opener(.prompt(prompt))
     }
 
     /// Opens the selected project (its trust question first, when it needs one), then goes where `goal` says.
@@ -175,7 +182,14 @@ public final class NewSessionFlow {
         switch goal {
         case .tracker:
             steps.append(.tracker(opened))
-        case .defaults: open(.empty(opened.prompt(in: opened.defaults.checkout)))
+        case .defaults:
+            // A project Piton has never worked in starts at its chat; the daemon says which.
+            if opened.firstOpen {
+                guard !closed else { return }
+                opener(.projectChat(project: opened.path))
+            } else {
+                open(.empty(opened.prompt(in: opened.defaults.checkout)))
+            }
         case .prompt(let checkout): open(.empty(opened.prompt(in: checkout)))
         case .existingWorker:
             let workers = try await host.workers(opened.path)

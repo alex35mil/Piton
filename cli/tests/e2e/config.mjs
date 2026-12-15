@@ -62,10 +62,14 @@ export function testEnv(extra = {}) {
 
 /// A live session through the creation route, for a test that needs a running pi: created in `project` (a checkout: the
 /// source, or a clone, which names itself) with a title, so no title model runs, and submitted with `prompt` ("hi" when
-/// none; the faux model echoes it at once). `client` has `req` and `reqRaw`. Returns the live list entry,
-/// `{trust_needed}`, or `{error}` (a refused request, or a failed step with its entry).
-export async function liveSession(client, project, { runtime = "host", prompt = "hi", checkout = "source", title = "e2e session" } = {}) {
-    const reply = await client.reqRaw("session.create", { target: newSession(project, checkout, runtime), text: prompt, title });
+/// none; the faux model echoes it at once), for `item` when given. `client` has `req` and `reqRaw`. Returns the live list
+/// entry, `{trust_needed}`, or `{error}` (a refused request, or a failed step with its entry).
+export async function liveSession(
+    client,
+    project,
+    { runtime = "host", prompt = "hi", checkout = "source", title = "e2e session", item } = {},
+) {
+    const reply = await client.reqRaw("session.create", { target: newSession(project, checkout, runtime, item), text: prompt, title });
     if (!reply.ok) return { error: reply.error };
     if (reply.data.trust_needed) return { trust_needed: reply.data.trust_needed };
     const key = reply.data.session.key;

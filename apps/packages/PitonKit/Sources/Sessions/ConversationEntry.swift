@@ -15,6 +15,10 @@ public enum ConversationEntry: Sendable, Hashable, Identifiable {
     /// A run's end: "Cooked in 1m 3s".
     case run(RunItem)
     case other(OtherItem)
+    /// A chat's divider: where it went on in a new session, when, and why.
+    case rotation(RotationItem)
+    /// What a chat's new session carried over, folded.
+    case carryOver(CarryOverItem)
 
     public var id: ItemID {
         switch self {
@@ -25,6 +29,8 @@ public enum ConversationEntry: Sendable, Hashable, Identifiable {
         case .notice(let item): item.id
         case .run(let item): item.id
         case .other(let item): item.id
+        case .rotation(let item): item.id
+        case .carryOver(let item): item.id
         }
     }
 }
@@ -198,7 +204,7 @@ extension [ConversationEntry] {
         last { entry in
             switch entry {
             case .tools(let run): run.id == item || run.holds(item)
-            case .user, .assistant, .summary, .notice, .run, .other: entry.id == item
+            case .user, .assistant, .summary, .notice, .run, .other, .rotation, .carryOver: entry.id == item
             }
         }?.id
     }
@@ -212,12 +218,13 @@ extension [ConversationEntry] {
             switch entry {
             case .assistant(let message):
                 reply = message.markdown.map { _ in TurnCopy(message: message.id) }
-            case .user, .tools:
+            // A new session starts a new turn: nothing carries across its divider.
+            case .user, .tools, .rotation:
                 reply = nil
             case .run(let run):
                 copies[run.id] = reply
                 reply = nil
-            case .notice, .summary, .other:
+            case .notice, .summary, .other, .carryOver:
                 break
             }
         }
@@ -230,9 +237,9 @@ extension [ConversationEntry] {
         var responses: [ItemID] = []
         for entry in reversed() {
             switch entry {
-            case .user: return responses.reversed()
+            case .user, .rotation: return responses.reversed()
             case .assistant(let message): responses.append(message.id)
-            case .tools, .summary, .notice, .run, .other: break
+            case .tools, .summary, .notice, .run, .other, .carryOver: break
             }
         }
         return responses.reversed()
@@ -287,6 +294,12 @@ extension ConversationEntry {
             case .other(let item):
                 close()
                 entries.append(.other(item))
+            case .rotation(let item):
+                close()
+                entries.append(.rotation(item))
+            case .carryOver(let item):
+                close()
+                entries.append(.carryOver(item))
             }
         }
         close()
@@ -301,7 +314,7 @@ extension ConversationEntry {
             let index = entries.lastIndex(where: { entry in
                 switch entry {
                 case .tools(let run): run.holds(id)
-                case .user, .assistant, .summary, .notice, .run, .other: entry.id == id
+                case .user, .assistant, .summary, .notice, .run, .other, .rotation, .carryOver: entry.id == id
                 }
             })
         else { return nil }
@@ -326,7 +339,12 @@ extension ConversationEntry {
             entries[index] = .run(item)
         case (.other, .other(let item)):
             entries[index] = .other(item)
-        case (.tools, _), (.assistant, _), (.user, _), (.summary, _), (.notice, _), (.run, _), (.other, _):
+        case (.rotation, .rotation(let item)):
+            entries[index] = .rotation(item)
+        case (.carryOver, .carryOver(let item)):
+            entries[index] = .carryOver(item)
+        case (.tools, _), (.assistant, _), (.user, _), (.summary, _), (.notice, _), (.run, _), (.other, _),
+            (.rotation, _), (.carryOver, _):
             return nil
         }
         return entries

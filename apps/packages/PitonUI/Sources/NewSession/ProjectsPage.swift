@@ -130,7 +130,7 @@ final class ProjectsPage {
             sections.append(PickerSection(tree.truncated ? "On Disk (partly read)" : "On Disk", items: rows))
         }
         return PickerPage(
-            context: .projects, title: title, placeholder: "Search projects", sections: sections,
+            context: .projectPicker, title: title, placeholder: "Search projects", sections: sections,
             status: failure.map(PickerStatus.failed) ?? (loading ? .loading : .ready),
             empty: "No projects under the roots",
             left: left,
@@ -160,7 +160,7 @@ final class ProjectsPage {
                 id: Self.treeID(row.path), title: row.name, systemImage: open ? "folder.fill" : "folder",
                 kind: .folder,
                 actions: [
-                    PickerAction(.folderToggle, title: open ? "Close" : "Open") { [weak self] in
+                    PickerAction(.toggleFolder, title: open ? "Close" : "Open") { [weak self] in
                         guard let self else { return }
                         if open { openFolders.remove(row.path) } else { openFolders.insert(row.path) }
                         changed()
@@ -202,7 +202,7 @@ final class ProjectsPage {
         let favorite = favorites.contains { $0.path == project.path }
         all.append(
             PickerAction(
-                .projectToggleFavorite, title: favorite ? "Remove from Favorites" : "Add to Favorites",
+                .toggleFavorite, title: favorite ? "Remove from Favorites" : "Add to Favorites",
                 systemImage: favorite ? "star.slash" : "star", group: "Project"
             ) { [weak self] in self?.setFavorite(project, !favorite) })
         all += Self.copyActions(project.path)

@@ -19,7 +19,7 @@ import {
     type SessionChannel,
 } from "../__lib/agent.js"
 import { contributeToPitonContext } from "../__lib/piton-context.js"
-import { CARRY_OVER_TYPE, carryOverText, conversationStarted, lastMessageAt, PreviousSession } from "./carry-over.js"
+import { CARRY_OVER_TYPE, carryOver, conversationStarted, lastMessageAt, PreviousSession } from "./carry-over.js"
 import { earlierWorkContribution, registerHistoryTools } from "./history.js"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "./memory.js"
 import { cut } from "./safety-net.js"
@@ -105,9 +105,12 @@ export function registerChat(
     pi.on("before_agent_start", async (_event, ctx) => {
         if (!previous || conversationStarted(ctx.sessionManager.getBranch())) return
         const conversation = await previous.conversation()
-        const text = conversation && carryOverText(conversation, rotating.carry_over, new Date())
-        if (!text) return
-        return { message: { customType: CARRY_OVER_TYPE, content: text, display: true } }
+        const carried = conversation && carryOver(conversation, rotating.carry_over, new Date())
+        if (!carried) return
+        // The text is the agent's; the details are what the apps show (the exchanges, folded under the divider).
+        return {
+            message: { customType: CARRY_OVER_TYPE, content: carried.text, display: true, details: carried.details },
+        }
     })
 
     switch (rotating.history_search.state) {

@@ -1186,6 +1186,15 @@ impl State {
         Ok(held)
     }
 
+    /// The kind of the entity `item` names in `source`, when one is started there with a shape; none otherwise.
+    pub fn workflow_entity_kind(&self, source: &Path, item: &TrackerItemId) -> Result<Option<WorkflowEntityKind>> {
+        let tx = self.transaction()?;
+        match tx.workflow_entity_by_tracker_item(source, item)? {
+            Some(row) => tx.kind(&row),
+            None => Ok(None),
+        }
+    }
+
     /// An item with its kept Status and Phase; none when the relations never saw it.
     pub fn tracker_item(&self, item: &TrackerItemId) -> Result<Option<TrackerItemView>> {
         let tx = self.transaction()?;
@@ -1336,6 +1345,19 @@ impl State {
             .collect()
     }
 
+    /// The source checkouts with a started entity, in order.
+    pub fn workflow_entity_sources(&self) -> Result<Vec<PathBuf>> {
+        let tx = self.transaction()?;
+        let mut statement = tx
+            .tx
+            .prepare("SELECT DISTINCT source FROM workflow_entities WHERE shape IS NOT NULL ORDER BY source")
+            .map_err(|e| tx.sql(e))?;
+        statement
+            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))
+            .and_then(Iterator::collect)
+            .map_err(|e| tx.sql(e))
+    }
+
     /// Every started Epic and parent Task in `source` with a tracker item, by directory, each with its children's items
     /// (planned and started) in plan order.
     pub fn parents(&self, source: &Path) -> Result<Vec<ParentRecord>> {
@@ -1376,6 +1398,7 @@ impl State {
                 title: view.item.title,
                 kind,
                 children,
+                status: view.status.map(|kept| kept.value),
             });
         }
         Ok(parents)

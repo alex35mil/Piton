@@ -205,7 +205,7 @@ struct PitonPicker: View {
             }
             .tree(model.query.isEmpty ? item.tree : nil) {
                 model.select(item.id)
-                model.run(.folderToggle)
+                model.run(.toggleFolder)
             }
         }
         .buttonStyle(.plain)
@@ -273,7 +273,7 @@ struct PitonPicker: View {
                 } label: {
                     HStack(spacing: theme.space.xs) {
                         Image(systemName: "line.3.horizontal")
-                        if let key = keys.key(for: .pickerShowMenu) { PitonKeycap(key) }
+                        if let key = keys.key(for: .showPickerMenu) { PitonKeycap(key) }
                     }
                 }
                 .buttonStyle(PitonButton(.ghost, role: .quiet, size: .s))
@@ -304,7 +304,7 @@ struct PitonPicker: View {
                 } label: {
                     HStack(spacing: theme.space.xs) {
                         Text("Actions")
-                        if let key = keys.key(for: .pickerShowActions) { PitonKeycap(key) }
+                        if let key = keys.key(for: .showPickerActions) { PitonKeycap(key) }
                     }
                 }
                 .buttonStyle(PitonButton(.ghost, role: .quiet, size: .s))

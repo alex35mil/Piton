@@ -94,7 +94,7 @@ public struct LongConversation: Sendable {
     ) -> JSON {
         .object([
             "type": .string("snapshot"), "session": .integer(Int64(session)), "view": .integer(Int64(view)),
-            "seq": .integer(Int64(seq)), "items": .array(items), "has_more": .bool(hasMore),
+            "seq": .integer(Int64(seq)), "items": .array(items), "has_more": .bool(hasMore), "first_id": .integer(1),
             "state": state(status: status, title: title),
         ])
     }

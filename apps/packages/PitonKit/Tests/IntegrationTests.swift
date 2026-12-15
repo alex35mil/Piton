@@ -613,6 +613,38 @@ struct IntegrationTests {
         await local.close()
     }
 
+    /// The chats in the store's list: the app's is there from the start, with no pi; opening a project's chat (a project
+    /// never worked in, which the project's opening says) adds it to the list, named by the daemon, still with no pi.
+    /// Starting a project chat's pi needs the real sandbox: `cli/tests/e2e/chats.mjs` covers it.
+    @Test @MainActor func chatsAreListedAndOpenWithNoPi() async throws {
+        let daemon = try Daemon()
+        defer { daemon.stop() }
+        let store = Store(endpoint: .local(socket: daemon.socket), client: "chats", device: .mac, unsent: daemon.unsent)
+        store.start()
+        defer { store.stop() }
+        let describe = { @MainActor in
+            "chats=\(store.chats.map { "\($0.chat):\($0.name)" }) error=\(store.lastError ?? "-")"
+        }
+        try await eventually(state: describe) { store.appChat != nil }
+        #expect(store.appChat?.name == "Piton")
+        #expect(store.appChat?.session == nil, "no pi until the first message")
+        #expect(store.switchable.contains { $0.id == "chat:\(store.appChat!.chat)" }, "⌘T lists it")
+        // A project never worked in: its opening says so, and its chat opens with no pi.
+        guard case .ready(let opened)? = await store.openProject(daemon.workspace.path) else {
+            Issue.record("the project didn't open: \(store.lastError ?? "-")")
+            return
+        }
+        #expect(opened.firstOpen)
+        let chat = try #require(await store.openChat(.project(source: daemon.workspace.path)))
+        try await eventually(state: describe) { store.chat(chat) != nil }
+        // The workspace is `ws`: a name ending in "s" takes a bare apostrophe.
+        #expect(store.chat(chat)?.name == "ws' Agent")
+        #expect(store.chat(chat)?.session == nil)
+        #expect(store.projects.isEmpty, "not a favorite, nothing running: no project in the sidebar yet")
+        guard case .ready(let again)? = await store.openProject(daemon.workspace.path) else { return }
+        #expect(again.firstOpen, "its chat exists, but was never used")
+    }
+
     /// Keep-awake from the app: the daemon's state is pushed, the toggle changes it, and the phone sees it too.
     @Test @MainActor func keepAwakeToggle() async throws {
         let daemon = try Daemon()
