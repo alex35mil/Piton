@@ -139,7 +139,13 @@ struct CredentialRefreshSheet: View {
             ToolbarItem(placement: .cancellationAction) { Button("Hide") { done() } }
             ToolbarItem(placement: .destructiveAction) {
                 Button("Cancel Refresh", role: .destructive) {
-                    Task { if !(await store.cancelCredentialRefresh()) { failed = store.lastError } }
+                    Task {
+                        do {
+                            try await store.cancelCredentialRefresh()
+                        } catch {
+                            failed = String(describing: error)
+                        }
+                    }
                 }
             }
         case (nil, .restarting):

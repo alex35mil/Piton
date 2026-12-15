@@ -14,6 +14,8 @@ struct ProjectHistoryView: View {
     @State private var sessions: [ProjectHistoryEntry] = []
     @State private var hasMore = false
     @State private var failed: String?
+    /// Why the last resume, restore, or delete failed: cleared when the next one starts.
+    @State private var failure: String?
     @State private var busy = false
     /// Whether the first page came (or failed).
     @State private var loaded = false
@@ -31,8 +33,8 @@ struct ProjectHistoryView: View {
                 } else if sessions.isEmpty {
                     Text("No stopped sessions").foregroundStyle(theme.secondary)
                 }
-                if let error = store.lastError {
-                    Text(error).foregroundStyle(.red).font(.caption)
+                if let failure {
+                    PitonBanner(failure, role: .danger, style: .row)
                 }
                 ForEach(sessions) { session in
                     HStack {
@@ -122,30 +124,43 @@ struct ProjectHistoryView: View {
     }
 
     private func resume(_ session: ProjectHistoryEntry) async {
-        busy = true
-        defer { busy = false }
-        switch session {
-        case .session(let key, _, _, _):
-            if await store.resume(key) { done(.session(key)) }
-        case .file(let file, _, _, _):
-            if let key = await store.resume(project: project, file: file) { done(.session(key)) }
-        case .chat(let chat, _, _, _):
-            if await store.restoreChat(chat) { done(.chat(chat)) }
-        case .archived:
-            break
+        await request {
+            switch session {
+            case .session(let key, _, _, _):
+                try await store.resume(key)
+                done(.session(key))
+            case .file(let file, _, _, _):
+                done(.session(try await store.resume(project: project, file: file)))
+            case .chat(let chat, _, _, _):
+                try await store.restoreChat(chat)
+                done(.chat(chat))
+            case .archived:
+                break
+            }
         }
     }
 
     private func delete(_ session: ProjectHistoryEntry) async {
-        busy = true
-        defer { busy = false }
-        let deleted =
+        await request {
             switch session {
-            case .session(let key, _, _, _), .archived(let key, _, _, _): await store.deleteSession(key)
-            case .file(let file, _, _, _): await store.deleteSessionFile(project: project, file: file)
-            case .chat(let chat, _, _, _): await store.deleteChat(chat)
+            case .session(let key, _, _, _), .archived(let key, _, _, _): try await store.deleteSession(key)
+            case .file(let file, _, _, _): try await store.deleteSessionFile(project: project, file: file)
+            case .chat(let chat, _, _, _): try await store.deleteChat(chat)
             }
-        if deleted { sessions.removeAll { $0.id == session.id } }
+            sessions.removeAll { $0.id == session.id }
+        }
+    }
+
+    /// Runs a resume, restore, or delete, busy meanwhile; a failure shows above the list until the next one.
+    private func request(_ body: () async throws -> Void) async {
+        busy = true
+        failure = nil
+        defer { busy = false }
+        do {
+            try await body()
+        } catch {
+            failure = String(describing: error)
+        }
     }
 }
 

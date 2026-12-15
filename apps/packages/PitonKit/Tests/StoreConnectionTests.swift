@@ -94,17 +94,47 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
-    let rename = Task { await store.rename(1, title: "x") }
+    let rename = Task { try await store.rename(1, title: "x") }
     try await until { await fake.last?.count("session.rename") == 1 }
     await fake.last?.reset()
-    #expect(await rename.value == false)
-    #expect(store.lastError == Connection.RequestError.unconfirmed.description)
+    await #expect(throws: Connection.RequestError.unconfirmed) { try await rename.value }
 }
 
 @Test @MainActor func aChangeWithNoConnectionIsNotSent() async throws {
     let store = store(daemon())
-    #expect(await store.rename(1, title: "x") == false)
-    #expect(store.lastError == Connection.RequestError.notSent.description)
+    await #expect(throws: Connection.RequestError.notSent) { try await store.rename(1, title: "x") }
+}
+
+/// The bug behind #751: one refused request's reason showed on every screen afterwards. A failure goes only to the
+/// request that failed; the next request succeeds with nothing left over.
+@Test @MainActor func aRefusalGoesOnlyToItsRequest() async throws {
+    let fake = daemon { type, _ in type == "session.rename" ? .refused("invalid config") : .ok(.object([:])) }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected }
+    await #expect(throws: Connection.RequestError.refused("invalid config")) {
+        try await store.rename(1, title: "x")
+    }
+    try await store.stopSession(1)
+    #expect(store.watchFailures.isEmpty)
+}
+
+/// A refused watch is kept for its session only, for its conversation to show, until it's watched again.
+@Test @MainActor func aRefusedWatchIsKeptForItsSessionUntilWatchedAgain() async throws {
+    let fake = daemon { type, json in
+        type == "session.watch" && json["session"] == .integer(7) ? .refused("invalid config") : .ok(.object([:]))
+    }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected }
+    store.watch(7)
+    store.watch(8)
+    try await until("\(store.watchFailures)") { store.watchFailures[7] != nil }
+    #expect(store.watchFailures == [7: "invalid config"])
+    store.unwatch(7)
+    #expect(store.watchFailures.isEmpty, "no screen shows it")
 }
 
 /// Work lost with the connection goes again after reconnecting, in the order it was made: a text save typed before a
@@ -173,7 +203,7 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     await first.reset()
     try await until { fake.transports.count == 2 && store.link == .connected }
     try await until { await fake.transports[1].count("session.watch") == 1 }
-    #expect(store.lastError == nil)
+    #expect(store.watchFailures.isEmpty)
 }
 
 /// The phone, 2026-12-10 23:13: a save and a message went out on a connection that had died unnoticed; once the drop

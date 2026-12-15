@@ -12,6 +12,8 @@ struct SessionStateView: View {
     let session: SessionEntry
     /// A first run's prompt box: its draft and images, disabled while the steps run.
     @State private var box: (draft: PromptDraft, images: DraftImages)?
+    /// Why this screen's last request failed (a retry, a model choice, a button's): cleared when the next one starts.
+    @State private var failure: String?
     @Environment(\.typography) private var typography
     @Environment(ActionHandler.self) private var actions
 
@@ -34,9 +36,9 @@ struct SessionStateView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CreationProgress(store: store, session: session) { retry() }
-            if let error = store.lastError {
-                Text(error).font(typography.data(.caption)).foregroundStyle(theme.danger.fg).padding(.horizontal)
+            CreationProgress(store: store, session: session, retry: retry, request: request)
+            if let failure {
+                Text(failure).font(typography.data(.caption)).foregroundStyle(theme.danger.fg).padding(.horizontal)
             }
         }
         // In the conversation column, where the conversation's items will be.
@@ -53,7 +55,7 @@ struct SessionStateView: View {
                         store: store, source: .firstRun(session.key, session.state), project: session.project,
                         choice: session.choice
                     ) { choice in
-                        Task { _ = await store.choose(session.key, choice) }
+                        request { try await store.choose(session.key, choice) }
                     }
                 }
                 .padding(.horizontal)
@@ -76,16 +78,29 @@ struct SessionStateView: View {
         }
     }
 
+    /// Runs one of this screen's requests; a failure shows under its progress until the next one starts.
+    private func request(_ body: @escaping @MainActor () async throws -> Void) {
+        failure = nil
+        Task {
+            do {
+                try await body()
+            } catch {
+                failure = String(describing: error)
+            }
+        }
+    }
+
     /// Retries the failed run: the box's text saved first, its question asked first when it has one.
     private func retry() {
         guard case .failed(_, _, let error, _) = session.state else { return }
-        Task {
+        let key = session.key
+        request { [draft] in
             if let draft { await draft.commit() }
             switch error {
             case .trustNeeded(let needed): askTrust(needed)
             case .worker(let files?): askApproval(files)
             case .title, .worker(nil), .launch, .prompt, .timedOut, .interrupted, .fileInUse:
-                _ = await store.retry(session.key)
+                try await store.retry(key)
             }
         }
     }
@@ -96,10 +111,9 @@ struct SessionStateView: View {
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }
-            Task {
-                if await store.decideTrust(workspace: project, decision, grants: needed.grants) {
-                    _ = await store.retry(key)
-                }
+            request {
+                try await store.decideTrust(workspace: project, decision, grants: needed.grants)
+                try await store.retry(key)
             }
         }
     }
@@ -110,7 +124,7 @@ struct SessionStateView: View {
         let question = ProtectedFilesQuestion(files: files) { approved in
             actions.dialog = nil
             guard approved else { return }
-            Task { _ = await store.retry(key, approve: files.target) }
+            request { try await store.retry(key, approve: files.target) }
         }
         actions.dialog = WindowDialog(question) { actions.dialog = nil }
     }

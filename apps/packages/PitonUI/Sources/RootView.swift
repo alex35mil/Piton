@@ -143,11 +143,11 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
-        .stopSessionConfirmation(store: store, session: $actions.stopping)
+        .stopSessionConfirmation(store: store, actions: actions, session: $actions.stopping)
         .modalDismissal(isPresented: actions.stopping != nil) { actions.stopping = nil }
-        .renameSessionPrompt(store: store, session: $actions.renaming)
+        .renameSessionPrompt(store: store, actions: actions, session: $actions.renaming)
         .modalDismissal(isPresented: actions.renaming != nil) { actions.renaming = nil }
-        .deleteSessionConfirmation(store: store, session: $actions.deleting)
+        .deleteSessionConfirmation(store: store, actions: actions, session: $actions.deleting)
         .modalDismissal(isPresented: actions.deleting != nil) { actions.deleting = nil }
         .sheet(item: $actions.deletingWorker) { worker in
             DeleteWorkerSheet(store: store, worker: worker, current: actions.selection) {

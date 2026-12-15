@@ -16,6 +16,8 @@ struct MemoryEditorView: View {
     /// The entries whose source exchange is unfolded, and what each read found.
     @State private var sources: [UInt32: SourceLoad] = [:]
     @State private var busy = false
+    /// Why the last change failed: cleared when the next one starts.
+    @State private var changeFailure: String?
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
@@ -52,8 +54,8 @@ struct MemoryEditorView: View {
                     } else {
                         PitonSpinner(.standalone, tone: .muted, label: "Loading memory")
                     }
-                    if let error = store.lastError, busy == false, memory != nil, failed == nil {
-                        Text(error).font(typography.data(.caption)).foregroundStyle(theme.danger.fg)
+                    if let changeFailure, memory != nil {
+                        Text(changeFailure).font(typography.data(.caption)).foregroundStyle(theme.danger.fg)
                     }
                 }
                 .padding(theme.space.l)
@@ -219,13 +221,18 @@ struct MemoryEditorView: View {
         }
     }
 
-    /// One change as the user; the memory after it. False when it failed (the store's error shows).
+    /// One change as the user; the memory after it. False when it failed (its reason shows).
     @discardableResult
     private func change(_ change: MemoryChange) async -> Bool {
         busy = true
+        changeFailure = nil
         defer { busy = false }
-        guard let after = await store.changeChatMemory(chat.chat, change) else { return false }
-        memory = after
+        do {
+            memory = try await store.changeChatMemory(chat.chat, change)
+        } catch {
+            changeFailure = String(describing: error)
+            return false
+        }
         editing = nil
         return true
     }

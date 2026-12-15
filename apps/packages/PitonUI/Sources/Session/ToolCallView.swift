@@ -104,6 +104,7 @@ private struct ToolBlock: View {
     @State private var expanded = false
     /// The full output, once fetched (the preview is a bounded, text-only tail).
     @State private var full: [ContentBlock]?
+    @Environment(ActionHandler.self) private var actions
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
@@ -152,10 +153,9 @@ private struct ToolBlock: View {
                 }
                 if tool.truncated && full == nil {
                     Button("Show full output") {
-                        Task {
-                            if let result = await store.toolOutput(session, callID: tool.callID) {
-                                full = ContentBlock.blocks(of: result["content"] ?? result)
-                            }
+                        actions.run("Full output didn't load") {
+                            let result = try await store.toolOutput(session, callID: tool.callID)
+                            full = ContentBlock.blocks(of: result["content"] ?? result)
                         }
                     }
                     .buttonStyle(PitonButton(.outline))

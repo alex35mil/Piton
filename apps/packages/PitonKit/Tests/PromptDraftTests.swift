@@ -17,9 +17,9 @@ private final class FakeHost {
     /// While set, the host refuses saves with this message.
     var refusing: String?
     var targets: [DraftTarget] = []
-    func retarget(_ key: String, _ target: DraftTarget) async -> Bool {
+    func retarget(_ key: String, _ target: DraftTarget) async throws {
         targets.append(target)
-        return refusing == nil
+        if let refusing { throw Connection.RequestError.refused(refusing) }
     }
 
     func save(_ key: String, _ target: DraftTarget, _ text: String, _ at: UInt64) async throws -> Draft? {
@@ -127,12 +127,13 @@ private func ticking() -> @MainActor () -> UInt64 {
     host.release()
     #expect(await saving.value == .saved)
     #expect(host.targets == [updated.target])
-    host.refusing = "refused"
+    host.refusing = "invalid config"
     draft.retarget(initial.target)
-    guard case .refused = await draft.commit() else {
+    guard case .refused(let refusal) = await draft.commit() else {
         Issue.record("submitted stale target")
         return
     }
+    #expect(refusal.message == "invalid config", "the host's reason")
     host.refusing = nil
     #expect(await draft.commit() == .saved)
     #expect(host.targets == [updated.target, initial.target, initial.target])

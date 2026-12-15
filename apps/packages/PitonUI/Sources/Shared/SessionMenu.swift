@@ -14,11 +14,17 @@ struct SessionMenuItems: View {
         case .live:
             Button("Stop Session", systemImage: "stop") { actions.confirmStop(session) }
         case .stopped:
-            Button("Resume", systemImage: "play") { Task { _ = await store.resume(session.key) } }
+            Button("Resume", systemImage: "play") {
+                actions.run("Session didn't resume") { try await store.resume(session.key) }
+            }
         case .failed(.first, _, _, _):
-            Button("Discard", systemImage: "xmark") { Task { _ = await store.discardSession(session.key) } }
+            Button("Discard", systemImage: "xmark") {
+                actions.run("Discard didn't run") { try await store.discardSession(session.key) }
+            }
         case .failed(.resume, _, _, _):
-            Button("Cancel Resume", systemImage: "xmark") { Task { _ = await store.discardSession(session.key) } }
+            Button("Cancel Resume", systemImage: "xmark") {
+                actions.run("Resume didn't cancel") { try await store.discardSession(session.key) }
+            }
         case .creating:
             EmptyView()
         }
@@ -46,7 +52,7 @@ struct SessionMenuItems: View {
 
 extension View {
     /// Asks before deleting `session` for good (set it to show the dialog): its record and pi's conversation file.
-    func deleteSessionConfirmation(store: Store, session: Binding<SessionEntry?>) -> some View {
+    func deleteSessionConfirmation(store: Store, actions: ActionHandler, session: Binding<SessionEntry?>) -> some View {
         alert(
             "Delete this session?",
             isPresented: Binding(
@@ -55,7 +61,7 @@ extension View {
             presenting: session.wrappedValue
         ) { info in
             Button("Delete Session", role: .destructive) {
-                Task { _ = await store.deleteSession(info.key) }
+                actions.run("Session wasn't deleted") { try await store.deleteSession(info.key) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { info in
@@ -192,13 +198,16 @@ struct DeleteWorkerSheet: View {
         guard let check else { return }
         busy = true
         defer { busy = false }
-        switch await store.deleteWorker(check, deleteSessions: deleteSessions) {
-        case .deleted?: done()
-        case .changed?:
-            failed = "The worker changed since this was shown. Check what's listed now and confirm again."
-            await load()
-        case .refused(let message)?: failed = message
-        case nil: failed = store.lastError
+        do {
+            switch try await store.deleteWorker(check, deleteSessions: deleteSessions) {
+            case .deleted: done()
+            case .changed:
+                failed = "The worker changed since this was shown. Check what's listed now and confirm again."
+                await load()
+            case .refused(let message): failed = message
+            }
+        } catch {
+            failed = String(describing: error)
         }
     }
 }

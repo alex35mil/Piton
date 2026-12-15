@@ -339,7 +339,17 @@ struct ConversationView: View {
         // Until the snapshot comes, the spinner shows over the hidden conversation, centered in the column like the box: the
         // scroll view spans the whole area, whose center isn't the column's.
         .overlay {
-            if model == nil { PitonSpinner(.standalone, tone: .accent, label: "Loading").inConversationColumn() }
+            if model == nil {
+                // A watch that failed has no snapshot coming: its reason instead of the spinner.
+                Group {
+                    if let failure = store.watchFailures[session] {
+                        PitonBanner(failure, role: .danger, style: .row)
+                    } else {
+                        PitonSpinner(.standalone, tone: .accent, label: "Loading")
+                    }
+                }
+                .inConversationColumn()
+            }
         }
         // While older history loads, a spinner over the conversation's top: an overlay, so it doesn't push the content.
         .overlay(alignment: .top) {
@@ -480,13 +490,17 @@ struct ConversationView: View {
                 switch question.kind {
                 case .command:
                     CommandQuestionCard(question: question) { decision in
-                        Task { await store.decide(session, question: question.id, decision) }
+                        actions.run("Decision wasn't sent") {
+                            try await store.decide(session, question: question.id, decision)
+                        }
                     }
                 }
             }
             ForEach(model?.state?.dialogs ?? []) { dialog in
                 DialogCard(dialog: dialog, diff: { try await store.fileReview(session, dialog: dialog.id) }) { answer in
-                    Task { await store.answer(session, dialog: dialog.id, with: answer) }
+                    actions.run("Answer wasn't sent") {
+                        try await store.answer(session, dialog: dialog.id, with: answer)
+                    }
                 }
             }
             // Its own view, its inputs the session and its draft: this view redraws as the conversation scrolls (the
@@ -555,7 +569,7 @@ struct ConversationView: View {
     }
 
     private var queue: QueueActions {
-        QueueActions(store: store, session: session, draft: draft, attachments: attachments)
+        QueueActions(store: store, actions: actions, session: session, draft: draft, attachments: attachments)
     }
 
     private func open(_ message: QueuedMessage) { queue.open(message) }
@@ -572,10 +586,11 @@ private struct LiveBox: View {
     let session: SessionKey
     let draft: PromptDraft
     let attachments: DraftImages
+    @Environment(ActionHandler.self) private var actions
 
     private var model: SessionModel? { store.models[session] }
     private var queue: QueueActions {
-        QueueActions(store: store, session: session, draft: draft, attachments: attachments)
+        QueueActions(store: store, actions: actions, session: session, draft: draft, attachments: attachments)
     }
 
     var body: some View {
@@ -584,7 +599,7 @@ private struct LiveBox: View {
             placeholder: isWorking ? "Steer or follow up…" : "Message",
             send: .live(
                 working: isWorking, send: { mode, text in send(mode, text) },
-                abort: { Task { await store.abort(session) } },
+                abort: { actions.run("Abort didn't run") { try await store.abort(session) } },
                 editing: editing.map { message in
                     QueueEditing(lane: message.lane) { queue.change(.cancelEdit(draft: draft.key)) }
                 },
@@ -605,9 +620,13 @@ private struct LiveBox: View {
             ) { choice in change(choice) }
             // A chat's session follows its chat's gates: changed here, they're the chat's.
             if let chat = store.chat(running: session) {
-                GatesControl(gates: chat.gates) { gates in Task { _ = await store.setChatGates(chat.chat, gates) } }
+                GatesControl(gates: chat.gates) { gates in
+                    actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
+                }
             } else if let gates = store.entry(session)?.gates {
-                GatesControl(gates: gates) { gates in Task { _ = await store.setGates(session, gates) } }
+                GatesControl(gates: gates) { gates in
+                    actions.run("Gates didn't change") { try await store.setGates(session, gates) }
+                }
             }
         }
     }
@@ -649,13 +668,13 @@ private struct LiveBox: View {
     /// A model or level picked in the box: the pi uses it from its next turn, and the state shows it.
     private func change(_ choice: ModelChoice) {
         let current = model?.state
-        Task {
+        actions.run("Model didn't change") {
             if choice.reviewer != store.entry(session)?.choice.reviewer {
-                _ = await store.setReviewer(session, choice.reviewer)
+                try await store.setReviewer(session, choice.reviewer)
             } else if case .exact(let ref) = choice.model, ref != current?.model?.ref {
-                _ = await store.setModel(session, ref)
+                try await store.setModel(session, ref)
             } else if let level = choice.thinking, level != current?.thinkingLevel {
-                _ = await store.setThinking(session, level)
+                try await store.setThinking(session, level)
             }
         }
     }
@@ -665,11 +684,11 @@ private struct LiveBox: View {
         if editing != nil {
             let draft = draft
             let queue = queue
-            Task {
+            actions.run("Edit wasn't saved") {
                 await draft.commit()
-                switch await store.saveEdit(session, text: text, draft: draft.key) {
-                case .edited(let box)?: await queue.apply(.box(box))
-                case .delivered?, nil: break
+                switch try await store.saveEdit(session, text: text, draft: draft.key) {
+                case .edited(let box): queue.apply(.box(box))
+                case .delivered: break
                 }
             }
             return
@@ -697,6 +716,7 @@ private struct LiveBox: View {
 @MainActor
 private struct QueueActions {
     let store: Store
+    let actions: ActionHandler
     let session: SessionKey
     let draft: PromptDraft
     let attachments: DraftImages
@@ -704,25 +724,28 @@ private struct QueueActions {
     /// Opens a queued message in the prompt box: what the box had comes back when the edit ends. Text typed here and not
     /// saved yet is saved first, so it's what comes back.
     func open(_ message: QueuedMessage) {
-        Task {
+        let key = draft.key
+        actions.run(Self.failed) { [draft, store, session] in
             await draft.commit()
-            await apply(store.changeQueue(session, .edit(message.id, draft: draft.key)))
+            apply(try await store.changeQueue(session, .edit(message.id, draft: key)))
         }
     }
 
     func change(_ change: QueueChange) {
-        Task { await apply(store.changeQueue(session, change)) }
+        actions.run(Self.failed) { [store, session] in apply(try await store.changeQueue(session, change)) }
     }
 
+    private static let failed = "Queue didn't change"
+
     /// A queue change's outcome: the box shows what the daemon put in it, or the refusal.
-    func apply(_ outcome: QueueOutcome?) async {
+    func apply(_ outcome: QueueOutcome) {
         switch outcome {
-        case .box(let host)?:
+        case .box(let host):
             draft.follow(session: host.map { HostDraft(key: $0.key, text: $0.text) })
             attachments.follow(host?.images)
-        case .refused(_, let message)?:
-            store.lastError = message
-        case .done?, nil:
+        case .refused(_, let message):
+            actions.reportFailure(Self.failed, message: message)
+        case .done:
             break
         }
     }

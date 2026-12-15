@@ -9,6 +9,8 @@ struct CreationProgress: View {
     let session: SessionEntry
     /// Retries a failed resume (a first run retries from its prompt box).
     let retry: () -> Void
+    /// Runs one of its buttons' requests: the screen shows a failure.
+    let request: (@escaping @MainActor () async throws -> Void) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -30,7 +32,7 @@ struct CreationProgress: View {
                     .font(theme.typography.content())
                     .foregroundStyle(theme.secondary)
                     .multilineTextAlignment(.center)
-                Button("Resume") { Task { _ = await store.resume(session.key) } }
+                Button("Resume") { request { try await store.resume(session.key) } }
                     .buttonStyle(PitonButton(.filled))
             case .live:
                 PitonProgressBar(active: true).frame(maxWidth: 280)
@@ -70,10 +72,10 @@ struct CreationProgress: View {
         HStack(spacing: theme.space.s) {
             switch run {
             case .first:
-                Button("Discard", role: .destructive) { Task { _ = await store.discardSession(session.key) } }
+                Button("Discard", role: .destructive) { request { try await store.discardSession(session.key) } }
                     .buttonStyle(PitonButton(.outline, role: .danger))
             case .resume:
-                Button("Cancel") { Task { _ = await store.discardSession(session.key) } }
+                Button("Cancel") { request { try await store.discardSession(session.key) } }
                     .buttonStyle(PitonButton(.outline, role: .quiet))
                 Button("Retry", action: retry)
                     .buttonStyle(PitonButton(.filled))

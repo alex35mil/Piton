@@ -79,16 +79,9 @@ public final class NewSessionFlow {
 
         public static func of(_ store: Store) -> Host {
             Host(
-                open: { project in
-                    guard let opened = await store.openProject(project) else {
-                        throw Connection.RequestError.refused(store.lastError ?? "can't open \(project)")
-                    }
-                    return opened
-                },
+                open: { project in try await store.openProject(project) },
                 decideTrust: { project, decision, grants in
-                    guard await store.decideTrust(workspace: project, decision, grants: grants) else {
-                        throw Connection.RequestError.refused(store.lastError ?? "can't record the decision")
-                    }
+                    try await store.decideTrust(workspace: project, decision, grants: grants)
                 },
                 workers: { project in try await store.projectWorkers(project) })
         }
