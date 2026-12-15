@@ -12,7 +12,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
 - **PitonKit:**
   - `Connection/`: the daemon connection and its transports, JSON, request generations.
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
-    `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`). They mirror the daemon's
+    `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Chats`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`: each
     feature's models.
@@ -23,8 +23,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
 - **PitonUI:**
   - `Components/` and `Theme/`: the component library and theme (`.agents/rules/apps-ui.md`).
   - `Session/`, `SessionList/`, `NewSession/`, `Settings/`, `Onboarding/`, `Actions/`, `Inspector/` (the full-window
-    view, `InspectorFrame` every kind shares, and each kind's content): the feature folders, matching
-    PitonKit's where both packages have the feature.
+    view, `InspectorFrame` every kind shares, and each kind's content), `Chats/` (a chat's sidebar row and its
+    parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
+    A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
   - `Shared/`: views several features use that aren't components.
 - **Mermaid** and **ElkSwift** (`apps/packages/Mermaid/`, `apps/packages/ElkSwift/`): vendored code, each with its
   `LICENSE` and `NOTICES.md` shipped as resources. Mermaid (beautiful-mermaid-swift) is owned: change it as needed,

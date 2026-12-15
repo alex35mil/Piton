@@ -37,6 +37,8 @@ public struct SessionModel: Sendable, Hashable {
     /// The last applied `seq`.
     public private(set) var seq: UInt64 = 0
     public private(set) var hasMore = false
+    /// Where the next older page ends: before the first loaded item, or the view's first id when none is loaded.
+    public private(set) var earliest: ItemID = 1
     /// The view the items are of, from its snapshot; nil before the first snapshot and after a `reset` until the next
     /// one, when the items are stale.
     private var view: ViewID?
@@ -67,6 +69,7 @@ public struct SessionModel: Sendable, Hashable {
         state = snapshot.state
         seq = snapshot.seq
         hasMore = snapshot.hasMore
+        earliest = snapshot.items.first?.id ?? snapshot.firstID
         view = snapshot.view
     }
 
@@ -152,6 +155,7 @@ public struct SessionModel: Sendable, Hashable {
         displays.insert(contentsOf: page.items.filter { !known.contains($0.id) }.map(ItemDisplay.init), at: 0)
         regroup()
         hasMore = page.hasMore
+        if let first = displays.first?.id { earliest = first }
     }
 
     /// Where a saved spot's item is: in an entry that's loaded, older than the first loaded item (an earlier page may have
@@ -168,7 +172,7 @@ public struct SessionModel: Sendable, Hashable {
         displays.compactMap { display in
             switch display {
             case .tool(let tool) where tool.item.message == message: tool.item
-            case .user, .assistant, .tool, .summary, .notice, .run, .other: nil
+            case .user, .assistant, .tool, .summary, .notice, .run, .other, .rotation, .carryOver: nil
             }
         }
     }

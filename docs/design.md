@@ -210,7 +210,7 @@ status to later clients.
 **Refreshing credentials** (`daemon/credentials.rs`): the proxy reads each secret once when the session starts, and
 fnox's daemon, when the user turns it on, serves a value until it's cleared (8 h idle by default), so a rotated secret
 needs its cache cleared and every session behind the proxy restarted. The apps' Refresh Credentials action
-(`refresh_credentials`, in the command palette; no default key) does both; clients send only the intent.
+(`app.refresh_credentials`, in the command palette; no default key) does both; clients send only the intent.
 
 - `credentials.list` names the secrets the live sessions' proxy rules use (`RuleSource::Secret`; a lease is minted
   per request, so it's never stale), each with its sessions. The user checks some, or all.
@@ -527,9 +527,12 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
 
 - `project.open {project}` → a project chosen for a new session: `{state: "trust_needed", needed}` when the user
   hasn't decided its repository's trust (asked before any prompt), else `{state: "ready", project: {path, name,
-  workflows, tracker, defaults: {checkout, runtime, choice}}}`. `workflows` is `off`, `not_set_up` (on, but the source checkout has no `.piton/`: a
+  workflows, tracker, defaults: {checkout, runtime, choice}, first_open}}`. `workflows` is `off`, `not_set_up` (on, but the source checkout has no `.piton/`: a
   candidate for project setup), or `ready`; `tracker` is `available` when there's a tracker or a GitHub forge.
-  Computed under the trust the user gave. Where the flow goes next is its trigger's, never the project's.
+  `first_open` is true when Piton has never worked in it: no session was ever created there (the state database's
+  `projects`) and its chat never had a message (a favorite's chat is saved before it's used). Computed under the trust the user gave. Where the flow goes next is its trigger's,
+  never the project's, with one exception: New Session's empty prompt on a `first_open` project opens the project's
+  chat instead ("Chats").
 - `workspaces.tree` lists grouping folders and projects only: workers and the `<repo>.workers` folders that hold
   them are left out.
 - `tracker.issues` and `tracker.search` merge the tracker's items and the `[forge]`'s incoming pull requests (open
@@ -554,7 +557,9 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
   page: its `stopped` sessions (`{kind: "session", key, title?, checkout, updated_at}`), its archived ones (`{kind:
   "archived", key, title?, worker, updated_at}`: their worker was deleted), and pi's session files in its checkouts (the
   source and each existing worker) that no record has and no live pi holds (`{kind: "file", file, title?, checkout,
-  updated_at}`). The next page asks for those older than the last page's oldest `updated_at` (`before`, Unix ms), so a
+  updated_at}`), and its parents' chats whose worker was deleted (`{kind: "chat", chat, name, parent?, updated_at}`:
+  `updated_at` is when it moved to History; `chat.restore {chat}` lists it again, `chat.delete {chat}` deletes it with
+  its conversation). The next page asks for those older than the last page's oldest `updated_at` (`before`, Unix ms), so a
   session that stops meanwhile doesn't shift it. `session.resume {project, file}` resumes such a file, and
   `session.delete {project, file}` deletes it.
 - pi's files (`pi/sessions.rs`, read-only): a workspace's folder is `PI_CODING_AGENT_SESSION_DIR`, else pi's
@@ -721,7 +726,9 @@ created: it exists for its scope, and its pi starts on its first prompt, through
   ended, and whether the archive has it. The daemon follows the session's pi file (`pi_identity`): a new file closes
   the current link and starts one. A link closed without a message was never written by pi (pi writes a session's file
   at its first run) and is dropped. `pi --session` on a file that doesn't exist yet starts an empty session on that
-  path (`docs/pi-findings.md`), so a restart between a rotation and the next prompt keeps the link.
+  path (`docs/pi-findings.md`), so a restart between a rotation and the next prompt keeps the link. Each link records
+  why it started (`reason`, migration 10): `idle_gap`, `token_budget`, `clear`, or `pi` (pi's own new conversation,
+  such as an extension's); the first link has none.
 - **Rotation** (app and project chats, `chat/rotation.rs`): the daemon sends pi `new_session` (`ViewCommand::
   NewConversation`, refused while pi works, holds a prompt, or has queued messages) when the current link has a
   message and one of these holds:
@@ -747,17 +754,41 @@ created: it exists for its scope, and its pi starts on its first prompt, through
 - **Settings:** `[chats]` ("Config files" in `docs/daemon.md`), read at each decision: the global file for the app's
   chat, the project's chain for the others.
 
-The `view` protocol's requests (additive until the apps use them):
+**The list** (`daemon/chats/list.rs`): the `sessions` broadcast carries `chats`, the app's first, then by name: `{chat,
+scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Piton" for the app's, "‹project›'s
+Agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' Agent"), a parent's own title.
+`parent` is a parent's kind (`epic` or `task`) from the relations. `session` is its session's list entry while it has
+one (a chat's session is listed nowhere else). `message_at` is its newest message across its chain. `favorite` marks a
+project chat whose project is in `favorites`. The list has the app's chat, every chat the state database keeps, a chat
+for every favorite project, and a chat for every Epic and parent Task the relations record that isn't Done or Canceled
+(a Status nothing has said counts as going), saved (no pi starts) at
+start, after each configuration change, and after the relations change, so a favorite and a recorded parent are always
+listed (`ensure_listed_chats`). The list is sent again when a chat is opened for the first time, gets its session, or its
+chain or last message changes. Its groups are headed by the parents' chats ("Session list" under "Session view").
+
+The `view` protocol's requests:
 
 - `chat.open {scope}` → `{chat, scope, session?, settings, memory: {size, budget, warning?}}`: `session` is its
-  session's list entry once it has one. No pi starts.
-- `chat.send {chat, message_id, text, draft?}`: the first message creates the session (`{session}`, or
-  `{trust_needed}`); later ones resume a stopped session, rotate after the gap, and send (`{session, sent}`).
+  session's list entry once it has one. No pi starts. A parent's scope is checked as a new session's item is
+  ("Parents start in their chat"): an Epic the tracker names opens before its first `/epic` run records it; a plain
+  Task is refused (`not_a_parent`).
+- `chat.send {chat, message_id, text, mode?, draft?}`: the first message creates the session (`{session}`, or
+  `{trust_needed}`); later ones resume a stopped session, rotate after the gap (only before a prompt to an idle
+  session), and send with `mode` as in `session.send` (`{session, sent}`). The apps send every message of a chat's
+  session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
-- `chat.history {chat, before?, limit?}` → `{sessions: [{file, started_at, ended_at, items}], has_more}`: the chain's
-  earlier sessions, newest first, at most 5 a page, each a dated boundary with its items as the session view makes
-  them (at most the newest 400). The current session's conversation pages with `conversation.history`.
-- `chat.memory {chat}`, `chat.memory_change {chat, change}` (as the user).
+- `chat.memory {chat}`, `chat.memory_change {chat, change}` (as the user), `chat.memory_source {chat, entry}` →
+  `{turn}` (the exchange an agent's entry cites, capped like a history read) or `{}` for an entry the user wrote.
+
+**One conversation across sessions** (`daemon/chats/history.rs`): a chat session's view is the whole chain, so the
+apps scroll a chat with the paging any session has. Each file of the chain numbers its items in a range of its own
+(its place in the chain, `session::chat_base`), so an earlier file's items sort before a later one's. The snapshot's
+window is the current file's; its `first_id` is the range's start, so a session with no messages yet still pages back.
+`conversation.history` on a chat session pages past the current file into the earlier ones, newest first, rebuilding
+each from its entries. Between two files a `rotation` item (`{started_at, reason?}`: when the newer file started, and
+why) sits right before the newer file's first item. A session the chat extension started with earlier exchanges
+carried over shows them as one `carry_over` item (`{exchanges: [{user, assistant}], ended}`), from the extension's
+message details, not its text.
 
 A chat session's agent asks over its channel (`agent/chats.rs`, `{type: "chat", op}`, pi's process only):
 
@@ -792,7 +823,67 @@ with the settings `state` answers:
   entry keeps that turn and replaces what came before with the extension's own summary. pi reports it only as
   `entry_appended`; the session's view rebuilds from entries on it, as after `compaction_end`.
 
-Routing the start of an Epic item to its chat ships with the apps that show chats (#729).
+**Parents start in their chat** (`daemon/chats/parents.rs`, every caller): a new session with an item
+(`session.create`, `piton start`) asks what the item starts. The relations' recorded kind decides first (an Epic or
+a parent Task starts its chat; a Task, a session); an item they don't record is looked up in the tracker by its
+reference, or its link when it has none, as the tracker step's own search does, and only an Epic starts its chat. An
+item with neither (named by its ID alone), or a project with no tracker, starts a session. A tracker that can't be
+read refuses the creation (`item_unreadable`, naming the item): starting a session would break the rule.
+
+- **An Epic's or a parent Task's item:** its chat is opened (saved when new) and the first prompt is sent as its
+  message, which makes its session where the chat runs (the item's worker, made or reused). The reply is the chat:
+  `{chat}` to the apps, which select it; `piton start` prints it. The draft goes once the chat has the message. A
+  chat's own session (`Caller::Chat`) is never rerouted: it is the parent's chat.
+- **A Task that becomes a parent:** when a workflow tool records a tracked Task's entity as a parent Task (its accepted
+  plan lists subtasks; `workflow_entity_started` or `_changed`), its newest standalone session for that item becomes
+  the parent's chat's: the session's owner is the chat, and its pi file the chain's first link. It leaves the session
+  list, and the group shows the chat. pi decides whether it's a chat's session at load, so it restarts on its file
+  (`StopReason::Restart`) once the session is idle, waiting up to 30 minutes for a run to end; a stopped session
+  resumes as the chat's. A client attached through `piton attach` loses the session at the restart and can't join it
+  again: a chat's sessions aren't joinable. A Task whose chat was used already (a session or a conversation), or with
+  no standalone session, is left alone; a chat only listed so far takes the session.
+- **An Epic already in progress:** its chat is listed at once (⌘T, and as its group's head), with no pi; its first
+  message starts pi in the Epic's existing worker. Its earlier standalone sessions stay ordinary children of its group.
+- **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
+  means its work is done: the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
+  `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
+  archived with the worker's, even with "Delete all worker sessions" (the conversation is the chat's), and
+  `worker.delete_check` names the chat (`chat: {chat, name}`). From History, `chat.restore` lists it again (its next
+  message makes a new worker for the item and carries the conversation on there), and `chat.delete` deletes it for
+  good: its pi files, memory, archive, its sessions' records, and its rows. A listed chat isn't deleted, nor one
+  whose session runs. Using the chat again (`chat.open`, its item's Start, a `chat.send` such as an outbox's) brings
+  it back to the list, as Restore does, so a chat never runs unlisted.
+
+**In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the app's chat; each project's first
+row is its chat; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
+its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
+reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu: Edit
+Memory, Open Floating, Clear Context for an app's or project's chat that has a session, and Stop through `chat.stop`
+while it runs; none of a session's actions: rename, delete, or the worker's) (`ChatView`). Once the chat has a
+session, that session's screen in any state (its conversation, its progress, Resume); before its first message, the
+chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
+`/project-setup`) when the project's workflows are `not_set_up`; that box's message goes through `chat.send`, asking
+the project's trust question first when it needs one. ⌘T lists chats with the sessions. Choosing a project Piton has
+never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.projectChat`).
+
+- **One conversation:** scrolling up pages into the chat's earlier sessions ("One conversation across sessions"
+  above). A `rotation` item is a dated divider with why the new session started: "cleared" (in the accent), "long
+  conversation", or "after a pause"; on the Mac the sentence is its tooltip (`RotationDivider`). A `carry_over` item is
+  one folded line, "Carried over N exchanges", that unfolds to them (`CarryOverView`).
+- **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
+  starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
+  is working) shows in the same dialog.
+- **Memory** (`app.edit_chat_memory`, the chat's menu): a sheet (`MemoryEditorView`) with the size against the budget
+  (the bar in the warning's color past it, and the daemon's warning), a line saying the chat also follows the project's
+  policies and `AGENTS.md`, each entry with its source ("You", or "From conversation" with a source link that
+  unfolds the exchange through `chat.memory_source`), edit and remove, an add field, and when the agent writes (the
+  write mode). Every change is the user's (`chat.memory_change`).
+- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu): a panel centered over the main area, which
+  dims; the sidebar stays. It opens on the chat nearest what's on screen: the parent chat of the group holding the
+  selected session, else its project's, else the app's (`Store.floatingTargets`); its header's menu lists those first,
+  then every other chat. ⌘↩ opens it in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
+  session beside the selection's. It shows `ChatContent`, the chat's screen without the window's bar. On the iPhone
+  the same content is a half-height sheet (`FloatingChat.Presentation`).
 
 ### Attaching from pi.nvim
 
@@ -1078,7 +1169,7 @@ arrive out of request order.
 
 | Request | Data |
 | --- | --- |
-| `sessions.list` | `{sessions, drafts, groups}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, session?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once (see the session list). See "Sessions" |
+| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
 | `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; or, for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null), `value_type` (`bool`, `text`, `text_list`, `integer`, `duration` with `never`, `choice` and `choice_list` with `options`, `map` with `values`), `applies` (`live`, or `restart` with `pending`), `editable`), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section |
@@ -1092,7 +1183,7 @@ arrive out of request order.
 | `draft.detach {draft, image}` | `{draft?}`: absent when the draft is gone (no text, no images left) |
 | `draft.image {draft, image}` | `{mime_type, data}`: one image's base64 data |
 | `draft.retarget {draft, target}` | `{draft}`; a new session's draft only |
-| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), or `{trust_needed: {source, grants, added, resources: {pi, mcp_servers}}}` when the repository needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
+| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {source, grants, added, resources: {pi, mcp_servers}}}` when the repository needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
 | `session.retry {session, approve?}` | `{}`; runs a failed session again from its failed step; `approve` is the commit a new worker's protected-files refusal named |
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
@@ -1103,7 +1194,7 @@ arrive out of request order.
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
-| `worker.delete_check {path}` | `{worker: {name, path, label?}, sessions: [{key, title?, fate}], leftovers, seen}`: every session in the worker with what deleting does to it (`stops`, `archived`, `removed`), and its uncommitted changes and unpushed commits |
+| `worker.delete_check {path}` | `{worker: {name, path, label?}, sessions: [{key, title?, fate}], chat?: {chat, name}, leftovers, seen}`: every session in the worker with what deleting does to it (`stops`, `archived`, `removed`), the parent's chat that moves to History with it, and its uncommitted changes and unpushed commits |
 | `worker.delete {path, seen, delete_sessions?, update?}` | `{stopped, warning?}`, or `{refused, message}`: `changed` when the worker's sessions or leftovers differ from `seen` (check again), or a protected-files question about the source's update. Leftovers and live sessions don't refuse: the user confirmed them. See "Sessions" |
 | `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
 | `session.stop {session}` | `{forced}` |
@@ -1158,59 +1249,66 @@ device; Settings > Appearance > Layout):
 There are no separate worker headers. The conversation's own cards (errors, dialogs, questions, tool calls) keep their
 role outlines (`PitonCard`).
 
-**Nesting.** Sessions whose work item is an Epic's Task or a parent Task's subtask sit under that parent: one larger
-tile on a deeper fill (`tile.nested.background`, `ParentCard`) with the parent's kind, its own session's card on top
-(its latest, live first) or, without one, a header with its reference and title that selects nothing, then its
-children's cards, each selected on its own. Groups mirror the work as a tree: a parent Task under an Epic is its own
-group nested in the Epic's tile (its session on top, its subtasks inside), so every session appears once. The daemon
-decides the groups and sends them with the list (`groups`, `session/groups.rs`): from each project's work relations
-(`State::parents`: started Epics and parent Tasks with their children's items in plan order, planned and started), a
-session goes to its nearest parent (a subtask's parent Task, not that Task's
-Epic), and a parent holding no other session isn't a group (a parent Task without subtask sessions is an ordinary child
-of its Epic). The apps place a top-level group where its first session would be (`ProjectRow`, `GroupedSessions`) and
-decide nothing else; a group is one list row, so a grouped card stops through its context menu (no swipe of its own on
-touch); a project's stopped sessions fold inside groups too, and the next and previous session actions move through the cards in the order drawn.
+**Chats in the list.** The app's chat is the list's first row, above every project. Each project's first row is its
+chat ("Chats"); a favorite project is listed even with nothing running, for its chat.
 
-Switch Session (⌘T, `switch_session`, also in the Go menu and the palette) opens a picker over the live sessions
-and the drafts of sessions not created yet, where the order does follow state: needing input first, then drafts, then
-working, then idle; within each, the latest activity first (a live session's `active_at`, a draft's last edit)
-(`Store.switchable`). Stopping, creating, failed, and stopped sessions aren't offered. Each row is the session's title
-(a draft's first line) over its project and, when it's for a tracker item, the item's reference (`app · #12`), with
-its status (or Draft) on the right in the status's color; a search matches the title, then the project, the checkout,
-and the reference. ↩ shows the session or opens the draft. The list is taken as the picker opens, so rows don't move
-while choosing.
+**Nesting.** An Epic's or parent Task's sessions sit under that parent: its own sessions (an Epic's `/epic` session
+from before chats) and its children's. The group's head is the parent's chat, a chat row with the kind tag before the
+title; a parent with no chat yet gets a header with its kind, title, and reference that selects nothing
+(`ParentHeader`). The children are indented under the head, with one hairline from under it down to the last child,
+turning with a small rounded corner into the middle of that child's leading edge (a nested group's head, for a nested
+group); no frame, no fill (`ParentGroup`). Groups mirror the work as a tree: a parent Task under an Epic is its own
+group nested in the Epic's, so every session appears once. The daemon decides the groups and sends them with the list
+(`groups`, `session/groups.rs`): from each project's work relations (`State::parents`: started Epics and parent Tasks
+with their children's items in plan order, planned and started) and the parents' chats; a session goes to its nearest
+parent (a subtask's parent Task, not that Task's Epic), a session for a parent's own item to that parent, and a group
+exists when it holds a session or its parent has a chat. The apps place a top-level group where its first session would
+be, and one with only its chat after the project's sessions (`ProjectRow`, `GroupedSessions`), and decide nothing else;
+a group is one list row, so a grouped card stops through its context menu (no swipe of its own on touch); a project's
+stopped sessions fold inside groups too, and the next and previous session actions move through the chats and cards in
+the order drawn.
+
+Switch Session (⌘T, `app.switch_session`, also in the Go menu and the palette) opens one picker over the chats, the live
+sessions, and the drafts of sessions not created yet, where the order does follow state: needing input first, then
+drafts, then working, then idle, then the chats that aren't running, then those never used; within each, the latest
+activity first (a live session's `active_at`, a draft's last edit, a chat's last message) (`Store.switchable`). A chat
+takes its session's status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is
+the title (a draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's
+reference (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft) and its status in the status's
+color on the right; a search matches the title, then the project, the checkout, and the reference. ↩ shows the
+session or chat, or opens the draft. The list is taken as the picker opens, so rows don't move while choosing.
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
-project's own setup would lead is only known after opening it): New Session (⌘N, `new_session`) picks a project, then
-opens an empty prompt in the project's default checkout; New Session from Tracker (⌃N, `new_session_from_tracker`) picks a project, then
-opens its tracker issues; New Session in Current Project (⇧⌘N, `new_session_in_current_project`) and New Session from
-Tracker in Current Project (⌃⇧N, `new_session_from_tracker_in_current_project`) do the same for the project on screen
+project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
+opens an empty prompt in the project's default checkout; New Session from Tracker (⌃N, `app.start_session_from_tracker`) picks a project, then
+opens its tracker issues; New Session in Current Project (⇧⌘N, `app.start_session_in_current_project`) and New Session from
+Tracker in Current Project (⌃⇧N, `app.start_session_from_tracker_in_current_project`) do the same for the project on screen
 without the projects, and can't run with none on screen. ⌃N takes macOS's Emacs-style "move down a line" from text
 fields (↓ does the same); ⌥N would have taken typing ˜ and ñ. The projects are a picker: favorites and recent projects
 (the project on screen preselected), then every project under the roots (`workspaces.tree`) as a folder tree under On Disk,
-its folders closed: ↩ or a click opens or closes a folder (`folder_toggle`), → opens it and ← closes it (`folder_open`,
-`folder_close`), ← on a project selects its folder (`project_select_parent_folder`), a click on a chevron toggles it. The
+its folders closed: ↩ or a click opens or closes a folder (`project_picker.toggle_folder`), → opens it and ← closes it (`project_picker.open_folder`,
+`project_picker.close_folder`), ← on a project selects its folder (`project_picker.select_parent_folder`), a click on a chevron toggles it. The
 arrows' actions give the keys back to the field's caret while a query is typed. A project listed above shows in the tree only inside an open folder. Every picker grows with its rows up
 to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree: name matches first, then path matches (the path
-under the home folder). Choosing a project asks its trust question first (`project.open`). On a project row (`projects` context), ↩
-(`project_choose`, Choose Project) goes where the trigger goes, titled with it ("New Session", "Pick
+under the home folder). Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
+(`project_picker.choose_project`, Choose Project) goes where the trigger goes, titled with it ("New Session", "Pick
 Tracker Issue…"); the other ways to start keep their keys, all but the one ↩ already is: ⌘↩
-(`project_prompt_in_new_worker`), ⌥↩ (`project_prompt_in_source`), ⌃↩ (`project_pick_tracker_issue`), ⌥⌘↩
-(`project_prompt_in_existing_worker`), and ⌘K lists them all. The flow's steps are a stack whose root is the step it opened on: Esc goes back one
+(`open_prompt_in_new_worker`), ⌥↩ (`open_prompt_in_source`), ⌃↩ (`pick_tracker_issue`), ⌥⌘↩
+(`open_prompt_in_existing_worker`), and ⌘K lists them all. The flow's steps are a stack whose root is the step it opened on: Esc goes back one
 step the user took, and on the root closes the flow, so a flow that skipped ahead never shows the projects on Esc
-(cancelling the trust question there closes it too). Change Project (⌘O in the `picker` context, `change_project`,
+(cancelling the trust question there closes it too). Change Project (⌘O in the `picker` context, `picker.change_project`,
 also in a step's ⇧⌘K menu) shows the projects over the current step; Choose Project goes on with that step (its tracker issues, its workers), and Esc
 returns to the step below. The tracker step has two tabs next to its field, Priority and Recent (with incoming
-pull requests), both fetched at once. While the field is empty, ⇥ or → (`tracker_next_tab`) and ⇧⇥ or ←
-(`tracker_previous_tab`) cycle them. Its menu (⇧⌘K) offers an
-empty prompt for the project in a new worker (`tracker_prompt_in_new_worker`), and an item's ⌘K its links: open or copy its page, and its board pane when it's on the
+pull requests), both fetched at once. While the field is empty, ⇥ or → (`tracker_picker.select_next_tab`) and ⇧⇥ or ←
+(`tracker_picker.select_previous_tab`) cycle them. Its menu (⇧⌘K) offers an
+empty prompt for the project in a new worker (`tracker_picker.open_prompt_in_new_worker`), and an item's ⌘K its links: open or copy its page, and its board pane when it's on the
 GitHub Project board. Typing hides the tabs and filters both lists' items at once, each once;
 after a pause the
 host's search (`tracker.search`) adds what they don't have, under them (the last results stay while the next search
 runs). An item's ↩ (Start) creates its session at once from the item's `prompt`, in the default checkout, as a submit would
 (a failure leaves the text in the box with the error); ⌘↩ (Edit Prompt) opens the prompt to edit first. `#12`,
 `ENG-12`, or a pasted link finds its item even when a worker is for it: such a row is a started item, whose ↩
-(`item_switch_to_session`) switches to the worker's latest session and ⌘↩ (`item_prompt_in_its_worker`) opens a new
+(`tracker_picker.switch_to_item_session`) switches to the worker's latest session and ⌘↩ (`tracker_picker.open_prompt_in_item_worker`) opens a new
 session in that worker; with no session there yet, ↩ does nothing and a click opens the new session. It lists items only: an empty
 prompt is its menu's, or New Session's. A line under the picker's field sweeps while it waits on the
 host (a list loading, a search, a project opening). The existing workers are a step too; Esc goes back one. Then the session view itself is the prompt: no conversation yet, the prompt box at
@@ -1355,7 +1453,7 @@ spacing is the theme's (`prompt.padding` inside, `prompt.gap` between images, te
 select opens the same `PitonMenuList` the picker's ⌘K opens, drawn over the whole window above the control
 (`WindowMenu`), on its current value with a check at the row's end. A shortcut opens it at the same control as a
 click or tap. The menu follows the control when it moves, without resetting the selected tab or search. When focus
-comes back to the box (a menu closed), its caret is where it was, not all the text selected. Return (`steer`) sends, steering while the agent works; Option+Return (`follow_up`) sends, as a follow-up while it works; Shift+Return breaks the line. A queued message open in the box ("The queue") shows an "Editing a queued steer" or "follow-up" bar with Cancel above its text. A box is `enabled` or `disabled`: a disabled box keeps
+comes back to the box (a menu closed), its caret is where it was, not all the text selected. Return (`prompt.send_or_steer`) sends, steering while the agent works; Option+Return (`prompt.send_or_follow_up`) sends, as a follow-up while it works; Shift+Return breaks the line. A queued message open in the box ("The queue") shows an "Editing a queued steer" or "follow-up" bar with Cancel above its text. A box is `enabled` or `disabled`: a disabled box keeps
 its text, dimmed, and takes no input. On the Mac an enabled box holds keyboard focus whenever no modal is open: it
 takes it as its screen appears (switching to a session, a new session with or without a prefilled prompt) and back
 when the last modal (the palette, a picker, a sheet, a dialog) closes, when a click on the session list's empty
@@ -1550,8 +1648,9 @@ the Mac's, its text gone and the Mac's thumbnails asking for images no longer th
 Resume, Discard, or Cancel Resume; Delete Session (confirmed); and for a session in a worker, New Session in This
 Worker and Delete Worker. That opens a confirmation from
 `worker.delete_check`: plain when only the asking session is affected, otherwise naming the running sessions that will
-stop, the ones that move to History, and the work that will be lost, with a "Delete all worker sessions" toggle. The
-project's History resumes and deletes its entries; archived ones show as `archived · <worker>`.
+stop, the ones that move to History, the parent's chat that moves there with them, and the work that will be lost,
+with a "Delete all worker sessions" toggle. The project's History resumes and deletes its entries; archived ones show
+as `archived · <worker>`, and a parent's chat as `<kind> chat · worker deleted`, with Restore.
 
 #### Lost replies
 
@@ -1955,12 +2054,18 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
   Change Runtime ⇧⌘R). Other contexts are `inspector` (the Inspector, active while it shows whatever focus says: Close Inspector on Esc, Toggle
   Inspector View on ⇥; ⌘W closes it, and on the Mac ⌘C copies what it shows unless text is selected (then the Edit
-  menu copies the selection), both before the window and Edit menus), and `picker` (any picker: ⌘T's directly) with
-  each picker's own inside it, from its page while it's the topmost modal: `projects`, `tracker`, `workers`,
-  `command_palette`. The tree is fixed in code; a diff view or picker adds a case under the context it
-  lives in. An action can be bound in its context or any context inside it (Stop Session on `x` in the list).
-- **Row kinds:** a picker whose rows differ declares kinds (`PickerRowKind`: `projects` has `project` and `folder`,
-  `tracker` has `new` and `started`), each row says its kind, and each row action says the kinds it acts on. A key
+  menu copies the selection), both before the window and Edit menus), and `picker` (any picker) with
+  each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
+  `tracker_picker`, `worker_picker`, `command_palette`. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
+  by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
+  context or any context inside it (Stop Session on `x` in the list).
+- **Action names** say where an action runs and what it does: `<context>.<verb>_<object>` (`app.start_session`,
+  `project_picker.toggle_folder`, `inspector.close`), `app` for the window. The daemon's table (`ACTION_TABLE`) has
+  each name and its one-line description, and refuses a binding in a block whose context the action doesn't run in or
+  inside, naming where it runs; the apps' `AppAction` mirrors it (a test checks the names and their order against the
+  daemon's fixture). The full list is in `docs/daemon.md`.
+- **Row kinds:** a picker whose rows differ declares kinds (`PickerRowKind`: `project_picker` has `project` and
+  `folder`, `tracker_picker` has `new` and `started`), each row says its kind, and each row action says the kinds it acts on. A key
   there can run each kind's own action (↩ continues on a project and opens a folder), so every action is named for
   what it does. Resolution takes the selected row's kind (`Keymap.resolve(_:on:kind:)`); a binding for one kind and
   one for every row layer by the same precedence, per key and kind.
@@ -1976,12 +2081,13 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Stop Session ⇧⌘⌫ (the active session: the
-  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, in the window; Change Project ⌘O in the
+  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J, in the
+  window (Clear Context and Edit Chat Memory have no key: the chat's menu and the palette run them); Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and
-  sessions, a project's stopped sessions only while they're unfolded. In `prompt`, Send or Steer ↩ (`steer`) and Send
-  or Follow Up ⌥↩ (`follow_up`), and Edit Last Queued Message ↑ (`edit_queued`), which runs only in an empty box
+  sessions, a project's stopped sessions only while they're unfolded. In `prompt`, Send or Steer ↩ (`send_or_steer`) and Send
+  or Follow Up ⌥↩ (`send_or_follow_up`), and Edit Last Queued Message ↑ (`edit_last_queued`), which runs only in an empty box
   with a queued message to open: otherwise ↑ goes on to the box (the caret). Cancel Editing Queued Message Esc
   (`cancel_edit`) runs only while a queued message is open in the box, as its Cancel does: otherwise, or while an input
   method composes, Esc goes on to the box. These two are the actions whose keys do. Shift+Return breaks the line and
@@ -1989,11 +2095,11 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
   ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
-  In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, Change Project ⌘O, and the session picker's ↩. In `projects`, a project's
+  In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O; ↩ in `session_picker`. In `project_picker`, a project's
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
-  Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker`, a new
+  Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new
   item's Start Session ↩ and Edit Prompt ⌘↩, a started item's Switch to Its Session ↩ and Empty Prompt in Its Worker
-  ⌘↩, and the tabs on ⇥ and ⇧⇥ or → and ← while visible. ↩ in `workers` and `command_palette`. Toggle Favorite, the copy and link actions, and
+  ⌘↩, and the tabs on ⇥ and ⇧⇥ or → and ← while visible. ↩ in `worker_picker` and `command_palette`. Toggle Favorite, the copy and link actions, and
   the tracker menu's Empty Prompt in New Worker have no key.
 - **Keys:** a chord is modifiers and one key joined by `+` (any order and case when read, written control, option,
   shift, command); a sequence is chords separated by spaces (`command+j u`). Keys are US-layout positions (names in
@@ -2017,7 +2123,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,, the Find menu, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A). Shortcuts the user defined in
   System Settings aren't read.
 - **Command palette** (⌘P; a toolbar button on iOS): a picker over what can run on the focus path it was opened
-  from, each action a row with every shortcut it has there as keycaps; ↩ (`palette_run_command`) runs it.
+  from, each action a row with every shortcut it has there as keycaps; ↩ (`command_palette.run_command`) runs it.
 - **Pickers** (`PitonPicker`, its state `PickerModel` in PitonKit): a search field over sectioned two-line rows,
   and a footer with the picker's own menu on the left (when it has one) and the selected row's primary action and
   its actions menu on the right. Every row and page-menu entry is a keymap action (`PickerAction.action`); a key runs
@@ -2026,7 +2132,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   real binding: the field's submit runs it, and a click runs it too (the row's first action when nothing is on ↩); on
   the Mac ⌘-click and ⌥-click run the ⌘↩ and ⌥↩ actions (⌃-click is the right click). In ⌘K and the footer the
   actions bound to ↩, ⌘↩, ⌥↩, ⌃↩ come first, in that order, and every other keeps its declared place, bound or not.
-  `picker_show_actions` (⌘K) lists them all, `picker_show_menu` (⇧⌘K) opens the picker's menu; both menus are as wide
+  `picker.show_actions` (⌘K) lists them all, `picker.show_menu` (⇧⌘K) opens the picker's menu; both menus are as wide
   as their widest entry, between the theme's `menu.width.min` and `menu.width.max`, so entries read in full. Esc closes an open menu, else
   goes back a step (a step keeps its own query and selection), else closes; ⌘W closes. The topmost picker registers
   with the window's `ActionHandler`, which gives it keys before the modal stack, while it's the topmost modal; on iOS

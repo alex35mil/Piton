@@ -440,17 +440,18 @@ public struct Keymap: Sendable, Hashable {
         KeymapBlock(values: [
             // ⌘ for an empty prompt, ⌃ for the tracker; ⇧ skips the projects for the project on screen. ⌃N is also
             // macOS's Emacs-style "move down a line" in text fields, which ↓ does too; ⌥N would take typing ˜ and ñ.
-            (KeySequence(KeyChord(.n, [.command])), .action(.newSession)),
-            (KeySequence(KeyChord(.n, [.control])), .action(.newSessionFromTracker)),
-            (KeySequence(KeyChord(.n, [.shift, .command])), .action(.newSessionInCurrentProject)),
-            (KeySequence(KeyChord(.n, [.control, .shift])), .action(.newSessionFromTrackerInCurrentProject)),
+            (KeySequence(KeyChord(.n, [.command])), .action(.startSession)),
+            (KeySequence(KeyChord(.n, [.control])), .action(.startSessionFromTracker)),
+            (KeySequence(KeyChord(.n, [.shift, .command])), .action(.startSessionInCurrentProject)),
+            (KeySequence(KeyChord(.n, [.control, .shift])), .action(.startSessionFromTrackerInCurrentProject)),
             (KeySequence(KeyChord(.r, [.control, .command])), .action(.renameSession)),
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
-            (KeySequence(KeyChord(.p, [.command])), .action(.commandPalette)),
+            (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
+            (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
-            (KeySequence(KeyChord(.down, [.option])), .action(.nextSession)),
-            (KeySequence(KeyChord(.up, [.option])), .action(.previousSession)),
+            (KeySequence(KeyChord(.down, [.option])), .action(.selectNextSession)),
+            (KeySequence(KeyChord(.up, [.option])), .action(.selectPreviousSession)),
         ]),
         // The conversation's, so they work from its prompt box too. ⌥⌘ and the arrows: ⌘↑ and ⌘↓ are the box's own
         // (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
@@ -471,12 +472,12 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.m, [.shift, .command])), .action(.changeModel)),
                 (KeySequence(KeyChord(.t, [.shift, .command])), .action(.changeThinking)),
                 (KeySequence(KeyChord(.a, [.shift, .command])), .action(.attachImages)),
-                (KeySequence(KeyChord(.i, [.shift, .command])), .action(.focusImages)),
+                (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
-                (KeySequence(KeyChord(.return)), .action(.steer)),
-                (KeySequence(KeyChord(.return, [.option])), .action(.followUp)),
+                (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),
+                (KeySequence(KeyChord(.return, [.option])), .action(.sendOrFollowUp)),
                 // In an empty box only; with text, ↑ moves the caret.
-                (KeySequence(KeyChord(.up)), .action(.editQueued)),
+                (KeySequence(KeyChord(.up)), .action(.editLastQueued)),
                 // Only while a queued message is open in the box: Cancel's key.
                 (KeySequence(KeyChord(.escape)), .action(.cancelEdit)),
             ]),
@@ -486,57 +487,61 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.c, [.shift, .command])), .action(.changeCheckout)),
                 (KeySequence(KeyChord(.r, [.shift, .command])), .action(.changeRuntime)),
             ]),
-        // Every picker's: a row's actions (⌘K), the page's menu (⇧⌘K), the new-session flow's projects over the step
-        // it's on (⌘O), and the session picker's row (↩; each picker context inside binds its own ↩).
+        // Every picker's: a row's actions (⌘K), the page's menu (⇧⌘K), and the new-session flow's projects over the step
+        // it's on (⌘O). Each picker context inside binds its own ↩.
         KeymapBlock(
             context: [.picker],
             values: [
-                (KeySequence(KeyChord(.k, [.command])), .every(.action(.pickerShowActions))),
-                (KeySequence(KeyChord(.k, [.shift, .command])), .every(.action(.pickerShowMenu))),
+                (KeySequence(KeyChord(.k, [.command])), .every(.action(.showPickerActions))),
+                (KeySequence(KeyChord(.k, [.shift, .command])), .every(.action(.showPickerMenu))),
                 (KeySequence(KeyChord(.o, [.command])), .every(.action(.changeProject))),
-                (KeySequence(KeyChord(.return)), .every(.action(.sessionShow))),
             ]),
+        // The session picker's row: shows the chat or session, or opens the draft.
+        KeymapBlock(
+            context: [.picker, .sessionPicker],
+            values: [(KeySequence(KeyChord(.return)), .every(.action(.showSession)))]),
         // A row action's place sets its default key: first ↩, then ⌘↩, ⌥↩, ⌃↩. Folders and tabs move on → and ←,
         // giving the keys back to the field's caret while a query is typed.
         KeymapBlock(
-            context: [.picker, .projects],
+            context: [.picker, .projectPicker],
             values: [
                 (
                     KeySequence(KeyChord(.return)),
-                    .perKind([.project: .action(.projectChoose), .folder: .action(.folderToggle)])
+                    .perKind([.project: .action(.chooseProject), .folder: .action(.toggleFolder)])
                 ),
-                (KeySequence(KeyChord(.return, [.command])), .every(.action(.projectPromptInNewWorker))),
-                (KeySequence(KeyChord(.return, [.option])), .every(.action(.projectPromptInSource))),
-                (KeySequence(KeyChord(.return, [.control])), .every(.action(.projectPickTrackerIssue))),
-                (KeySequence(KeyChord(.return, [.option, .command])), .every(.action(.projectPromptInExistingWorker))),
-                (KeySequence(KeyChord(.right)), .every(.action(.folderOpen))),
+                (KeySequence(KeyChord(.return, [.command])), .every(.action(.openPromptInNewWorker))),
+                (KeySequence(KeyChord(.return, [.option])), .every(.action(.openPromptInSource))),
+                (KeySequence(KeyChord(.return, [.control])), .every(.action(.pickTrackerIssue))),
+                (KeySequence(KeyChord(.return, [.option, .command])), .every(.action(.openPromptInExistingWorker))),
+                (KeySequence(KeyChord(.right)), .every(.action(.openFolder))),
                 (
                     KeySequence(KeyChord(.left)),
-                    .perKind([.folder: .action(.folderClose), .project: .action(.projectSelectParentFolder)])
+                    .perKind([.folder: .action(.closeFolder), .project: .action(.selectParentFolder)])
                 ),
             ]),
         KeymapBlock(
-            context: [.picker, .tracker],
+            context: [.picker, .trackerPicker],
             values: [
                 (
                     KeySequence(KeyChord(.return)),
-                    .perKind([.new: .action(.itemStartSession), .started: .action(.itemSwitchToSession)])
+                    .perKind([.new: .action(.startItemSession), .started: .action(.switchToItemSession)])
                 ),
                 (
                     KeySequence(KeyChord(.return, [.command])),
-                    .perKind([.new: .action(.itemEditPrompt), .started: .action(.itemPromptInItsWorker)])
+                    .perKind([.new: .action(.editItemPrompt), .started: .action(.openPromptInItemWorker)])
                 ),
-                (KeySequence(KeyChord(.tab)), .every(.action(.trackerNextTab))),
-                (KeySequence(KeyChord(.tab, [.shift])), .every(.action(.trackerPreviousTab))),
-                (KeySequence(KeyChord(.right)), .every(.action(.trackerNextTab))),
-                (KeySequence(KeyChord(.left)), .every(.action(.trackerPreviousTab))),
+                (KeySequence(KeyChord(.tab)), .every(.action(.selectNextTab))),
+                (KeySequence(KeyChord(.tab, [.shift])), .every(.action(.selectPreviousTab))),
+                (KeySequence(KeyChord(.right)), .every(.action(.selectNextTab))),
+                (KeySequence(KeyChord(.left)), .every(.action(.selectPreviousTab))),
             ]),
         KeymapBlock(
-            context: [.picker, .workers], values: [(KeySequence(KeyChord(.return)), .every(.action(.workerPromptHere)))]
+            context: [.picker, .workerPicker],
+            values: [(KeySequence(KeyChord(.return)), .every(.action(.openPromptInWorker)))]
         ),
         KeymapBlock(
             context: [.picker, .commandPalette],
-            values: [(KeySequence(KeyChord(.return)), .every(.action(.paletteRunCommand)))]),
+            values: [(KeySequence(KeyChord(.return)), .every(.action(.runCommand)))]),
         // The Inspector's: Esc goes back to the session, ⇥ toggles its view. ⌘W closes it and ⌘C copies what it shows
         // too, in the window's key handling before the keymap (they're the window and Edit menus', so no binding can
         // take them). A kind inside the Inspector that wants these keys binds them in its own context.

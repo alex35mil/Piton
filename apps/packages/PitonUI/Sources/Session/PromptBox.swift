@@ -115,7 +115,7 @@ struct PromptBox<Leading: View>: View {
     /// so a field taking focus again doesn't select all its text.
     @State private var selection: TextSelection?
     @State private var kept: TextSelection?
-    /// The images selected by keyboard (`focus_images`): while there's one, the keys are the selection's.
+    /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
     @State private var imageSelection: ImageSelection?
     /// The attached images as fetched, for their thumbnails and the viewer.
     @State private var library: ImageLibrary
@@ -184,7 +184,7 @@ struct PromptBox<Leading: View>: View {
         .onChange(of: actions.promptRequests.send) { _, request in
             if focused { submit(request.mode) }
         }
-        // ↑ in an empty box (the keymap's `edit_queued`): the queued message closest to it opens here.
+        // ↑ in an empty box (the keymap's `prompt.edit_last_queued`): the queued message closest to it opens here.
         .onChange(of: actions.promptRequests.editQueued) {
             if focused, case .live(_, _, _, _, let editLast?) = send { editLast() }
         }
@@ -297,8 +297,8 @@ struct PromptBox<Leading: View>: View {
             .onChange(of: actions.focused) { _, context in
                 switch context {
                 case .sessionList: takeFocus()
-                case .app, .conversation, .prompt, .newSessionPrompt, .picker, .inspector, .projects, .tracker,
-                    .workers, .commandPalette:
+                case .app, .conversation, .prompt, .newSessionPrompt, .picker, .inspector, .sessionPicker,
+                    .projectPicker, .trackerPicker, .workerPicker, .commandPalette:
                     break
                 }
             }

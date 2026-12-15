@@ -101,6 +101,12 @@ pub enum RouteError {
     /// A pi file of a chat's conversation: it's reached only through its chat.
     #[error("this conversation is chat {chat}'s")]
     ChatFile { chat: crate::chat::ChatId },
+    /// A new session's item couldn't be read from the tracker, so whether it starts in its parent's chat isn't known.
+    #[error("can't read {reference} from the tracker to tell whether it's an Epic: {message}")]
+    ItemUnreadable { reference: String, message: String },
+    /// The parent's chat an Epic's or parent Task's first prompt went to refused it.
+    #[error("{error}")]
+    Chat { error: crate::chat::ChatError },
     #[error("{message}")]
     State { message: String },
     /// An image wasn't attached, or isn't there.
@@ -212,10 +218,12 @@ impl Caller {
     }
 }
 
-/// A created session, or the repository's trust question first.
+/// A created session, the parent's chat the first prompt went to (an Epic's or a parent Task's item), or the
+/// repository's trust question first.
 #[derive(Debug)]
 pub enum Created {
     Session(Box<SessionEntry>),
+    Chat(crate::chat::ChatId),
     TrustNeeded(crate::trust::TrustNeeded),
 }
 
@@ -281,6 +289,11 @@ impl Records {
             })
             .cloned()
             .collect()
+    }
+
+    /// Every record, whoever's.
+    pub fn all(&self) -> Vec<Record> {
+        lock(&self.records).values().cloned().collect()
     }
 
     /// The sessions in `project`'s worker `name`, active or archived.
@@ -401,7 +414,7 @@ impl Daemon {
     /// Changes the current record with `change` and saves it, with the records held throughout, so a change made
     /// meanwhile (a state, another field) is never undone by a stale copy. `change` returns false to leave it as it is.
     /// The new record, or `Unknown`.
-    fn update(&self, key: SessionKey, change: impl FnOnce(&mut Record) -> bool) -> Result<Record> {
+    pub(super) fn update(&self, key: SessionKey, change: impl FnOnce(&mut Record) -> bool) -> Result<Record> {
         let mut records = lock(&self.records.records);
         let current = records.get(&key).ok_or(RouteError::Unknown { key })?;
         let mut record = current.clone();
@@ -454,7 +467,7 @@ impl Daemon {
     }
 
     /// Removes a session's record and draft.
-    fn forget(&self, key: SessionKey) -> Result<()> {
+    pub(super) fn forget(&self, key: SessionKey) -> Result<()> {
         let mut records = lock(&self.records.records);
         lock(&self.state).delete_session(key)?;
         records.remove(&key);
@@ -499,13 +512,19 @@ impl Daemon {
             .collect()
     }
 
-    /// The session list's groups: each Epic's or parent Task's child sessions, from each project's work relations
-    /// (`session::groups`).
-    pub fn session_groups(&self, sessions: &[SessionEntry]) -> Vec<session::groups::SessionGroup> {
+    /// The session list's groups: each Epic's or parent Task's sessions under its chat, from each project's work
+    /// relations (`session::groups`). A project counts when it has a session for an item or a parent's chat.
+    pub fn session_groups(
+        &self,
+        sessions: &[SessionEntry],
+        chats: &[super::ChatEntry],
+    ) -> Vec<session::groups::SessionGroup> {
+        let parent_chats = Self::parent_chats(chats);
         let projects: std::collections::BTreeSet<PathBuf> = sessions
             .iter()
             .filter(|s| s.item.is_some())
             .map(|s| s.project.clone())
+            .chain(parent_chats.keys().map(|(source, _)| source.clone()))
             .collect();
         let parents: BTreeMap<PathBuf, Vec<crate::relations::ParentRecord>> = projects
             .into_iter()
@@ -514,7 +533,7 @@ impl Daemon {
                 (project, parents)
             })
             .collect();
-        session::groups::groups(sessions, &parents)
+        session::groups::groups(sessions, &parents, &parent_chats)
     }
 
     /// One session's entry, by key, whoever owns it: a chat's session is reached this way.
@@ -626,6 +645,29 @@ impl Daemon {
         };
         if let Some(needed) = self.trust_question(&request)? {
             return Ok(Created::TrustNeeded(needed));
+        }
+        // An Epic's or a parent Task's item starts in the parent's chat, never a session of its own. A chat's own session
+        // is the parent's chat: never rerouted.
+        let start = match (&item, caller) {
+            (Some(item), Caller::Apps | Caller::Cli) => self.item_start(&project, item).await?,
+            (Some(_), Caller::Chat { .. }) | (None, Caller::Apps | Caller::Cli | Caller::Chat { .. }) => {
+                super::chats::ItemStart::Session
+            }
+        };
+        match (start, &item) {
+            (super::chats::ItemStart::ParentChat, Some(item)) => {
+                // The draft goes with the first message (its images too): a new chat session is created from it, an
+                // existing one sends them. One left as a new session's is done.
+                let chat = self
+                    .start_in_parent_chat(&project, item.clone(), draft.text.clone(), Some(draft.key.clone()))
+                    .await?;
+                match self.drafts.get(&draft.key).map(|kept| kept.target) {
+                    Some(DraftTarget::NewSession { .. }) => self.drop_draft(&draft.key)?,
+                    Some(DraftTarget::Session { .. }) | None => {}
+                }
+                return Ok(Created::Chat(chat));
+            }
+            (super::chats::ItemStart::ParentChat, None) | (super::chats::ItemStart::Session, _) => {}
         }
         let now = session::now_ms();
         let key = self.next_key();
@@ -1004,7 +1046,12 @@ impl Daemon {
     pub(super) fn archive_worker_sessions(&self, name: &str, held: HeldSessions, sessions: WorkerSessions) {
         for (key, _guard) in held.0 {
             let Some(record) = self.records.get(key) else { continue };
-            let outcome = match sessions {
+            // A chat's session keeps its conversation: the chat goes to History with it (`retire_chat`).
+            let fate = match record.owner {
+                session::Owner::Standalone => sessions,
+                session::Owner::Chat { .. } => WorkerSessions::Archive,
+            };
+            let outcome = match fate {
                 WorkerSessions::Archive => match self.record(key).map(|r| r.placement) {
                     Ok(Placement::Worker {
                         worker: WorkerPlacement::Archived { .. },

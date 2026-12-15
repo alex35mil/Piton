@@ -6,13 +6,13 @@
 //!
 //! ```toml
 //! bindings = {
-//!     j = "next_session",
+//!     j = "app.select_next_session",
 //! }
 //! ```
 //!
 //! Keys are matched by their parsed sequence, so `"command+shift+k"` and `"shift+command+k"` are the same key. A change
 //! sets a key's whole value (an action, `false`, or a table of row kinds, which the apps work out), written as given; a
-//! table of row kinds is written inline on the key's line (`return = { project = "project_choose" }`).
+//! table of row kinds is written inline on the key's line (`return = { project = "project_picker.choose_project" }`).
 
 use std::path::Path;
 
@@ -358,13 +358,13 @@ mod tests {
         let paths = paths(dir.path());
         write(
             &paths,
-            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"projects\"]\nbindings = { \"command+c\" = \"copy_absolute_path\" }\n",
+            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\nbindings = { \"command+c\" = \"project_picker.copy_absolute_path\" }\n",
         );
         let projects = vec![
             ContextName::parse("picker").unwrap(),
-            ContextName::parse("projects").unwrap(),
+            ContextName::parse("project_picker").unwrap(),
         ];
-        // Settings worked out the new value: copy_absolute_path keeps projects, folders get folder_toggle.
+        // Settings worked out the new value: copy_absolute_path keeps projects, folders get toggle_folder.
         edit_keymap(
             &paths,
             &projects,
@@ -372,14 +372,17 @@ mod tests {
             BlockTarget::Last,
             &[change(
                 "command+c",
-                kinds(&[("project", "copy_absolute_path"), ("folder", "folder_toggle")]),
+                kinds(&[
+                    ("project", "project_picker.copy_absolute_path"),
+                    ("folder", "project_picker.toggle_folder"),
+                ]),
             )],
         )
         .unwrap();
         assert_eq!(
             file(&paths),
-            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"projects\"]\nbindings = {\n\
-             \x20   \"command+c\" = { project = \"copy_absolute_path\", folder = \"folder_toggle\" },\n\
+            "[[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\nbindings = {\n\
+             \x20   \"command+c\" = { project = \"project_picker.copy_absolute_path\", folder = \"project_picker.toggle_folder\" },\n\
              }\n"
         );
         // And back to a plain name.
@@ -388,11 +391,11 @@ mod tests {
             &projects,
             None,
             BlockTarget::Last,
-            &[change("command+c", action("copy_absolute_path"))],
+            &[change("command+c", action("project_picker.copy_absolute_path"))],
         )
         .unwrap();
         assert!(
-            file(&paths).contains("\"command+c\" = \"copy_absolute_path\","),
+            file(&paths).contains("\"command+c\" = \"project_picker.copy_absolute_path\","),
             "{}",
             file(&paths)
         );
@@ -410,7 +413,10 @@ mod tests {
             &list(),
             None,
             BlockTarget::Last,
-            &[change("return", kinds(&[("project", "copy_absolute_path")]))],
+            &[change(
+                "return",
+                kinds(&[("project", "project_picker.copy_absolute_path")]),
+            )],
         );
         assert!(refused.is_err(), "{refused:?}");
     }
@@ -438,7 +444,10 @@ mod tests {
             &list(),
             Some(BlockDevice::Mac),
             BlockTarget::Last,
-            &[change("j", action("next_session")), change("Command+Shift+K", OFF)],
+            &[
+                change("j", action("app.select_next_session")),
+                change("Command+Shift+K", OFF),
+            ],
         )
         .unwrap();
         let text = file(&paths);
@@ -459,18 +468,18 @@ mod tests {
 # mine
 [[keyboard.shortcuts]]
 context = [\"session_list\"]
-bindings = { j = \"next_session\" }   # vim
+bindings = { j = \"app.select_next_session\" }   # vim
 
 [[keyboard.shortcuts]]
 context = [\"session_list\"]
 override = true
-bindings = { x = \"stop_session\" }
+bindings = { x = \"app.stop_session\" }
 
 [[keyboard.shortcuts]]
 context = [\"session_list\"]
 [keyboard.shortcuts.bindings]
 # down the list
-\"command+shift+j\" = \"next_session\"
+\"command+shift+j\" = \"app.select_next_session\"
 ";
         write(&paths, before);
         edit_keymap(
@@ -480,21 +489,24 @@ context = [\"session_list\"]
             BlockTarget::Last,
             &[
                 // The same key in another spelling replaces the value, keeping its comment.
-                change("shift+command+j", action("previous_session")),
-                change("k", action("previous_session")),
+                change("shift+command+j", action("app.select_previous_session")),
+                change("k", action("app.select_previous_session")),
             ],
         )
         .unwrap();
         let text = file(&paths);
         // The first block and the override block are untouched.
-        assert!(text.contains("bindings = { j = \"next_session\" }   # vim"), "{text}");
-        assert!(text.contains("bindings = { x = \"stop_session\" }"), "{text}");
-        // The last plain block got both changes, in its sub-table.
         assert!(
-            text.contains("# down the list\n\"command+shift+j\" = \"previous_session\""),
+            text.contains("bindings = { j = \"app.select_next_session\" }   # vim"),
             "{text}"
         );
-        assert!(text.contains("k = \"previous_session\""), "{text}");
+        assert!(text.contains("bindings = { x = \"app.stop_session\" }"), "{text}");
+        // The last plain block got both changes, in its sub-table.
+        assert!(
+            text.contains("# down the list\n\"command+shift+j\" = \"app.select_previous_session\""),
+            "{text}"
+        );
+        assert!(text.contains("k = \"app.select_previous_session\""), "{text}");
         // Removing a key leaves the rest.
         edit_keymap(
             &paths,
@@ -526,7 +538,7 @@ context = [\"session_list\"]
             &list(),
             Some(BlockDevice::Mac),
             BlockTarget::Last,
-            &[change("x", action("stop_session"))],
+            &[change("x", action("app.stop_session"))],
         )
         .unwrap();
         assert_eq!(
@@ -535,7 +547,7 @@ context = [\"session_list\"]
              [[keyboard.shortcuts]]\n\
              context = [\"session_list\"]\n\
              device = \"mac\"\n\
-             bindings = {\n    x = \"stop_session\",\n}\n"
+             bindings = {\n    x = \"app.stop_session\",\n}\n"
         );
     }
 
@@ -555,7 +567,7 @@ context = [\"session_list\"]
             BlockTarget::Last,
             &[
                 change("option+shift+command+n", OFF),
-                change("shift+command+n", action("new_session_in_current_project")),
+                change("shift+command+n", action("app.start_session_in_current_project")),
             ],
         )
         .unwrap();
@@ -565,7 +577,7 @@ context = [\"session_list\"]
              \x20   \"option+command+n\" = false,\n\
              \x20   \"command+p\" = false,\n\
              \x20   \"option+shift+command+n\" = false,\n\
-             \x20   \"shift+command+n\" = \"new_session_in_current_project\",\n\
+             \x20   \"shift+command+n\" = \"app.start_session_in_current_project\",\n\
              }\n"
         );
         // Removing a binding takes its line; the rest stay as they are.
@@ -609,8 +621,8 @@ context = [\"session_list\"]
 [[keyboard.shortcuts]]
 bindings = {
   # vim
-  j = \"next_session\", # down
-  k = \"previous_session\" # up
+  j = \"app.select_next_session\", # down
+  k = \"app.select_previous_session\" # up
 }
 ";
         write(&paths, before);
@@ -619,7 +631,7 @@ bindings = {
             &[],
             None,
             BlockTarget::Last,
-            &[change("x", action("stop_session"))],
+            &[change("x", action("app.stop_session"))],
         )
         .unwrap();
         let text = file(&paths);
@@ -629,9 +641,9 @@ bindings = {
 [[keyboard.shortcuts]]
 bindings = {
   # vim
-  j = \"next_session\", # down
-  k = \"previous_session\", # up
-    x = \"stop_session\",
+  j = \"app.select_next_session\", # down
+  k = \"app.select_previous_session\", # up
+    x = \"app.stop_session\",
 }
 "
         );
@@ -667,7 +679,7 @@ bindings = {
             &[],
             None,
             BlockTarget::Last,
-            &[change("command+k", action("new_session"))],
+            &[change("command+k", action("app.start_session"))],
         );
         assert!(result.is_err());
         assert_eq!(file(&paths), before);

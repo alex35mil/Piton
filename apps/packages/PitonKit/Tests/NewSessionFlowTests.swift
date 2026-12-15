@@ -3,13 +3,13 @@ import Testing
 
 @testable import PitonKit
 
-/// A project the fake host opens.
-private func opened(_ path: String) throws -> ProjectOpen {
+/// A project the fake host opens; `firstOpen` when Piton has never worked in it.
+private func opened(_ path: String, firstOpen: Bool = false) throws -> ProjectOpen {
     return try JSON.object([
         "state": .string("ready"),
         "project": .object([
             "path": .string(path), "name": .string(URL(fileURLWithPath: path).lastPathComponent),
-            "workflows": .string("ready"), "tracker": .string("available"),
+            "workflows": .string("ready"), "tracker": .string("available"), "first_open": .bool(firstOpen),
             "defaults": .object([
                 "checkout": .object(["kind": .string("source")]), "runtime": .string("host"),
                 "choice": .object(["reviewer": .object(["kind": .string("follow"), "thinking": .string("high")])]),
@@ -30,7 +30,16 @@ private func trustNeeded(_ path: String) throws -> ProjectOpen {
 
 @MainActor
 private final class Opened {
-    var chosen: [ChosenPrompt] = []
+    var outcomes: [FlowOutcome] = []
+    /// The prompts the flow opened, in order.
+    var chosen: [ChosenPrompt] {
+        outcomes.compactMap { outcome in
+            switch outcome {
+            case .prompt(let prompt): prompt
+            case .projectChat: nil
+            }
+        }
+    }
     /// Each prompt as its session and text, the way most checks read it.
     var prompts: [(NewSession, String)] { chosen.map { ($0.session, $0.text) } }
     var decided: [TrustDecision] = []
@@ -45,7 +54,26 @@ private func steps(
             open: { try answer($0) },
             decideTrust: { _, decision, _ in log.decided.append(decision) },
             workers: { _ in [] }),
-        selected: "/p/app", startsOnProjects: startsOnProjects, open: { log.chosen.append($0) })
+        selected: "/p/app", startsOnProjects: startsOnProjects, open: { log.outcomes.append($0) })
+}
+
+/// A project Piton has never worked in, chosen for a new session, opens its chat; the tracker and an explicit prompt
+/// still go where they're asked.
+@Test @MainActor func aProjectNeverWorkedInOpensItsChat() async throws {
+    let log = Opened()
+    await steps({ try opened($0, firstOpen: true) }, log).go(.defaults)
+    #expect(log.outcomes == [.projectChat(project: "/p/app")])
+    await steps({ try opened($0, firstOpen: true) }, log).go(.prompt(.newWorker))
+    #expect(log.chosen.count == 1, "an explicit prompt opens the prompt")
+    let tracker = steps({ try opened($0, firstOpen: true) }, log)
+    await tracker.go(.tracker)
+    guard case .tracker? = tracker.step else {
+        Issue.record("not the tracker step: \(String(describing: tracker.step))")
+        return
+    }
+    // Worked in before: the prompt, as always.
+    await steps({ try opened($0) }, log).go(.defaults)
+    #expect(log.chosen.count == 2)
 }
 
 /// The flow goes where it's asked, whatever the project: the tracker step, or a prompt in the checkout asked for.
@@ -219,9 +247,9 @@ private func steps(
                 return try opened(path)
             },
             decideTrust: { _, _, _ in }, workers: { _ in [] }),
-        selected: "/p/app", open: { log.chosen.append($0) })
+        selected: "/p/app", open: { log.outcomes.append($0) })
     await flow.go(.tracker)
-    #expect(log.chosen.isEmpty, "no prompt after the close")
+    #expect(log.outcomes.isEmpty, "no prompt after the close")
     #expect(flow.steps == [.project])
     // A trust question arriving late isn't asked either.
     var asking: NewSessionFlow!
@@ -232,7 +260,7 @@ private func steps(
                 return try trustNeeded(path)
             },
             decideTrust: { _, _, _ in }, workers: { _ in [] }),
-        selected: "/p/app", open: { log.chosen.append($0) })
+        selected: "/p/app", open: { log.outcomes.append($0) })
     await asking.go(.tracker)
     #expect(asking.steps == [.project])
 }

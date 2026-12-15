@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A session not created yet: the session view with no conversation, and the prompt box at the bottom with its model and
 /// thinking level, where it runs, and sandbox or host. Its text is a draft once there's any (listed in the sidebar,
-/// shown on every device). Submitting saves it and creates the session from it; `created` gets the session's key.
+/// shown on every device). Submitting saves it and creates the session from it; `created` gets where it went: the
+/// session, or the parent's chat an Epic's or a parent Task's first prompt went to.
 struct NewSessionView: View {
     @Environment(\.theme) private var theme
     let store: Store
@@ -14,14 +15,14 @@ struct NewSessionView: View {
     @State private var busy = false
     @Environment(ActionHandler.self) private var actions
     @State private var error: String?
-    let created: (SessionKey) -> Void
+    let created: (Selected) -> Void
     /// The prompt was sent as it opened: its owner marks it sent, so it isn't sent again.
     let sent: () -> Void
     @Environment(\.typography) private var typography
 
     init(
         store: Store, prompt: NewPrompt, sent: @escaping () -> Void = {},
-        created: @escaping (SessionKey) -> Void
+        created: @escaping (Selected) -> Void
     ) {
         self.store = store
         self.created = created
@@ -136,7 +137,7 @@ struct NewSessionView: View {
             draft.followTarget(target)
             draft.follow(text)
             images.follow(saved)
-        case .session(let key): created(key)
+        case .session(let key): created(.session(key))
         case .none:
             draft.follow(nil)
             images.follow(nil)
@@ -244,7 +245,8 @@ struct NewSessionView: View {
             return
         }
         switch await store.createSession(draft: draft.key, expected: expected) {
-        case .created(let entry)?: created(entry.key)
+        case .created(let entry)?: created(.session(entry.key))
+        case .chat(let chat)?: created(.chat(chat))
         case .trustNeeded(let needed)?: ask(needed, expected: expected)
         case nil: error = store.lastError
         }

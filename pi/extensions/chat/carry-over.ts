@@ -121,6 +121,40 @@ export function conversationStarted(branch: readonly SessionEntry[]): boolean {
 }
 
 /**
+ * What the carry-over message shows the apps (its `details`): the exchanges it carries, capped as the agent got them,
+ * and when the previous conversation ended (Unix ms).
+ */
+export interface CarryOverDetails {
+    exchanges: Exchange[]
+    ended?: number
+}
+
+/**
+ * The carry-over's message: its text for the agent (the last `exchanges` exchanges, each message capped at `maxChars`
+ * characters, labeled with when the conversation ended and how long before `now`) and its details for the apps.
+ * Nothing when there's no exchange.
+ */
+export function carryOver(
+    conversation: Conversation,
+    limits: { exchanges: number; max_chars: number },
+    now: Date,
+): { text: string; details: CarryOverDetails } | undefined {
+    const kept = carriedExchanges(conversation, limits)
+    const text = carryOverText(conversation, limits, now)
+    if (!text || kept.length === 0) return undefined
+    return { text, details: { exchanges: kept, ended: conversation.last } }
+}
+
+/** The exchanges a carry-over keeps: the last `exchanges` with any text, each side capped. */
+function carriedExchanges(conversation: Conversation, limits: { exchanges: number; max_chars: number }): Exchange[] {
+    if (limits.exchanges <= 0) return []
+    return conversation.exchanges
+        .filter((e) => e.user || e.assistant)
+        .slice(-limits.exchanges)
+        .map((e) => ({ user: cap(e.user, limits.max_chars), assistant: cap(e.assistant, limits.max_chars) }))
+}
+
+/**
  * The carry-over's text: the last `exchanges` exchanges, each message capped at `maxChars` characters, labeled with
  * when the conversation ended (its last message) and how long before `now`. Nothing when there's no exchange.
  */

@@ -76,6 +76,12 @@ pub(super) const MIGRATIONS: &[&str] = &[
      PRIMARY KEY (chat, position)); \
      CREATE INDEX chat_links_file ON chat_links (file); \
      CREATE VIRTUAL TABLE chat_archive USING fts5 (text, chat UNINDEXED, file UNINDEXED, turn UNINDEXED, at UNINDEXED);",
+    // 10: why a chat's pi file started (`chat::Rotation`'s names): none for a chat's first file, and for the links
+    // recorded before this migration, whose reason wasn't kept.
+    "ALTER TABLE chat_links ADD COLUMN reason TEXT;",
+    // 11: where a chat is (`chat::Place`): listed (NULL), or in its project's History since then (Unix ms), as a
+    // parent's chat goes when its worker is deleted.
+    "ALTER TABLE chats ADD COLUMN retired_at INTEGER;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

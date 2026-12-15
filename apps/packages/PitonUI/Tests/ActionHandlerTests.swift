@@ -67,17 +67,17 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     let actions = handler()
     var ran: [String] = []
     let folder = PickerItem(
-        id: "apps", title: "apps", kind: .folder, actions: [PickerAction(.folderToggle) { ran.append("toggle") }],
+        id: "apps", title: "apps", kind: .folder, actions: [PickerAction(.toggleFolder) { ran.append("toggle") }],
         tree: .init(depth: 0, parent: nil, kind: .branch(open: false)))
     let project = PickerItem(
         id: "p", title: "Piton", kind: .project,
         actions: [
-            PickerAction(.projectChoose) { ran.append("choose") },
-            PickerAction(.projectPromptInNewWorker) { ran.append("new worker") },
+            PickerAction(.chooseProject) { ran.append("choose") },
+            PickerAction(.openPromptInNewWorker) { ran.append("new worker") },
         ])
     let model = PickerModel(
         PickerPage(
-            context: .projects, title: "Projects", sections: [PickerSection(nil, items: [project, folder])],
+            context: .projectPicker, title: "Projects", sections: [PickerSection(nil, items: [project, folder])],
             toggle: { _, _ in ran.append("opened") }),
         keymap: actions.keymap)
     let id = UUID()
@@ -101,7 +101,7 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     var current = "priority"
     func page() -> PickerPage {
         PickerPage(
-            context: .tracker, title: "Tracker", sections: [],
+            context: .trackerPicker, title: "Tracker", sections: [],
             menu: [PickerAction(.changeProject) {}],
             tabs: PickerTabs(
                 [PickerTab(id: "priority", title: "Priority"), PickerTab(id: "recent", title: "Recent")],
@@ -141,16 +141,16 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
         return flow.projectActions(project, choose: goal).map { ($0.action, $0.title) }
     }
     let prompt = rows(.prompt(.newWorker))
-    #expect(prompt.first?.0 == .projectChoose && prompt.first?.1 == "Empty Prompt in New Worker")
+    #expect(prompt.first?.0 == .chooseProject && prompt.first?.1 == "Empty Prompt in New Worker")
     #expect(
         prompt.map(\.0).dropFirst() == [
-            .projectPromptInSource, .projectPickTrackerIssue, .projectPromptInExistingWorker,
+            .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker,
         ])
     let tracker = rows(.tracker)
     #expect(tracker.first?.1 == "Pick Tracker Issue…")
     #expect(
         tracker.map(\.0).dropFirst() == [
-            .projectPromptInNewWorker, .projectPromptInSource, .projectPromptInExistingWorker,
+            .openPromptInNewWorker, .openPromptInSource, .openPromptInExistingWorker,
         ])
 }
 
@@ -158,7 +158,7 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
 @MainActor
 @Test func currentProjectTriggersNeedAProject() {
     let actions = handler()
-    #expect(!actions.canRun(.newSessionInCurrentProject) && !actions.canRun(.newSessionFromTrackerInCurrentProject))
+    #expect(!actions.canRun(.startSessionInCurrentProject) && !actions.canRun(.startSessionFromTrackerInCurrentProject))
     #expect(actions.shownProject == nil)
 }
 

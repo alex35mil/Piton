@@ -1,6 +1,6 @@
-//! Chats in the state database: each chat by its scope with the session that runs it (`chats`), its chain of pi files
-//! (`chat_links`), and the archive's full-text index of finished files' turns (`chat_archive`, FTS5). Rows decode into
-//! `crate::chat`'s types at this boundary.
+//! Chats in the state database: each chat by its scope with the session that runs it and where it is (`chats`), its
+//! chain of pi files (`chat_links`), and the archive's full-text index of finished files' turns (`chat_archive`, FTS5).
+//! Rows decode into `crate::chat`'s types at this boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{StateError, db::State, sqlite};
 use crate::{
-    chat::{ChainLink, Chat, ChatId, ChatScope, archive::Turn},
+    chat::{ChainLink, Chat, ChatId, ChatScope, Place, Rotation, archive::Turn},
     session::SessionKey,
 };
 
@@ -50,18 +50,43 @@ impl State {
             .ok_or_else(|| self.chat_encoding(format!("chat {id} vanished")))
     }
 
+    /// Whether `scope`'s chat has had a message: a link of its chain has one.
+    pub fn chat_used(&self, scope: &ChatScope) -> Result<bool, StateError> {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM chat_links JOIN chats ON chats.id = chat_links.chat \
+                 WHERE chats.scope_key = ?1 AND chat_links.last_message_at IS NOT NULL LIMIT 1",
+                params![scope.key()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// Whether `scope` has a chat saved.
+    pub fn chat_known(&self, scope: &ChatScope) -> Result<bool, StateError> {
+        self.conn()
+            .query_row("SELECT 1 FROM chats WHERE scope_key = ?1", params![scope.key()], |_| {
+                Ok(())
+            })
+            .optional()
+            .map(|found| found.is_some())
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
     /// The chat `id`, with its chain.
     pub fn chat(&self, id: ChatId) -> Result<Option<Chat>, StateError> {
-        let row: Option<(String, Option<i64>)> = self
+        let row: Option<(String, Option<i64>, Option<i64>)> = self
             .conn()
             .query_row(
-                "SELECT scope, session FROM chats WHERE id = ?1",
+                "SELECT scope, session, retired_at FROM chats WHERE id = ?1",
                 params![id as i64],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|source| sqlite(self.path(), source))?;
-        let Some((scope, session)) = row else {
+        let Some((scope, session, retired_at)) = row else {
             return Ok(None);
         };
         Ok(Some(Chat {
@@ -69,6 +94,10 @@ impl State {
             scope: serde_json::from_str(&scope).map_err(|e| self.chat_encoding(format!("chat scope: {e}")))?,
             session: session.map(|key| key as SessionKey),
             chain: self.chain(id)?,
+            place: match retired_at {
+                None => Place::Listed,
+                Some(since) => Place::InHistory { since: since as u64 },
+            },
         }))
     }
 
@@ -87,7 +116,7 @@ impl State {
     fn chain(&self, chat: ChatId) -> Result<Vec<ChainLink>, StateError> {
         self.conn()
             .prepare(
-                "SELECT file, started_at, last_message_at, ended_at, indexed FROM chat_links WHERE chat = ?1 \
+                "SELECT file, started_at, last_message_at, ended_at, indexed, reason FROM chat_links WHERE chat = ?1 \
                  ORDER BY position",
             )
             .and_then(|mut s| {
@@ -98,6 +127,8 @@ impl State {
                         last_message_at: row.get::<_, Option<i64>>(2)?.map(|t| t as u64),
                         ended_at: row.get::<_, Option<i64>>(3)?.map(|t| t as u64),
                         indexed: row.get(4)?,
+                        // A name this version doesn't know reads as no reason.
+                        reason: row.get::<_, Option<String>>(5)?.as_deref().and_then(Rotation::parse),
                     })
                 })
                 .and_then(Iterator::collect)
@@ -109,15 +140,19 @@ impl State {
     pub fn put_chat(&self, chat: &Chat) -> Result<(), StateError> {
         let conn = self.conn();
         let saved = (|| {
+            let retired_at = match chat.place {
+                Place::Listed => None,
+                Place::InHistory { since } => Some(since as i64),
+            };
             conn.execute(
-                "UPDATE chats SET session = ?2 WHERE id = ?1",
-                params![chat.id as i64, chat.session.map(|k| k as i64)],
+                "UPDATE chats SET session = ?2, retired_at = ?3 WHERE id = ?1",
+                params![chat.id as i64, chat.session.map(|k| k as i64), retired_at],
             )?;
             conn.execute("DELETE FROM chat_links WHERE chat = ?1", params![chat.id as i64])?;
             for (position, link) in chat.chain.iter().enumerate() {
                 conn.execute(
-                    "INSERT INTO chat_links (chat, position, file, started_at, last_message_at, ended_at, indexed) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO chat_links (chat, position, file, started_at, last_message_at, ended_at, indexed, \
+                     reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         chat.id as i64,
                         position as i64,
@@ -126,12 +161,26 @@ impl State {
                         link.last_message_at.map(|t| t as i64),
                         link.ended_at.map(|t| t as i64),
                         link.indexed,
+                        link.reason.map(Rotation::as_str),
                     ],
                 )?;
             }
             Ok(())
         })();
         saved.map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// Removes chat `chat` for good: its row, its chain, and its archive's turns. Its pi files and memory are the
+    /// caller's to remove.
+    pub fn delete_chat(&self, chat: ChatId) -> Result<(), StateError> {
+        let conn = self.conn();
+        let deleted = (|| {
+            conn.execute("DELETE FROM chat_archive WHERE chat = ?1", params![chat as i64])?;
+            conn.execute("DELETE FROM chat_links WHERE chat = ?1", params![chat as i64])?;
+            conn.execute("DELETE FROM chats WHERE id = ?1", params![chat as i64])?;
+            Ok(())
+        })();
+        deleted.map_err(|source| sqlite(self.path(), source))
     }
 
     /// Sets the session that runs chat `chat`, leaving its chain alone.
@@ -280,11 +329,21 @@ mod tests {
         assert_eq!(state.chat_for(&ChatScope::App, 2).unwrap().id, chat.id);
         let project = state.chat_for(&ChatScope::Project { source: "/p".into() }, 3).unwrap();
         assert_ne!(project.id, chat.id);
+        assert!(state.chat_known(&ChatScope::App).unwrap());
+        assert!(!state.chat_used(&ChatScope::App).unwrap(), "saved, never messaged");
         chat.session = Some(7);
         chat.file_changed(Path::new("/s/a.jsonl"), 10);
         chat.message_at(11);
         chat.file_changed(Path::new("/s/b.jsonl"), 20);
+        chat.rotated(Path::new("/s/b.jsonl"), crate::chat::Rotation::TokenBudget);
         state.put_chat(&chat).unwrap();
+        assert_eq!(
+            state.chat(chat.id).unwrap().unwrap().chain[1].reason,
+            Some(crate::chat::Rotation::TokenBudget),
+            "the reason is kept"
+        );
+        assert!(state.chat_used(&ChatScope::App).unwrap());
+        assert!(!state.chat_used(&ChatScope::Project { source: "/p".into() }).unwrap());
         let read = state.chat(chat.id).unwrap().unwrap();
         assert_eq!(read, chat);
         assert_eq!(state.chat_with_file(Path::new("/s/a.jsonl")).unwrap(), Some(chat.id));

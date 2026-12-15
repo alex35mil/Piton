@@ -7,14 +7,15 @@ import SwiftUI
 /// on screen (an empty prompt, or its tracker items). The project's trust question comes first when it needs one (a
 /// dialog over the picker). ↩ chooses the project for the trigger's step; ⌘↩, ⌥↩, ⌃↩, and ⌥⌘↩ the other ways to start;
 /// ⌘K lists them all; ⌘O shows the projects over any step. The picker
-/// stays hidden until it has a step to show. `open` gets the chosen prompt.
+/// stays hidden until it has a step to show. `open` gets where the flow ends: the chosen prompt, or a project's chat (a
+/// project Piton has never worked in).
 struct NewSessionPicker: View {
     @State private var flow: NewSessionPickerModel
     let close: () -> Void
     @Environment(ActionHandler.self) private var actions
 
     init(
-        store: Store, start: PickerStart, open: @escaping (ChosenPrompt) -> Void,
+        store: Store, start: PickerStart, open: @escaping (FlowOutcome) -> Void,
         showSession: @escaping (SessionKey) -> Void, close: @escaping () -> Void
     ) {
         _flow = State(

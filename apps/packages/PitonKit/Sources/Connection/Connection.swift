@@ -304,6 +304,58 @@ public actor Connection {
         try decode(try await send(.projectOpen(project: project)), as: ProjectOpen.self)
     }
 
+    /// Opens the chat of `scope` (found, or saved now): its id. No pi starts.
+    public func openChat(_ scope: ChatScope) async throws -> ChatID {
+        try decode(try await send(.chatOpen(scope))["chat"], as: ChatID.self)
+    }
+
+    /// Stops a chat's session; its next message resumes it.
+    public func stopChat(_ chat: ChatID) async throws {
+        try await send(.chatStop(chat))
+    }
+
+    /// Clear Context: whether the chat started a new session (false when it had nothing to clear).
+    public func clearChat(_ chat: ChatID) async throws -> Bool {
+        try await send(.chatClear(chat))["cleared"] == .bool(true)
+    }
+
+    /// Lists a chat in History again.
+    public func restoreChat(_ chat: ChatID) async throws {
+        _ = try await send(.chatRestore(chat))
+    }
+
+    /// Deletes a chat in History for good, with its conversation.
+    public func deleteChat(_ chat: ChatID) async throws {
+        _ = try await send(.chatDelete(chat))
+    }
+
+    /// A chat's essential memory.
+    public func chatMemory(_ chat: ChatID) async throws -> MemoryView {
+        try decode(try await send(.chatMemory(chat)), as: MemoryView.self)
+    }
+
+    /// Changes one memory entry, as the user: the memory after.
+    public func changeChatMemory(_ chat: ChatID, _ change: MemoryChange) async throws -> MemoryView {
+        try decode(try await send(.chatMemoryChange(chat, change))["memory"], as: MemoryView.self)
+    }
+
+    /// The exchange memory entry `entry` cites; nil for one the user wrote.
+    public func chatMemorySource(_ chat: ChatID, entry: UInt32) async throws -> MemoryExchange? {
+        guard let turn = try await send(.chatMemorySource(chat, entry: entry))["turn"] else { return nil }
+        return try decode(turn, as: MemoryExchange.self)
+    }
+
+    /// Sends a message to a chat: its session starts on the first one. Repeating it with the same id (after a lost
+    /// reply) reaches pi only once. The session it went to, or the trust question.
+    @discardableResult
+    public func sendToChat(
+        _ chat: ChatID, messageID: String, text: String, mode: SendMode = .prompt, draft: String? = nil
+    ) async throws -> ChatSent {
+        try decode(
+            try await send(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft)),
+            as: ChatSent.self)
+    }
+
     /// Saves a prompt box's text under `key`: creates, saves, or (empty) deletes the draft. The draft as the host keeps
     /// it: this one, a newer one from another device, or nil (deleted).
     public func saveDraft(key: String, target: DraftTarget, text: String, at: UInt64) async throws -> Draft? {
@@ -344,6 +396,9 @@ public actor Connection {
         let reply = try await send(.sessionCreate(draft: draft, expected: expected))
         if let needed = reply["trust_needed"] {
             return .trustNeeded(try decode(needed, as: TrustNeeded.self))
+        }
+        if let chat = reply["chat"] {
+            return .chat(try decode(chat, as: ChatID.self))
         }
         return .created(try decode(reply["session"], as: SessionEntry.self))
     }
@@ -481,11 +536,13 @@ public actor Connection {
     }
 
     /// Loads older items into the watched model, and returns the page; the model with it comes as an event, as every
-    /// change does. Nil when the model has no items to load before.
+    /// change does. Nil when the model has nothing older (no model, or no more history).
     public func loadEarlier(_ session: SessionKey, limit: Int? = nil) async throws -> ConversationHistory? {
-        guard let first = models[session]?.items.first else { return nil }
+        guard let model = models[session], model.hasMore || !model.items.isEmpty else { return nil }
+        // Before the first loaded item, or the view's first id when it has none (a chat's new session).
         let page = try decode(
-            try await send(.conversationHistory(session, before: first.id, limit: limit)), as: ConversationHistory.self)
+            try await send(.conversationHistory(session, before: model.earliest, limit: limit)),
+            as: ConversationHistory.self)
         models[session]?.prepend(page)
         if let model = models[session] { continuation.yield(.session(model)) }
         return page

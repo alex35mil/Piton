@@ -24,7 +24,9 @@ tail -f ~/.local/state/piton/logs/daemon/current.log  # bounded daemon log
 ## Sessions
 
 The daemon keeps every session the apps or `piton start` create, in its state database: its steps as they run, a
-failed step (retry or discard it), live, and stopped. Until a session is created, its prompt is a draft, which every
+failed step (retry or discard it), live, and stopped. Starting an Epic's item (or a parent Task's) goes to that
+parent's chat instead of a session of its own: `piton start` prints the chat, and the apps open it. When a Task's
+accepted plan lists subtasks, its session moves into its own chat, and its pi restarts once it's idle. Until a session is created, its prompt is a draft, which every
 client shows; so is each prompt box's unsent text (a live session's composer), kept while it has text. Stopping a session stops its pi; the session
 stays listed and resumes from the apps. Restarting the daemon ends every pi, and the daemon resumes the sessions that
 were live when it starts again. That includes restarting the Mac or logging out: the sessions that were running come
@@ -264,10 +266,10 @@ iphone  = ["work", "limits"]
 
 [[keyboard.shortcuts]]                    # no context: anywhere in the window
 bindings = {
-    "command+k" = "command_palette",
+    "command+k" = "app.open_command_palette",
     "command+p" = false,
-    "control+command+n" = "new_session",
-    "option+j" = "next_session",
+    "control+command+n" = "app.start_session",
+    "option+j" = "app.select_next_session",
 }
 
 [[keyboard.shortcuts]]
@@ -302,42 +304,61 @@ The Limits widget shows only the windows reported for the current provider and a
 `openai-codex` report shows just Weekly. With ChatGPT sign-in on `openai`, [the response we checked](pi-findings.md#chatgpt-subscription-windows-pi-1100)
 had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](https://chatgpt.com/settings/usage) instead.
 
-`[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (`session_list`,
-`conversation`, `picker`, `prompt`, `new_session_prompt` inside `prompt`, `inspector`, and inside `picker` each picker's own: `projects`, `tracker`,
-`workers`, `command_palette`; absent: the window), an optional `device`, an optional `override`,
-and `bindings` from a key sequence to an action (`new_session` (⌘N), `new_session_from_tracker` (⌃N),
-`new_session_in_current_project` (⇧⌘N), `new_session_from_tracker_in_current_project` (⌃⇧N), `rename_session`, `stop_session`, `refresh_credentials`, `command_palette`, `switch_session`, `next_session`,
-`previous_session`; in `picker`, every picker's `picker_show_actions` (⌘K) and `picker_show_menu` (⇧⌘K), the new-session flow's
-`change_project` (⌘O), and the session picker's `session_show` (↩); in `projects`, a project row's `project_choose`
-(↩: the project, then where the trigger goes), `project_prompt_in_new_worker` (⌘↩), `project_prompt_in_source` (⌥↩), `project_pick_tracker_issue` (⌃↩),
-`project_prompt_in_existing_worker` (⌥⌘↩), `project_toggle_favorite`, and `project_select_parent_folder` (←, in the folder tree), a folder row's
-`folder_toggle` (↩), `folder_open` (→), and `folder_close` (←), and both kinds' `copy_absolute_path`, `copy_home_relative_path`, and
-`copy_folder_name`; in `tracker`, a new item's `item_start_session` (↩) and `item_edit_prompt` (⌘↩), a started item's (a worker is
-for it) `item_switch_to_session` (↩) and `item_prompt_in_its_worker` (⌘↩), both kinds' `item_open_page`,
-`item_copy_link`, `item_open_board_page`, and `item_copy_board_link`, and the page's `tracker_prompt_in_new_worker`, `tracker_next_tab`
-(⇥ or →), and `tracker_previous_tab` (⇧⇥ or ←) while the tabs are visible; `worker_prompt_here` (↩) in `workers`; `palette_run_command` (↩) in `command_palette`; in
-`conversation` (so from its prompt box too), the conversation's `scroll_lines_up` and
-`scroll_lines_down` (15 lines, ⌥⌘↑ and ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓),
-`scroll_to_first_response` and `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom`
-(⌥⌘B); in `prompt`, a prompt box's
-`change_model` (⇧⌘M), `change_thinking` (⇧⌘T), `attach_images` (⇧⌘A), `focus_images` (⇧⌘I), `steer` (↩: sends,
-steering while the agent works), `follow_up` (⌥↩: sends, as a follow-up while it works), `edit_queued` (↑: in an empty box, opens the
-queued message closest to it), and `cancel_edit` (Esc: while a queued message is open in the box, leaves it as it was);
-in `new_session_prompt`, `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R). A new session's prompt inherits
-`prompt` bindings too. Live sessions and retries have only the shared prompt bindings;
-in `inspector`, `close_inspector` (Esc: back to the session; ⌘W closes it too, and can't be rebound),
-`toggle_inspector_view` (⇥: a diagram's drawing or source), and `copy_inspected` (⌘C on the Mac, the Edit menu's, so
-not a binding: copies what the Inspector shows unless text is selected, which ⌘C copies as usual; bind it to another
-key to add one)) or `false` to turn the sequence off there. In `projects` and `tracker`, whose rows come in kinds
+`[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (absent: the window), an
+optional `device`, an optional `override`, and `bindings` from a key sequence to an action, or `false` to turn the
+sequence off there. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
+inside that, `inspector`, and `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+`tracker_picker`, `worker_picker`, and `command_palette`. A `context` may name the path (`["picker",
+"project_picker"]`), outermost first.
+
+An action is named `<context>.<verb>_<object>`: the context it runs in, then what it does. It can be bound in its
+context or one inside it, never elsewhere: the file fails on `project_picker.toggle_folder` in a `tracker_picker` block,
+saying where the action runs. The configuration schema (`piton mcp`) describes each one. The actions and their
+defaults:
+
+- **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
+  `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
+  `rename_session`, `stop_session`, `clear_context` (an app's or project's chat that has a session; asks first),
+  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `refresh_credentials`,
+  `open_command_palette` (⌘P), `switch_session` (⌘T), `select_next_session`, and `select_previous_session`.
+- **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
+  (⌘O).
+- **`session_picker.`:** `show_session` (↩).
+- **`project_picker.`:** a project row's `choose_project` (↩: the project, then where the trigger goes),
+  `open_prompt_in_new_worker` (⌘↩), `open_prompt_in_source` (⌥↩), `pick_tracker_issue` (⌃↩),
+  `open_prompt_in_existing_worker` (⌥⌘↩), `toggle_favorite`, and `select_parent_folder` (←, in the folder tree); a
+  folder row's `toggle_folder` (↩), `open_folder` (→), and `close_folder` (←); both kinds' `copy_absolute_path`,
+  `copy_home_relative_path`, and `copy_folder_name`.
+- **`tracker_picker.`:** a new item's `start_item_session` (↩) and `edit_item_prompt` (⌘↩); a started item's (a worker
+  is for it) `switch_to_item_session` (↩) and `open_prompt_in_item_worker` (⌘↩); both kinds' `open_item_page`,
+  `copy_item_link`, `open_item_board_page`, and `copy_item_board_link`; the page's `open_prompt_in_new_worker`, and
+  `select_next_tab` (⇥ or →) and `select_previous_tab` (⇧⇥ or ←) while the tabs are visible.
+- **`worker_picker.`:** `open_prompt` (↩).
+- **`command_palette.`:** `run_command` (↩).
+- **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
+  ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
+  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
+- **`prompt.`:** `change_model` (⇧⌘M), `change_thinking` (⇧⌘T), `attach_images` (⇧⌘A), `select_images` (⇧⌘I),
+  `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
+  works), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
+  a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
+  retries have only these.
+- **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
+- **`inspector.`:** `close` (Esc: back to the session; ⌘W closes it too, and can't be rebound), `toggle_view` (⇥: a
+  diagram's drawing or source), and `copy` (⌘C on the Mac, the Edit menu's, so not a binding: copies what the Inspector
+  shows unless text is selected, which ⌘C copies as usual; bind it to another key to add one).
+
+In `project_picker` and `tracker_picker`, whose rows come in kinds
 (`project` and `folder`; `new` and `started`), a binding may instead be a table from kind to an action or `false`, so
-one key runs each kind's own action: `return = { project = "project_choose", folder = "folder_toggle" }`. A kind
+one key runs each kind's own action:
+`return = { project = "project_picker.choose_project", folder = "project_picker.toggle_folder" }`. A kind
 left out keeps what other blocks give it; a plain name binds every kind its action has, and `false` every kind. The
 file fails on a table of kinds anywhere else or a kind its context doesn't have. A chord is modifiers (`control`, `option`, `shift`, `command`, any order) and one key
 named by its US-layout position (`k`, `f5`, `left_bracket`, `delete`, `down`), joined by `+`; a sequence is chords
 separated by spaces. The deepest context wins, then the more specific device, then the later block, per key and kind.
 Where a field takes typing (the window, the conversation, a prompt box, a picker), a key without ⌘, ⌃, or ⌥ that
 types, edits, or closes isn't bound; ↩ and ⇥ are, and an arrow only for an action that gives it back when it can't
-run (the folder and tab actions, the prompt box's `edit_queued`). An unknown name,
+run (the folder and tab actions, the prompt box's `prompt.edit_last_queued`). An unknown name,
 a chord that doesn't parse, or one sequence bound twice in a block fails the file. Conflicts and keys taken from
 another action without `override` are shown in Settings > Keyboard, which also edits the blocks: it writes `bindings`
 one per line, as above (a TOML 1.1 multi-line inline table), and lays out a one-line `bindings = { … }` that way the
@@ -592,7 +613,10 @@ Chats are standing conversations the daemon keeps: one for the app, one per proj
 Task (see "Chats" in [design.md](design.md)). The app's chat runs sandboxed in Piton's own folder,
 `$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
-runtime. Their pi sessions never appear in the session list or a project's history.
+runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
+conversation. The apps' sidebar lists the app's chat first, every favorite project with its chat (even with nothing
+running), and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
+for New Session that Piton has never worked in opens its chat first.
 
 `[chats]` sets how each kind runs, per key, nearest file first; the app's chat reads the global `config.toml`, the
 others their project's chain. The values below are the defaults:

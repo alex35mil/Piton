@@ -27,7 +27,7 @@ pub use self::model::{
     client as model_client_file_for_tests,
     client::ColumnWidth,
     keyboard::{
-        ACTIONS as KEYBOARD_ACTIONS, CONTEXTS as KEYBOARD_CONTEXTS, KEYS as KEY_NAMES, Modifier,
+        ACTIONS as KEYBOARD_ACTIONS, ActionName, CONTEXTS as KEYBOARD_CONTEXTS, KEYS as KEY_NAMES, Modifier,
         ROW_KINDS as KEYBOARD_ROW_KINDS,
     },
     level::LevelKind,

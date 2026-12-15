@@ -50,7 +50,14 @@ fn joins(item: &Item) -> bool {
     match item {
         Item::Tool { .. } => true,
         Item::Assistant { content, error, .. } => error.is_none() && !content.iter().any(has_text),
-        Item::User { .. } | Item::Summary { .. } | Item::Notice { .. } | Item::Run { .. } | Item::Other { .. } => false,
+        // A rotation's divider is its own entry, like a notice.
+        Item::User { .. }
+        | Item::Summary { .. }
+        | Item::Notice { .. }
+        | Item::Run { .. }
+        | Item::Other { .. }
+        | Item::Rotation { .. }
+        | Item::CarryOver { .. } => false,
     }
 }
 
@@ -62,7 +69,9 @@ fn is_call(item: &Item) -> bool {
         | Item::Summary { .. }
         | Item::Notice { .. }
         | Item::Run { .. }
-        | Item::Other { .. } => false,
+        | Item::Other { .. }
+        | Item::Rotation { .. }
+        | Item::CarryOver { .. } => false,
     }
 }
 

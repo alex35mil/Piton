@@ -124,6 +124,15 @@ struct DeleteWorkerSheet: View {
             Text(check.worker.label ?? check.worker.name).font(typography.content())
             Text(check.worker.path).font(typography.data(.caption)).foregroundStyle(theme.dim)
         }
+        if let chat = check.chat {
+            Section {
+                Text(chat.name)
+            } header: {
+                Text("This chat moves to the project's History")
+            } footer: {
+                Text("Its conversation is kept, whatever happens to the sessions. Restore it from History to go on.")
+            }
+        }
         let others = check.sessions.filter { $0.key != current }
         let stopping = others.filter { $0.fate == .stops }
         if !stopping.isEmpty {

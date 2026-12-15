@@ -13,6 +13,7 @@ import { gatherContributions } from "../extensions/piton-context/index.ts"
 import chat, { registerChat } from "../extensions/chat/index.ts"
 import {
     CARRY_OVER_TYPE,
+    carryOver,
     carryOverText,
     conversationStarted,
     PreviousSession,
@@ -146,6 +147,16 @@ describe("chat extension", () => {
                 assert.ok(!block.includes("first") && !block.includes("read"))
                 assert.ok(block.includes("user: second question\nassistant: the answer is xxxxx…\nuser: third"))
                 assert.ok(block.endsWith("assistant: three\n</previous_conversation>"))
+                // The apps get the same exchanges, capped, as data.
+                const carried = carryOver(conversation, { exchanges: 2, max_chars: 20 }, new Date(7_000 + 2 * HOUR))
+                assert.equal(carried?.text, block)
+                assert.deepEqual(carried?.details, {
+                    exchanges: [
+                        { user: "second question", assistant: "the answer is xxxxx…" },
+                        { user: "third", assistant: "three" },
+                    ],
+                    ended: 7_000,
+                })
             } finally {
                 fs.rmSync(dir, { recursive: true, force: true })
             }
@@ -156,6 +167,7 @@ describe("chat extension", () => {
             const conversation = { exchanges: [{ user: "u", assistant: "a" }], last: 1 }
             assert.equal(carryOverText(conversation, { exchanges: 0, max_chars: 10 }, new Date()), undefined)
             assert.equal(carryOverText({ exchanges: [] }, { exchanges: 2, max_chars: 10 }, new Date()), undefined)
+            assert.equal(carryOver(conversation, { exchanges: 0, max_chars: 10 }, new Date()), undefined)
         })
 
         it("counts the conversation started once it has a reply or the carry-over", () => {

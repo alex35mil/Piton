@@ -99,6 +99,10 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
             );
             ExitCode::SUCCESS
         }
+        Ok(ControlResponse::StartedInChat { chat }) => {
+            println!("started in its parent's chat {chat}");
+            ExitCode::SUCCESS
+        }
         Ok(ControlResponse::TrustNeeded { needed }) => {
             eprintln!("piton: {needed}");
             ExitCode::from(1)

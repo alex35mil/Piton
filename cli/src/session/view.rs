@@ -188,6 +188,49 @@ pub enum Item {
         timestamp: Option<i64>,
         message: Value,
     },
+    /// Where a chat's conversation went on in a new pi session: before the newer session's items, with when it started
+    /// and why (`chat::Rotation`; none when the reason wasn't kept). Only a chat's history pages carry it.
+    Rotation {
+        id: ItemId,
+        started_at: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<crate::chat::Rotation>,
+    },
+    /// The exchanges a chat's new session carried over from the one before (the chat extension's
+    /// `piton-chat-carry-over` message, its `details`), shown folded under the rotation's divider.
+    CarryOver {
+        id: ItemId,
+        exchanges: Vec<Exchange>,
+        /// When the previous conversation ended, Unix milliseconds.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ended: Option<u64>,
+    },
+}
+
+/// One exchange a carry-over brings: the user's message and the agent's reply, capped as the agent got them.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct Exchange {
+    pub user: String,
+    pub assistant: String,
+}
+
+/// The chat extension's carry-over message's type (`pi/extensions/chat/carry-over.ts`).
+const CARRY_OVER_TYPE: &str = "piton-chat-carry-over";
+
+/// A carry-over's details, as the chat extension writes them.
+#[derive(serde::Deserialize)]
+struct CarryOverDetails {
+    exchanges: Vec<Exchange>,
+    #[serde(default)]
+    ended: Option<u64>,
+}
+
+/// A custom message's carry-over, when it's one with readable details.
+fn carry_over(message: &Map<String, Value>) -> Option<CarryOverDetails> {
+    (message.get("customType").and_then(Value::as_str) == Some(CARRY_OVER_TYPE))
+        .then(|| message.get("details").cloned())
+        .flatten()
+        .and_then(|details| serde_json::from_value(details).ok())
 }
 
 impl Item {
@@ -199,7 +242,9 @@ impl Item {
             | Item::Summary { id, .. }
             | Item::Notice { id, .. }
             | Item::Run { id, .. }
-            | Item::Other { id, .. } => *id,
+            | Item::Other { id, .. }
+            | Item::Rotation { id, .. }
+            | Item::CarryOver { id, .. } => *id,
         }
     }
 }
@@ -446,6 +491,10 @@ pub struct View {
     items: Vec<Item>,
     /// The `seq` of each item's last change: what a catch-up sends.
     changed: HashMap<ItemId, u64>,
+    /// The first id this view numbers its items from: 1, or a chat session's base (`numbered_from`).
+    first_id: ItemId,
+    /// A chat's earlier sessions have history before this view's items (`set_earlier`).
+    earlier: bool,
     next_id: ItemId,
     /// Tool items by pi's `toolCallId`.
     tools: HashMap<String, ItemId>,
@@ -496,9 +545,34 @@ struct StartupNotice {
     item: Option<ItemId>,
 }
 
+/// How many item ids each session of a chat's chain gets: a chat's history numbers each earlier session's items in a
+/// range of its own below the newer one's (`chat_base`).
+pub const CHAT_SESSION_IDS: ItemId = 1 << 32;
+
+/// The first item id of the chain's session at `position` (0 for the first file): every earlier session's items sort
+/// before a later one's, and a rotation's divider item takes the last id of the range before the session's.
+pub fn chat_base(position: usize) -> ItemId {
+    (position as ItemId + 1) * CHAT_SESSION_IDS
+}
+
 impl View {
     pub fn new(key: u64) -> Self {
         Self::with_id(key, ViewId::next())
+    }
+
+    /// A chat session's view: its items are numbered from `base` (`chat_base` of its file's place in the chain), so a
+    /// chat's history can put the chain's earlier sessions before them.
+    pub fn numbered_from(key: u64, base: ItemId) -> Self {
+        let mut view = Self::new(key);
+        view.first_id = base;
+        view.next_id = base;
+        view
+    }
+
+    /// The next conversation's items (after a chat's rotation) are numbered from `base`: set before pi switches, so the
+    /// rebuild that follows numbers from it. The current items keep theirs until then.
+    pub fn number_next_from(&mut self, base: ItemId) {
+        self.first_id = base;
     }
 
     fn with_id(key: u64, id: ViewId) -> Self {
@@ -507,6 +581,8 @@ impl View {
             id,
             items: Vec::new(),
             changed: HashMap::new(),
+            first_id: 1,
+            earlier: false,
             next_id: 1,
             tools: HashMap::new(),
             outputs: HashMap::new(),
@@ -567,7 +643,12 @@ impl View {
             Item::User { timestamp, .. } | Item::Assistant { timestamp, .. } | Item::Other { timestamp, .. } => {
                 timestamp.and_then(|t| u64::try_from(t).ok())
             }
-            Item::Tool { .. } | Item::Summary { .. } | Item::Notice { .. } | Item::Run { .. } => None,
+            Item::Tool { .. }
+            | Item::Summary { .. }
+            | Item::Notice { .. }
+            | Item::Run { .. }
+            | Item::Rotation { .. }
+            | Item::CarryOver { .. } => None,
         })
     }
 
@@ -584,12 +665,14 @@ impl View {
                 | Item::Summary { .. }
                 | Item::Notice { .. }
                 | Item::Run { .. }
-                | Item::Other { .. } => None,
+                | Item::Other { .. }
+                | Item::Rotation { .. }
+                | Item::CarryOver { .. } => None,
             })
         })
     }
 
-    /// The newest `limit` entries' items.
+    /// The newest `limit` entries' items. `has_more` counts a chat's earlier sessions too (`set_earlier`).
     pub fn snapshot(&self, limit: usize) -> Value {
         let start = self.window_start(self.items.len(), limit);
         json!({
@@ -598,9 +681,16 @@ impl View {
             "view": self.id,
             "seq": self.seq,
             "items": &self.items[start..],
-            "has_more": start > 0,
+            "has_more": start > 0 || self.earlier,
+            // Where an older page starts when this one has no items (a chat's new session before its first message).
+            "first_id": self.first_id,
             "state": self.state,
         })
+    }
+
+    /// Whether a chat's earlier sessions have history before this view's items: a snapshot says there's more then.
+    pub fn set_earlier(&mut self, earlier: bool) {
+        self.earlier = earlier;
     }
 
     /// The items of the newest `limit` entries before item `before`. A `before` inside a run counts the rest of the run as
@@ -624,10 +714,10 @@ impl View {
         entries::window_start(&self.items, end, limit.clamp(1, MAX_WINDOW), MAX_ITEMS)
     }
 
-    /// The items of a pi file no pi runs (a chat's earlier session), as a rebuild from its entries makes them: the file's
-    /// lines are the entries `get_entries` returns, its header aside. The newest [`MAX_ITEMS`]; none when it can't be
-    /// read.
-    pub fn file_items(key: u64, file: &std::path::Path) -> Value {
+    /// The items of a pi file no pi runs (a chat's earlier session), as a rebuild from its entries makes them, numbered
+    /// from `first_id`: the file's lines are the entries `get_entries` returns, its header aside. The newest
+    /// [`MAX_ITEMS`]; none when it can't be read.
+    pub fn file_items(key: u64, file: &std::path::Path, first_id: ItemId) -> Value {
         use std::io::BufRead;
         let Ok(opened) = std::fs::File::open(file) else {
             return json!([]);
@@ -642,7 +732,7 @@ impl View {
         let mut data = Map::new();
         data.insert("entries".into(), Value::Array(entries));
         data.insert("leafId".into(), leaf.unwrap_or(Value::Null));
-        let mut view = View::new(key);
+        let mut view = View::numbered_from(key, first_id);
         view.begin_reset();
         view.finish_reset(&data, &[]);
         let start = view.items.len().saturating_sub(MAX_ITEMS);
@@ -817,8 +907,12 @@ impl View {
                         Some(_) | None => None,
                     };
                 }
-                Item::User { .. } => return None,
-                Item::Summary { .. } | Item::Notice { .. } | Item::Run { .. } | Item::Other { .. } => {}
+                Item::User { .. } | Item::Rotation { .. } => return None,
+                Item::Summary { .. }
+                | Item::Notice { .. }
+                | Item::Run { .. }
+                | Item::Other { .. }
+                | Item::CarryOver { .. } => {}
             }
         }
         None
@@ -929,6 +1023,9 @@ impl View {
     /// rebuild, only completions are applied (deduplicated): the in-progress state is covered by `live`.
     pub fn finish_reset(&mut self, data: &Map<String, Value>, live: &[Map<String, Value>]) -> Change {
         let held = self.pending_reset.take().unwrap_or_default();
+        // A chat's next conversation numbers from its own base (`number_next_from`); otherwise ids keep rising, so a
+        // client never mistakes a rebuilt item for an old one.
+        self.next_id = self.next_id.max(self.first_id);
         self.items.clear();
         self.tools.clear();
         self.outputs.clear();
@@ -1287,6 +1384,17 @@ impl View {
                     text,
                 });
             }
+            "custom_message"
+                if entry.get("display").and_then(Value::as_bool) == Some(true)
+                    && let Some(carried) = carry_over(entry) =>
+            {
+                let id = self.next();
+                self.push(Item::CarryOver {
+                    id,
+                    exchanges: carried.exchanges,
+                    ended: carried.ended,
+                });
+            }
             "custom_message" if entry.get("display").and_then(Value::as_bool) == Some(true) => {
                 let id = self.next();
                 let timestamp = entry_timestamp(entry);
@@ -1520,6 +1628,14 @@ impl View {
                 })]
             }
             "custom" if message.get("display").and_then(Value::as_bool) != Some(true) => Vec::new(),
+            "custom" if let Some(carried) = carry_over(message) => {
+                let id = self.next();
+                vec![self.push(Item::CarryOver {
+                    id,
+                    exchanges: carried.exchanges,
+                    ended: carried.ended,
+                })]
+            }
             _ => {
                 let id = self.next();
                 vec![self.push(Item::Other {
@@ -3138,7 +3254,7 @@ mod tests {
         };
         // The session list in every state: a live session, a draft, one creating, a failed one with a new worker's
         // protected-files question, a stopped one, and a failed resume.
-        let entries = {
+        let (entries, chat_session) = {
             use crate::session::{
                 Lifecycle, PendingWorkerStatus, Placement, Record, Run, SessionEntry, Step, StepError, WorkerPlacement,
             };
@@ -3249,10 +3365,19 @@ mod tests {
                 None,
                 None,
             );
-            [live, draft, creating, failed, stopped, failed_resume]
-                .into_iter()
-                .map(Option::unwrap)
-                .collect::<Vec<_>>()
+            // The project chat's session: live in the source, its owner the chat; listed only in the chat's entry.
+            let mut chatting = record(13, source(Lifecycle::Live { file: file() }));
+            chatting.owner = crate::session::Owner::Chat { chat: 2 };
+            chatting.title = None;
+            chatting.message_at = Some(1_793_350_000_000);
+            let chat_session = SessionEntry::of(&chatting, None, Some(info.clone()), None);
+            (
+                [live, draft, creating, failed, stopped, failed_resume]
+                    .into_iter()
+                    .map(Option::unwrap)
+                    .collect::<Vec<_>>(),
+                chat_session,
+            )
         };
         let files: Vec<(&str, String)> = vec![
             ("snapshot-empty.json", snapshot_before),
@@ -3269,6 +3394,43 @@ mod tests {
                 json!({"type":"reply","id":"c9","ok":true,"data":Image { mime_type: Some("image/png".into()), data: "AAAA".into() }}).to_string(),
             ),
             ("conversation-history.json", view.conversation_history(3, 50).to_string()),
+            (
+                // A chat's history across a rotation: the earlier session's message, the divider with its reason, and
+                // the next session's carry-over.
+                "chat-history.json",
+                json!({
+                    "type": "conversation_history",
+                    "session": 1,
+                    "items": [
+                        Item::User {
+                            id: chat_base(0) + 1,
+                            timestamp: Some(1_793_340_000_000),
+                            content: json!("remember solarized"),
+                            delivery: None,
+                        },
+                        Item::Rotation {
+                            id: chat_base(1) - 1,
+                            started_at: 1_793_350_000_000,
+                            reason: Some(crate::chat::Rotation::Clear),
+                        },
+                        Item::Rotation {
+                            id: chat_base(2) - 1,
+                            started_at: 1_793_360_000_000,
+                            reason: None,
+                        },
+                        Item::CarryOver {
+                            id: chat_base(2),
+                            exchanges: vec![Exchange {
+                                user: "remember solarized".into(),
+                                assistant: "Saved.".into(),
+                            }],
+                            ended: Some(1_793_340_000_500),
+                        },
+                    ],
+                    "has_more": false,
+                })
+                .to_string(),
+            ),
             ("snapshot-compacted.json", {
                 // Two compactions: one this view saw end (its estimate after), and one from before (its count before
                 // only).
@@ -3483,8 +3645,8 @@ mod tests {
                     },
                     updated_at: 6,
                 }],
-                // Epic #10 with its own session 7: its Task #12's session 8, and parent Task #13 (session 9) with its
-                // subtask's session 10, nested.
+                // Epic #10, headed by its chat 3, with its own earlier session 7, its Task #12's session 8, and parent
+                // Task #13 (no chat yet) with its own session 9 and its subtask's session 10, nested.
                 "groups": [crate::session::groups::SessionGroup {
                     parent: crate::session::groups::GroupParent {
                         id: "github:me/app#10".into(),
@@ -3492,8 +3654,9 @@ mod tests {
                         title: "Login rework".into(),
                         kind: crate::relations::ParentKind::Epic,
                     },
-                    session: Some(7),
+                    chat: Some(3),
                     children: vec![
+                        crate::session::groups::GroupChild::Session { session: 7 },
                         crate::session::groups::GroupChild::Session { session: 8 },
                         crate::session::groups::GroupChild::Group {
                             group: Box::new(crate::session::groups::SessionGroup {
@@ -3503,12 +3666,53 @@ mod tests {
                                     title: "Sessions API".into(),
                                     kind: crate::relations::ParentKind::Task,
                                 },
-                                session: Some(9),
-                                children: vec![crate::session::groups::GroupChild::Session { session: 10 }],
+                                chat: None,
+                                children: vec![
+                                    crate::session::groups::GroupChild::Session { session: 9 },
+                                    crate::session::groups::GroupChild::Session { session: 10 },
+                                ],
                             }),
                         },
                     ],
-                }]})
+                }],
+                // The app's chat (never used), a favorite project's chat running in session 11, and Epic #10's.
+                "chats": [
+                    crate::daemon::ChatEntry {
+                        chat: 1,
+                        scope: crate::chat::ChatScope::App,
+                        name: "Piton".into(),
+                        parent: None,
+                        session: None,
+                        message_at: None,
+                        favorite: false,
+                    },
+                    crate::daemon::ChatEntry {
+                        chat: 2,
+                        scope: crate::chat::ChatScope::Project { source: "/Users/me/Projects/app".into() },
+                        name: "app's Agent".into(),
+                        parent: None,
+                        session: chat_session.clone(),
+                        message_at: Some(1_793_350_000_000),
+                        favorite: true,
+                    },
+                    crate::daemon::ChatEntry {
+                        chat: 3,
+                        scope: crate::chat::ChatScope::Parent {
+                            source: "/Users/me/Projects/app".into(),
+                            item: crate::relations::TrackerItem {
+                                id: "github:me/app#10".parse().unwrap(),
+                                reference: Some("#10".into()),
+                                title: "Login rework".into(),
+                                url: None,
+                            },
+                        },
+                        name: "Login rework".into(),
+                        parent: Some(crate::relations::ParentKind::Epic),
+                        session: None,
+                        message_at: Some(1_793_340_000_000),
+                        favorite: false,
+                    },
+                ]})
                 .to_string(),
             ),
             (
@@ -3521,6 +3725,7 @@ mod tests {
                             name: "app".into(),
                             workflows: crate::daemon::WorkflowsState::Ready,
                             tracker: crate::daemon::TrackerState::Available,
+                            first_open: false,
                         },
                     },
                     crate::daemon::ProjectOpen::Ready {
@@ -3530,6 +3735,7 @@ mod tests {
                             name: "new".into(),
                             workflows: crate::daemon::WorkflowsState::NotSetUp,
                             tracker: crate::daemon::TrackerState::None,
+                            first_open: true,
                         },
                     },
                 ])
@@ -3575,6 +3781,12 @@ mod tests {
                             checkout: crate::session::ListedCheckout::Source,
                             updated_at: 3,
                         },
+                        crate::daemon::ProjectHistoryEntry::Chat {
+                            chat: 4,
+                            name: "Endless chats".into(),
+                            parent: Some(crate::relations::ParentKind::Epic),
+                            updated_at: 2,
+                        },
                     ],
                     has_more: true,
                 })
@@ -3605,6 +3817,10 @@ mod tests {
                             fate: crate::daemon::SessionFate::Removed,
                         },
                     ],
+                    chat: Some(crate::daemon::DeleteCheckChat {
+                        chat: 4,
+                        name: "Fix login".into(),
+                    }),
                     leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
                     seen: crate::daemon::DeleteSeen {
                         sessions: vec![7, 11, 15],
@@ -3703,11 +3919,11 @@ mod tests {
                     },
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
-                        "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"command_palette\", \"command+p\" = false }\n\n\
+                        "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\noverride = true\n\
-                         bindings = { j = \"next_session\", \"Command+J x\" = \"stop_session\" }\n\n\
-                         [[keyboard.shortcuts]]\ncontext = [\"picker\", \"projects\"]\n\
-                         bindings = { return = { project = \"project_choose\", folder = false } }\n",
+                         bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\" }\n\n\
+                         [[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\n\
+                         bindings = { return = { project = \"project_picker.choose_project\", folder = false } }\n",
                     )
                     .unwrap()
                     .keyboard
@@ -3813,6 +4029,17 @@ mod tests {
                         .map(|(context, kinds)| (*context, *kinds))
                         .collect::<std::collections::BTreeMap<_, _>>(),
                     "actions": crate::config::KEYBOARD_ACTIONS,
+                    // What each action does, and the context it runs in, from its name.
+                    "descriptions": crate::config::KEYBOARD_ACTIONS
+                        .iter()
+                        .map(|name| {
+                            let action = crate::config::ActionName::parse(name).unwrap();
+                            (
+                                (*name).to_string(),
+                                json!({"context": action.context(), "description": action.description()}),
+                            )
+                        })
+                        .collect::<serde_json::Map<String, Value>>(),
                     "modifiers": crate::config::Modifier::ALL.map(crate::config::Modifier::name),
                     "keys": crate::config::KEY_NAMES,
                 })
@@ -3901,6 +4128,52 @@ mod tests {
             ],
         );
         json!({"items": view.items, "entries": entries::spans(&view.items)}).to_string()
+    }
+
+    /// The chat extension's carry-over is a typed item with its exchanges, live and rebuilt from its entry; any other
+    /// custom message passes through; a chat view numbers from its base and keeps it across a rebuild.
+    #[test]
+    fn a_carry_over_is_its_own_item_and_a_chat_view_numbers_from_its_base() {
+        let details = json!({"exchanges": [{"user": "hi", "assistant": "hello"}], "ended": 5});
+        let mut view = View::numbered_from(1, chat_base(1));
+        apply_all(
+            &mut view,
+            vec![
+                json!({"type":"message_end","message":{"role":"custom","customType":"piton-chat-carry-over",
+                    "content":"<previous_conversation>","display":true,"details":details,"timestamp":6}}),
+                json!({"type":"message_end","message":{"role":"custom","customType":"other","content":"x",
+                    "display":true,"timestamp":7}}),
+            ],
+        );
+        let items = view.snapshot(50)["items"].clone();
+        assert_eq!(items[0]["type"], "carry_over");
+        assert_eq!(items[0]["exchanges"][0]["assistant"], "hello");
+        assert_eq!(items[0]["ended"], 5);
+        assert_eq!(items[0]["id"], chat_base(1), "numbered from the chat's base");
+        assert_eq!(items[1]["type"], "other");
+        view.begin_reset();
+        view.finish_reset(
+            &entries(vec![
+                json!({"type":"custom_message","id":"a","parentId":null,"customType":"piton-chat-carry-over",
+                "content":"<previous_conversation>","display":true,"details":details,"timestamp":6}),
+            ]),
+            &[],
+        );
+        let rebuilt = view.snapshot(50);
+        assert_eq!(rebuilt["items"][0]["type"], "carry_over");
+        assert!(
+            rebuilt["items"][0]["id"].as_u64().unwrap() >= chat_base(1),
+            "still in its range"
+        );
+        assert_eq!(rebuilt["first_id"], chat_base(1));
+        // A rotation numbers the next conversation from the next base.
+        view.number_next_from(chat_base(2));
+        view.begin_reset();
+        view.finish_reset(&entries(vec![]), &[]);
+        view.set_earlier(true);
+        let next = view.snapshot(50);
+        assert_eq!(next["first_id"], chat_base(2));
+        assert_eq!(next["has_more"], true, "the earlier sessions are there");
     }
 
     #[test]

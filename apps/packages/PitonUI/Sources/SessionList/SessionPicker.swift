@@ -1,12 +1,12 @@
 import PitonKit
 import SwiftUI
 
-/// The session picker (⌘T): a picker over the live sessions and the drafts (`Store.switchable`): needing input first,
-/// then drafts, then working, then idle, the latest activity first within each. A row is the session's title (a
-/// draft's first line) over its project and, when it's for one, its tracker item's reference (`app · #12`), with its
-/// status on the right in the status's color; a search matches the title, then the project, the checkout, and the
-/// reference. ↩ shows the session or opens the draft. The list is taken as the picker opens, so rows don't move under
-/// the user while they choose.
+/// The session picker (⌘T): one list of the chats, live sessions, and drafts (`Store.switchable`): what needs the user
+/// first (needing input, then drafts), then working, then idle, then the chats that aren't running, the latest activity
+/// first within each. A row is its title (a draft's first line, a chat's name) over its project and, when it's for
+/// one, its tracker item's reference (`app · #12`), with its kind tag and status on the right; a search matches the
+/// title, then the project, the checkout, and the reference. ↩ shows the session or chat, or opens the draft. The list
+/// is taken as the picker opens, so rows don't move under the user while they choose.
 struct SessionPicker: View {
     let handler: ActionHandler
     @State private var model: PickerModel
@@ -24,22 +24,36 @@ struct SessionPicker: View {
     private static func page(handler: ActionHandler) -> PickerPage {
         let items = handler.store.switchable.map { row in item(row, handler: handler) }
         return PickerPage(
-            title: "Sessions", placeholder: "Search sessions", sections: [PickerSection(nil, items: items)],
-            empty: "No running sessions or drafts")
+            context: .sessionPicker, title: "Switch", placeholder: "Search chats and sessions",
+            sections: [PickerSection(nil, items: items)], empty: "No chats, running sessions, or drafts")
     }
 
     @MainActor
     private static func item(_ row: Switchable, handler: ActionHandler) -> PickerItem {
-        let project = URL(fileURLWithPath: row.project).lastPathComponent
+        let project = row.project.map { URL(fileURLWithPath: $0).lastPathComponent }
         switch row {
+        case .chat(let chat):
+            let reference: String? = if case .parent(_, let item) = chat.scope { item.reference } else { nil }
+            let status: [PickerAccessory] = chat.live.map { [.badge($0.status.label, tone($0.status))] } ?? []
+            return PickerItem(
+                id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference),
+                systemImage: chat.scope == .app ? "sparkle" : "bubble.left",
+                accessories: [.badge(kind(chat), .quiet)] + status,
+                keywords: [project, reference].compactMap { $0 },
+                actions: [
+                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
+                        handler?.switchingSession = false
+                        handler?.select(chat: chat.chat)
+                    }
+                ])
         case .session(let session, let live):
             let reference = session.item?.reference
             return PickerItem(
-                id: row.id, title: session.displayTitle, subtitle: subtitle(project, reference),
-                accessories: [.badge(live.status.label, tone(live.status))],
-                keywords: [project, session.checkout.label] + [reference].compactMap { $0 },
+                id: row.id, title: session.displayTitle, subtitle: subtitle(project ?? "", reference),
+                accessories: [.badge("Session", .quiet), .badge(live.status.label, tone(live.status))],
+                keywords: [project, session.checkout.label, reference].compactMap { $0 },
                 actions: [
-                    PickerAction(.sessionShow, title: "Show", systemImage: "arrow.right") { [weak handler] in
+                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
                         handler?.switchingSession = false
                         handler?.select(session.key)
                     }
@@ -49,14 +63,23 @@ struct SessionPicker: View {
             let reference = prompt?.session.item?.reference
             return PickerItem(
                 id: row.id, title: draft.text.split(separator: "\n").first.map(String.init) ?? "New session",
-                subtitle: subtitle(project, reference), accessories: [.badge("Draft", .quiet)],
-                keywords: [project] + [prompt?.session.checkout.label, reference].compactMap { $0 },
+                subtitle: subtitle(project ?? "", reference), accessories: [.badge("Draft", .quiet)],
+                keywords: [project, prompt?.session.checkout.label, reference].compactMap { $0 },
                 actions: [
-                    PickerAction(.sessionShow, title: "Open", systemImage: "arrow.right") { [weak handler] in
+                    PickerAction(.showSession, title: "Open", systemImage: "arrow.right") { [weak handler] in
                         handler?.switchingSession = false
                         if let prompt { handler?.selected = .newSession(prompt) }
                     }
                 ])
+        }
+    }
+
+    /// A chat's kind tag: App, Project, or its parent's kind.
+    private static func kind(_ chat: ChatEntry) -> String {
+        switch chat.scope {
+        case .app: "App"
+        case .project: "Project"
+        case .parent: chat.parentKind?.label ?? "Chat"
         }
     }
 

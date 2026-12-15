@@ -6,84 +6,346 @@
     "prompt",
     "new_session_prompt",
     "inspector",
-    "projects",
-    "tracker",
-    "workers",
+    "session_picker",
+    "project_picker",
+    "tracker_picker",
+    "worker_picker",
     "command_palette"
   ],
   "row_kinds": {
-    "projects": [
+    "project_picker": [
       "project",
       "folder"
     ],
-    "tracker": [
+    "tracker_picker": [
       "new",
       "started"
     ]
   },
   "actions": [
-    "new_session",
-    "new_session_from_tracker",
-    "new_session_in_current_project",
-    "new_session_from_tracker_in_current_project",
-    "change_project",
-    "rename_session",
-    "stop_session",
-    "refresh_credentials",
-    "command_palette",
-    "switch_session",
-    "next_session",
-    "previous_session",
-    "picker_show_actions",
-    "picker_show_menu",
-    "session_show",
-    "project_choose",
-    "project_prompt_in_new_worker",
-    "project_prompt_in_source",
-    "project_pick_tracker_issue",
-    "project_prompt_in_existing_worker",
-    "project_toggle_favorite",
-    "project_select_parent_folder",
-    "folder_toggle",
-    "folder_open",
-    "folder_close",
-    "copy_absolute_path",
-    "copy_home_relative_path",
-    "copy_folder_name",
-    "item_start_session",
-    "item_edit_prompt",
-    "item_switch_to_session",
-    "item_prompt_in_its_worker",
-    "item_open_page",
-    "item_copy_link",
-    "item_open_board_page",
-    "item_copy_board_link",
-    "tracker_prompt_in_new_worker",
-    "tracker_next_tab",
-    "tracker_previous_tab",
-    "worker_prompt_here",
-    "palette_run_command",
-    "change_model",
-    "change_thinking",
-    "change_checkout",
-    "change_runtime",
-    "attach_images",
-    "focus_images",
-    "steer",
-    "follow_up",
-    "edit_queued",
-    "cancel_edit",
-    "scroll_line_up",
-    "scroll_line_down",
-    "scroll_lines_up",
-    "scroll_lines_down",
-    "scroll_to_bottom",
-    "scroll_to_first_response",
-    "scroll_to_last_response",
-    "close_inspector",
-    "toggle_inspector_view",
-    "copy_inspected"
+    "app.start_session",
+    "app.start_session_from_tracker",
+    "app.start_session_in_current_project",
+    "app.start_session_from_tracker_in_current_project",
+    "app.rename_session",
+    "app.stop_session",
+    "app.clear_context",
+    "app.edit_chat_memory",
+    "app.open_floating_chat",
+    "app.refresh_credentials",
+    "app.open_command_palette",
+    "app.switch_session",
+    "app.select_next_session",
+    "app.select_previous_session",
+    "picker.show_actions",
+    "picker.show_menu",
+    "picker.change_project",
+    "session_picker.show_session",
+    "project_picker.choose_project",
+    "project_picker.open_prompt_in_new_worker",
+    "project_picker.open_prompt_in_source",
+    "project_picker.pick_tracker_issue",
+    "project_picker.open_prompt_in_existing_worker",
+    "project_picker.toggle_favorite",
+    "project_picker.select_parent_folder",
+    "project_picker.toggle_folder",
+    "project_picker.open_folder",
+    "project_picker.close_folder",
+    "project_picker.copy_absolute_path",
+    "project_picker.copy_home_relative_path",
+    "project_picker.copy_folder_name",
+    "tracker_picker.start_item_session",
+    "tracker_picker.edit_item_prompt",
+    "tracker_picker.switch_to_item_session",
+    "tracker_picker.open_prompt_in_item_worker",
+    "tracker_picker.open_item_page",
+    "tracker_picker.copy_item_link",
+    "tracker_picker.open_item_board_page",
+    "tracker_picker.copy_item_board_link",
+    "tracker_picker.open_prompt_in_new_worker",
+    "tracker_picker.select_next_tab",
+    "tracker_picker.select_previous_tab",
+    "worker_picker.open_prompt",
+    "command_palette.run_command",
+    "prompt.change_model",
+    "prompt.change_thinking",
+    "new_session_prompt.change_checkout",
+    "new_session_prompt.change_runtime",
+    "prompt.attach_images",
+    "prompt.select_images",
+    "prompt.send_or_steer",
+    "prompt.send_or_follow_up",
+    "prompt.edit_last_queued",
+    "prompt.cancel_edit",
+    "conversation.scroll_line_up",
+    "conversation.scroll_line_down",
+    "conversation.scroll_lines_up",
+    "conversation.scroll_lines_down",
+    "conversation.scroll_to_bottom",
+    "conversation.scroll_to_first_response",
+    "conversation.scroll_to_last_response",
+    "inspector.close",
+    "inspector.toggle_view",
+    "inspector.copy"
   ],
+  "descriptions": {
+    "app.start_session": {
+      "context": "app",
+      "description": "Picks a project, then opens an empty prompt in its default checkout."
+    },
+    "app.start_session_from_tracker": {
+      "context": "app",
+      "description": "Picks a project, then lists its tracker issues."
+    },
+    "app.start_session_in_current_project": {
+      "context": "app",
+      "description": "Opens an empty prompt for the project on screen."
+    },
+    "app.start_session_from_tracker_in_current_project": {
+      "context": "app",
+      "description": "Lists the tracker issues of the project on screen."
+    },
+    "app.rename_session": {
+      "context": "app",
+      "description": "Renames the selected session."
+    },
+    "app.stop_session": {
+      "context": "app",
+      "description": "Stops the selected session (or chat's session), after asking."
+    },
+    "app.clear_context": {
+      "context": "app",
+      "description": "Starts the selected app or project chat on a new session, the last exchanges carried over."
+    },
+    "app.edit_chat_memory": {
+      "context": "app",
+      "description": "Opens the selected chat's memory editor."
+    },
+    "app.open_floating_chat": {
+      "context": "app",
+      "description": "Opens a chat over the window without leaving what's open."
+    },
+    "app.refresh_credentials": {
+      "context": "app",
+      "description": "Clears rotated secrets from the credential proxy and restarts the sessions that use them."
+    },
+    "app.open_command_palette": {
+      "context": "app",
+      "description": "Opens the command palette."
+    },
+    "app.switch_session": {
+      "context": "app",
+      "description": "Opens the session picker: chats, sessions, and drafts."
+    },
+    "app.select_next_session": {
+      "context": "app",
+      "description": "Selects the next row in the sidebar."
+    },
+    "app.select_previous_session": {
+      "context": "app",
+      "description": "Selects the previous row in the sidebar."
+    },
+    "picker.show_actions": {
+      "context": "picker",
+      "description": "Lists the selected row's actions."
+    },
+    "picker.show_menu": {
+      "context": "picker",
+      "description": "Opens the picker's own menu."
+    },
+    "picker.change_project": {
+      "context": "picker",
+      "description": "In the new-session flow: shows the projects over the current step."
+    },
+    "session_picker.show_session": {
+      "context": "session_picker",
+      "description": "Shows the selected chat or session, or opens the selected draft."
+    },
+    "project_picker.choose_project": {
+      "context": "project_picker",
+      "description": "Goes on with the selected project, where the flow's trigger asked."
+    },
+    "project_picker.open_prompt_in_new_worker": {
+      "context": "project_picker",
+      "description": "Opens an empty prompt for the project in a new worker."
+    },
+    "project_picker.open_prompt_in_source": {
+      "context": "project_picker",
+      "description": "Opens an empty prompt for the project in its source checkout."
+    },
+    "project_picker.pick_tracker_issue": {
+      "context": "project_picker",
+      "description": "Lists the project's tracker issues."
+    },
+    "project_picker.open_prompt_in_existing_worker": {
+      "context": "project_picker",
+      "description": "Lists the project's workers, to open a prompt in one."
+    },
+    "project_picker.toggle_favorite": {
+      "context": "project_picker",
+      "description": "Adds the project to the favorites, or removes it."
+    },
+    "project_picker.select_parent_folder": {
+      "context": "project_picker",
+      "description": "Selects the folder the project is in."
+    },
+    "project_picker.toggle_folder": {
+      "context": "project_picker",
+      "description": "Opens or closes the selected folder."
+    },
+    "project_picker.open_folder": {
+      "context": "project_picker",
+      "description": "Opens the selected folder."
+    },
+    "project_picker.close_folder": {
+      "context": "project_picker",
+      "description": "Closes the selected folder."
+    },
+    "project_picker.copy_absolute_path": {
+      "context": "project_picker",
+      "description": "Copies the project's or folder's path."
+    },
+    "project_picker.copy_home_relative_path": {
+      "context": "project_picker",
+      "description": "Copies the path from the home folder (`~/…`)."
+    },
+    "project_picker.copy_folder_name": {
+      "context": "project_picker",
+      "description": "Copies the project's or folder's name."
+    },
+    "tracker_picker.start_item_session": {
+      "context": "tracker_picker",
+      "description": "Starts a session for the new item from its prompt."
+    },
+    "tracker_picker.edit_item_prompt": {
+      "context": "tracker_picker",
+      "description": "Opens the new item's prompt to edit before sending."
+    },
+    "tracker_picker.switch_to_item_session": {
+      "context": "tracker_picker",
+      "description": "Shows the latest session of the started item's worker."
+    },
+    "tracker_picker.open_prompt_in_item_worker": {
+      "context": "tracker_picker",
+      "description": "Opens an empty prompt in the started item's worker."
+    },
+    "tracker_picker.open_item_page": {
+      "context": "tracker_picker",
+      "description": "Opens the item's page in the browser."
+    },
+    "tracker_picker.copy_item_link": {
+      "context": "tracker_picker",
+      "description": "Copies the item's link."
+    },
+    "tracker_picker.open_item_board_page": {
+      "context": "tracker_picker",
+      "description": "Opens the item's GitHub Project board pane in the browser."
+    },
+    "tracker_picker.copy_item_board_link": {
+      "context": "tracker_picker",
+      "description": "Copies the item's board pane link."
+    },
+    "tracker_picker.open_prompt_in_new_worker": {
+      "context": "tracker_picker",
+      "description": "Opens an empty prompt for the project in a new worker, without an item."
+    },
+    "tracker_picker.select_next_tab": {
+      "context": "tracker_picker",
+      "description": "Selects the next tab (Priority, Recent)."
+    },
+    "tracker_picker.select_previous_tab": {
+      "context": "tracker_picker",
+      "description": "Selects the previous tab."
+    },
+    "worker_picker.open_prompt": {
+      "context": "worker_picker",
+      "description": "Opens an empty prompt in the selected worker."
+    },
+    "command_palette.run_command": {
+      "context": "command_palette",
+      "description": "Runs the selected command."
+    },
+    "prompt.change_model": {
+      "context": "prompt",
+      "description": "Opens the prompt box's model menu."
+    },
+    "prompt.change_thinking": {
+      "context": "prompt",
+      "description": "Opens the prompt box's thinking-level menu."
+    },
+    "new_session_prompt.change_checkout": {
+      "context": "new_session_prompt",
+      "description": "Opens the new session's checkout menu."
+    },
+    "new_session_prompt.change_runtime": {
+      "context": "new_session_prompt",
+      "description": "Opens the new session's sandbox-or-host menu."
+    },
+    "prompt.attach_images": {
+      "context": "prompt",
+      "description": "Opens the file picker for images."
+    },
+    "prompt.select_images": {
+      "context": "prompt",
+      "description": "Selects the prompt box's images, to move over and delete."
+    },
+    "prompt.send_or_steer": {
+      "context": "prompt",
+      "description": "Sends the prompt box: a steer while the agent works."
+    },
+    "prompt.send_or_follow_up": {
+      "context": "prompt",
+      "description": "Sends the prompt box: a follow-up while the agent works."
+    },
+    "prompt.edit_last_queued": {
+      "context": "prompt",
+      "description": "In an empty box: opens the queued message closest to it for editing."
+    },
+    "prompt.cancel_edit": {
+      "context": "prompt",
+      "description": "Leaves the queued message open in the box as it was."
+    },
+    "conversation.scroll_line_up": {
+      "context": "conversation",
+      "description": "Scrolls the conversation up one line."
+    },
+    "conversation.scroll_line_down": {
+      "context": "conversation",
+      "description": "Scrolls the conversation down one line."
+    },
+    "conversation.scroll_lines_up": {
+      "context": "conversation",
+      "description": "Scrolls the conversation up 15 lines."
+    },
+    "conversation.scroll_lines_down": {
+      "context": "conversation",
+      "description": "Scrolls the conversation down 15 lines."
+    },
+    "conversation.scroll_to_bottom": {
+      "context": "conversation",
+      "description": "Scrolls to the conversation's end and follows it again."
+    },
+    "conversation.scroll_to_first_response": {
+      "context": "conversation",
+      "description": "Scrolls the latest turn's first response to the top."
+    },
+    "conversation.scroll_to_last_response": {
+      "context": "conversation",
+      "description": "Scrolls the latest turn's last response to the top."
+    },
+    "inspector.close": {
+      "context": "inspector",
+      "description": "Closes the Inspector."
+    },
+    "inspector.toggle_view": {
+      "context": "inspector",
+      "description": "Switches the Inspector between its views (a diagram's drawing and source)."
+    },
+    "inspector.copy": {
+      "context": "inspector",
+      "description": "Copies what the Inspector shows."
+    }
+  },
   "modifiers": [
     "control",
     "option",

@@ -25,12 +25,16 @@ public struct Snapshot: Codable, Sendable, Hashable {
     public let seq: UInt64
     public let items: [Item]
     public let hasMore: Bool
+    /// The first id the view numbers its items from: where an older page starts when the snapshot has no items (a
+    /// chat's new session before its first message, with earlier sessions before it).
+    public let firstID: ItemID
     /// Absent until the daemon has published the session's state.
     public let state: ViewState?
 
     enum CodingKeys: String, CodingKey {
         case session, view, seq, items, state
         case hasMore = "has_more"
+        case firstID = "first_id"
     }
 }
 
@@ -115,54 +119,82 @@ public enum Reply: Sendable, Hashable {
     }
 }
 
-/// The session list: every session, and the drafts of sessions not created yet (newest first).
+/// The session list: every session, the drafts of sessions not created yet (newest first), and the chats.
 public struct SessionList: Decodable, Sendable, Hashable {
     public let sessions: [SessionEntry]
     public let drafts: [Draft]
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public let groups: [SessionGroup]
+    /// The chats: the app's first, then by name.
+    public let chats: [ChatEntry]
 
-    public init(sessions: [SessionEntry], drafts: [Draft], groups: [SessionGroup] = []) {
+    public init(sessions: [SessionEntry], drafts: [Draft], groups: [SessionGroup] = [], chats: [ChatEntry] = []) {
         self.sessions = sessions
         self.drafts = drafts
         self.groups = groups
+        self.chats = chats
     }
 
-    private enum Keys: String, CodingKey { case sessions, drafts, groups }
+    private enum Keys: String, CodingKey { case sessions, drafts, groups, chats }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         sessions = try c.decode([SessionEntry].self, forKey: .sessions)
         drafts = try c.decodeIfPresent([Draft].self, forKey: .drafts) ?? []
         groups = try c.decodeIfPresent([SessionGroup].self, forKey: .groups) ?? []
+        chats = try c.decodeIfPresent([ChatEntry].self, forKey: .chats) ?? []
     }
 }
 
-/// Sessions under their parent: an Epic with its Tasks' sessions, or a parent Task with its subtasks'. A parent Task
-/// under an Epic is a group nested in the Epic's. The daemon decides membership; the list draws each parent as a larger
-/// card holding its children's cards.
+/// Sessions under their parent: an Epic with its own and its Tasks' sessions, or a parent Task with its own and its
+/// subtasks'. A parent Task under an Epic is a group nested in the Epic's. The daemon decides membership; the list
+/// draws each group as its parent's chat (or a header) with its children indented under it.
 public struct SessionGroup: Decodable, Sendable, Hashable, Identifiable {
     public let parent: Parent
-    /// The parent's own session, drawn as the group's top card; nil when it has none.
-    public let session: SessionKey?
-    /// What it holds: its children's sessions, and nested groups.
+    /// The parent's chat, the group's head; nil when it has none yet.
+    public let chat: ChatID?
+    /// What it holds: its own and its children's sessions, and nested groups.
     public let children: [Child]
 
     public var id: String { parent.id }
 
-    public init(parent: Parent, session: SessionKey?, children: [Child]) {
+    public init(parent: Parent, chat: ChatID?, children: [Child]) {
         self.parent = parent
-        self.session = session
+        self.chat = chat
         self.children = children
     }
 
-    /// Every session key in the group, its own first, then each child's in order, nested groups' included.
+    /// Every session key in the group, in order, nested groups' included.
     public var keys: [SessionKey] {
-        (session.map { [$0] } ?? [])
-            + children.flatMap { child -> [SessionKey] in
+        children.flatMap { child -> [SessionKey] in
+            switch child {
+            case .session(let key): [key]
+            case .group(let group): group.keys
+            }
+        }
+    }
+
+    /// The chat of the nearest group holding session `key`: a nested parent Task's before its Epic's. Nil when no group
+    /// holding it has a chat.
+    public func headChat(holding key: SessionKey) -> ChatID? {
+        for child in children {
+            switch child {
+            case .session(let held) where held == key: return chat
+            case .group(let nested):
+                if nested.keys.contains(key) { return nested.headChat(holding: key) ?? chat }
+            case .session: continue
+            }
+        }
+        return nil
+    }
+
+    /// Every chat heading the group or a nested one.
+    public var chats: [ChatID] {
+        (chat.map { [$0] } ?? [])
+            + children.flatMap { child -> [ChatID] in
                 switch child {
-                case .session(let key): [key]
-                case .group(let group): group.keys
+                case .session: []
+                case .group(let group): group.chats
                 }
             }
     }

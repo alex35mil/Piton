@@ -1,0 +1,253 @@
+//! The chats the apps list: the app's chat, every project's and parent's chat the state database has, a chat for every
+//! favorite project (saved when the configuration names it, so a favorite is always listed), and a chat for every Epic
+//! and parent Task the relations record (saved when one is recorded, so an Epic in progress is listed before its chat's
+//! first message). Each entry carries
+//! the name the apps show, decided here ("Piton", "Kiddo's Agent", a parent's title), its session's entry while it has
+//! one, and when its conversation last moved. Sent with the session list on every change.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::super::{Caller, Daemon};
+use crate::{
+    chat::{Chat, ChatId, ChatScope},
+    relations::{ParentKind, ParentRecord, TrackerItemId},
+    session::{self, SessionEntry, groups::ParentChats, lock},
+};
+
+/// One chat in the apps' list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChatEntry {
+    pub chat: ChatId,
+    pub scope: ChatScope,
+    /// What the apps call it.
+    pub name: String,
+    /// A parent's chat's kind (Epic or parent Task), from the project's relations; none for the others, and for a
+    /// parent the relations don't record (yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ParentKind>,
+    /// Its session's entry, while it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionEntry>,
+    /// When its conversation last moved (its newest message, across its chain), Unix milliseconds; none before its
+    /// first message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_at: Option<u64>,
+    /// A project chat whose project is a favorite: the sidebar lists that project even with nothing running.
+    pub favorite: bool,
+}
+
+/// The name the apps show for a chat of `scope`: "Piton" for the app's; "‹project›'s Agent" for a project's (a bare
+/// apostrophe after a name ending in "s"); a parent's own title.
+pub fn chat_name(scope: &ChatScope) -> String {
+    match scope {
+        ChatScope::App => "Piton".into(),
+        ChatScope::Project { source } => {
+            let project = project_name(source);
+            match project.ends_with('s') || project.ends_with('S') {
+                true => format!("{project}' Agent"),
+                false => format!("{project}'s Agent"),
+            }
+        }
+        ChatScope::Parent { item, .. } => item.title.clone(),
+    }
+}
+
+fn project_name(source: &Path) -> String {
+    source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.display().to_string())
+}
+
+/// When a chat's conversation last moved: its newest message across its chain.
+fn message_at(chat: &Chat) -> Option<u64> {
+    chat.chain.iter().filter_map(|link| link.last_message_at).max()
+}
+
+impl Daemon {
+    /// Every chat the apps list, the app's first, then by name. A chat in History isn't listed.
+    pub fn chat_entries(&self) -> Vec<ChatEntry> {
+        let chats = match lock(&self.state).chats() {
+            Ok(chats) => chats.into_iter().filter(|chat| match chat.place {
+                crate::chat::Place::Listed => true,
+                crate::chat::Place::InHistory { .. } => false,
+            }),
+            Err(e) => {
+                crate::log!("chats: can't read them for the list: {e}");
+                return Vec::new();
+            }
+        };
+        let favorites = self.favorite_sources();
+        let mut parents = std::collections::BTreeMap::new();
+        let mut entries: Vec<ChatEntry> = chats
+            .into_iter()
+            .map(|chat| ChatEntry {
+                name: chat_name(&chat.scope),
+                parent: match &chat.scope {
+                    ChatScope::Parent { source, item } => parents
+                        .entry(source.clone())
+                        .or_insert_with(|| self.parents(source))
+                        .iter()
+                        .find(|p| p.item == item.id)
+                        .map(|p| p.kind),
+                    ChatScope::App | ChatScope::Project { .. } => None,
+                },
+                session: chat.session.and_then(|key| self.session_entry(key)),
+                message_at: message_at(&chat),
+                favorite: match &chat.scope {
+                    ChatScope::Project { source } => favorites.contains(source),
+                    ChatScope::App | ChatScope::Parent { .. } => false,
+                },
+                chat: chat.id,
+                scope: chat.scope,
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            let rank = |scope: &ChatScope| match scope {
+                ChatScope::App => 0,
+                ChatScope::Project { .. } | ChatScope::Parent { .. } => 1,
+            };
+            (rank(&a.scope), a.name.to_lowercase(), a.chat).cmp(&(rank(&b.scope), b.name.to_lowercase(), b.chat))
+        });
+        entries
+    }
+
+    /// The parents' chats, for the session list's groups.
+    pub(in crate::daemon) fn parent_chats(entries: &[ChatEntry]) -> ParentChats {
+        entries
+            .iter()
+            .filter_map(|entry| match &entry.scope {
+                ChatScope::Parent { source, item } => Some(((source.clone(), item.id.clone()), entry.chat)),
+                ChatScope::App | ChatScope::Project { .. } => None,
+            })
+            .collect::<std::collections::BTreeMap<(PathBuf, TrackerItemId), ChatId>>()
+    }
+
+    /// The favorites' source checkouts, as the configuration names them; a favorite that isn't a checkout under the
+    /// roots is left out.
+    fn favorite_sources(&self) -> Vec<PathBuf> {
+        let config = self.config();
+        config
+            .favorites
+            .iter()
+            .map(|f| crate::config::expand_home(f, &config.paths.home))
+            .filter_map(|path| self.project_of(&path, Caller::Apps).ok().map(|(source, _)| source))
+            .collect()
+    }
+
+    /// Saves the app's chat, a chat for every favorite project, and a chat for every recorded Epic and parent Task, each
+    /// that has none, so the list always has them; saving one starts no pi. Run at start, after the configuration
+    /// changes, and after the relations change (each sends the list after). A failure is logged; the list shows what's
+    /// saved.
+    pub(in crate::daemon) fn ensure_listed_chats(&self) {
+        let now = session::now_ms();
+        let favorites = self
+            .favorite_sources()
+            .into_iter()
+            .map(|source| ChatScope::Project { source });
+        let parents = self.recorded_parent_scopes();
+        let scopes: Vec<ChatScope> = std::iter::once(ChatScope::App)
+            .chain(favorites)
+            .chain(parents)
+            .collect();
+        let state = lock(&self.state);
+        for scope in scopes {
+            match state.chat_known(&scope) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => {
+                    crate::log!("chats: can't read {}: {e}", scope.key());
+                    continue;
+                }
+            }
+            if let Err(e) = state.chat_for(&scope, now) {
+                crate::log!("chats: can't save {}: {e}", scope.key());
+            }
+        }
+    }
+
+    /// A chat scope for every Epic and parent Task the relations record as still going (not Done or Canceled), in every
+    /// project. A finished one's chat is listed only if it was saved before (opened, or used).
+    fn recorded_parent_scopes(&self) -> Vec<ChatScope> {
+        let sources = match lock(&self.state).workflow_entity_sources() {
+            Ok(sources) => sources,
+            Err(e) => {
+                crate::log!("chats: can't read the projects with workflow entities: {e}");
+                return Vec::new();
+            }
+        };
+        sources
+            .into_iter()
+            .flat_map(|source| {
+                self.parents(&source)
+                    .into_iter()
+                    .filter(ParentRecord::open)
+                    .map(move |parent| ChatScope::Parent {
+                        source: source.clone(),
+                        item: crate::relations::TrackerItem {
+                            id: parent.item,
+                            reference: parent.reference,
+                            title: parent.title,
+                            url: None,
+                        },
+                    })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(chat_name(&ChatScope::App), "Piton");
+        assert_eq!(
+            chat_name(&ChatScope::Project {
+                source: "/p/kiddo".into()
+            }),
+            "kiddo's Agent"
+        );
+        assert_eq!(
+            chat_name(&ChatScope::Project {
+                source: "/p/Notes".into()
+            }),
+            "Notes' Agent"
+        );
+        assert_eq!(
+            chat_name(&ChatScope::Parent {
+                source: "/p/kiddo".into(),
+                item: crate::relations::TrackerItem {
+                    id: "github:me/kiddo#92".parse().unwrap(),
+                    reference: Some("#92".into()),
+                    title: "Offline mode".into(),
+                    url: None,
+                },
+            }),
+            "Offline mode"
+        );
+    }
+
+    #[test]
+    fn the_last_message_is_the_newest_across_the_chain() {
+        let link = |last: Option<u64>| crate::chat::ChainLink {
+            file: "/f".into(),
+            started_at: 0,
+            reason: None,
+            last_message_at: last,
+            ended_at: None,
+            indexed: false,
+        };
+        let chat = Chat {
+            id: 1,
+            scope: ChatScope::App,
+            session: None,
+            chain: vec![link(Some(5)), link(Some(9)), link(None)],
+            place: crate::chat::Place::Listed,
+        };
+        assert_eq!(message_at(&chat), Some(9));
+    }
+}

@@ -409,6 +409,7 @@ async fn a_session_changes_only_its_project() {
             checkout: f.repo.clone(),
             relation: crate::agent::facts::FactRelation::Source,
         },
+        owner: crate::agent::facts::FactOwner::Standalone,
     }));
     let elsewhere = call(
         &server,

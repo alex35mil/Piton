@@ -24,6 +24,13 @@
         "kind": "source"
       },
       "updated_at": 3
+    },
+    {
+      "kind": "chat",
+      "chat": 4,
+      "name": "Endless chats",
+      "parent": "epic",
+      "updated_at": 2
     }
   ],
   "has_more": true

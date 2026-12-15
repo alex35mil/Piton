@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 /// with a remove button while the box is enabled. A click on an attached image opens the viewer on the box's images, at
 /// it (`open`).
 ///
-/// By keyboard (`focus_images`, ⇧⌘I): the first image is selected (`selection`); ← and → move, ⇧← and ⇧→ extend, ⌘A
+/// By keyboard (`prompt.select_images`, ⇧⌘I): the first image is selected (`selection`); ← and → move, ⇧← and ⇧→ extend, ⌘A
 /// selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 /// (`ImageSelection.press`). Esc, or any other key, ends it and the text has the keys again, as does removing the last
 /// image. The keys reach the selection whatever has SwiftUI's focus: the box routes them (`ImageKeys`) while there's one.

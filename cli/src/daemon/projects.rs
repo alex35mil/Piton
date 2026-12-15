@@ -37,8 +37,8 @@ pub struct Projects {
     pub recent: Vec<ProjectEntry>,
 }
 
-/// One entry of a project's history: a stopped session by its key, an archived one (its worker was deleted), or a pi
-/// file no record has.
+/// One entry of a project's history: a stopped session by its key, an archived one (its worker was deleted), a pi file
+/// no record has, or a parent's chat whose worker was deleted (its whole conversation, restored or deleted by its id).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectHistoryEntry {
@@ -64,6 +64,14 @@ pub enum ProjectHistoryEntry {
         checkout: session::ListedCheckout,
         updated_at: u64,
     },
+    /// `updated_at`: when it moved to History.
+    Chat {
+        chat: crate::chat::ChatId,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<crate::relations::ParentKind>,
+        updated_at: u64,
+    },
 }
 
 impl ProjectHistoryEntry {
@@ -71,7 +79,8 @@ impl ProjectHistoryEntry {
         match self {
             ProjectHistoryEntry::Session { updated_at, .. }
             | ProjectHistoryEntry::Archived { updated_at, .. }
-            | ProjectHistoryEntry::File { updated_at, .. } => *updated_at,
+            | ProjectHistoryEntry::File { updated_at, .. }
+            | ProjectHistoryEntry::Chat { updated_at, .. } => *updated_at,
         }
     }
 }
@@ -99,6 +108,9 @@ pub struct OpenedProject {
     pub name: String,
     pub workflows: WorkflowsState,
     pub tracker: TrackerState,
+    /// Piton has never worked in it: no session was ever created there and its chat never had a message (a favorite's
+    /// chat is saved before it's used). The apps open its chat instead of a new session's prompt.
+    pub first_open: bool,
 }
 
 /// Whether the project uses workflows: off, on but not set up for it (no `.piton/` configuration in its source
@@ -185,6 +197,11 @@ impl Daemon {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| source.display().to_string());
+        let first_open = {
+            let state = lock(&self.state);
+            !state.project_used(&source)?
+                && !state.chat_used(&crate::chat::ChatScope::Project { source: source.clone() })?
+        };
         Ok(ProjectOpen::Ready {
             project: OpenedProject {
                 defaults,
@@ -192,6 +209,7 @@ impl Daemon {
                 name,
                 workflows,
                 tracker,
+                first_open,
             },
         })
     }
@@ -416,6 +434,11 @@ impl Daemon {
             });
         }
         entries.extend(summaries);
+        entries.extend(
+            self.retired_chats(&source)
+                .into_iter()
+                .filter(|e| older(e.updated_at())),
+        );
         entries.sort_by_key(|e| std::cmp::Reverse(e.updated_at()));
         let has_more = entries.len() > limit;
         let sessions = entries.into_iter().take(limit).collect();

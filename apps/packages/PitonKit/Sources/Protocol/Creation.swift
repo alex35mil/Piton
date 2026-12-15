@@ -62,26 +62,29 @@ public enum TrustDecision: String, Sendable {
     case declined
 }
 
-/// What creating a session came to: a session (a draft, or running its steps when submitted at once), or the
-/// repository's trust question first.
+/// What creating a session came to: a session (a draft, or running its steps when submitted at once), the parent's chat
+/// the first prompt went to (the daemon decided the item is an Epic's or a parent Task's), or the repository's trust
+/// question first.
 public enum CreateOutcome: Sendable, Hashable {
     case created(SessionEntry)
+    case chat(ChatID)
     case trustNeeded(TrustNeeded)
 
-    /// The created session; throws when the repository needed trust (for callers that create only where nothing is
-    /// left to decide, such as tests in a scratch checkout).
+    /// The created session; throws when the repository needed trust or the prompt went to a chat (for callers that
+    /// create only where nothing is left to decide, such as tests in a scratch checkout).
     public func session() throws -> SessionEntry {
         switch self {
         case .created(let entry): entry
+        case .chat(let chat): throw Connection.RequestError.refused("it started in chat \(chat)")
         case .trustNeeded(let needed): throw Connection.RequestError.refused("\(needed.source) needs your trust first")
         }
     }
 
-    /// The created session's key; nil when the repository needed trust.
+    /// The created session's key; nil when the repository needed trust or the prompt went to a chat.
     public var created: SessionKey? {
         switch self {
         case .created(let entry): entry.key
-        case .trustNeeded: nil
+        case .chat, .trustNeeded: nil
         }
     }
 }
