@@ -391,15 +391,15 @@ mod tests {
     /// A chat follows the defaults until the user sets its gates; a save of its chain from an older copy keeps them.
     #[test]
     fn a_chat_s_gates_are_kept_apart_from_its_chain() {
-        use crate::session::gates::{GateMode, Gates};
+        use crate::session::gates::Gates;
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
         let mut stale = state.chat_for(&ChatScope::App, 1).unwrap();
         assert_eq!(stale.gates, None, "the configured defaults until the user chooses");
         let unattended = Gates {
-            plan: GateMode::Proceed,
-            submit: GateMode::Proceed,
-            ship: GateMode::Proceed,
+            plan: false,
+            submit: false,
+            ship: false,
         };
         state.set_chat_gates(stale.id, unattended).unwrap();
         stale.session = Some(3);

@@ -200,6 +200,16 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             });
             send(&mut write, &answer).await;
         }
+        Authorized::SessionStart { session, ask } => {
+            // Closing the connection before the user's answer withdraws the question; once approved, the start runs as
+            // its own task to the end (`session_starts.rs`).
+            tokio::select! {
+                response = super::session_starts::serve(daemon.clone(), session, ask) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
     }
 }
 

@@ -31,8 +31,7 @@ pub struct RecentProject {
     pub last_used: u64,
 }
 
-const COLUMNS: &str =
-    "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer, owner, gates";
+const COLUMNS: &str = "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer, owner, gates, started_by";
 
 impl State {
     fn encoding(&self, reason: String) -> StateError {
@@ -52,9 +51,10 @@ impl State {
         self.conn()
             .execute(
                 &format!(
-                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
                      ON CONFLICT (key) DO UPDATE SET project = ?2, runtime = ?3, title = ?4, item = ?5, placement = ?6, \
-                     created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10, owner = ?11, gates = ?12"
+                     created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10, owner = ?11, gates = ?12, \
+                     started_by = ?13"
                 ),
                 params![
                     record.key as i64,
@@ -69,6 +69,7 @@ impl State {
                     self.json(&record.reviewer)?,
                     self.json(&record.owner)?,
                     self.json(&record.gates)?,
+                    self.json(&record.started_by)?,
                 ],
             )
             .map_err(|source| sqlite(self.path(), source))?;
@@ -236,6 +237,8 @@ impl State {
             title: row.title,
             reviewer: serde_json::from_str(&row.reviewer).map_err(|e| self.encoding(e.to_string()))?,
             gates: serde_json::from_str(&row.gates).map_err(|e| self.encoding(format!("session gates: {e}")))?,
+            started_by: serde_json::from_str(&row.started_by)
+                .map_err(|e| self.encoding(format!("session started_by: {e}")))?,
             item,
             placement,
             created_at: row.created_at as u64,
@@ -266,6 +269,7 @@ struct Row {
     reviewer: String,
     owner: String,
     gates: String,
+    started_by: String,
 }
 
 impl Row {
@@ -283,6 +287,7 @@ impl Row {
             reviewer: row.get(9)?,
             owner: row.get(10)?,
             gates: row.get(11)?,
+            started_by: row.get(12)?,
         })
     }
 }
@@ -315,6 +320,7 @@ mod tests {
             runtime: SessionRuntime::Host,
             reviewer: Default::default(),
             gates: Default::default(),
+            started_by: Default::default(),
             title: Some("Fix login".into()),
             item: Some(TrackerItem {
                 id: "github:o/r#1".parse().unwrap(),

@@ -1195,6 +1195,35 @@ impl State {
         }
     }
 
+    /// The item an entity in `source` is for whose reference (`#12`, `ENG-12`) or link is `reference`, with the entity's
+    /// kind when it's started; none when no entity there is for such an item.
+    pub fn workflow_entity_item(
+        &self,
+        source: &Path,
+        reference: &str,
+    ) -> Result<Option<(TrackerItem, Option<WorkflowEntityKind>)>> {
+        let tx = self.transaction()?;
+        let id: Option<String> = tx
+            .tx
+            .query_row(
+                "SELECT i.id FROM workflow_entities e JOIN tracker_items i ON i.id = e.tracker_item \
+                 WHERE e.source = ?1 AND (i.reference = ?2 OR i.url = ?2) ORDER BY e.id LIMIT 1",
+                params![source.to_string_lossy(), reference],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| tx.sql(e))?;
+        let Some(id) = id.and_then(|id| TrackerItemId::parse(&id)) else {
+            return Ok(None);
+        };
+        let item = tx.tracker_item_view(&id.to_string())?.item;
+        let kind = match tx.workflow_entity_by_tracker_item(source, &id)? {
+            Some(row) => tx.kind(&row)?,
+            None => None,
+        };
+        Ok(Some((item, kind)))
+    }
+
     /// An item with its kept Status and Phase; none when the relations never saw it.
     pub fn tracker_item(&self, item: &TrackerItemId) -> Result<Option<TrackerItemView>> {
         let tx = self.transaction()?;

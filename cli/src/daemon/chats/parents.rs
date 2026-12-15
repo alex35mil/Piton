@@ -84,13 +84,15 @@ impl Daemon {
     }
 
     /// Starts an Epic's or a parent Task's item in its chat: opens the chat (the scope is checked as `chat.open` checks
-    /// it) and sends `text` as its message, which creates its session the first time. The chat's id.
+    /// it) and sends `text` as its message, which creates its session the first time, with `first`'s models when given
+    /// (an agent's start). The chat's id.
     pub(in crate::daemon) async fn start_in_parent_chat(
         self: &Arc<Self>,
         source: &Path,
         item: TrackerItem,
         text: String,
         draft: Option<session::DraftKey>,
+        first: Option<crate::pi::models::ModelChoice>,
     ) -> Result<crate::chat::ChatId, RouteError> {
         let scope = ChatScope::Parent {
             source: source.to_path_buf(),
@@ -110,7 +112,7 @@ impl Daemon {
         .map_err(chat_error)?;
         let message = format!("start-{}", session::now_ms());
         // Boxed: the chat's first message creates its session through the same route (as the chat's, never rerouted).
-        Box::pin(self.chat_send(opened, message, text, session::SendMode::Prompt, draft))
+        Box::pin(self.chat_send_first(opened, message, text, session::SendMode::Prompt, draft, first))
             .await
             .map_err(chat_error)?;
         crate::log!("chat {opened}: started with its item's first prompt");

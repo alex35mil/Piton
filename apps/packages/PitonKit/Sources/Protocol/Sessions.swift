@@ -8,37 +8,32 @@ public enum SessionRuntime: String, Codable, Sendable {
     case host
 }
 
-/// What the workflow does at one gate: stop and ask the user, or go on without asking.
-public enum GateMode: String, Codable, Sendable, Hashable, CaseIterable {
-    case wait
-    case proceed
-}
-
-/// Which workflow gates wait for the user in a session or a chat: chosen by whoever starts it, changed only by the user.
-/// See "Gates" in docs/design.md.
+/// Which workflow gates wait for the user in a session or a chat (`true` waits, `false` goes on without asking):
+/// chosen by whoever starts it, changed only by the user. See "Gates" in docs/design.md.
 public struct Gates: Codable, Sendable, Hashable {
     /// A Task's plan approval. An issue carrying the plan gate label waits whatever this says.
-    public var plan: GateMode
+    public var plan: Bool
     /// Submitting: commit, push, and the pull request.
-    public var submit: GateMode
+    public var submit: Bool
     /// Shipping: the merge, Done, and cleanup.
-    public var ship: GateMode
+    public var ship: Bool
 
-    public init(plan: GateMode, submit: GateMode, ship: GateMode) {
+    public init(plan: Bool, submit: Bool, ship: Bool) {
         self.plan = plan
         self.submit = submit
         self.ship = ship
     }
 
     /// Today's behavior: a plan waits only for its label; submitting and shipping wait.
-    public static let defaults = Gates(plan: .proceed, submit: .wait, ship: .wait)
+    public static let defaults = Gates(plan: false, submit: true, ship: true)
 
     /// One gate, by name.
     public enum Gate: String, CaseIterable, Sendable, Hashable {
         case plan, submit, ship
     }
 
-    public subscript(gate: Gate) -> GateMode {
+    /// Whether `gate` waits for the user.
+    public subscript(gate: Gate) -> Bool {
         get {
             switch gate {
             case .plan: plan
@@ -56,7 +51,7 @@ public struct Gates: Codable, Sendable, Hashable {
     }
 
     var json: JSON {
-        .object(["plan": .string(plan.rawValue), "submit": .string(submit.rawValue), "ship": .string(ship.rawValue)])
+        .object(["plan": .bool(plan), "submit": .bool(submit), "ship": .bool(ship)])
     }
 }
 

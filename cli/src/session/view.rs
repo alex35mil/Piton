@@ -3262,6 +3262,7 @@ mod tests {
             let record = |key, placement| Record {
                 reviewer: Default::default(),
                 gates: Default::default(),
+                started_by: Default::default(),
                 key,
                 owner: Default::default(),
                 project: "/Users/me/Projects/app".into(),
@@ -3717,9 +3718,9 @@ mod tests {
                         favorite: false,
                         // Driven unattended: the user let this Epic's chat submit and ship on its own.
                         gates: crate::session::gates::Gates {
-                            plan: crate::session::gates::GateMode::Proceed,
-                            submit: crate::session::gates::GateMode::Proceed,
-                            ship: crate::session::gates::GateMode::Proceed,
+                            plan: false,
+                            submit: false,
+                            ship: false,
                         },
                     },
                 ]})

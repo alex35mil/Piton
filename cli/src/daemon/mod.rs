@@ -22,6 +22,7 @@ mod refusals;
 mod relations;
 mod route;
 mod rpc;
+mod session_starts;
 mod socket;
 mod titles;
 mod tracker;
@@ -53,6 +54,7 @@ pub use self::{
     },
     refusals::Refusal,
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError, WorkerSessions},
+    session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     workers::{DeleteConsent, DeleteSeen, Deleted},
 };
 #[cfg(test)]
@@ -127,6 +129,8 @@ pub struct Daemon {
     limits: Mutex<limits::Store>,
     /// Each live session's context reads: scheduled, watched, and its last tracker and forge read (`context`).
     context_reads: Mutex<context::Reads>,
+    /// The chats the user let start sessions until the daemon restarts (`session_starts`).
+    session_starts: session_starts::Grants,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -252,6 +256,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
         context_reads: Mutex::new(context::Reads::default()),
+        session_starts: session_starts::Grants::default(),
     });
     daemon.load_sessions()?;
     daemon.resume_restored();

@@ -388,14 +388,14 @@ describe("gates", () => {
     })
 
     it("decides each gate from the session's mode, and a marked plan waits whatever the session says", () => {
-        const proceed = { plan: "proceed", submit: "proceed", ship: "proceed" } as const
-        const wait = { plan: "wait", submit: "wait", ship: "wait" } as const
+        const proceed = { plan: false, submit: false, ship: false } as const
+        const wait = { plan: true, submit: true, ship: true } as const
         for (const gate of ["plan", "submit", "ship"] as const) {
             assert.deepEqual(decideGate(gate, proceed, { kind: "unconfigured" }), { gate: "continue", by: "session" })
             assert.deepEqual(decideGate(gate, wait, { kind: "unconfigured" }), { gate: "awaitApproval", by: "session" })
         }
         // Only the asked gate's mode counts.
-        assert.equal(decideGate("ship", { ...wait, ship: "proceed" }, { kind: "unconfigured" }).gate, "continue")
+        assert.equal(decideGate("ship", { ...wait, ship: false }, { kind: "unconfigured" }).gate, "continue")
         const tracker = github({ ...labels.groups, gate: gates })
         assert.deepEqual(planGate(tracker, proceed, names("Gate: Plan")), {
             gate: "awaitApproval",

@@ -575,7 +575,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
 `session/lifecycle.rs`, `daemon/route.rs`).
 
 - **The record:** piton's session `key` (the identity everywhere: the list, watch, send, stop), its owner
-  (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), the project (its
+  (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), who started it (`started_by`: `user`, or
+  `chat {chat}` for a session a chat's agent started, "Chats start sessions" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
   and last changed, and its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart). Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
@@ -618,9 +619,11 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   title "Images": the title model takes text.
 - **Creating** (`session.create`) takes a saved new-session draft (`{draft, expected}`: the apps' submit, refused
   if the target changed since the choices were displayed) or a target and the
-  first prompt (`{target, text, title?}`: `piton start`, and later #427's agents). It checks the project (roots for
+  first prompt (`{target, text, title?}`: `piton start`, and a chat's agent). It checks the project (roots for
   the apps, a checkout, trust: `trust_needed` creates nothing), saves the record at its first step, and the draft
-  becomes the session's: its prompt until it's sent. The title is the request's, else the item's. The draft's
+  becomes the session's: its prompt until it's sent. The title is the request's, else the item's. A session in an
+  existing worker is for the worker's item, whoever asks (#659): a target with no item takes it (as the relations
+  record it, else titled by the worker's label), and one naming another item is refused (`item_mismatch`). The draft's
   `choice` goes with the first run (`Run::First`, or a pending worker until it's created) to its launch.
 - **Models** (`pi/models.rs`): a first run's `choice` (`{model?, thinking?, reviewer, titles?}`)
   launches pi with `--provider provider --model id` and `--thinking level`, also on the file a failed first run's pi
@@ -856,6 +859,34 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   whose session runs. Using the chat again (`chat.open`, its item's Start, a `chat.send` such as an outbox's) brings
   it back to the list, as Restore does, so a chat never runs unlisted.
 
+**Chats start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a project's
+or a parent's chat starts work the user asked for. The chat extension's `start_session {work, instructions?,
+settings?}` sends `session_start` on the chat session's channel: `work` is `{kind: "item", item}` (a reference or
+link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is `{profile?,
+model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default: no agent
+request chooses it. The app's chat has no project and gets no tool (`not_a_project_chat`).
+
+- **Resolved and checked first:** the item by the relations' record (the first prompt from its recorded kind), else
+  the tracker's search (`item_not_found` otherwise); the profile or model (`settings`); where it runs (the item's
+  worker, else a new one; a prompt, the project's default checkout); and the limit. Nothing is asked about a start
+  that can't be made.
+- **Permission:** `[sessions.permissions] start_by_agent` (`ask` unset, `allow`, `deny`; nearest level wins; a
+  repository's committed `allow` only under trust). On `ask`, the chat's session asks (`Question::SessionStart`):
+  once, for this chat (kept by the daemon per chat until it restarts, so it outlives rotation), always in this project
+  or everywhere (saves `allow`), or deny. `session_start_permission {reason}` asks the same question with no start
+  (no "once"), so the user grants driving up front. Only the wait for the answer is tied to the agent's connection.
+- **Created** through the route as `Caller::Agent {chat}`: the project is the chat's source (no roots check), the
+  session is standalone and listed, `started_by: chat {chat}`, and its gates are the starter's, not bounded by the
+  chat's own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
+  session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
+  the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports in its chat.
+- **The limit:** a chat has at most its kind's `max_running` (`[chats.project]` or `[chats.parent]`, 3) started Task
+  sessions holding a slot; past it,
+  `limit_reached {max_running, running}`. A session for an item holds one while it isn't archived and its item's
+  kept Status is before In Review (an unmapped one included); with no Status, while its entity has no pull request;
+  with no entity, never (`holds_slot`). Prompts and parents don't count.
+- **The list:** a started session with no item is grouped under the parent whose chat started it.
+
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the app's chat; each project's first
 row is its chat; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
 its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
@@ -890,11 +921,12 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 ### Gates
 
 A session's gates say which of the workflow's approval points wait for the user (`session/gates.rs`): `plan` (a Task's
-plan approval), `submit` (commit, push, pull request), and `ship` (merge, Done, cleanup), each `wait` or `proceed`.
+plan approval), `submit` (commit, push, pull request), and `ship` (merge, Done, cleanup), each `true` (waits for the
+user there) or `false` (goes on without asking), as the plan gate label marks an issue.
 
 - **Chosen by the starter.** `[sessions.defaults.gates]` gives the defaults, each gate inheriting on its own, global
-  then project; a repository's committed `proceed` is a grant, kept only under trust. Unset is today's behavior:
-  `plan = proceed` (a plan waits only for its label), `submit` and `ship` `wait`. The new-session flow sends the choice
+  then project; a repository's committed `false` is a grant, kept only under trust. Unset is today's behavior:
+  `plan = false` (a plan waits only for its label), `submit` and `ship` `true`. The new-session flow sends the choice
   with the draft's target; the record keeps it (`Record.gates`). A session from the CLI or a resumed pi file takes the
   project's defaults.
 - **Changed only by the user.** `session.set_gates` from the apps. A chat keeps its own (`Chat.gates`, saved apart from
@@ -905,7 +937,7 @@ plan approval), `submit` (commit, push, pull request), and `ship` (merge, Done, 
   them with the item's label: a plan whose issue carries the plan gate label waits whatever the session says, otherwise
   the session's mode decides (`inspect_gate`, `inspect_delivery_gate`, and the replies of `start_task`,
   `publish_plan`, and `submit_task`). Each passed gate is recorded on the entity with who passed it: `user`, or
-  `session` when the session's gate proceeded (`approvals`).
+  `session` when the session's gate didn't wait (`approvals`).
 - **Not gates:** a parent's Task list acceptance, conflict resolution (the agent asks only when it needs a decision),
   questions that need the user's input, and every message to people.
 
@@ -1215,7 +1247,7 @@ arrive out of request order.
 | `models.list {session}` or `{target}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a failed first run's model choices, for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
-| `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `wait` or `proceed` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
+| `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -2822,6 +2854,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `lift` | pi | unless a session approval covers it | once |
 | `lifts` | pi | no (a stream) | — |
 | `worker_create`, `worker_delete` | pi | as `[workers.permissions]` says | once |
+| `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |

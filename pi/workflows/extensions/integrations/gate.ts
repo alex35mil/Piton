@@ -1,4 +1,4 @@
-import type { GateMode, Gates } from "../../../extensions/__lib/agent.js"
+import type { Gates } from "../../../extensions/__lib/agent.js"
 import type { Gate } from "../__lib/domain.js"
 import type { TrackerConfig } from "./config.js"
 import { type LabelFacts, linearLabelFacts, linearLabelsNamed } from "./labels/selection.js"
@@ -38,13 +38,8 @@ export function decideGate(gate: Gate, gates: Gates, mark: LabelMark): GateOutco
     }
 }
 
-function sessionOutcome(mode: GateMode): GateOutcome {
-    switch (mode) {
-        case "wait":
-            return { gate: "awaitApproval", by: "session" }
-        case "proceed":
-            return { gate: "continue", by: "session" }
-    }
+function sessionOutcome(waits: boolean): GateOutcome {
+    return waits ? { gate: "awaitApproval", by: "session" } : { gate: "continue", by: "session" }
 }
 
 /** The plan gate, from the session's gates and the item's labels. */
@@ -101,6 +96,6 @@ export function gateInstruction(outcome: GateOutcome, approval: string, next: st
                     return `The session's gates wait here: ${approval}.`
             }
         case "continue":
-            return `The session's gates proceed here: ${next}, without asking.`
+            return `The session's gates don't wait here: ${next}, without asking.`
     }
 }

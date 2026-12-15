@@ -5,7 +5,7 @@ import { type Gates, sessionGates } from "../../../extensions/__lib/agent.js"
 import type { Approval, Gate } from "./domain.js"
 import { readEntity, saveEntity } from "./entity.js"
 
-// Who passed each of an entity's gates: the user, or the session's gates (`proceed`, chosen by whoever started the
+// Who passed each of an entity's gates: the user, or the session's gates (not waiting, chosen by whoever started the
 // session). Kept on the entity's record so a resume, a review, or the user can tell that a merge happened unasked. The
 // record's shape is `ApprovalSchema` in `domain.ts`, which the entity schema reads.
 
@@ -18,14 +18,9 @@ export function withApproval(approvals: readonly Approval[] | undefined, approva
     return kept.at(-1)?.gate === approval.gate ? [...kept] : [...kept, approval]
 }
 
-/** Who passed `gate` under `gates`: the session's gates when they proceed there, else the user who asked. */
+/** Who passed `gate` under `gates`: the session's gates when they don't wait there, else the user who asked. */
 export function approver(gate: Gate, gates: Gates): Approval["by"] {
-    switch (gates[gate]) {
-        case "proceed":
-            return "session"
-        case "wait":
-            return "user"
-    }
+    return gates[gate] ? "user" : "session"
 }
 
 /**

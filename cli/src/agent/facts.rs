@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(json["global"], "/g");
         assert_eq!(
             json["gates"],
-            serde_json::json!({"plan": "proceed", "submit": "wait", "ship": "wait"})
+            serde_json::json!({"plan": false, "submit": true, "ship": true})
         );
         assert_eq!(json["workspace"]["relation"]["kind"], "worker");
         assert_eq!(json["workspace"]["relation"]["source"], "/r");

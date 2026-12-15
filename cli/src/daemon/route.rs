@@ -104,6 +104,13 @@ pub enum RouteError {
     /// A new session's item couldn't be read from the tracker, so whether it starts in its parent's chat isn't known.
     #[error("can't read {reference} from the tracker to tell whether it's an Epic: {message}")]
     ItemUnreadable { reference: String, message: String },
+    /// A session in an existing worker is for the worker's item: a request naming another one is refused.
+    #[error("{} is the worker for {worker_item}, not {item}", worker.display())]
+    ItemMismatch {
+        worker: PathBuf,
+        worker_item: String,
+        item: String,
+    },
     /// The parent's chat an Epic's or parent Task's first prompt went to refused it.
     #[error("{error}")]
     Chat { error: crate::chat::ChatError },
@@ -200,20 +207,31 @@ enum AfterEnd {
 }
 
 /// Who asks, which decides where a request's checks apply: the apps' requests are held to the roots; the CLI's aren't;
-/// a chat's own session runs where the daemon placed the chat (its `chat.open` checked the project), and it's the chat's.
+/// a chat's own session runs where the daemon placed the chat (its `chat.open` checked the project), and it's the chat's;
+/// a chat's agent starts a session the user asked for in the chat's own project (`daemon/session_starts.rs`), and it's
+/// the user's, started by that chat.
 #[derive(Debug, Clone, Copy)]
 pub enum Caller {
     Apps,
     Cli,
     Chat { chat: crate::chat::ChatId },
+    Agent { chat: crate::chat::ChatId },
 }
 
 impl Caller {
     /// Who a session this caller creates is for.
     fn owner(self) -> session::Owner {
         match self {
-            Caller::Apps | Caller::Cli => session::Owner::Standalone,
+            Caller::Apps | Caller::Cli | Caller::Agent { .. } => session::Owner::Standalone,
             Caller::Chat { chat } => session::Owner::Chat { chat },
+        }
+    }
+
+    /// Who started a session this caller creates.
+    fn started_by(self) -> session::StartedBy {
+        match self {
+            Caller::Apps | Caller::Cli | Caller::Chat { .. } => session::StartedBy::User,
+            Caller::Agent { chat } => session::StartedBy::Chat { chat },
         }
     }
 }
@@ -552,7 +570,7 @@ impl Daemon {
                 let roots = crate::apps::workspace_roots(&self.config().roots);
                 crate::apps::check_workspace(&roots, path).map_err(|e| project(e.to_string()))?
             }
-            Caller::Cli | Caller::Chat { .. } => path.to_path_buf(),
+            Caller::Cli | Caller::Chat { .. } | Caller::Agent { .. } => path.to_path_buf(),
         };
         let workspace = crate::launch::resolve_workspace(&checked).map_err(|e| project(e.to_string()))?;
         if workspace.path != workspace.checkout {
@@ -653,8 +671,9 @@ impl Daemon {
         // An Epic's or a parent Task's item starts in the parent's chat, never a session of its own. A chat's own session
         // is the parent's chat: never rerouted.
         let start = match (&item, caller) {
-            (Some(item), Caller::Apps | Caller::Cli) => self.item_start(&project, item).await?,
-            (Some(_), Caller::Chat { .. }) | (None, Caller::Apps | Caller::Cli | Caller::Chat { .. }) => {
+            (Some(item), Caller::Apps | Caller::Cli | Caller::Agent { .. }) => self.item_start(&project, item).await?,
+            (Some(_), Caller::Chat { .. })
+            | (None, Caller::Apps | Caller::Cli | Caller::Chat { .. } | Caller::Agent { .. }) => {
                 super::chats::ItemStart::Session
             }
         };
@@ -663,7 +682,13 @@ impl Daemon {
                 // The draft goes with the first message (its images too): a new chat session is created from it, an
                 // existing one sends them. One left as a new session's is done.
                 let chat = self
-                    .start_in_parent_chat(&project, item.clone(), draft.text.clone(), Some(draft.key.clone()))
+                    .start_in_parent_chat(
+                        &project,
+                        item.clone(),
+                        draft.text.clone(),
+                        Some(draft.key.clone()),
+                        None,
+                    )
                     .await?;
                 match self.drafts.get(&draft.key).map(|kept| kept.target) {
                     Some(DraftTarget::NewSession { .. }) => self.drop_draft(&draft.key)?,
@@ -692,6 +717,7 @@ impl Daemon {
             runtime,
             reviewer: choice.reviewer.clone(),
             gates,
+            started_by: caller.started_by(),
             title,
             item,
             placement: Placement::created(&checkout, session::first_step(needs), *choice),
@@ -895,6 +921,7 @@ impl Daemon {
             runtime,
             reviewer: Default::default(),
             gates,
+            started_by: session::StartedBy::User,
             title: summary.title(),
             item: None,
             placement,
@@ -1749,6 +1776,7 @@ mod tests {
             runtime: SessionRuntime::Sandbox,
             reviewer: Default::default(),
             gates: Default::default(),
+            started_by: Default::default(),
             title: None,
             item: None,
             placement: Placement::Source {

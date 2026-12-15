@@ -1,10 +1,12 @@
-//! Defaults for new sessions. Checkout, runtime, the complete model selection and each gate inherit independently.
+//! Defaults for new sessions (checkout, runtime, the complete model selection and each gate inherit independently), and
+//! `[sessions.permissions]`: whether a chat's agent may start sessions without asking the user.
 use serde::{Deserialize, Serialize};
 
 use super::{
     Merge, Rule, TableValue,
     models::{Profile, grant},
     nearer,
+    permissions::PermissionMode,
 };
 use crate::{
     config::{
@@ -12,7 +14,7 @@ use crate::{
         model::key::{Issue, Key},
     },
     launch::SessionRuntime,
-    session::gates::{GateMode, Gates},
+    session::gates::Gates,
 };
 
 /// Where a new session runs: the project's `source` checkout, or a `new_worker` cloned from it.
@@ -37,6 +39,41 @@ pub enum Selection {
 pub struct SessionsTable {
     /// What the apps and `piton start` use when a new session doesn't choose; each key inherits on its own.
     pub defaults: Defaults,
+    /// What a chat's agent may do with sessions without asking you.
+    #[serde(skip_serializing_if = "SessionPermissions::is_empty")]
+    pub permissions: SessionPermissions,
+}
+
+/// `[sessions.permissions]`: `"ask"` (unset), `"allow"`, or `"deny"`; the nearest level that sets it wins.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct SessionPermissions {
+    /// A project's or an Epic's chat starting a session you asked for (`start_session`). A repository's committed
+    /// `"allow"` counts only once you trust it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_by_agent: Option<PermissionMode>,
+}
+
+impl SessionPermissions {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether a chat's agent may start a session: unset asks.
+    pub fn start_by_agent(&self) -> PermissionMode {
+        self.start_by_agent.unwrap_or(PermissionMode::Ask)
+    }
+}
+
+/// The key `start_by_agent` is saved under when the user answers "always".
+pub const START_BY_AGENT: &str = "sessions.permissions.start_by_agent";
+
+/// `"allow"` loosens what an agent may do: a grant in a repository's committed file.
+fn start_grant(mode: &PermissionMode) -> Option<GrantEntry> {
+    match mode {
+        PermissionMode::Allow => Some(GrantEntry::set(START_BY_AGENT, "allow")),
+        PermissionMode::Ask | PermissionMode::Deny => None,
+    }
 }
 
 /// The defaults of a new session.
@@ -54,24 +91,25 @@ pub struct Defaults {
     /// selection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Selection>,
-    /// Which workflow gates wait for you in a new session or chat: each `wait` (ask you) or `proceed` (continue on its
-    /// own). Each gate inherits on its own. A repository's committed `proceed` counts only once you trust it.
+    /// Which workflow gates wait for you in a new session or chat: each `true` (ask you) or `false` (continue on its
+    /// own). Each gate inherits on its own. A repository's committed `false` counts only once you trust it.
     pub gates: GateDefaults,
 }
 
-/// The gates' defaults: unset ones are today's behavior (`plan = "proceed"`, `submit` and `ship` `"wait"`).
+/// The gates' defaults: unset ones are today's behavior (`plan = false`, `submit` and `ship` `true`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct GateDefaults {
-    /// A Task's plan approval: `proceed` (the default) or `wait`. An issue carrying the plan gate label always waits.
+    /// Whether a Task's plan waits for your approval: `false` (the default) or `true`. An issue carrying the plan gate
+    /// label always waits.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub plan: Option<GateMode>,
-    /// Submitting (commit, push, pull request): `wait` (the default) or `proceed`.
+    pub plan: Option<bool>,
+    /// Whether submitting (commit, push, pull request) waits for you: `true` (the default) or `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub submit: Option<GateMode>,
-    /// Shipping (merge, Done, cleanup): `wait` (the default) or `proceed`.
+    pub submit: Option<bool>,
+    /// Whether shipping (merge, Done, cleanup) waits for you: `true` (the default) or `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ship: Option<GateMode>,
+    pub ship: Option<bool>,
 }
 
 impl GateDefaults {
@@ -85,7 +123,7 @@ impl GateDefaults {
         }
     }
 
-    fn keys(&mut self) -> [(&'static str, &mut Option<GateMode>); 3] {
+    fn keys(&mut self) -> [(&'static str, &mut Option<bool>); 3] {
         [
             ("sessions.defaults.gates.plan", &mut self.plan),
             ("sessions.defaults.gates.submit", &mut self.submit),
@@ -94,11 +132,11 @@ impl GateDefaults {
     }
 }
 
-/// A gate set to `proceed` lets the agent go on without you: a grant. `wait` grants nothing.
-fn gate(key: &str, mode: &GateMode) -> Option<GrantEntry> {
-    match mode {
-        GateMode::Proceed => Some(grant(key, mode)),
-        GateMode::Wait => None,
+/// A gate set to `false` lets the agent go on without you: a grant. `true` grants nothing.
+fn gate(key: &str, waits: &bool) -> Option<GrantEntry> {
+    match waits {
+        false => Some(grant(key, waits)),
+        true => None,
     }
 }
 
@@ -135,6 +173,7 @@ impl TableValue for SessionsTable {
                     .into_iter()
                     .filter_map(|(key, mode)| mode.as_ref().and_then(|mode| gate(key, mode))),
             )
+            .chain(self.permissions.start_by_agent.as_ref().and_then(start_grant))
             .collect()
     }
     fn gated(mut self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
@@ -143,6 +182,7 @@ impl TableValue for SessionsTable {
         for (key, mode) in self.defaults.gates.keys() {
             filter.retain_option(mode, |mode| gate(key, mode), &mut out);
         }
+        filter.retain_option(&mut self.permissions.start_by_agent, start_grant, &mut out);
         (self, out)
     }
 }
@@ -154,6 +194,7 @@ impl Merge for SessionsTable {
         nearer(&mut self.defaults.gates.plan, n.defaults.gates.plan);
         nearer(&mut self.defaults.gates.submit, n.defaults.gates.submit);
         nearer(&mut self.defaults.gates.ship, n.defaults.gates.ship);
+        nearer(&mut self.permissions.start_by_agent, n.permissions.start_by_agent);
     }
 }
 
@@ -182,34 +223,55 @@ mod tests {
     /// Each gate inherits on its own; unset ones are today's behavior.
     #[test]
     fn gates_inherit_per_key() {
-        let mut global: SessionsTable = toml::from_str("[defaults.gates]\nsubmit='proceed'\nship='proceed'").unwrap();
-        let project: SessionsTable = toml::from_str("[defaults.gates]\nship='wait'").unwrap();
+        let mut global: SessionsTable = toml::from_str("[defaults.gates]\nsubmit=false\nship=false").unwrap();
+        let project: SessionsTable = toml::from_str("[defaults.gates]\nship=true").unwrap();
         global.merge(project);
         assert_eq!(
             global.defaults.gates.resolve(),
             Gates {
-                plan: GateMode::Proceed,
-                submit: GateMode::Proceed,
-                ship: GateMode::Wait,
+                plan: false,
+                submit: false,
+                ship: true,
             }
         );
         assert_eq!(GateDefaults::default().resolve(), Gates::default());
-        assert!(toml::from_str::<SessionsTable>("[defaults.gates]\nmerge='wait'").is_err());
-        assert!(toml::from_str::<SessionsTable>("[defaults.gates]\nship='yes'").is_err());
+        assert!(toml::from_str::<SessionsTable>("[defaults.gates]\nmerge=true").is_err());
+        assert!(toml::from_str::<SessionsTable>("[defaults.gates]\nship='wait'").is_err());
     }
 
-    /// A committed `proceed` is a grant, kept only under trust; `wait` never is.
+    /// A committed `false` is a grant, kept only under trust; `true` never is.
     #[test]
-    fn proceed_is_a_grant() {
-        let table: SessionsTable = toml::from_str("[defaults.gates]\nplan='wait'\nship='proceed'").unwrap();
+    fn not_waiting_is_a_grant() {
+        let table: SessionsTable = toml::from_str("[defaults.gates]\nplan=true\nship=false").unwrap();
         let grants: Vec<String> = table.grants().into_iter().map(|g| g.to_string()).collect();
-        assert_eq!(grants, ["sessions.defaults.gates.ship = \"proceed\""]);
+        assert_eq!(grants, ["sessions.defaults.gates.ship = false"]);
         let (safe, out) = table.clone().gated(&GrantFilter::None);
         assert_eq!(out.len(), 1);
         assert_eq!(safe.defaults.gates.ship, None);
-        assert_eq!(safe.defaults.gates.plan, Some(GateMode::Wait));
+        assert_eq!(safe.defaults.gates.plan, Some(true));
         let (kept, out) = table.gated(&GrantFilter::All);
         assert!(out.is_empty());
-        assert_eq!(kept.defaults.gates.ship, Some(GateMode::Proceed));
+        assert_eq!(kept.defaults.gates.ship, Some(false));
+    }
+
+    /// `start_by_agent`: unset asks, the nearest level wins, and a committed `allow` is a grant kept only under trust.
+    #[test]
+    fn starting_by_agent_asks_unless_set() {
+        assert_eq!(
+            SessionsTable::default().permissions.start_by_agent(),
+            PermissionMode::Ask
+        );
+        let mut global: SessionsTable = toml::from_str("[permissions]\nstart_by_agent='allow'").unwrap();
+        let project: SessionsTable = toml::from_str("[permissions]\nstart_by_agent='deny'").unwrap();
+        let committed = global.clone();
+        global.merge(project);
+        assert_eq!(global.permissions.start_by_agent(), PermissionMode::Deny);
+        let grants: Vec<String> = committed.grants().into_iter().map(|g| g.to_string()).collect();
+        assert_eq!(grants, ["sessions.permissions.start_by_agent = \"allow\""]);
+        let (safe, out) = committed.clone().gated(&GrantFilter::None);
+        assert_eq!((safe.permissions.start_by_agent(), out.len()), (PermissionMode::Ask, 1));
+        let (kept, _) = committed.gated(&GrantFilter::All);
+        assert_eq!(kept.permissions.start_by_agent(), PermissionMode::Allow);
+        assert!(toml::from_str::<SessionsTable>("[permissions]\nstart='allow'").is_err());
     }
 }
