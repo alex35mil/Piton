@@ -1,12 +1,12 @@
 # Deliverable submission
 
-Read this when the user explicitly asks to submit or ship the work.
+Read this when the user asks to submit or ship, or the `submit` gate answers `continue`.
 
 ## What authorizes submission
 
 Submission commits the work, pushes the stored branch, creates or recovers the PR, sets In Review, and stops: the path for team review.
 
-- It starts only on an explicit request, such as "submit" or "commit and open the PR", and needs no prior acceptance of the completion artifact. Once requested, don't ask again about delivery, title, or body.
+- It needs no prior acceptance of the completion artifact. Once started, don't ask again about delivery, title, or body.
 - A request to ship ("ship it", "ship this", "finish it") covers submission and then shipping: when you reach that point, read [shipping](./shipping.md).
 - When the user asks for commit-only, no push, or no PR, stop after committing.
 
@@ -19,7 +19,7 @@ Submission commits the work, pushes the stored branch, creates or recovers the P
 
 ## Open the PR
 
-After the last commit, call `submit_task` and run its `next` in one script: the push, the PR create and its record, and In Review with Phase cleared. A part passes its own PR title as `partTitle` ([parts](./parts.md)).
+After the last commit, call `submit_task` and run its `next` in one script: the push, the PR create and its record, and In Review with Phase cleared. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
 
 - Run the create once and record it. A rejected record changes nothing: correct the evidence and record again, never create again.
 - When it stops on existing intent or missing IDs, investigate through the configured tools; never prepare a replacement. When investigation finds a PR that might be the right one, ask the user, then pass its read to `select_pull_request_resource`.

@@ -239,6 +239,9 @@ pub struct Chat {
     /// Its pi files, oldest first; the last one is current while it has no `ended_at`.
     pub chain: Vec<ChainLink>,
     pub place: Place,
+    /// The gates the user set for it; none while it follows the configured defaults. Saved apart from the rest
+    /// (`State::set_chat_gates`), so a save of the chain never undoes the user's change.
+    pub gates: Option<crate::session::gates::Gates>,
 }
 
 /// Where a chat is: in the apps' list, or in its project's History (a parent's chat whose worker was deleted: its work
@@ -386,6 +389,7 @@ mod tests {
             session: None,
             chain: Vec::new(),
             place: Place::Listed,
+            gates: None,
         }
     }
 

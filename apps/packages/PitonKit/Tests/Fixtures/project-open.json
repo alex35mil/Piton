@@ -11,6 +11,11 @@
           "reviewer": {
             "kind": "follow"
           }
+        },
+        "gates": {
+          "plan": "proceed",
+          "submit": "wait",
+          "ship": "wait"
         }
       },
       "path": "/Users/me/Projects/app",
@@ -32,6 +37,11 @@
           "reviewer": {
             "kind": "follow"
           }
+        },
+        "gates": {
+          "plan": "proceed",
+          "submit": "wait",
+          "ship": "wait"
         }
       },
       "path": "/Users/me/Projects/new",

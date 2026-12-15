@@ -599,6 +599,12 @@ private struct LiveBox: View {
                 choice: store.entry(session)?.choice ?? .defaults,
                 current: model?.state.map { ($0.model, $0.thinkingLevel) }
             ) { choice in change(choice) }
+            // A chat's session follows its chat's gates: changed here, they're the chat's.
+            if let chat = store.chat(running: session) {
+                GatesControl(gates: chat.gates) { gates in Task { _ = await store.setChatGates(chat.chat, gates) } }
+            } else if let gates = store.entry(session)?.gates {
+                GatesControl(gates: gates) { gates in Task { _ = await store.setGates(session, gates) } }
+            }
         }
     }
 

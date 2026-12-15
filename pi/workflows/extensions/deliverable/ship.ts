@@ -18,6 +18,7 @@ import {
     shippingReadDecision,
 } from "../integrations/resource-ids/operations.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { recordApproval } from "../__lib/approvals.js"
 
 // `ship_task`: merge the delivery's PR and finish, in one step. It needs only the PR read, so a finish-only "ship it"
 // on submitted work needs no resume reading list (#71). Every check stays: the merge decision checks the recorded PR,
@@ -105,8 +106,10 @@ export async function shipTask(
             break
     }
 
-    // The read shows the merge: the daemon keeps the PR merged at once.
+    // The read shows the merge: the daemon keeps the PR merged at once, and the ship gate was passed.
     await reportPullState(directory, context.scope.repository, number, "merged")
+    const by = await recordApproval(directory, "ship")
+    const shippedBy = by === "session" ? " Say the session's gates shipped it without asking." : ""
     // Merged: Done and Phase cleared, the unblocked report, cleanup, session analysis. A part records itself instead.
     const steps: Step[] = []
     switch (prDelivery(status)) {
@@ -124,7 +127,7 @@ export async function shipTask(
             return {
                 state: "ready",
                 next: steps,
-                then: "Post the part's partComment and republish the plan when record_task_part says so. Then ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.",
+                then: `Post the part's partComment and republish the plan when record_task_part says so.${shippedBy} Then ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.`,
             }
         }
         case "whole":
@@ -148,6 +151,6 @@ export async function shipTask(
     return {
         state: "ready",
         next: steps,
-        then: "Report what shipped in one line, list the unblocked items, and when inspect_session_analysis returns enabled, read session analysis. A failed read_blocked_items is reported in one line and the calls after it still run. A failed cleanup keeps the merge and Done: report it and retry cleanup alone.",
+        then: `Report what shipped in one line, list the unblocked items, and when inspect_session_analysis returns enabled, read session analysis.${shippedBy} A failed read_blocked_items is reported in one line and the calls after it still run. A failed cleanup keeps the merge and Done: report it and retry cleanup alone.`,
     }
 }

@@ -220,6 +220,16 @@ const tests = {
         await c.req("session.set_reviewer", { session: key, reviewer });
         assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).reviewer, reviewer);
         assert.deepEqual((await c.req("sessions.list")).sessions.find(s => s.key === key).reviewer, reviewer);
+        // Gates: the project's defaults at creation, changed by the user only, read live by the agent.
+        assert.deepEqual(facts.gates, { plan: "proceed", submit: "wait", ship: "wait" });
+        const gates = { plan: "wait", submit: "proceed", ship: "proceed" };
+        await c.req("session.set_gates", { session: key, gates });
+        assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).gates, gates);
+        assert.deepEqual((await c.req("sessions.list")).sessions.find(s => s.key === key).gates, gates);
+        await assert.rejects(c.req("session.set_gates", { session: key, gates: { plan: "wait" } }), "every gate is named");
+        const raised = await agentRequest(relay, token, { type: "set_gates", gates: { plan: "proceed", submit: "proceed", ship: "proceed" } });
+        assert.equal(raised.type, "refused", "the agent can't change its gates");
+        assert.deepEqual((await agentRequest(relay, token, { type: "facts" })).gates, gates);
         const childWrite = await agentRequest(childRelay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
         assert.deepEqual([childWrite.type, childWrite.why, childWrite.caller], ["refused", "not_allowed", "pi_child"]);
         assert.equal((await agentRequest(socket, token, { type: "facts" })).reason, "wrong_process", "not pi's, nor started by it");

@@ -13,6 +13,7 @@ private func opened(_ path: String, firstOpen: Bool = false) throws -> ProjectOp
             "defaults": .object([
                 "checkout": .object(["kind": .string("source")]), "runtime": .string("host"),
                 "choice": .object(["reviewer": .object(["kind": .string("follow"), "thinking": .string("high")])]),
+                "gates": .object(["plan": .string("wait"), "submit": .string("proceed"), "ship": .string("wait")]),
             ]),
         ]),
     ]).decode(ProjectOpen.self)
@@ -204,6 +205,7 @@ private func steps(
     flow.chose(item: item, sending: .now)
     let (session, text) = try #require(log.prompts.last)
     #expect(session.checkout == .source && session.runtime == .host)
+    #expect(session.gates == Gates(plan: .wait, submit: .proceed, ship: .wait), "the project's configured gates")
     #expect(session.item?.reference == "#12")
     #expect(text == "#12 Fix login ", "the host's prompt, as is")
     #expect(log.chosen.last?.sending == .now, "Start sends it at once")

@@ -31,6 +31,8 @@ pub struct Record {
     pub project: PathBuf,
     pub runtime: SessionRuntime,
     pub reviewer: crate::pi::models::Reviewer,
+    /// Which workflow gates wait for the user: chosen at creation, changed only by the user.
+    pub gates: super::gates::Gates,
     pub title: Option<String>,
     /// The tracker item it was created for: it names the new worker and becomes its item.
     pub item: Option<TrackerItem>,
@@ -137,6 +139,8 @@ pub struct SessionEntry {
     pub workspace: Option<PathBuf>,
     pub runtime: SessionRuntime,
     pub reviewer: crate::pi::models::Reviewer,
+    /// Which workflow gates wait for the user. A chat's session follows its chat's (`chat.open`'s `gates`).
+    pub gates: super::gates::Gates,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// Its current item: the latest it took up, else the one it was created for.
@@ -237,6 +241,7 @@ impl SessionEntry {
             workspace: record.workspace(),
             runtime: record.runtime,
             reviewer: record.reviewer.clone(),
+            gates: record.gates,
             title: record.title.clone(),
             item: current.or_else(|| record.item.clone()),
             state,
@@ -281,6 +286,7 @@ mod tests {
             project: "/p/app".into(),
             runtime: SessionRuntime::Sandbox,
             reviewer: Default::default(),
+            gates: Default::default(),
             title: None,
             item: None,
             placement,

@@ -50,6 +50,7 @@ allowed-tools:
     - "end_user_review"
     - "sync_umbrella_branch"
     - "push_umbrella_branch"
+    - "inspect_delivery_gate"
     - "prepare_lifecycle_mutation"
     - "prepare_priority_mutation"
     - "prepare_label_mutation"

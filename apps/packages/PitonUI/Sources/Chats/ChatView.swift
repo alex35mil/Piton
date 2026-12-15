@@ -156,7 +156,8 @@ private struct ChatStart: View {
                 store: store, draft: draft, images: images, placeholder: "Message \(chat.name)\u{2026}",
                 state: sending ? .disabled : .enabled, send: .first { text in send(text) }
             ) {
-                EmptyView()
+                // The chat's gates: what its own work waits for ("drive this Epic unattended"), kept until changed.
+                GatesControl(gates: chat.gates) { gates in Task { _ = await store.setChatGates(chat.chat, gates) } }
             }
             .padding(.horizontal)
             .inConversationColumn()

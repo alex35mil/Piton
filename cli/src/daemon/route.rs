@@ -592,12 +592,14 @@ impl Daemon {
                         runtime,
                         item,
                         choice,
+                        gates,
                     } => super::drafts::TargetRequest::NewSession {
                         project: project.clone(),
                         checkout: Some(checkout.clone()),
                         runtime: Some(*runtime),
                         item: item.clone(),
                         choice: Some(choice.clone()),
+                        gates: Some(*gates),
                     },
                     DraftTarget::Session { .. } => {
                         return Err(RouteError::WrongState {
@@ -629,6 +631,7 @@ impl Daemon {
             runtime,
             item,
             choice,
+            gates,
         } = draft.target.clone()
         else {
             return Err(RouteError::WrongState {
@@ -642,6 +645,7 @@ impl Daemon {
             runtime: Some(runtime),
             item: item.clone(),
             choice: Some(choice.clone()),
+            gates: Some(gates),
         };
         if let Some(needed) = self.trust_question(&request)? {
             return Ok(Created::TrustNeeded(needed));
@@ -687,6 +691,7 @@ impl Daemon {
             project: project.clone(),
             runtime,
             reviewer: choice.reviewer.clone(),
+            gates,
             title,
             item,
             placement: Placement::created(&checkout, session::first_step(needs), *choice),
@@ -775,6 +780,44 @@ impl Daemon {
         Ok(())
     }
 
+    /// The gates a session's workflow follows, read live: its own, or its chat's for a chat's session.
+    pub fn session_gates(&self, key: SessionKey) -> Option<crate::session::gates::Gates> {
+        let record = self.records.get(key)?;
+        match record.owner {
+            session::Owner::Standalone => Some(record.gates),
+            session::Owner::Chat { .. } => match self.chat_of_session(key) {
+                Ok(chat) => Some(self.chat_gates(&chat)),
+                Err(e) => {
+                    crate::log!("session {key}: can't read its chat's gates: {e}");
+                    None
+                }
+            },
+        }
+    }
+
+    /// Changes a session's gates, live or stopped: the user's alone, never asked for over a session's channel. A
+    /// chat's session follows its chat's, so it's refused: change the chat's.
+    pub async fn set_gates(&self, key: SessionKey, gates: crate::session::gates::Gates) -> Result<()> {
+        let _held = self.records.lock_of(key).lock_owned().await;
+        let record = self.record(key)?;
+        match record.owner {
+            session::Owner::Standalone => {}
+            session::Owner::Chat { .. } => {
+                return Err(RouteError::WrongState {
+                    state: "chat",
+                    message: "a chat's session follows its chat's gates: change the chat's".into(),
+                });
+            }
+        }
+        self.update(key, |record| {
+            let changed = record.gates != gates;
+            record.gates = gates;
+            changed
+        })?;
+        crate::log!("session {key}: gates changed");
+        Ok(())
+    }
+
     pub async fn set_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
         if self.session(key).is_none() {
@@ -843,6 +886,7 @@ impl Daemon {
                 });
             }
         };
+        let gates = self.session_defaults(&project)?.gates;
         let now = session::now_ms();
         let record = Record {
             key: self.next_key(),
@@ -850,6 +894,7 @@ impl Daemon {
             project,
             runtime,
             reviewer: Default::default(),
+            gates,
             title: summary.title(),
             item: None,
             placement,
@@ -1703,6 +1748,7 @@ mod tests {
             project: "/p".into(),
             runtime: SessionRuntime::Sandbox,
             reviewer: Default::default(),
+            gates: Default::default(),
             title: None,
             item: None,
             placement: Placement::Source {

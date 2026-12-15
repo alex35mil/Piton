@@ -87,6 +87,11 @@ struct NewSessionView: View {
                 }
                 placement
                 runtime
+                GatesControl(gates: prompt.session.gates) { gates in
+                    var session = prompt.session
+                    session.gates = gates
+                    apply(session)
+                }
             }
             .padding(.horizontal)
             .inConversationColumn()

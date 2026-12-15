@@ -695,6 +695,8 @@ impl Daemon {
         // or trust decision made during the session doesn't widen them.
         let facts = crate::agent::facts::Facts {
             reviewer: Default::default(),
+            // Read live from the record or the chat when asked (`agent/socket.rs`).
+            gates: Default::default(),
             runtime,
             grants: trust.filter(),
             protected,

@@ -12,6 +12,7 @@ import { reportItemState } from "./kept-state.js"
 import { activityState, LinearPhaseInputSchema, linearPhaseFacts, planActivityWrites, trackerPhase } from "./phase.js"
 import { assertEntityTracker } from "./policy.js"
 import { requireTrackerItem } from "./records.js"
+import { recordPlanPassed } from "../__lib/approvals.js"
 
 // `set_activity`: the board writes for what the agent is doing now. Planning, implementing, and self-reviewing all
 // happen In Progress, so the step writes Status and Phase together as absolute values: no read of the current Phase,
@@ -33,12 +34,19 @@ const LabelFactsValidator = compile(LinearPhaseInputSchema)
 /** `set_activity` asks only for the Linear label facts, an input the agent passes, never a read under a key. */
 export type SetActivity = ReadRequired<never> | Stop | Ready
 
-export function setActivity(
+export async function setActivity(
     cwd: string,
     input: Static<typeof SetActivitySchema>,
     tools: McpToolCatalog,
 ): Promise<SetActivity> {
-    return activityWrites(cwd, input.entityDir, "inProgress", input.activity, input.labels, tools)
+    const result = await activityWrites(cwd, input.entityDir, "inProgress", input.activity, input.labels, tools)
+    // Execution after a plan passes its plan gate, once: by the user who approved it, unless publication already
+    // recorded the session's gates passing it.
+    if (result.state === "ready" && input.activity === "execution") {
+        const root = project.resolveRootDir(cwd)
+        await recordPlanPassed(resolveEntityDirectory(root, cwd, input.entityDir), "execution")
+    }
+    return result
 }
 
 /**

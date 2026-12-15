@@ -128,8 +128,23 @@ export type Reviewer =
     | { kind: "follow"; thinking?: string }
     | { kind: "fixed"; model: string | { provider: string; id: string }; thinking?: string }
 
+/** What the workflow does at one gate: stop and ask the user, or continue without asking. */
+export type GateMode = "wait" | "proceed"
+
+/** Which workflow gates wait for the user (`session::gates::Gates` in the CLI). */
+export interface Gates {
+    plan: GateMode
+    submit: GateMode
+    ship: GateMode
+}
+
+/** Today's behavior, where no daemon says otherwise: a plan waits only for its label; submitting and shipping wait. */
+export const DEFAULT_GATES: Gates = { plan: "proceed", submit: "wait", ship: "wait" }
+
 export interface Facts {
     reviewer: Reviewer
+    /** The session's gates (its chat's, for a chat's session), read live: the user may change them at any time. */
+    gates: Gates
     runtime: SessionRuntime
     grants: { kind: "all" } | { kind: "none" } | { kind: "only"; grants: string[] }
     protected: unknown
@@ -171,13 +186,35 @@ export function facts(session: SessionChannel, signal?: AbortSignal): Promise<Fa
 
 let cached: Promise<Facts> | undefined
 
-/** Launch facts only. Read facts() directly for the editable reviewer. */
-export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "reviewer">> {
+/** Launch facts only. Read facts() directly for the editable reviewer and gates. */
+export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "reviewer" | "gates">> {
     cached ??= facts(session).catch((error: unknown) => {
         cached = undefined
         throw error
     })
     return cached
+}
+
+let gatesOverride: Gates | undefined
+
+/** Replaces the session's gates with a test's; `undefined` restores the session's own. */
+export function setSessionGates(gates: Gates | undefined): void {
+    gatesOverride = gates
+}
+
+/**
+ * The gates the session's workflow follows, asked fresh (the user may change them during the session): the daemon's
+ * answer in a session, today's behavior outside one. Rejects when the daemon can't be asked.
+ */
+export async function sessionGates(env: NodeJS.ProcessEnv = process.env): Promise<Gates> {
+    if (gatesOverride) return gatesOverride
+    const current = channel(env)
+    switch (current.kind) {
+        case "noSession":
+            return DEFAULT_GATES
+        case "session":
+            return (await facts(current)).gates
+    }
 }
 
 /** Forgets the cached facts, for tests. */

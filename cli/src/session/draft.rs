@@ -57,6 +57,9 @@ pub enum DraftTarget {
         /// The model and thinking level it launches with; unchosen ones are pi's defaults.
         #[serde(default, skip_serializing_if = "ModelChoice::is_empty")]
         choice: Box<ModelChoice>,
+        /// Which workflow gates wait for the user.
+        #[serde(default)]
+        gates: super::gates::Gates,
     },
     /// An existing session's prompt box: a live session's composer, or a failed first run's prompt to retry.
     Session { session: SessionKey },
@@ -112,6 +115,7 @@ mod tests {
             runtime: SessionRuntime::Sandbox,
             item: None,
             choice: Box::default(),
+            gates: Default::default(),
         };
         let json = serde_json::to_value(&target).unwrap();
         assert_eq!(json["checkout"], serde_json::json!({"kind": "worker", "name": "fix"}));
@@ -126,6 +130,7 @@ mod tests {
                 Some(crate::pi::models::ModelRef::new("anthropic", "claude-sonnet-4")),
                 Some(crate::pi::models::ThinkingLevel::High),
             )),
+            gates: Default::default(),
         };
         let json = serde_json::to_value(&chosen).unwrap();
         assert_eq!(

@@ -41,7 +41,7 @@ const renderEntityProviderBody = (ctx: { cwd: string }, input: Parameters<typeof
 
 import { verifyMarkdownProjection } from "../workflows/extensions/integrations/publication/projection.ts"
 import { initializeEntity, initializeLocalTask } from "../workflows/extensions/init/entity.ts"
-import { relations } from "../extensions/__lib/agent.ts"
+import { relations, setSessionGates } from "../extensions/__lib/agent.ts"
 import { type EntityStatus, readEntityStatus, startEntity } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
 import { linearPriorityNumber } from "../workflows/extensions/integrations/records.ts"
@@ -1618,7 +1618,7 @@ describe("workflow integration configuration", () => {
         }
     })
 
-    it("decides plan approval for a Task from its labels, and refuses an Epic", async () => {
+    it("decides plan approval from the labels, else the session's gates, and refuses an Epic", async () => {
         const cwd = temporaryProject()
         try {
             const gate = {
@@ -1665,11 +1665,75 @@ describe("workflow integration configuration", () => {
                     )
             assert.deepEqual((await inspect(work, ["Kind: Feature", "Gate: Plan"])).details, {
                 gate: "awaitApproval",
+                by: "label",
                 label: "Gate: Plan",
             })
-            assert.equal(((await inspect(work, ["Kind: Feature"])).details as { gate: string }).gate, "continue")
+            assert.deepEqual((await inspect(work, ["Kind: Feature"])).details, { gate: "continue", by: "session" })
             await assert.rejects(inspect(epic, ["Gate: Plan"]), /Epic plan always waits/)
+            // A session that waits at the plan waits without the label; one that proceeds still waits with it.
+            setSessionGates({ plan: "wait", submit: "wait", ship: "wait" })
+            assert.deepEqual((await inspect(work, ["Kind: Feature"])).details, { gate: "awaitApproval", by: "session" })
+            setSessionGates({ plan: "proceed", submit: "proceed", ship: "proceed" })
+            assert.equal(((await inspect(work, ["Gate: Plan"])).details as { by: string }).by, "label")
         } finally {
+            setSessionGates(undefined)
+            fs.rmSync(cwd, { recursive: true, force: true })
+        }
+    })
+
+    it("decides submitting and shipping from the session's gates, for a Task and a parent", async () => {
+        const cwd = temporaryProject()
+        try {
+            prepareWorkflowProject(cwd, config())
+            prepareArtifactPersistence(cwd)
+            const work = await writeGitHubTaskEntity(cwd)
+            const epic = await writeEntity(
+                cwd,
+                "epic",
+                "7-epic",
+                {
+                    provider: "github",
+                    repository: { owner: "alex", repo: "example" },
+                    external: { issueNumber: 7 },
+                    planComment: { state: "unpublished" },
+                },
+                "epic",
+            )
+            type Tool = Parameters<ExtensionAPI["registerTool"]>[0]
+            const tools = new Map<string, Tool>()
+            registerIntegrations({
+                events: { on: () => () => {} },
+                on: () => {},
+                registerCommand: () => {},
+                registerTool: (tool: Tool) => tools.set(tool.name, tool),
+            } as unknown as ExtensionAPI)
+            const inspect = async (entityDir: string, gate: "submit" | "ship") =>
+                (
+                    await tools
+                        .get("inspect_delivery_gate")!
+                        .execute(
+                            "gate",
+                            { entityDir, gate },
+                            undefined,
+                            undefined,
+                            withToolExecution({ cwd } as ExtensionContext),
+                        )
+                ).details
+            // Today's behavior: both wait.
+            for (const dir of [work, epic])
+                for (const gate of ["submit", "ship"] as const)
+                    assert.deepEqual(await inspect(dir, gate), { gate: "awaitApproval", by: "session" })
+            // "Ship on your own": each gate follows its own mode.
+            setSessionGates({ plan: "proceed", submit: "proceed", ship: "wait" })
+            for (const dir of [work, epic]) {
+                assert.deepEqual(await inspect(dir, "submit"), { gate: "continue", by: "session" })
+                assert.deepEqual(await inspect(dir, "ship"), { gate: "awaitApproval", by: "session" })
+            }
+            setSessionGates({ plan: "proceed", submit: "proceed", ship: "proceed" })
+            for (const dir of [work, epic])
+                assert.deepEqual(await inspect(dir, "ship"), { gate: "continue", by: "session" })
+        } finally {
+            setSessionGates(undefined)
             fs.rmSync(cwd, { recursive: true, force: true })
         }
     })

@@ -19,6 +19,10 @@ pub struct Facts {
     pub runtime: SessionRuntime,
     #[serde(default)]
     pub reviewer: crate::pi::models::Reviewer,
+    /// Which workflow gates wait for the user: the session's, or its chat's. Read live, so the user's change applies to
+    /// the next gate decision; no request on the channel changes them.
+    #[serde(default)]
+    pub gates: crate::session::gates::Gates,
     /// Which of the repository's committed grants the session keeps: the launch's, so a later trust decision or commit
     /// doesn't widen a running session.
     pub grants: GrantFilter,
@@ -266,6 +270,7 @@ mod tests {
         Facts {
             runtime: SessionRuntime::Sandbox,
             reviewer: Default::default(),
+            gates: Default::default(),
             grants: GrantFilter::All,
             protected: super::super::Protected::new(&super::super::ProtectedFacts {
                 source: Path::new("/r"),
@@ -301,6 +306,10 @@ mod tests {
         assert_eq!(json["runtime"], "sandbox");
         assert_eq!(json["grants"], serde_json::json!({"kind": "all"}));
         assert_eq!(json["global"], "/g");
+        assert_eq!(
+            json["gates"],
+            serde_json::json!({"plan": "proceed", "submit": "wait", "ship": "wait"})
+        );
         assert_eq!(json["workspace"]["relation"]["kind"], "worker");
         assert_eq!(json["workspace"]["relation"]["source"], "/r");
         assert_eq!(json["protected"]["source"], "/r");

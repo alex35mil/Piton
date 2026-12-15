@@ -212,8 +212,8 @@ describe("start_task", () => {
         assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
         assert.equal(item?.phase?.value, "planning")
         assert.equal("keptState" in result, false)
-        // The project has a plan gate and the issue doesn't carry it: the plan doesn't wait.
-        assert.deepEqual(result.facts.gate, { gate: "continue", reason: "unmarked", label: "Gate: Plan" })
+        // The project has a plan gate and the issue doesn't carry it: the session's gates (today's, outside a session) decide.
+        assert.deepEqual(result.facts.gate, { gate: "continue", by: "session" })
     })
 
     it("reports a marked issue's plan gate, so it takes the Planned path and waits for approval", async () => {
@@ -221,7 +221,7 @@ describe("start_task", () => {
         const reads = githubStart(4, { labels: [kindLabelNames.chore, "Gate: Plan"] })
         const result = await start(cwd, { reads, intake })
         assert.ok(result.state === "started", JSON.stringify(result))
-        assert.deepEqual(result.facts.gate, { gate: "awaitApproval", label: "Gate: Plan" })
+        assert.deepEqual(result.facts.gate, { gate: "awaitApproval", by: "label", label: "Gate: Plan" })
         // The reply itself says to take the Planned path, not only the facts.
         assert.ok(result.then.includes("Planned path"))
     })
@@ -587,8 +587,8 @@ describe("start_task", () => {
             labels: ["planning", "chore"],
         })
         assert.deepEqual(result.next[1], { tool: "read_blockers", arguments: { item: { issue: "ENG-4" } } })
-        // This Linear project has no plan gate: no gate is reported.
-        assert.equal(result.facts.gate, undefined)
+        // This Linear project has no plan gate label: the session's gates decide.
+        assert.deepEqual(result.facts.gate, { gate: "continue", by: "session" })
 
         // New work: the create set In Progress, Planning, labels, and the assignee, so only the blocker check is left,
         // and the In Progress the create set doesn't hand it off as started work.

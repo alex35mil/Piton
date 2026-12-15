@@ -82,6 +82,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 11: where a chat is (`chat::Place`): listed (NULL), or in its project's History since then (Unix ms), as a
     // parent's chat goes when its worker is deleted.
     "ALTER TABLE chats ADD COLUMN retired_at INTEGER;",
+    // 12: which workflow gates wait for the user (`session::gates::Gates`): a session's, saved sessions at today's
+    // behavior; a chat's, NULL while it follows the configured defaults.
+    "ALTER TABLE sessions ADD COLUMN gates TEXT NOT NULL \
+     DEFAULT '{\"plan\":\"proceed\",\"submit\":\"wait\",\"ship\":\"wait\"}'; \
+     ALTER TABLE chats ADD COLUMN gates TEXT;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

@@ -145,6 +145,7 @@ mod tests {
         super::super::facts::Facts {
             runtime: crate::config::SessionRuntime::Sandbox,
             reviewer: Default::default(),
+            gates: Default::default(),
             grants: crate::config::GrantFilter::All,
             protected: super::super::Protected::new(&super::super::ProtectedFacts {
                 source,

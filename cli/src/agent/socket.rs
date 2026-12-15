@@ -102,6 +102,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                     if let Some(reviewer) = daemon.reviewer(handle.key) {
                         facts.reviewer = reviewer;
                     }
+                    if let Some(gates) = daemon.session_gates(handle.key) {
+                        facts.gates = gates;
+                    }
                     super::facts::FactsAnswer::Facts(Box::new(facts))
                 }
                 None => super::facts::FactsAnswer::Ended,

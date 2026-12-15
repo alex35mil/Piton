@@ -56,9 +56,9 @@ Apply this bar when planning, implementing, and handling review findings. Review
 
 ### Plan approval
 
-A Task plan waits for approval when its tracker item carries the `plan` value of the configured `gate` label group. The user sets that label; never add or remove it.
+A Task plan waits for approval when its item carries the `gate` group's `plan` label, or the session's `plan` gate waits. The user sets both; never change them.
 
-- **Check:** `start_task`'s `facts.gate` picks the path (`awaitApproval` is Planned); the first `publish_plan`'s decides whether to wait. On resume before implementation, pass fresh labels to `inspect_gate` with `gate: "plan"`.
+- **Check:** `start_task`'s `facts.gate` picks the path (`awaitApproval` is Planned); the first `publish_plan`'s decides whether to wait. On resume before implementation, pass fresh labels to `inspect_gate`.
 - "wait for my approval" makes any plan wait; "just do it" lets a marked plan continue. Both apply to this run only.
 - While waiting, implement only after the user approves or a chat decision changes the plan.
 

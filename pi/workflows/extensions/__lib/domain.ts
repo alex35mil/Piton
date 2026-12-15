@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox"
 import { compile } from "../../../extensions/__lib/schema.js"
 import { PITON_DIR } from "../../../extensions/__lib/settings.js"
+import type { Gates } from "../../../extensions/__lib/agent.js"
 
 // Everything under the local root is machine-local and never committed.
 export const PROJECT_LOCAL_ROOT = `${PITON_DIR}/.local`
@@ -41,6 +42,28 @@ export function completionArtifact(kind: DeliverableKind): "report.md" | "result
             return "result.md"
     }
 }
+
+/** A workflow gate: a point where work waits for the user unless the session's gates let it proceed. */
+export const GateSchema = Type.Enum(["plan", "submit", "ship"], { type: "string" })
+export type Gate = Static<typeof GateSchema>
+/** The gates submitting and shipping pass, which every entity that delivers has. */
+export const DeliveryGateSchema = Type.Enum(["submit", "ship"], { type: "string" })
+// The daemon's `Gates` (`facts.gates`) names exactly these: a gate added to either fails to compile here.
+const gatesMatch: [Gate, keyof Gates] extends [keyof Gates, Gate] ? true : never = true
+const deliveryGatesMatch: Static<typeof DeliveryGateSchema> extends Gate ? true : never = true
+void gatesMatch
+void deliveryGatesMatch
+
+/** That an entity passed a gate, when, and by whom: the user, or the session's gates (`approvals.ts`). */
+export const ApprovalSchema = Type.Object(
+    {
+        gate: GateSchema,
+        by: Type.Enum(["user", "session"], { type: "string" }),
+        at: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\r\\n]+$" }),
+    },
+    { additionalProperties: false },
+)
+export type Approval = Static<typeof ApprovalSchema>
 
 export const QueueStateSchema = Type.Enum(["backlog", "todo"], {
     type: "string",

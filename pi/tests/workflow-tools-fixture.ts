@@ -92,6 +92,7 @@ export const expectedWorkflowTools = [
     "prepare_priority_mutation",
     "prepare_label_mutation",
     "inspect_gate",
+    "inspect_delivery_gate",
     "prepare_github_phase_mutation",
     "prepare_linear_phase_mutation",
     "inspect_incoming_pr_context",

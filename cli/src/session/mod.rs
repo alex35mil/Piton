@@ -10,6 +10,7 @@ mod draft;
 mod entries;
 pub mod file_change;
 pub mod file_review;
+pub mod gates;
 pub mod groups;
 mod lifecycle;
 mod lifts;

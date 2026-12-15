@@ -13,6 +13,11 @@
       "reviewer": {
         "kind": "follow"
       },
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
+      },
       "title": "Fix login",
       "state": "live",
       "status": "working",
@@ -39,6 +44,11 @@
       "reviewer": {
         "kind": "follow"
       },
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
+      },
       "item": {
         "id": "github:me/app#12",
         "reference": "#12",
@@ -64,6 +74,11 @@
       "runtime": "sandbox",
       "reviewer": {
         "kind": "follow"
+      },
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
       },
       "title": "Fix login",
       "state": "creating",
@@ -95,6 +110,11 @@
       "runtime": "sandbox",
       "reviewer": {
         "kind": "follow"
+      },
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
       },
       "title": "Fix login",
       "state": "failed",
@@ -136,6 +156,11 @@
       "reviewer": {
         "kind": "follow"
       },
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
+      },
       "title": "Fix login",
       "state": "stopped",
       "updated_at": 2
@@ -150,6 +175,11 @@
       "runtime": "sandbox",
       "reviewer": {
         "kind": "follow"
+      },
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
       },
       "title": "Fix login",
       "state": "failed",
@@ -186,6 +216,11 @@
           "id": "github:me/app#12",
           "reference": "#12",
           "title": "Fix login"
+        },
+        "gates": {
+          "plan": "proceed",
+          "submit": "wait",
+          "ship": "wait"
         }
       },
       "updated_at": 6
@@ -240,7 +275,12 @@
         "kind": "app"
       },
       "name": "Piton",
-      "favorite": false
+      "favorite": false,
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
+      }
     },
     {
       "chat": 2,
@@ -260,6 +300,11 @@
         "reviewer": {
           "kind": "follow"
         },
+        "gates": {
+          "plan": "proceed",
+          "submit": "wait",
+          "ship": "wait"
+        },
         "state": "live",
         "status": "working",
         "active_at": 1700000000000,
@@ -271,7 +316,12 @@
         "message_at": 1793350000000
       },
       "message_at": 1793350000000,
-      "favorite": true
+      "favorite": true,
+      "gates": {
+        "plan": "proceed",
+        "submit": "wait",
+        "ship": "wait"
+      }
     },
     {
       "chat": 3,
@@ -287,7 +337,12 @@
       "name": "Login rework",
       "parent": "epic",
       "message_at": 1793340000000,
-      "favorite": false
+      "favorite": false,
+      "gates": {
+        "plan": "proceed",
+        "submit": "proceed",
+        "ship": "proceed"
+      }
     }
   ]
 }

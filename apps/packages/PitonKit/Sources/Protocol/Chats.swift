@@ -80,18 +80,20 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let messageAt: UInt64?
     /// A project chat whose project is a favorite: the sidebar lists the project even with nothing running.
     public let favorite: Bool
+    /// Which workflow gates wait for the user in this chat: the ones the user chose, else the configured defaults.
+    public let gates: Gates
 
     public var id: ChatID { chat }
 
     enum CodingKeys: String, CodingKey {
-        case chat, scope, name, session, favorite
+        case chat, scope, name, session, favorite, gates
         case parentKind = "parent"
         case messageAt = "message_at"
     }
 
     public init(
         chat: ChatID, scope: ChatScope, name: String, parentKind: SessionGroup.Kind? = nil,
-        session: SessionEntry? = nil, messageAt: UInt64? = nil, favorite: Bool = false
+        session: SessionEntry? = nil, messageAt: UInt64? = nil, favorite: Bool = false, gates: Gates = .defaults
     ) {
         self.chat = chat
         self.scope = scope
@@ -100,6 +102,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
         self.session = session
         self.messageAt = messageAt
         self.favorite = favorite
+        self.gates = gates
     }
 
     /// Its session's live state, while it runs.

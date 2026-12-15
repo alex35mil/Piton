@@ -57,6 +57,18 @@ pub(super) fn clear(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
     Handled::Later(async move { reply(daemon.chat_clear(chat).await) }.boxed())
 }
 
+pub(super) fn set_gates(daemon: &Arc<Daemon>, chat: ChatId, gates: crate::session::gates::Gates) -> Handled {
+    let daemon = daemon.clone();
+    Handled::Later(
+        async move {
+            tokio::task::spawn_blocking(move || reply(daemon.chat_set_gates(chat, gates)))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        .boxed(),
+    )
+}
+
 pub(super) fn memory(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
     let daemon = daemon.clone();
     Handled::Later(

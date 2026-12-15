@@ -13,7 +13,7 @@ import {
     type TrackerItem,
 } from "../../../extensions/__lib/agent.js"
 import { compile, describeErrors } from "../../../extensions/__lib/schema.js"
-import { DeliverableKindSchema, PROJECT_LOCAL_ROOT, trackerReferenceLabel } from "./domain.js"
+import { ApprovalSchema, DeliverableKindSchema, PROJECT_LOCAL_ROOT, trackerReferenceLabel } from "./domain.js"
 import { AcceptedPlanSchema } from "./plan-tasks.js"
 import { CurrentPartSchema, type ShippedPart } from "./parts.js"
 import { LinearIdentifierSchema, ForgeRecordSchema, trackerReference } from "../integrations/records.js"
@@ -67,6 +67,7 @@ const common = {
     slug: OneLineSchema,
     tracker: TrackerStateSchema,
     resourceIds: Type.Array(ResourceIdsSchema),
+    approvals: Type.Optional(Type.Array(ApprovalSchema)),
 }
 const design = { design: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })) }
 const parentState = { umbrellaForge: Type.Optional(ForgeRecordSchema) }

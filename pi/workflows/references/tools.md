@@ -40,7 +40,7 @@ Workflow operations are native deferred tools, grouped under `workflows_<group>`
 | Prepare shipping; validate PR merge evidence | `prepare_integration_shipping`, `prepare_integration_merge` |
 | Set lifecycle or Priority | `prepare_lifecycle_mutation`, `prepare_priority_mutation` |
 | Prepare an item's label change | `prepare_label_mutation` |
-| Decide whether a Task waits for approval at a gate, on resume | `inspect_gate` |
+| Decide whether a gate waits: a plan on resume, or delivery | `inspect_gate`, `inspect_delivery_gate` |
 | Check whether a finished workflow ends with session analysis | `inspect_session_analysis` |
 | Set or clear native Phase | `prepare_github_phase_mutation`, `prepare_linear_phase_mutation` |
 

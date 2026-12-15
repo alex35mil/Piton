@@ -161,7 +161,7 @@ export default function (pi: ExtensionAPI): void {
         name: "prepare_merge_resolution_comment",
         label: "prepare_merge_resolution_comment",
         description:
-            "After an approved push of a Task merge-conflict resolution, render the PR comment that records it: the push-approved summary and the merge commit's git show --remerge-diff, folded in <details>. Validates that the pushed branch holds a merge of the stored target that resolved conflicts: the newest one, so a follow-up commit after it is fine. Returns the native comment call to run unchanged; never calls providers.",
+            "After the push of a Task merge-conflict resolution, render the PR comment that records it: the resolution summary and the merge commit's git show --remerge-diff, folded in <details>. Validates that the pushed branch holds a merge of the stored target that resolved conflicts: the newest one, so a follow-up commit after it is fine. Returns the native comment call to run unchanged; never calls providers.",
         parameters: MergeResolutionCommentInputSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const result = await prepareMergeResolutionComment(
@@ -191,7 +191,7 @@ export default function (pi: ExtensionAPI): void {
         name: "push_umbrella_branch",
         label: "push_umbrella_branch",
         description:
-            "Push a parent's umbrella branch to origin by name, without force, and record no upstream. Right after accept_plan_tasks creates it, the acceptance approves the push; any later push needs the user's approval. Returns the remote URL, so you can say where it lives.",
+            "Push a parent's umbrella branch to origin by name, without force, and record no upstream. No approval is needed right after accept_plan_tasks creates it, or for a conflict resolution or a merge of its base; any other push (the parent's own commits) needs the user's approval. Returns the remote URL, so you can say where it lives.",
         parameters: UmbrellaInputSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const input = parse(UmbrellaInputValidator, params)

@@ -561,6 +561,25 @@ reviewer = "openai-codex/gpt-6.3-astra:xhigh"
 titles = "claude-code/haiku:off"
 ```
 
+### Gates
+
+Gates are the workflow's approval points: `plan` (a Task's plan approval), `submit` (commit, push, pull request), and
+`ship` (merge, Done, cleanup). Each is `"wait"` (the agent asks you) or `"proceed"` (it goes on without asking). Unset
+ones keep today's behavior: a plan waits only when its issue carries the plan gate label, and submitting and shipping
+wait for you.
+
+```toml
+[sessions.defaults.gates]
+plan = "proceed"
+submit = "proceed"
+ship = "wait"   # show me the PR, then I'll say "ship it"
+```
+
+Each gate inherits on its own, the global file overridden by the project's. A repository's committed `"proceed"`
+counts only once you trust the repository. The new-session flow starts from these defaults and you can change them
+there, in a session's prompt box, or in a chat's: a chat keeps its own until you change them. The agent never changes
+its own. An issue labelled for plan approval still waits whatever `plan` says.
+
 For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
 `.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a
 profile, **instead of** `models = "openai"` write:

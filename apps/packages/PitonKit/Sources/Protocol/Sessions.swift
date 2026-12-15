@@ -8,6 +8,58 @@ public enum SessionRuntime: String, Codable, Sendable {
     case host
 }
 
+/// What the workflow does at one gate: stop and ask the user, or go on without asking.
+public enum GateMode: String, Codable, Sendable, Hashable, CaseIterable {
+    case wait
+    case proceed
+}
+
+/// Which workflow gates wait for the user in a session or a chat: chosen by whoever starts it, changed only by the user.
+/// See "Gates" in docs/design.md.
+public struct Gates: Codable, Sendable, Hashable {
+    /// A Task's plan approval. An issue carrying the plan gate label waits whatever this says.
+    public var plan: GateMode
+    /// Submitting: commit, push, and the pull request.
+    public var submit: GateMode
+    /// Shipping: the merge, Done, and cleanup.
+    public var ship: GateMode
+
+    public init(plan: GateMode, submit: GateMode, ship: GateMode) {
+        self.plan = plan
+        self.submit = submit
+        self.ship = ship
+    }
+
+    /// Today's behavior: a plan waits only for its label; submitting and shipping wait.
+    public static let defaults = Gates(plan: .proceed, submit: .wait, ship: .wait)
+
+    /// One gate, by name.
+    public enum Gate: String, CaseIterable, Sendable, Hashable {
+        case plan, submit, ship
+    }
+
+    public subscript(gate: Gate) -> GateMode {
+        get {
+            switch gate {
+            case .plan: plan
+            case .submit: submit
+            case .ship: ship
+            }
+        }
+        set {
+            switch gate {
+            case .plan: plan = newValue
+            case .submit: submit = newValue
+            case .ship: ship = newValue
+            }
+        }
+    }
+
+    var json: JSON {
+        .object(["plan": .string(plan.rawValue), "submit": .string(submit.rawValue), "ship": .string(ship.rawValue)])
+    }
+}
+
 public enum SessionStatus: String, Codable, Sendable {
     case idle
     case working
@@ -33,6 +85,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public let draft: SessionDraft?
     /// The model and thinking level a first run launches with, until it launched; a live session's are its view's.
     public let choice: ModelChoice
+    /// Which workflow gates wait for the user. A chat's session follows its chat's (`ChatEntry.gates`).
+    public let gates: Gates
     /// Unix milliseconds of its last change.
     public let updatedAt: UInt64
     /// Unix milliseconds of its conversation's newest message: when it last moved. Nil until it has one.
@@ -49,7 +103,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, project, checkout, workspace, runtime, title, item, draft, choice, reviewer
+        case key, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates
         case updatedAt = "updated_at"
         case messageAt = "message_at"
     }
@@ -67,6 +121,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         title = try c.decodeIfPresent(String.self, forKey: .title)
         item = try c.decodeIfPresent(SessionItem.self, forKey: .item)
         draft = try c.decodeIfPresent(SessionDraft.self, forKey: .draft)
+        gates = try c.decode(Gates.self, forKey: .gates)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
         state = try SessionState(from: decoder)
@@ -157,7 +212,7 @@ public enum DraftTarget: Sendable, Hashable, Codable {
     /// An existing session's prompt box.
     case session(SessionKey)
 
-    private enum Keys: String, CodingKey { case kind, project, checkout, runtime, item, choice, session }
+    private enum Keys: String, CodingKey { case kind, project, checkout, runtime, item, choice, gates, session }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -169,7 +224,8 @@ public enum DraftTarget: Sendable, Hashable, Codable {
                     checkout: try c.decode(CheckoutChoice.self, forKey: .checkout),
                     runtime: try c.decode(SessionRuntime.self, forKey: .runtime),
                     item: try c.decodeIfPresent(SessionItem.self, forKey: .item),
-                    choice: try c.decodeIfPresent(ModelChoice.self, forKey: .choice) ?? .defaults))
+                    choice: try c.decodeIfPresent(ModelChoice.self, forKey: .choice) ?? .defaults,
+                    gates: try c.decode(Gates.self, forKey: .gates)))
         case "session": self = .session(try c.decode(SessionKey.self, forKey: .session))
         case let kind: throw UnknownVariant(kind: "draft target", value: kind)
         }
@@ -185,6 +241,7 @@ public enum DraftTarget: Sendable, Hashable, Codable {
             try c.encode(session.runtime, forKey: .runtime)
             try c.encodeIfPresent(session.item, forKey: .item)
             try c.encode(session.choice, forKey: .choice)
+            try c.encode(session.gates, forKey: .gates)
         case .session(let key):
             try c.encode("session", forKey: .kind)
             try c.encode(key, forKey: .session)

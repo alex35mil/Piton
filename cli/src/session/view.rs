@@ -3261,6 +3261,7 @@ mod tests {
             let file = || std::path::PathBuf::from("/s.jsonl");
             let record = |key, placement| Record {
                 reviewer: Default::default(),
+                gates: Default::default(),
                 key,
                 owner: Default::default(),
                 project: "/Users/me/Projects/app".into(),
@@ -3642,6 +3643,7 @@ mod tests {
                             url: None,
                         }),
                         choice: Default::default(),
+                        gates: Default::default(),
                     },
                     updated_at: 6,
                 }],
@@ -3685,6 +3687,7 @@ mod tests {
                         session: None,
                         message_at: None,
                         favorite: false,
+                        gates: Default::default(),
                     },
                     crate::daemon::ChatEntry {
                         chat: 2,
@@ -3694,6 +3697,7 @@ mod tests {
                         session: chat_session.clone(),
                         message_at: Some(1_793_350_000_000),
                         favorite: true,
+                        gates: Default::default(),
                     },
                     crate::daemon::ChatEntry {
                         chat: 3,
@@ -3711,6 +3715,12 @@ mod tests {
                         session: None,
                         message_at: Some(1_793_340_000_000),
                         favorite: false,
+                        // Driven unattended: the user let this Epic's chat submit and ship on its own.
+                        gates: crate::session::gates::Gates {
+                            plan: crate::session::gates::GateMode::Proceed,
+                            submit: crate::session::gates::GateMode::Proceed,
+                            ship: crate::session::gates::GateMode::Proceed,
+                        },
                     },
                 ]})
                 .to_string(),
