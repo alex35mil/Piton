@@ -150,7 +150,12 @@ public struct LoggingSettings: View {
     private func perform(_ action: Action) async -> Activity {
         switch (action, scope) {
         case (.configure(let policy), .host(let store)):
-            return await store.setHostLogging(policy) ? .ready : .failed("Couldn't reach Piton.")
+            do {
+                try await store.setHostLogging(policy)
+                return .ready
+            } catch {
+                return .failed(String(describing: error))
+            }
         case (.configure(let policy), .device):
             return await storage { () async throws(AppLogging.LoggingError) in
                 try await AppLogging.shared.setPolicy(policy)

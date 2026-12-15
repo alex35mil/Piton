@@ -87,7 +87,7 @@ enum ChatMenu {
         if chat.live != nil {
             entries.append(
                 MenuEntry(id: "stop", title: "Stop", systemImage: "stop", role: .danger) {
-                    Task { _ = await store.stopChat(chat.chat) }
+                    actions.run("Chat didn't stop") { try await store.stopChat(chat.chat) }
                 })
         }
         return entries
@@ -126,7 +126,7 @@ private struct ChatStart: View {
         self.chat = chat
         // The box's text stays on this device until it's sent: a chat has no session to keep a draft under yet.
         let draft = PromptDraft(
-            target: .session(chat.session?.key ?? 0), save: { _, _, _, _ in nil }, sendTarget: { _, _ in true })
+            target: .session(chat.session?.key ?? 0), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
         _draft = State(initialValue: draft)
         _images = State(initialValue: DraftImages(store: store, draft: draft))
     }
@@ -157,7 +157,7 @@ private struct ChatStart: View {
                 state: sending ? .disabled : .enabled, send: .first { text in send(text) }
             ) {
                 // The chat's gates: what its own work waits for ("drive this Epic unattended"), kept until changed.
-                GatesControl(gates: chat.gates) { gates in Task { _ = await store.setChatGates(chat.chat, gates) } }
+                GatesControl(gates: chat.gates) { gates in request { try await store.setChatGates(chat.chat, gates) } }
             }
             .padding(.horizontal)
             .inConversationColumn()
@@ -185,7 +185,7 @@ private struct ChatStart: View {
     /// question first, which the first message would ask anyway).
     private func readWorkflows() async {
         guard case .project(let source) = chat.scope else { return }
-        switch await store.openProject(source) {
+        switch try? await store.openProject(source) {
         case .ready(let project)?: workflows = project.workflows
         case .trustNeeded?, nil: workflows = nil
         }
@@ -199,13 +199,25 @@ private struct ChatStart: View {
         error = nil
         Task {
             defer { sending = false }
-            switch await store.startChat(chat.chat, text: text) {
-            case .session?:
-                draft.edit("")
-            case .trustNeeded(let needed)?:
-                askTrust(needed, then: text)
-            case nil:
-                error = store.lastError
+            do {
+                switch try await store.startChat(chat.chat, text: text) {
+                case .session: draft.edit("")
+                case .trustNeeded(let needed): askTrust(needed, then: text)
+                }
+            } catch {
+                self.error = String(describing: error)
+            }
+        }
+    }
+
+    /// Runs one of this screen's requests; a failure shows under the empty state until the next one starts.
+    private func request(_ body: @escaping @MainActor () async throws -> Void) {
+        error = nil
+        Task {
+            do {
+                try await body()
+            } catch {
+                self.error = String(describing: error)
             }
         }
     }
@@ -215,8 +227,9 @@ private struct ChatStart: View {
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }
-            Task {
-                if await store.decideTrust(workspace: project, decision, grants: needed.grants) { send(text) }
+            request {
+                try await store.decideTrust(workspace: project, decision, grants: needed.grants)
+                send(text)
             }
         }
     }

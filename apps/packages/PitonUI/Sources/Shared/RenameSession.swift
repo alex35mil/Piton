@@ -4,13 +4,14 @@ import SwiftUI
 extension View {
     /// Asks for a session's new title (set `session` to show it). Any session the host keeps can be renamed, in any
     /// state; a live one's pi gets the name too.
-    func renameSessionPrompt(store: Store, session: Binding<SessionEntry?>) -> some View {
-        modifier(RenamePrompt(store: store, session: session))
+    func renameSessionPrompt(store: Store, actions: ActionHandler, session: Binding<SessionEntry?>) -> some View {
+        modifier(RenamePrompt(store: store, actions: actions, session: session))
     }
 }
 
 private struct RenamePrompt: ViewModifier {
     let store: Store
+    let actions: ActionHandler
     @Binding var session: SessionEntry?
     @State private var title = ""
 
@@ -25,7 +26,7 @@ private struct RenamePrompt: ViewModifier {
                 Button("Rename") {
                     let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !new.isEmpty else { return }
-                    Task { _ = await store.rename(entry.key, title: new) }
+                    actions.run("Rename didn't run") { try await store.rename(entry.key, title: new) }
                 }
                 .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {}

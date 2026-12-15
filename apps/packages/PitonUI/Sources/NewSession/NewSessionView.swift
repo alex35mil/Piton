@@ -196,7 +196,7 @@ struct NewSessionView: View {
         images.target = target
         draft.retarget(target)
         Task {
-            if case .refused(let refusal) = await draft.commitTarget() { error = store.lastError ?? refusal.message }
+            if case .refused(let refusal) = await draft.commitTarget() { error = refusal.message }
         }
     }
 
@@ -235,11 +235,13 @@ struct NewSessionView: View {
             Task {
                 busy = true
                 defer { busy = false }
-                if await store.decideTrust(workspace: project, decision, grants: needed.grants) {
-                    await create(expected)
-                } else {
-                    error = store.lastError
+                do {
+                    try await store.decideTrust(workspace: project, decision, grants: needed.grants)
+                } catch {
+                    self.error = String(describing: error)
+                    return
                 }
+                await create(expected)
             }
         }
     }
@@ -249,11 +251,14 @@ struct NewSessionView: View {
             error = "Session choices changed. Check them before sending again."
             return
         }
-        switch await store.createSession(draft: draft.key, expected: expected) {
-        case .created(let entry)?: created(.session(entry.key))
-        case .chat(let chat)?: created(.chat(chat))
-        case .trustNeeded(let needed)?: ask(needed, expected: expected)
-        case nil: error = store.lastError
+        do {
+            switch try await store.createSession(draft: draft.key, expected: expected) {
+            case .created(let entry): created(.session(entry.key))
+            case .chat(let chat): created(.chat(chat))
+            case .trustNeeded(let needed): ask(needed, expected: expected)
+            }
+        } catch {
+            self.error = String(describing: error)
         }
     }
 }

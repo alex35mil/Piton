@@ -5,7 +5,7 @@ extension View {
     /// Asks before stopping `session` (set it to show the dialog). Stopping ends pi for every client attached to the
     /// session, pi.nvim included; the conversation stays in its file and can be resumed. An alert, centered: a
     /// confirmation dialog would anchor to its button as a popover.
-    func stopSessionConfirmation(store: Store, session: Binding<SessionEntry?>) -> some View {
+    func stopSessionConfirmation(store: Store, actions: ActionHandler, session: Binding<SessionEntry?>) -> some View {
         alert(
             "Stop this session?",
             isPresented: Binding(
@@ -14,7 +14,7 @@ extension View {
             presenting: session.wrappedValue
         ) { info in
             Button("Stop Session", role: .destructive) {
-                Task { _ = await store.stopSession(info.key) }
+                actions.run("Session didn't stop") { try await store.stopSession(info.key) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { info in

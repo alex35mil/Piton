@@ -432,7 +432,7 @@ struct IntegrationTests {
         let describe = { @MainActor in
             "link=\(store.link) sessions=\(store.sessions.map { "\($0.key):\($0.state):\($0.title ?? "-")" }) "
                 + "models=\(store.models.mapValues { m in "\(m.state?.status as Any) items=\(m.items.count)" }) "
-                + "error=\(store.lastError ?? "-")"
+                + "watch_failures=\(store.watchFailures)"
         }
         try await eventually(state: describe) { store.link == .connected }
 
@@ -448,7 +448,7 @@ struct IntegrationTests {
         box.edit("hello store!")
         await box.commit()
         try await eventually(state: describe) { store.drafts.first?.text == "hello store!" }
-        let key = try #require(await store.createSession(draft: box.key, expected: box.target)?.created)
+        let key = try #require(try await store.createSession(draft: box.key, expected: box.target).created)
         try await eventually(state: describe) { store.drafts.isEmpty }
         try await eventually(state: describe) { store.sessions.first { $0.key == key }?.live != nil }
         store.watch(key)
@@ -459,7 +459,7 @@ struct IntegrationTests {
         try await eventually(state: describe) { store.models[key]?.state?.dialogs.isEmpty == false }
         #expect(store.outbox.isEmpty, "confirmed messages leave the outbox")
         let dialog = try #require(store.models[key]?.state?.dialogs.first)
-        #expect(await store.answer(key, dialog: dialog.id, with: .value("alpha")))
+        try await store.answer(key, dialog: dialog.id, with: .value("alpha"))
         try await eventually(state: describe) {
             store.models[key]?.state?.status == .idle && store.models[key]?.state?.dialogs.isEmpty == true
         }
@@ -493,16 +493,16 @@ struct IntegrationTests {
         try await eventually { store.models[key].flatMap(assistantText) == "echo: after restart" }
 
         // Stopped by hand, then resumed: the same session and conversation.
-        #expect(await store.stopSession(key))
+        try await store.stopSession(key)
         try await eventually(state: describe) { store.sessions.first { $0.key == key }?.state == .stopped }
-        #expect(await store.resume(key))
+        try await store.resume(key)
         try await eventually(state: describe) { store.sessions.first { $0.key == key }?.live != nil }
 
         // Stopped again and deleted: gone from the list, its conversation file too.
         let file = try #require(store.sessions.first { $0.key == key }?.live?.piFile)
-        #expect(await store.stopSession(key))
+        try await store.stopSession(key)
         try await eventually(state: describe) { store.sessions.first { $0.key == key }?.state == .stopped }
-        #expect(await store.deleteSession(key))
+        try await store.deleteSession(key)
         try await eventually(state: describe) { !store.sessions.contains { $0.key == key } }
         #expect(!FileManager.default.fileExists(atPath: file))
     }
@@ -623,25 +623,25 @@ struct IntegrationTests {
         store.start()
         defer { store.stop() }
         let describe = { @MainActor in
-            "chats=\(store.chats.map { "\($0.chat):\($0.name)" }) error=\(store.lastError ?? "-")"
+            "chats=\(store.chats.map { "\($0.chat):\($0.name)" })"
         }
         try await eventually(state: describe) { store.appChat != nil }
         #expect(store.appChat?.name == "Piton")
         #expect(store.appChat?.session == nil, "no pi until the first message")
         #expect(store.switchable.contains { $0.id == "chat:\(store.appChat!.chat)" }, "⌘T lists it")
         // A project never worked in: its opening says so, and its chat opens with no pi.
-        guard case .ready(let opened)? = await store.openProject(daemon.workspace.path) else {
-            Issue.record("the project didn't open: \(store.lastError ?? "-")")
+        guard case .ready(let opened) = try await store.openProject(daemon.workspace.path) else {
+            Issue.record("the project asked for trust")
             return
         }
         #expect(opened.firstOpen)
-        let chat = try #require(await store.openChat(.project(source: daemon.workspace.path)))
+        let chat = try await store.openChat(.project(source: daemon.workspace.path))
         try await eventually(state: describe) { store.chat(chat) != nil }
         // The workspace is `ws`: a name ending in "s" takes a bare apostrophe.
         #expect(store.chat(chat)?.name == "ws' Agent")
         #expect(store.chat(chat)?.session == nil)
         #expect(store.projects.isEmpty, "not a favorite, nothing running: no project in the sidebar yet")
-        guard case .ready(let again)? = await store.openProject(daemon.workspace.path) else { return }
+        guard case .ready(let again) = try await store.openProject(daemon.workspace.path) else { return }
         #expect(again.firstOpen, "its chat exists, but was never used")
     }
 
@@ -671,7 +671,7 @@ struct IntegrationTests {
             ).target)
         awake.edit("hi")
         await awake.commit()
-        _ = try #require(await mac.createSession(draft: awake.key, expected: awake.target)?.created)
+        _ = try #require(try await mac.createSession(draft: awake.key, expected: awake.target).created)
         try await eventually(
             state: { "\(String(describing: phone.daemon))" },
             { phone.daemon?.awake == true && phone.daemon?.sessions == 1 })
@@ -695,10 +695,10 @@ struct IntegrationTests {
             phone.stop()
         }
         try await eventually { mac.daemon?.logging == HostLogging(policy: .info, default: .info) }
-        #expect(await mac.setHostLogging(.debug(expiration: .manual)))
+        try await mac.setHostLogging(.debug(expiration: .manual))
         try await eventually { phone.daemon?.logging.policy == .debug(expiration: .manual) }
         #expect(AppLogging.shared.policy == .debug(expiration: .manual))
-        #expect(await phone.setHostLogging(.info))
+        try await phone.setHostLogging(.info)
         try await eventually { mac.daemon?.logging.policy == .info }
         #expect(AppLogging.shared.policy == .info)
     }

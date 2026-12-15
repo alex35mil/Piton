@@ -52,7 +52,7 @@ public final class PromptDraft {
 
     private let save: @MainActor (String, DraftTarget, String, UInt64) async throws -> Draft?
     private let now: @MainActor () -> UInt64
-    private let sendTarget: @MainActor (String, DraftTarget) async -> Bool
+    private let sendTarget: @MainActor (String, DraftTarget) async throws -> Void
 
     /// Text saves never replace a draft's target. Serialize target changes separately, including edits
     /// while the first text save or image upload is creating the draft.
@@ -65,7 +65,7 @@ public final class PromptDraft {
     public init(
         target: DraftTarget, key: String = UUID().uuidString, existing: String? = nil,
         save: @escaping @MainActor (String, DraftTarget, String, UInt64) async throws -> Draft?,
-        sendTarget: @escaping @MainActor (String, DraftTarget) async -> Bool,
+        sendTarget: @escaping @MainActor (String, DraftTarget) async throws -> Void,
         now: @escaping @MainActor () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
     ) {
         self.target = target
@@ -83,7 +83,7 @@ public final class PromptDraft {
         self.init(
             target: target, key: key, existing: existing,
             save: { key, target, text, at in try await store.saveDraft(key: key, target: target, text: text, at: at) },
-            sendTarget: { key, target in await store.retargetDraft(key: key, target: target) })
+            sendTarget: { key, target in try await store.retargetDraft(key: key, target: target) })
     }
 
     /// Whether the host has a draft under this key, as far as the box knows.
@@ -286,14 +286,21 @@ public final class PromptDraft {
             case .pending:
                 let sending = target
                 targetSync = .sending
-                let accepted = await sendTarget(key, sending)
+                let failure: (any Error)?
+                do {
+                    try await sendTarget(key, sending)
+                    failure = nil
+                } catch {
+                    failure = error
+                }
                 guard target == sending else {
                     targetSync = .pending
                     continue
                 }
-                guard accepted else {
+                // Not sent again on its own, even when lost with the connection: the next commit sends it.
+                if let failure {
                     targetSync = .pending
-                    return .refused(DraftRefusal(message: "Couldn't save session choices. Try again."))
+                    return .refused(DraftRefusal(failure))
                 }
                 targetSync = .confirmed
             }

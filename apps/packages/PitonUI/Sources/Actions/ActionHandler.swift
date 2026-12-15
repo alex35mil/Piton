@@ -159,12 +159,13 @@ public final class ActionHandler {
         store.floatingTargets(for: floatingFocus)
     }
 
-    /// Opens the chat of `scope` (found, or saved now) and shows it. False when it failed (`store.lastError`).
-    @discardableResult
-    func openChat(_ scope: ChatScope) async -> Bool {
-        guard let chat = await store.openChat(scope) else { return false }
-        selected = .chat(chat)
-        return true
+    /// Opens the chat of `scope` (found, or saved now) and shows it; a failure shows in the window's dialog.
+    func openChat(_ scope: ChatScope) async {
+        do {
+            selected = .chat(try await store.openChat(scope))
+        } catch {
+            reportFailure("Chat didn't open", error)
+        }
     }
 
     /// The selected session, while it's live.
@@ -328,11 +329,34 @@ public final class ActionHandler {
     private func clear(_ chat: ChatEntry) {
         dialog = nil
         Task {
-            guard !(await store.clearChat(chat.chat)) else { return }
-            showDialog(
-                title: "Clear Context didn't run",
-                message: store.lastError ?? "The chat couldn't start fresh.", actions: [])
+            do {
+                try await store.clearChat(chat.chat)
+            } catch {
+                reportFailure("Clear Context didn't run", error)
+            }
         }
+    }
+
+    /// Runs `request`, an action that has no place of its own to show a failure (a menu entry, a toolbar control): a
+    /// failure shows in the window's dialog, titled `title`.
+    func run(_ title: String, _ request: @escaping @MainActor () async throws -> Void) {
+        Task {
+            do {
+                try await request()
+            } catch {
+                reportFailure(title, error)
+            }
+        }
+    }
+
+    /// Says in the window's dialog that a request failed, and why.
+    func reportFailure(_ title: String, _ error: any Error) {
+        reportFailure(title, message: String(describing: error))
+    }
+
+    /// Says in the window's dialog that a request didn't happen: the daemon's refusal.
+    func reportFailure(_ title: String, message: String) {
+        showDialog(title: title, message: message, actions: [])
     }
 
     /// A message in the window's dialog, with `actions` beside Cancel.

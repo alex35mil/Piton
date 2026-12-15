@@ -104,8 +104,9 @@ public final class Store {
     /// following its end has none. Not observed: the conversation reads it as it opens, and writes it as it scrolls. Kept
     /// with the view its item is of, so a spot from before pi started again is never looked for among new ids.
     @ObservationIgnored public var readingSpots: [SessionKey: SavedSpot] = [:]
-    /// The last failed request, for the UI to show.
-    public var lastError: String?
+    /// Why a session's watch failed, by key: its conversation shows it instead of waiting for a snapshot. Cleared when
+    /// the session is watched again, a model for it comes, or no screen shows it any more.
+    public private(set) var watchFailures: [SessionKey: String] = [:]
     /// What the host hasn't confirmed, in the order the user made it: messages, images added to or removed from a box,
     /// and a box's text. Kept on the device (`unsent`), and delivered oldest first whenever the link is connected.
     public private(set) var unsentWork = UnsentWork()
@@ -401,7 +402,10 @@ public final class Store {
     /// order: "watch" before an earlier "unwatch" leaves a screen waiting for a snapshot that never comes.
     private var subscriptions: Task<Void, Never>?
 
-    private func enqueue(_ label: String, _ request: @escaping @MainActor (Connection) async throws -> Void) {
+    private func enqueue(
+        _ label: String, _ request: @escaping @MainActor (Connection) async throws -> Void,
+        failed: @escaping @MainActor (any Error) -> Void
+    ) {
         let previous = subscriptions
         let queued = ContinuousClock.now
         let diagnostics = diagnostics
@@ -422,8 +426,8 @@ public final class Store {
                 // Redone by the reconnect (`prepare`): not an error to show.
                 outcome = "lost"
             } catch {
-                self.lastError = String(describing: error)
-                outcome = "failed"
+                failed(error)
+                outcome = "failed \(Diagnostics.failure(error))"
             }
             diagnostics.record(
                 "subscription.finished \(label) outcome=\(outcome) elapsed=\(queued.duration(to: .now))")
@@ -440,6 +444,7 @@ public final class Store {
             "watch.requested session=\(session) watchers=\(count + 1) kept=\(wasKept) connected=\(connection != nil)")
         // Already watched by another screen: it shares the model.
         guard count == 0 else { return }
+        watchFailures[session] = nil
         enqueue("watch session=\(session)") { [weak self] connection in
             // The model as it is when the request goes: a screen may have come and gone since.
             if let model = self?.models[session], model.resumePoint != nil {
@@ -447,6 +452,10 @@ public final class Store {
             } else {
                 try await connection.watch(session)
             }
+        } failed: { [weak self] error in
+            // A screen still shows it: its conversation says why it doesn't come.
+            guard let self, self.watchers[session] != nil else { return }
+            self.watchFailures[session] = String(describing: error)
         }
     }
 
@@ -460,12 +469,17 @@ public final class Store {
         }
         watchers[session] = nil
         contexts[session] = nil
+        watchFailures[session] = nil
         if models[session]?.resumePoint != nil {
             if let dropped = kept.keep(session) { models[dropped] = nil }
         } else {
             models[session] = nil
         }
-        enqueue("unwatch session=\(session)") { try await $0.unwatch(session) }
+        // No screen shows it: a failure is only logged (`enqueue`).
+        enqueue("unwatch session=\(session)") {
+            try await $0.unwatch(session)
+        } failed: { _ in
+        }
     }
 
     /// Forgets a session that ended or that the daemon refused, whoever was watching it.
@@ -474,6 +488,7 @@ public final class Store {
         models[session] = nil
         _ = kept.take(session)
         contexts[session] = nil
+        watchFailures[session] = nil
         readingSpots[session] = nil
         for message in outbox where message.session == session && message.state == .sending {
             unsentWork.update(message: message.id) { $0.state = .failed("the session ended") }
@@ -768,39 +783,29 @@ public final class Store {
         }
     }
 
-    public func abort(_ session: SessionKey) async -> Bool {
-        await attempt { try await self.require().abort(session) }
+    public func abort(_ session: SessionKey) async throws {
+        try await require().abort(session)
     }
 
     /// Saves the queued message open in `session`'s prompt box as edited (`text`; the box's images, under `draft`, go
-    /// with it): it keeps its place and lane. The box's content as it is after (what it had before the edit), or nil when
-    /// the request failed (`lastError` says why). Not through the outbox: the edit is this box's, now.
-    public func saveEdit(_ session: SessionKey, text: String, draft: String) async -> SentMessage? {
-        do {
-            return try await require().sendMessage(session, text: text, draft: draft)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// with it): it keeps its place and lane. The box's content as it is after (what it had before the edit); throws when
+    /// the request failed. Not through the outbox: the edit is this box's, now.
+    public func saveEdit(_ session: SessionKey, text: String, draft: String) async throws -> SentMessage {
+        try await require().sendMessage(session, text: text, draft: draft)
     }
 
-    /// Changes a queued message: nil when the request failed (`lastError` says why). A refusal (the message was sent or
-    /// removed meanwhile) is an outcome to show.
-    public func changeQueue(_ session: SessionKey, _ change: QueueChange) async -> QueueOutcome? {
-        do {
-            return try await require().changeQueue(session, change)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// Changes a queued message; throws when the request failed. A refusal (the message was sent or removed meanwhile)
+    /// is an outcome to show.
+    public func changeQueue(_ session: SessionKey, _ change: QueueChange) async throws -> QueueOutcome {
+        try await require().changeQueue(session, change)
     }
 
-    public func answer(_ session: SessionKey, dialog: String, with answer: DialogAnswer) async -> Bool {
-        await attempt { try await self.require().answer(session, dialog: dialog, with: answer) }
+    public func answer(_ session: SessionKey, dialog: String, with answer: DialogAnswer) async throws {
+        try await require().answer(session, dialog: dialog, with: answer)
     }
 
-    public func decide(_ session: SessionKey, question: String, _ decision: Decision) async -> Bool {
-        await attempt { try await self.require().decide(session, question: question, decision) }
+    public func decide(_ session: SessionKey, question: String, _ decision: Decision) async throws {
+        try await require().decide(session, question: question, decision)
     }
 
     /// Turns keep-awake on or off: `keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
@@ -834,7 +839,6 @@ public final class Store {
             settingsProblem = nil
             return true
         } catch {
-            lastError = String(describing: error)
             settingsProblem = SettingsProblem(key: key, message: String(describing: error))
             return false
         }
@@ -847,32 +851,20 @@ public final class Store {
     /// Changes bindings in the client file's keymap block for `context` and `device` (see `Request.keyboardEdit`).
     public func editKeyboard(
         context: KeymapContext, device: BlockDevice?, newBlock: Bool = false, changes: [KeymapChange]
-    ) async -> Bool {
-        do {
-            let state = try await require().editKeyboard(
-                context: Array(context.path.dropFirst()), device: device, newBlock: newBlock, changes: changes)
-            daemon = state
-            ClientPreferences().cache(state)
-            return true
-        } catch {
-            lastError = String(describing: error)
-            return false
-        }
+    ) async throws {
+        let state = try await require().editKeyboard(
+            context: Array(context.path.dropFirst()), device: device, newBlock: newBlock, changes: changes)
+        daemon = state
+        ClientPreferences().cache(state)
     }
 
     /// Switches host logging until the policy expires or the daemon restarts.
-    public func setHostLogging(_ policy: LoggingPolicy) async -> Bool {
-        do {
-            daemon = try await require().setLogging(policy)
-            return true
-        } catch {
-            lastError = String(describing: error)
-            return false
-        }
+    public func setHostLogging(_ policy: LoggingPolicy) async throws {
+        daemon = try await require().setLogging(policy)
     }
 
-    public func stopSession(_ session: SessionKey) async -> Bool {
-        await attempt { try await self.require().stop(session) }
+    public func stopSession(_ session: SessionKey) async throws {
+        try await require().stop(session)
     }
 
     /// The secrets the live sessions' fnox proxies use. Throws when the request failed.
@@ -885,20 +877,15 @@ public final class Store {
         try await require().refreshCredentials(secrets, wait: wait)
     }
 
-    /// Cancels the refresh that waits. False when it failed (`lastError` says why).
-    public func cancelCredentialRefresh() async -> Bool {
-        await attempt { try await self.require().cancelCredentialRefresh() }
+    /// Cancels the refresh that waits; throws when it failed.
+    public func cancelCredentialRefresh() async throws {
+        try await require().cancelCredentialRefresh()
     }
 
-    /// A project chosen for a new session: the repository's trust question, or what the flow does next; nil when the
-    /// request failed (`lastError` says why).
-    public func openProject(_ project: String) async -> ProjectOpen? {
-        do {
-            return try await require().openProject(project)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// A project chosen for a new session: the repository's trust question, or what the flow does next; throws when the
+    /// request failed.
+    public func openProject(_ project: String) async throws -> ProjectOpen {
+        try await require().openProject(project)
     }
 
     /// Saves a prompt box's text under `key` (empty deletes it). The draft as the host keeps it, or nil; throws when the
@@ -1024,30 +1011,20 @@ public final class Store {
         try await read { try await $0.draftImage(key: key, image: image) }
     }
 
-    /// Changes where a new session's draft runs, or sandbox or host. False when it failed (`lastError` says why).
-    public func retargetDraft(key: String, target: DraftTarget) async -> Bool {
-        await attempt { try await self.require().retargetDraft(key: key, target: target) }
+    /// Changes where a new session's draft runs, or sandbox or host; throws when it failed.
+    public func retargetDraft(key: String, target: DraftTarget) async throws {
+        try await require().retargetDraft(key: key, target: target)
     }
 
     /// Creates the session a saved new-session draft is for: its outcome (a session, or the repository's trust question
-    /// first), or nil when it failed (`lastError` says why).
-    public func createSession(draft: String, expected: DraftTarget) async -> CreateOutcome? {
-        do {
-            return try await require().create(draft: draft, expected: expected)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// first); throws when it failed.
+    public func createSession(draft: String, expected: DraftTarget) async throws -> CreateOutcome {
+        try await require().create(draft: draft, expected: expected)
     }
 
-    /// Opens the chat of `scope`: its id, or nil when it failed (`lastError` says why). No pi starts.
-    public func openChat(_ scope: ChatScope) async -> ChatID? {
-        do {
-            return try await read { try await $0.openChat(scope) }
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// Opens the chat of `scope`: its id; throws when it failed. No pi starts.
+    public func openChat(_ scope: ChatScope) async throws -> ChatID {
+        try await read { try await $0.openChat(scope) }
     }
 
     /// A chat by its id, as the list has it.
@@ -1118,35 +1095,35 @@ public final class Store {
         chat(running: session).map { .chat($0.chat) } ?? .session
     }
 
-    /// Stops a chat's session; its next message resumes it. False when it failed (`lastError` says why).
-    public func stopChat(_ chat: ChatID) async -> Bool {
-        await attempt { try await self.require().stopChat(chat) }
+    /// Stops a chat's session; its next message resumes it. Throws when it failed.
+    public func stopChat(_ chat: ChatID) async throws {
+        try await require().stopChat(chat)
     }
 
-    /// Clear Context: the chat starts a new session now, the last exchanges carried over. False when it failed
-    /// (`lastError` says why: a running chat refuses it until it's done).
-    public func clearChat(_ chat: ChatID) async -> Bool {
-        await attempt { _ = try await self.require().clearChat(chat) }
+    /// Clear Context: the chat starts a new session now, the last exchanges carried over. Throws when it failed (a
+    /// running chat refuses it until it's done).
+    public func clearChat(_ chat: ChatID) async throws {
+        _ = try await require().clearChat(chat)
     }
 
-    /// Sets which workflow gates wait for the user in a chat; the list brings the change. False when it failed.
-    public func setChatGates(_ chat: ChatID, _ gates: Gates) async -> Bool {
-        await attempt { try await self.require().setChatGates(chat, gates) }
+    /// Sets which workflow gates wait for the user in a chat; the list brings the change. Throws when it failed.
+    public func setChatGates(_ chat: ChatID, _ gates: Gates) async throws {
+        try await require().setChatGates(chat, gates)
     }
 
-    /// Sets which workflow gates wait for the user in a session; the list brings the change. False when it failed.
-    public func setGates(_ session: SessionKey, _ gates: Gates) async -> Bool {
-        await attempt { try await self.require().setGates(session, gates) }
+    /// Sets which workflow gates wait for the user in a session; the list brings the change. Throws when it failed.
+    public func setGates(_ session: SessionKey, _ gates: Gates) async throws {
+        try await require().setGates(session, gates)
     }
 
-    /// Lists a chat in History again. False when it failed (`lastError` says why).
-    public func restoreChat(_ chat: ChatID) async -> Bool {
-        await attempt { try await self.require().restoreChat(chat) }
+    /// Lists a chat in History again; throws when it failed.
+    public func restoreChat(_ chat: ChatID) async throws {
+        try await require().restoreChat(chat)
     }
 
-    /// Deletes a chat in History for good. False when it failed (`lastError` says why).
-    public func deleteChat(_ chat: ChatID) async -> Bool {
-        await attempt { try await self.require().deleteChat(chat) }
+    /// Deletes a chat in History for good; throws when it failed.
+    public func deleteChat(_ chat: ChatID) async throws {
+        try await require().deleteChat(chat)
     }
 
     /// A chat's essential memory. Throws when the host refuses or isn't connected.
@@ -1154,14 +1131,9 @@ public final class Store {
         try await read { try await $0.chatMemory(chat) }
     }
 
-    /// Changes one memory entry, as the user: the memory after, or nil when it failed (`lastError` says why).
-    public func changeChatMemory(_ chat: ChatID, _ change: MemoryChange) async -> MemoryView? {
-        do {
-            return try await require().changeChatMemory(chat, change)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// Changes one memory entry, as the user: the memory after; throws when it failed.
+    public func changeChatMemory(_ chat: ChatID, _ change: MemoryChange) async throws -> MemoryView {
+        try await require().changeChatMemory(chat, change)
     }
 
     /// The exchange memory entry `entry` cites; nil for one the user wrote. Throws when it can't be read.
@@ -1170,44 +1142,32 @@ public final class Store {
     }
 
     /// Sends a chat's first message: it starts the chat's session. Later messages go to that session like any other
-    /// (`send`). The session it went to, the trust question, or nil when it failed (`lastError` says why).
-    public func startChat(_ chat: ChatID, text: String, draft: String? = nil) async -> ChatSent? {
-        do {
-            return try await require().sendToChat(
-                chat, messageID: UUID().uuidString, text: text, mode: .prompt, draft: draft)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// (`send`). The session it went to, or the trust question; throws when it failed.
+    public func startChat(_ chat: ChatID, text: String, draft: String? = nil) async throws -> ChatSent {
+        try await require().sendToChat(chat, messageID: UUID().uuidString, text: text, mode: .prompt, draft: draft)
     }
 
     /// Runs a failed session's steps again; `approve` is the commit whose protected-file changes the user approved.
-    public func retry(_ session: SessionKey, approve: String? = nil) async -> Bool {
-        await attempt { try await self.require().retry(session, approve: approve) }
+    public func retry(_ session: SessionKey, approve: String? = nil) async throws {
+        try await require().retry(session, approve: approve)
     }
 
-    public func resume(_ session: SessionKey) async -> Bool {
-        await attempt { try await self.require().resume(session) }
+    public func resume(_ session: SessionKey) async throws {
+        try await require().resume(session)
     }
 
-    /// Resumes a project's pi session file no record has: the key of the session it becomes, or nil (`lastError` says
-    /// why).
-    public func resume(project: String, file: String) async -> SessionKey? {
-        do {
-            return try await require().resume(project: project, file: file).key
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// Resumes a project's pi session file no record has: the key of the session it becomes; throws when it failed.
+    public func resume(project: String, file: String) async throws -> SessionKey {
+        try await require().resume(project: project, file: file).key
     }
 
     /// Discards a draft or a failed first run; cancels a failed resume.
-    public func discardSession(_ session: SessionKey) async -> Bool {
-        await attempt { try await self.require().discard(session) }
+    public func discardSession(_ session: SessionKey) async throws {
+        try await require().discard(session)
     }
 
-    public func rename(_ session: SessionKey, title: String) async -> Bool {
-        await attempt { try await self.require().rename(session, title: title) }
+    public func rename(_ session: SessionKey, title: String) async throws {
+        try await require().rename(session, title: title)
     }
 
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
@@ -1226,32 +1186,32 @@ public final class Store {
     }
 
     /// A failed first run's model and thinking level, for its retry.
-    public func choose(_ session: SessionKey, _ choice: ModelChoice) async -> Bool {
-        await attempt { try await self.require().choose(session, choice) }
+    public func choose(_ session: SessionKey, _ choice: ModelChoice) async throws {
+        try await require().choose(session, choice)
     }
 
     /// The model a live session answers with from its next turn.
-    public func setModel(_ session: SessionKey, _ model: ModelRef) async -> Bool {
-        await attempt { try await self.require().setModel(session, model) }
+    public func setModel(_ session: SessionKey, _ model: ModelRef) async throws {
+        try await require().setModel(session, model)
     }
 
     /// The thinking level a live session uses from its next turn.
-    public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async -> Bool {
-        await attempt { try await self.require().setReviewer(session, reviewer) }
+    public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async throws {
+        try await require().setReviewer(session, reviewer)
     }
 
-    public func setThinking(_ session: SessionKey, _ level: ThinkingLevel) async -> Bool {
-        await attempt { try await self.require().setThinking(session, level) }
+    public func setThinking(_ session: SessionKey, _ level: ThinkingLevel) async throws {
+        try await require().setThinking(session, level)
     }
 
     /// Deletes a session for good, with pi's file: confirm with the user first.
-    public func deleteSession(_ session: SessionKey) async -> Bool {
-        await attempt { try await self.require().delete(session) }
+    public func deleteSession(_ session: SessionKey) async throws {
+        try await require().delete(session)
     }
 
     /// Deletes a project's pi session file no record has: confirm with the user first.
-    public func deleteSessionFile(project: String, file: String) async -> Bool {
-        await attempt { try await self.require().delete(project: project, file: file) }
+    public func deleteSessionFile(project: String, file: String) async throws {
+        try await require().delete(project: project, file: file)
     }
 
     /// What deleting the worker at `path` would do, for the confirmation.
@@ -1259,14 +1219,9 @@ public final class Store {
         try await read { try await $0.workerDeleteCheck(path) }
     }
 
-    /// Deletes a worker the user confirmed: its outcome, or nil when the request failed (`lastError` says why).
-    public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async -> WorkerDeleteOutcome? {
-        do {
-            return try await require().deleteWorker(check, deleteSessions: deleteSessions)
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// Deletes a worker the user confirmed: its outcome; throws when the request failed.
+    public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
+        try await require().deleteWorker(check, deleteSessions: deleteSessions)
     }
 
     /// Favorites and recent projects. Throws when the daemon refuses or isn't connected.
@@ -1299,10 +1254,10 @@ public final class Store {
         try await read { try await $0.searchTracker(workspace: project, query: query) }
     }
 
-    /// Records the user's answer to the trust question, for the grants it showed. False when it failed (`lastError`
-    /// says why: for example, the grants changed since, so the question must be asked again).
-    public func decideTrust(workspace: String, _ decision: TrustDecision, grants: [String]) async -> Bool {
-        await attempt { try await self.require().decideTrust(workspace: workspace, decision, grants: grants) }
+    /// Records the user's answer to the trust question, for the grants it showed. Throws when it failed (for example,
+    /// the grants changed since, so the question must be asked again).
+    public func decideTrust(workspace: String, _ decision: TrustDecision, grants: [String]) async throws {
+        try await require().decideTrust(workspace: workspace, decision, grants: grants)
     }
 
     /// Every project under the daemon's workspace roots, in their folders. Throws when the daemon refuses (for example,
@@ -1319,26 +1274,22 @@ public final class Store {
             guard let page else { return .loaded(more: false) }
             return .loaded(more: page.hasMore)
         } catch {
-            lastError = String(describing: error)
+            diagnostics.record("earlier.failed session=\(session) error=\(Diagnostics.failure(error))")
             return .failed
         }
     }
 
-    public func toolOutput(_ session: SessionKey, callID: String) async -> JSON? {
-        do {
-            return try await read { try await $0.toolOutput(session, callID: callID) }
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
+    /// A tool call's full output; throws when it can't be read.
+    public func toolOutput(_ session: SessionKey, callID: String) async throws -> JSON {
+        try await read { try await $0.toolOutput(session, callID: callID) }
     }
 
-    /// One image's data. Screens keep what they fetched (see PitonUI's ImageLibrary).
+    /// One image's data, or nil when it can't be read. Screens keep what they fetched (see PitonUI's ImageLibrary).
     public func image(_ session: SessionKey, id: ImageID) async -> ImageData? {
         do {
             return try await read { try await $0.image(session, id: id) }
         } catch {
-            lastError = String(describing: error)
+            diagnostics.record("image.failed session=\(session) error=\(Diagnostics.failure(error))")
             return nil
         }
     }
@@ -1413,17 +1364,6 @@ public final class Store {
         let connection = await withCheckedContinuation { continuation in readyWaiters[id] = continuation }
         guard let connection else { throw Connection.RequestError.notSent }
         return connection
-    }
-
-    @discardableResult
-    private func attempt(_ body: () async throws -> Void) async -> Bool {
-        do {
-            try await body()
-            return true
-        } catch {
-            lastError = String(describing: error)
-            return false
-        }
     }
 
     /// Opens a connection: the transport, then the hello.
@@ -1559,6 +1499,7 @@ public final class Store {
                     "watch.model_shown session=\(model.session) seq=\(model.seq) items=\(model.items.count)")
             }
             models[model.session] = model
+            watchFailures[model.session] = nil
         case .daemon(let state):
             daemon = state
             // The host's shared client preferences, for starting offline.

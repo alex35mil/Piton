@@ -393,10 +393,11 @@ public struct KeyboardSettings: View {
         problem = nil
         Task {
             for edit in edits {
-                let saved = await store.editKeyboard(
-                    context: edit.context, device: edit.device, newBlock: edit.newBlock, changes: edit.changes)
-                if !saved {
-                    problem = (action, store.lastError ?? "Couldn't save the change.")
+                do {
+                    try await store.editKeyboard(
+                        context: edit.context, device: edit.device, newBlock: edit.newBlock, changes: edit.changes)
+                } catch {
+                    problem = (action, String(describing: error))
                     return
                 }
             }
