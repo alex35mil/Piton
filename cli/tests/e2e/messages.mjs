@@ -1,0 +1,460 @@
+// End-to-end tests of messages between agents (`cli/src/daemon/messages.rs`) against real pi with the faux model and the
+// pi package's queue extension, pi in host mode: addressing a session's parent, waking a stopped recipient, batching
+// what arrives during a run, a question and its reply, the loop limit, and the daemon's own notices.
+//
+// Usage (in cli/): cargo build && node tests/e2e/messages.mjs [test-name...], or `mise run cli:test:host`. An Epic's
+// chat runs in a worker, made with Git in the sandbox a launch there gets, and sandboxes don't nest: in a sandbox
+// (`piton sandbox inside`) it fails at once, naming the group.
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import net from "node:net";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+
+import { liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const piton = join(root, "target/debug/piton");
+const ext = join(root, "tests/fixtures/faux-extension.ts");
+const queueExt = join(root, "../pi/extensions/queue/index.ts");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
+
+requireHost(piton, "messages.mjs", "an Epic's chat makes its worker with Git in the real sandbox, and sandboxes don't nest");
+
+/// A project under a root (with an origin, so an Epic's chat can make its worker), with the queue extension in every pi
+/// and sessions on the host (sandboxes don't nest).
+function setup() {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-messages-")));
+    const projects = join(dir, "Projects");
+    const source = join(projects, "repo");
+    const agent = join(dir, "agent");
+    const origin = join(dir, "origin.git");
+    mkdirSync(join(source, ".piton"), { recursive: true });
+    mkdirSync(agent);
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    git(source, "init", "-q", "-b", "main");
+    git(source, "config", "user.email", "t@t");
+    git(source, "config", "user.name", "t");
+    writeFileSync(join(source, ".gitignore"), "/.piton/.local\n/.piton/config.local.toml\n");
+    git(source, "add", ".");
+    git(source, "commit", "-q", "-m", "init");
+    git(source, "remote", "add", "origin", origin);
+    git(source, "push", "-q", "-u", "origin", "main");
+    git(source, "remote", "set-head", "origin", "main");
+    writeFileSync(join(agent, "settings.json"), "{}");
+    // The daemon's state folder is its socket's: apart from pi's agent directory, as a sandboxed launch requires (a
+    // parent's chat makes its worker with the sandboxed Git a launch there gets).
+    mkdirSync(join(dir, "state"));
+    const socket = join(dir, "state/piton.sock");
+    writeConfig(dir, {
+        daemon: {
+            socket,
+            log: join(dir, "piton.log"),
+            pi: { args: ["-e", ext, "-e", queueExt, "--model", "faux/faux-1"] },
+            env: { login_shell: false },
+            integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
+            stop: { terminate_after: "3s", kill_after: "1s" },
+        },
+        host: { roots: [projects] },
+        // A parent's chat runs in the project's default runtime: the host here.
+        project: { sessions: { defaults: { runtime: "host" } } },
+    });
+    const env = testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "400" });
+    return { dir, source, socket, env };
+}
+
+async function startDaemon(ctx) {
+    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    d.stderr.on("data", (c) => (err += c));
+    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
+    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
+    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
+    d.err = () => err;
+    return d;
+}
+
+function viewClient(ctx) {
+    const sock = net.connect(ctx.socket);
+    const c = { lines: [], waiters: [], n: 0 };
+    let buf = "";
+    sock.on("data", (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line);
+            c.lines.push(msg);
+            for (const w of [...c.waiters]) if (w.pred(msg)) { c.waiters.splice(c.waiters.indexOf(w), 1); w.resolve(msg); }
+        }
+    });
+    sock.write(JSON.stringify({ protocol: "view", version: 1, client: "messages", device: "mac" }) + "\n");
+    c.wait = (pred, ms = 30000) => {
+        const hit = c.lines.find(pred);
+        if (hit) return Promise.resolve(hit);
+        return new Promise((res, rej) => {
+            c.waiters.push({ pred, resolve: res });
+            setTimeout(() => rej(new Error(`timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`)), ms);
+        });
+    };
+    c.reqRaw = async (type, args = {}) => {
+        const id = `c-${++c.n}`;
+        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        return c.wait((m) => m.type === "reply" && m.id === id, 60000);
+    };
+    c.req = async (type, args = {}) => {
+        const reply = await c.reqRaw(type, args);
+        if (!reply.ok) throw new Error(`${type}: ${reply.error}`);
+        return reply.data;
+    };
+    c.close = () => sock.end();
+    return c;
+}
+
+function agentRequest(socket, token, request) {
+    return new Promise((resolve, reject) => {
+        const sock = net.connect(socket);
+        let buf = "";
+        sock.on("data", (chunk) => (buf += chunk));
+        sock.on("close", () => {
+            try {
+                resolve(buf.trim() ? JSON.parse(buf) : null);
+            } catch (e) {
+                reject(e);
+            }
+        });
+        sock.on("error", reject);
+        sock.write(JSON.stringify({ token, request }) + "\n");
+    });
+}
+
+async function until(read, ok, what, ms = 30000) {
+    const deadline = Date.now() + ms;
+    let last;
+    while (Date.now() < deadline) {
+        last = await read();
+        if (ok(last)) return last;
+        await sleep(100);
+    }
+    throw new Error(`${what}: ${JSON.stringify(last).slice(0, 800)}`);
+}
+
+const item = (n, title) => ({ id: `github:o/r#${n}`, reference: `#${n}`, title });
+
+/// Every item `session`'s view shows, as watched: the newest of each id.
+function items(c, session) {
+    const byId = new Map();
+    for (const m of c.lines.filter((m) => m.session === session)) {
+        const list = m.type === "snapshot" ? m.items : m.type === "catch_up" ? m.items : m.change?.item ? [m.change.item] : [];
+        for (const i of list) if (i && typeof i === "object" && "id" in i) byId.set(i.id, i);
+    }
+    return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+/// A session's pi channel (its token and relay), from the faux `env` tool's latest output.
+async function channelOf(c, key) {
+    await c.req("session.watch", { session: key });
+    const tool = await until(
+        () => items(c, key).filter((i) => i.type === "tool" && i.status === "done").at(-1),
+        (t) => t !== undefined,
+        "no env tool",
+        60000,
+    );
+    return JSON.parse((await c.req("session.tool_output", { session: key, call_id: tool.call_id })).content[0].text);
+}
+
+/// The `agent_message` items `session`'s view shows, each one's messages flattened.
+const agentMessages = (c, session) => items(c, session).filter((i) => i.type === "agent_message");
+
+/// Records Epic #10 with Task #11 planned under it, from session `rec`'s pi, as the workflow tools do; then starts Task
+/// #11 in session `task`'s pi.
+async function recordEpic(ctx, rec, task) {
+    const epic = await agentRequest(rec.relay, rec.token, {
+        type: "workflow_entity_started",
+        directory: join(ctx.source, ".piton/.local/epics/10-e"),
+        owner: { kind: "tracked", item: item(10, "Epic 10") },
+        shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+        workflow: { kind: "epic" },
+    });
+    assert.equal(epic.type, "relations", JSON.stringify(epic));
+    const planned = await agentRequest(rec.relay, rec.token, {
+        type: "children_planned",
+        parent: item(10).id,
+        children: [item(11, "Task 11")],
+    });
+    assert.equal(planned.type, "relations", JSON.stringify(planned));
+    const started = await agentRequest(task.relay, task.token, {
+        type: "workflow_entity_started",
+        directory: join(ctx.source, ".piton/.local/epics/10-e/tasks/11-t"),
+        owner: { kind: "tracked", item: item(11, "Task 11") },
+        shape: { kind: "task", branch: { name: "11-t", start: "main", target: "main" } },
+        parent: item(10).id,
+        workflow: { kind: "task" },
+    });
+    assert.equal(started.type, "relations", JSON.stringify(started));
+}
+
+const tests = {
+    async "a Task messages its Epic's chat: the chat is made, woken, and its agent sees who sent it"(ctx) {
+        const c = viewClient(ctx);
+        const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
+        assert.equal(task.state, "live", JSON.stringify(task));
+        const pi = await channelOf(c, task.key);
+        // No parent yet: the session's item has none, and the user started it.
+        const orphan = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "parent" },
+            text: "done",
+        });
+        assert.equal(orphan.type, "message_refused", JSON.stringify(orphan));
+        assert.equal(orphan.refusal.kind, "no_parent");
+        // A Task of Epic #10 now: its parent is the Epic's chat, which nobody opened yet.
+        await recordEpic(ctx, pi, pi);
+        const sent = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "parent" },
+            text: "PR #80 is up",
+        });
+        assert.equal(sent.type, "message_sent", JSON.stringify(sent));
+        assert.equal(sent.recipient, "Epic 10");
+        assert.equal(sent.held, false);
+        // The Epic's chat has no session yet: the message waits, and its entry says so.
+        const listed = await until(
+            () => c.req("sessions.list"),
+            (l) => l.chats.some((chat) => chat.scope.kind === "parent" && chat.scope.item.id === item(10).id),
+            "the Epic's chat isn't listed",
+        );
+        const chat = listed.chats.find((chat) => chat.scope.kind === "parent").chat;
+        // Its first run (the user's message) takes it after the user's prompt: the chat's agent sees it as a message.
+        await c.req("chat.send", { chat, message_id: "first", text: "hello" });
+        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live", "no chat session", 60000);
+        await c.req("session.watch", { session: opened.session.key });
+        const delivered = await until(
+            () => agentMessages(c, opened.session.key),
+            (found) => found.length > 0,
+            "the message didn't reach the chat",
+        );
+        const message = delivered[0].messages[0];
+        assert.equal(message.id, sent.id);
+        assert.equal(message.kind, "message");
+        assert.equal(message.from.name, "#11 Task 11");
+        assert.equal(message.from.session, task.key, "it links to the sending session");
+        assert.equal(message.text, "PR #80 is up");
+        // The agent replied to it as a turn of its own: the faux model echoes what it got.
+        await until(
+            () => items(c, opened.session.key).filter((i) => i.type === "assistant"),
+            (replies) => replies.some((r) => JSON.stringify(r.content).includes("PR #80 is up")),
+            "the chat's agent didn't answer the message",
+        );
+        // Nothing waits any more.
+        await until(
+            () => c.req("sessions.list"),
+            (l) => !l.chats.find((ch) => ch.chat === chat)?.session?.messages_waiting,
+            "messages still wait",
+        );
+        c.close();
+    },
+
+    async "a stopped recipient resumes to take its messages; a question's reply goes back to the asker"(ctx) {
+        const c = viewClient(ctx);
+        const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
+        const pi = await channelOf(c, task.key);
+        await recordEpic(ctx, pi, pi);
+        // The Epic's chat runs, learns its own channel, and stops.
+        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const chat = (await c.req("chat.open", { scope })).chat;
+        await c.req("chat.send", { chat, message_id: "a", text: "env" });
+        const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
+        const chatKey = running.session.key;
+        const chatPi = await channelOf(c, chatKey);
+        await c.req("chat.stop", { chat });
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "stopped", "the chat didn't stop");
+        // The Task asks its parent: the stopped chat resumes and gets the question.
+        const asked = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "parent" },
+            text: "auth.rs or session.rs?",
+            expects_reply: true,
+        });
+        assert.equal(asked.type, "message_sent", JSON.stringify(asked));
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live", "the chat didn't resume", 60000);
+        await c.req("session.watch", { session: chatKey });
+        const question = await until(
+            () => agentMessages(c, chatKey).flatMap((i) => i.messages).find((m) => m.id === asked.id),
+            (m) => m !== undefined,
+            "the question didn't reach the resumed chat",
+            60000,
+        );
+        assert.equal(question.kind, "question");
+        // Only the question's recipient answers it, once; the reply goes to the Task's session.
+        const wrong = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "reply", question: asked.id, text: "x" });
+        assert.equal(wrong.refusal?.kind, "not_a_question", JSON.stringify(wrong));
+        // The chat's pi restarted on resume: its channel is new.
+        await c.req("chat.send", { chat, message_id: "b", text: "env" });
+        const chatPi2 = await until(
+            async () => {
+                const tools = items(c, chatKey).filter((i) => i.type === "tool" && i.status === "done");
+                if (tools.length < 2) return undefined;
+                return JSON.parse((await c.req("session.tool_output", { session: chatKey, call_id: tools.at(-1).call_id })).content[0].text);
+            },
+            (v) => v !== undefined && v.token !== chatPi.token,
+            "no new channel for the resumed chat",
+            60000,
+        );
+        const reply = await agentRequest(chatPi2.relay, chatPi2.token, { type: "message_send", kind: "reply", question: asked.id, text: "auth.rs" });
+        assert.equal(reply.type, "message_sent", JSON.stringify(reply));
+        assert.equal(reply.recipient, "#11 Task 11");
+        const again = await agentRequest(chatPi2.relay, chatPi2.token, { type: "message_send", kind: "reply", question: asked.id, text: "x" });
+        assert.equal(again.refusal?.kind, "already_answered", JSON.stringify(again));
+        const answered = await until(
+            () => agentMessages(c, task.key).flatMap((i) => i.messages).find((m) => m.id === reply.id),
+            (m) => m !== undefined,
+            "the reply didn't reach the Task",
+        );
+        assert.deepEqual([answered.kind, answered.to, answered.from.name], ["reply", asked.id, "Epic 10"]);
+        c.close();
+    },
+
+    async "messages that arrive during a run go together at its end, after the user's follow-up"(ctx) {
+        const c = viewClient(ctx);
+        const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
+        const pi = await channelOf(c, task.key);
+        await recordEpic(ctx, pi, pi);
+        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const chat = (await c.req("chat.open", { scope })).chat;
+        await c.req("chat.send", { chat, message_id: "a", text: "env" });
+        const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
+        const chatKey = running.session.key;
+        await c.req("session.watch", { session: chatKey });
+        // A long run in the chat; while it works, two messages and the user's follow-up arrive.
+        await c.req("chat.send", { chat, message_id: "long", text: "slow 400" });
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.status === "working", "the run didn't start");
+        const one = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "one" });
+        const two = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "two" });
+        assert.equal(one.type, "message_sent");
+        assert.equal(two.type, "message_sent");
+        await c.req("chat.send", { chat, message_id: "user", text: "the user's", mode: "follow_up" });
+        const waiting = (await c.req("chat.open", { scope })).session;
+        assert.equal(waiting.messages_waiting, 2, "the list counts what waits");
+        const batches = await until(() => agentMessages(c, chatKey), (found) => found.length > 0, "nothing delivered", 60000);
+        assert.equal(batches.length, 1, "one batch");
+        assert.deepEqual(batches[0].messages.map((m) => m.text), ["one", "two"]);
+        // The user's follow-up went first: it comes before the batch in the conversation.
+        const all = items(c, chatKey);
+        const user = all.findLast((i) => i.type === "user" && JSON.stringify(i.content).includes("the user's"));
+        assert.ok(user && user.id < batches[0].id, "the user's follow-up first");
+        c.close();
+    },
+
+    async "the loop limit holds a pair's eleventh message until the user writes; the daemon's notices go anyway"(ctx) {
+        const c = viewClient(ctx);
+        const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
+        const pi = await channelOf(c, task.key);
+        await recordEpic(ctx, pi, pi);
+        const results = [];
+        for (let n = 1; n <= 11; n++) {
+            results.push(await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: `m${n}` }));
+        }
+        assert.deepEqual(results.map((r) => r.held), [...Array(10).fill(false), true]);
+        // A Status change from the Task's workflow tool: a notice, never held.
+        const status = await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        assert.equal(status.type, "tracker_item", JSON.stringify(status));
+        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const chat = (await c.req("chat.open", { scope })).chat;
+        // The chat's first message is the user's: it releases the held one too.
+        await c.req("chat.send", { chat, message_id: "a", text: "hello" });
+        const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live", "no chat session", 60000);
+        await c.req("session.watch", { session: opened.session.key });
+        const texts = await until(
+            () => agentMessages(c, opened.session.key).flatMap((i) => i.messages.map((m) => m.text)),
+            (found) => found.includes("m11") && found.some((t) => t.includes("In Review")),
+            "the held message and the notice didn't arrive",
+            60000,
+        );
+        assert.ok(texts.includes("m1"));
+        const notice = agentMessages(c, opened.session.key).flatMap((i) => i.messages).find((m) => m.kind === "notice");
+        assert.equal(notice.from.name, "Piton");
+        assert.match(notice.text, /#11 Task 11: Status is now In Review/);
+        // The same Status again sends nothing.
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        await sleep(1500);
+        const notices = agentMessages(c, opened.session.key).flatMap((i) => i.messages).filter((m) => m.kind === "notice");
+        assert.equal(notices.length, 1, "one notice per change");
+        c.close();
+    },
+
+    async "a message to a chat past its idle gap starts a new session first, as the user's would"(ctx) {
+        const c = viewClient(ctx);
+        // The project's chat starts a session for work the user asked for; that session's parent is the chat.
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "allow"\n');
+        const scope = { kind: "project", source: ctx.source };
+        const chat = (await c.req("chat.open", { scope })).chat;
+        await c.req("chat.send", { chat, message_id: "a", text: "env" });
+        const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
+        const chatPi = await channelOf(c, running.session.key);
+        const started = await agentRequest(chatPi.relay, chatPi.token, {
+            type: "session_start",
+            work: { kind: "prompt", text: "env", title: "child" },
+        });
+        assert.equal(started.type, "session_started", JSON.stringify(started));
+        const childKey = started.started.session.key;
+        await until(
+            async () => (await c.req("sessions.list")).sessions.find((s) => s.key === childKey),
+            (s) => s?.state === "live",
+            "the started session didn't go live",
+            60000,
+        );
+        const child = await channelOf(c, childKey);
+        const links = () => {
+            const out = execFileSync("sqlite3", [join(ctx.dir, "state/piton.db"), `SELECT COUNT(*) FROM chat_links WHERE chat = ${chat}`]);
+            return Number(out.toString().trim());
+        };
+        const before = links();
+        // The gap passes; the child's message wakes the chat, which first starts a new session.
+        writeFileSync(
+            join(ctx.source, ".piton/config.local.toml"),
+            '[sessions.permissions]\nstart_by_agent = "allow"\n[chats.project]\nidle_gap = "1s"\n',
+        );
+        await sleep(1500);
+        const sent = await agentRequest(child.relay, child.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "done" });
+        assert.equal(sent.type, "message_sent", JSON.stringify(sent));
+        await until(() => links(), (n) => n === before + 1, "the chat didn't rotate before taking the message");
+        await c.req("session.watch", { session: running.session.key });
+        await until(
+            () => agentMessages(c, running.session.key).flatMap((i) => i.messages).find((m) => m.id === sent.id),
+            (m) => m !== undefined,
+            "the message didn't reach the new session",
+            60000,
+        );
+        c.close();
+    },
+};
+
+const only = process.argv.slice(2);
+let failed = 0;
+for (const [name, run] of Object.entries(tests)) {
+    if (only.length && !only.some((o) => name.includes(o))) continue;
+    const ctx = setup();
+    const daemon = await startDaemon(ctx);
+    const t = Date.now();
+    try {
+        await run(ctx);
+        console.log(`ok   ${name} (${Date.now() - t} ms)`);
+    } catch (e) {
+        failed++;
+        console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 25).join("\n     ")}\n     daemon: ${daemon.err().slice(-2500)}`);
+    } finally {
+        daemon.kill("SIGTERM");
+        await daemon.exited;
+    }
+}
+process.exit(failed ? 1 : 0);

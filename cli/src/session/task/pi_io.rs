@@ -144,6 +144,15 @@ impl SessionTask {
         if kind == "message_end" {
             // A message joined the conversation: its time is the session's last activity.
             self.report_identity();
+            // Other agents' messages arrived: the daemon marks them delivered.
+            if let Some(ids) = record
+                .get("message")
+                .and_then(Value::as_object)
+                .and_then(agent_message_ids)
+            {
+                let key = lock(&self.shared).key;
+                (self.hooks.messages)(key, crate::session::MessagesHook::Arrived { ids });
+            }
         }
         if kind == "extension_ui_request"
             && record.get("method").and_then(Value::as_str) == Some("setStatus")
@@ -286,6 +295,24 @@ impl SessionTask {
             }
             "get_entries" => {
                 if let Some(Value::Object(data)) = record.get("data") {
+                    // Messages pi's file has arrived, whatever the daemon saw (pi ended right after): none goes twice.
+                    let ids: Vec<crate::messages::MessageId> = data
+                        .get("entries")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| {
+                            entry
+                                .as_object()
+                                .filter(|e| e.get("type").and_then(Value::as_str) == Some("custom_message"))
+                        })
+                        .filter_map(agent_message_ids)
+                        .flatten()
+                        .collect();
+                    if !ids.is_empty() {
+                        let key = lock(&self.shared).key;
+                        (self.hooks.messages)(key, crate::session::MessagesHook::Arrived { ids });
+                    }
                     let live = self.live_records();
                     let reset = self.view.finish_reset(data, &live);
                     self.broadcast(vec![reset]);
@@ -308,6 +335,17 @@ impl SessionTask {
             _ => {}
         }
     }
+}
+
+/// The ids of the agent messages a custom message (or its saved entry) carries: Piton's `piton-message` batches only.
+fn agent_message_ids(message: &Map<String, Value>) -> Option<Vec<crate::messages::MessageId>> {
+    let custom = message.get("role").and_then(Value::as_str) == Some("custom")
+        || message.get("type").and_then(Value::as_str) == Some("custom_message");
+    if !custom || message.get("customType").and_then(Value::as_str) != Some(crate::messages::CUSTOM_TYPE) {
+        return None;
+    }
+    let details: crate::messages::BatchDetails = serde_json::from_value(message.get("details")?.clone()).ok()?;
+    Some(details.ids())
 }
 
 /// Whether pi's record says the conversation was rewritten, so the view rebuilds from entries: a successful compaction
@@ -347,5 +385,24 @@ mod tests {
         assert!(rewrites_conversation("entry_appended", &cut));
         let custom = record(json!({"type": "entry_appended", "entry": {"type": "custom_message", "id": "e9"}}));
         assert!(!rewrites_conversation("entry_appended", &custom));
+    }
+
+    /// A batch of agent messages says which arrived, live (`message_end`) and from pi's file; nothing else does.
+    #[test]
+    fn agent_messages_arrive_live_and_from_the_file() {
+        let details = json!({"messages": [
+            {"id": 4, "kind": "message", "from": {"name": "#12", "session": 9}, "text": "done"},
+            {"id": 5, "kind": "notice", "from": {"name": "Piton"}, "text": "ended"}
+        ]});
+        let live = record(json!({"role": "custom", "customType": "piton-message", "content": "x", "details": details}));
+        assert_eq!(agent_message_ids(&live), Some(vec![4, 5]));
+        let saved = record(
+            json!({"type": "custom_message", "customType": "piton-message", "content": "x", "details": details}),
+        );
+        assert_eq!(agent_message_ids(&saved), Some(vec![4, 5]));
+        let other = record(json!({"role": "custom", "customType": "piton-chat-carry-over", "details": {}}));
+        assert_eq!(agent_message_ids(&other), None);
+        let user = record(json!({"role": "user", "customType": "piton-message", "details": details}));
+        assert_eq!(agent_message_ids(&user), None, "only a custom message");
     }
 }

@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 use super::{StateError, db::State, sqlite};
 use crate::{
     relations::{
-        Change, ChildRecord, ChildView, FoundPart, Keeping, Kept, OwnerView, ParentKind, ParentRecord, ParentView,
-        Part, PartsRead, Phase, PhaseRead, PullRequestFacts, PullRequestView, RecordedPullRequest, RelationError,
-        RelationRefusal, Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus,
-        TrackerItemView, WorkBase, WorkRecord, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
-        WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView,
-        WorkflowState, keep, workflow_entity::BranchRelation,
+        Change, ChildRecord, ChildView, FoundPart, ItemRead, Keeping, Kept, KeptItem, OwnerView, ParentKind,
+        ParentRecord, ParentView, Part, PartsRead, Phase, PhaseRead, PullRequestFacts, PullRequestView,
+        RecordedPullRequest, RelationError, RelationRefusal, Repository, SessionTrackerItem, Source, TrackerItem,
+        TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase, WorkRecord, WorkflowEntityFacts,
+        WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState,
+        WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep, workflow_entity::BranchRelation,
     },
     session::{
         SessionKey,
@@ -204,15 +204,15 @@ impl Tx<'_> {
             .map_err(|e| self.sql(e))
     }
 
-    /// Keeps `new` in an item's `column` (`status`, `phase`) when [`keep`] says so, logging a change. Answers when a
-    /// held read's hold ends, for a read then to decide.
+    /// Keeps `new` in an item's `column` (`status`, `phase`) when [`keep`] says so, logging a change. Answers what it
+    /// did: when a held read's hold ends, for a read then to decide, and the value it changed to.
     fn keep_tracker_item<T>(
         &self,
         item: &TrackerItemId,
         column: &str,
         new: Kept<T>,
         change: impl FnOnce(T) -> Change,
-    ) -> Result<Option<u64>>
+    ) -> Result<KeptItem<T>>
     where
         T: PartialEq + Clone + Serialize + for<'de> Deserialize<'de>,
     {
@@ -242,17 +242,18 @@ impl Tx<'_> {
         match keep(kept.as_ref(), new) {
             Keeping::Changed(new) => {
                 write(&new)?;
+                let value = new.value.clone();
                 self.log(
                     &Subject::TrackerItem { id: item.clone() },
                     &change(new.value),
                     new.source,
                     new.at,
                 )?;
-                Ok(None)
+                Ok(KeptItem::Changed(value))
             }
-            Keeping::Confirmed(new) => write(&new).map(|()| None),
-            Keeping::Unchanged => Ok(None),
-            Keeping::Held { until } => Ok(Some(until)),
+            Keeping::Confirmed(new) => write(&new).map(|()| KeptItem::Same),
+            Keeping::Unchanged => Ok(KeptItem::Same),
+            Keeping::Held { until } => Ok(KeptItem::Held { until }),
         }
     }
 
@@ -988,23 +989,23 @@ impl State {
         Ok(view)
     }
 
-    /// Keeps an item's Status, logged when it changed.
+    /// Keeps an item's Status, logged when it changed. With the Status it changed to, when it did.
     pub fn set_tracker_item_status(
         &self,
         item: &TrackerItemId,
         status: Kept<TrackerItemStatus>,
-    ) -> Result<TrackerItemView> {
+    ) -> Result<(TrackerItemView, Option<TrackerItemStatus>)> {
         let tx = self.transaction()?;
-        tx.keep_tracker_item(item, "status", status, |status| Change::Status { status })?;
+        let kept = tx.keep_tracker_item(item, "status", status, |status| Change::Status { status })?;
         let view = tx.tracker_item_view(&item.to_string())?;
         tx.commit()?;
-        Ok(view)
+        Ok((view, kept.changed()))
     }
 
     /// Keeps an item's Phase (none: it shows none), logged when it changed.
     pub fn set_tracker_item_phase(&self, item: &TrackerItemId, phase: Kept<Option<Phase>>) -> Result<TrackerItemView> {
         let tx = self.transaction()?;
-        tx.keep_tracker_item(item, "phase", phase, |phase| Change::Phase { phase })?;
+        let _: KeptItem<_> = tx.keep_tracker_item(item, "phase", phase, |phase| Change::Phase { phase })?;
         let view = tx.tracker_item_view(&item.to_string())?;
         tx.commit()?;
         Ok(view)
@@ -1031,14 +1032,15 @@ impl State {
 
     /// What a live read of the tracker found about `item` at `at`: its facts as last seen (the read's URL), its Status
     /// when the tracker has one, and its Phase when it was read. Kept as `Source::Read`, logged when it changed. Answers
-    /// when the latest hold it met ends (a tool's report it differed from, too young to correct), for a read then.
+    /// when the latest hold it met ends (a tool's report it differed from, too young to correct), for a read then, and
+    /// the Status it changed to, when it did.
     pub fn read_tracker_item(
         &self,
         item: &TrackerItem,
         status: Option<TrackerItemStatus>,
         phase: PhaseRead,
         at: u64,
-    ) -> Result<Option<u64>> {
+    ) -> Result<ItemRead> {
         let tx = self.transaction()?;
         tx.put_tracker_item(item)?;
         let kept = |value| Kept {
@@ -1046,10 +1048,11 @@ impl State {
             source: Source::Read,
             at,
         };
-        let mut held = None;
+        let mut read = ItemRead::default();
         if let Some(status) = status {
-            held =
-                held.max(tx.keep_tracker_item(&item.id, "status", kept(status), |status| Change::Status { status })?);
+            let kept = tx.keep_tracker_item(&item.id, "status", kept(status), |status| Change::Status { status })?;
+            read.held = read.held.max(kept.held());
+            read.status = kept.changed();
         }
         match phase {
             PhaseRead::Read(phase) => {
@@ -1058,12 +1061,13 @@ impl State {
                     source: Source::Read,
                     at,
                 };
-                held = held.max(tx.keep_tracker_item(&item.id, "phase", new, |phase| Change::Phase { phase })?);
+                let kept = tx.keep_tracker_item(&item.id, "phase", new, |phase| Change::Phase { phase })?;
+                read.held = read.held.max(kept.held());
             }
             PhaseRead::Unread => {}
         }
         tx.commit()?;
-        Ok(held)
+        Ok(read)
     }
 
     /// The part PRs a live read found for `item` in `source` at `at`, in the order they shipped: each one the relations
@@ -1263,6 +1267,42 @@ impl State {
                 }
             }
         }
+    }
+
+    /// The Epic's or parent Task's item that `item`'s entity in `source` belongs to: a messaging session's parent. None
+    /// when no entity is that item, or it has no parent.
+    pub fn parent_item(&self, source: &Path, item: &TrackerItemId) -> Result<Option<TrackerItem>> {
+        let tx = self.transaction()?;
+        let Some(row) = tx.workflow_entity_by_tracker_item(source, item)? else {
+            return Ok(None);
+        };
+        let Some(parent) = row.parent else { return Ok(None) };
+        match tx.workflow_entity_by_id(parent)?.tracker_item {
+            Some(id) => Ok(Some(tx.tracker_item_view(&id)?.item)),
+            None => Ok(None),
+        }
+    }
+
+    /// The child items of `item`'s entity in `source`, planned and started, in plan order, each with whether it's a
+    /// parent itself (an Epic or parent Task, which has its own chat): who a parent's chat messages. Empty when no
+    /// entity is that item.
+    pub fn child_items(&self, source: &Path, item: &TrackerItemId) -> Result<Vec<(TrackerItem, bool)>> {
+        let tx = self.transaction()?;
+        let Some(row) = tx.workflow_entity_by_tracker_item(source, item)? else {
+            return Ok(Vec::new());
+        };
+        let mut children = Vec::new();
+        for child in tx.children(row.id)? {
+            let Some(id) = child.tracker_item.as_deref() else {
+                continue;
+            };
+            let parent = match tx.kind(&child)? {
+                Some(WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask) => true,
+                Some(WorkflowEntityKind::Task) | None => false,
+            };
+            children.push((tx.tracker_item_view(id)?.item, parent));
+        }
+        Ok(children)
     }
 
     /// What the relations say about the entity `item` names in `source`, for its session's widgets: its plan's
@@ -2162,19 +2202,22 @@ mod tests {
             at,
         };
         let intent = Source::Intent { session: 4 };
-        state
+        let (_, first) = state
             .set_tracker_item_status(&id(30), status(Lifecycle::InReview, intent, 10))
             .unwrap();
-        state
+        assert!(first.is_some(), "the first Status is a change");
+        let (_, again) = state
             .set_tracker_item_status(&id(30), status(Lifecycle::InReview, intent, 11))
             .unwrap();
-        let confirmed = state
+        assert_eq!(again, None, "the same intent changes nothing");
+        let (confirmed, read) = state
             .set_tracker_item_status(&id(30), status(Lifecycle::InReview, Source::Read, 12))
             .unwrap();
+        assert_eq!(read, None, "a read that confirms it changes nothing");
         assert_eq!(confirmed.status, Some(status(Lifecycle::InReview, Source::Read, 12)));
         // A read that differs, before the hold has passed for the intent: but the read at 12 confirmed it, so what's kept
         // is a read and a new one replaces it at once.
-        let corrected = state
+        let (corrected, changed) = state
             .set_tracker_item_status(
                 &id(30),
                 Kept {
@@ -2187,6 +2230,11 @@ mod tests {
         assert_eq!(
             corrected.status.map(|k| k.value),
             Some(TrackerItemStatus::Unmapped { name: "QA".into() })
+        );
+        assert_eq!(
+            changed,
+            Some(TrackerItemStatus::Unmapped { name: "QA".into() }),
+            "a change says what it changed to"
         );
         let phase = |phase, at| Kept {
             value: phase,
@@ -2587,6 +2635,26 @@ mod tests {
 
     /// A live read keeps what it found as `Source::Read`: a changed Status and Phase replace the kept ones and are
     /// logged; an unread Phase keeps what's kept; a PR's state and checks are kept for recorded PRs only.
+    /// A Task's parent is its Epic's item; an Epic's children list in plan order, each saying whether it's a parent.
+    #[test]
+    fn an_item_s_parent_and_a_parent_s_children_for_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let source = Path::new(SOURCE);
+        state.start_workflow_entity(source, &epic(10), 1, 100).unwrap();
+        state.plan_children(source, &id(10), &[item(12), item(11)]).unwrap();
+        state
+            .start_workflow_entity(source, &task(11, Some(10)), 2, 200)
+            .unwrap();
+        assert_eq!(state.parent_item(source, &id(11)).unwrap(), Some(item(10)));
+        assert_eq!(state.parent_item(source, &id(12)).unwrap(), Some(item(10)), "planned");
+        assert_eq!(state.parent_item(source, &id(10)).unwrap(), None, "an Epic has none");
+        assert_eq!(state.parent_item(source, &id(99)).unwrap(), None);
+        let children = state.child_items(source, &id(10)).unwrap();
+        assert_eq!(children, vec![(item(12), false), (item(11), false)]);
+        assert!(state.child_items(source, &id(99)).unwrap().is_empty());
+    }
+
     #[test]
     fn a_live_read_is_kept_and_logged() {
         let dir = tempfile::tempdir().unwrap();
@@ -2612,10 +2680,11 @@ mod tests {
         };
         // Right after the tool's Phase: the read's Status is kept, its Phase left to the intent (its write may not have
         // landed), and the read says when the hold ends, for the daemon to read again then.
-        let until = state
+        let first = state
             .read_tracker_item(&read, Some(in_review.clone()), PhaseRead::Read(None), 10)
             .unwrap();
-        assert_eq!(until, Some(5 + INTENT_HOLDS_MS), "read again when the hold ends");
+        assert_eq!(first.held, Some(5 + INTENT_HOLDS_MS), "read again when the hold ends");
+        assert_eq!(first.status, Some(in_review.clone()), "its first Status is a change");
         let held = state.tracker_item(&id(12)).unwrap().unwrap();
         assert_eq!(
             held.phase.as_ref().map(|k| k.value),
@@ -2630,7 +2699,13 @@ mod tests {
                 PhaseRead::Read(None),
                 5 + INTENT_HOLDS_MS,
             )
-            .map(|held| assert_eq!(held, None, "past the hold: nothing held"))
+            .map(|read| {
+                assert_eq!(read.held, None, "past the hold: nothing held");
+                assert_eq!(
+                    read.status, None,
+                    "the same Status again: no change, after a restart too"
+                );
+            })
             .unwrap();
         let kept = state.tracker_item(&id(12)).unwrap().unwrap();
         assert_eq!(kept.item.url.as_deref(), Some("https://github.com/o/r/issues/12"));

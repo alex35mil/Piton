@@ -443,6 +443,72 @@ public struct CarryOverItem: Codable, Sendable, Hashable {
     public let ended: UInt64?
 }
 
+/// What an agent message is: a notice ("all done"), a question asking for an answer, an answer to question `to`, or
+/// Piton's own notice about a child (its Status changed, it waits for the user, failed, or ended).
+public enum AgentMessageKind: Sendable, Hashable {
+    case message
+    case question
+    case reply(to: UInt64)
+    case notice
+}
+
+/// Who sent an agent message: its name, and the session or chat it links to (none for Piton's own notices).
+public struct AgentMessageSender: Codable, Sendable, Hashable {
+    public let name: String
+    public let session: SessionKey?
+    public let chat: ChatID?
+}
+
+/// One message from another agent, or Piton's notice about a child.
+public struct AgentMessage: Sendable, Hashable, Identifiable {
+    public let id: UInt64
+    public let kind: AgentMessageKind
+    public let from: AgentMessageSender
+    public let text: String
+}
+
+extension AgentMessage: Codable {
+    enum CodingKeys: String, CodingKey { case id, kind, to, from, text }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UInt64.self, forKey: .id)
+        from = try c.decode(AgentMessageSender.self, forKey: .from)
+        text = try c.decode(String.self, forKey: .text)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "message": self.kind = .message
+        case "question": self.kind = .question
+        case "reply": self.kind = .reply(to: try c.decode(UInt64.self, forKey: .to))
+        case "notice": self.kind = .notice
+        default: throw UnknownVariant(kind: "agent message kind", value: kind)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(from, forKey: .from)
+        try c.encode(text, forKey: .text)
+        switch kind {
+        case .message: try c.encode("message", forKey: .kind)
+        case .question: try c.encode("question", forKey: .kind)
+        case .reply(let to):
+            try c.encode("reply", forKey: .kind)
+            try c.encode(to, forKey: .to)
+        case .notice: try c.encode("notice", forKey: .kind)
+        }
+    }
+}
+
+/// Messages from other agents, or Piton's notices, delivered together: never the user's.
+public struct AgentMessageItem: Codable, Sendable, Hashable {
+    public let id: ItemID
+    public let messages: [AgentMessage]
+    /// Unix milliseconds.
+    public let timestamp: Int64?
+}
+
 public enum Item: Sendable, Hashable, Identifiable {
     case user(UserItem)
     case assistant(AssistantItem)
@@ -453,6 +519,7 @@ public enum Item: Sendable, Hashable, Identifiable {
     case other(OtherItem)
     case rotation(RotationItem)
     case carryOver(CarryOverItem)
+    case agentMessage(AgentMessageItem)
 
     public var id: ItemID {
         switch self {
@@ -465,6 +532,7 @@ public enum Item: Sendable, Hashable, Identifiable {
         case .other(let i): i.id
         case .rotation(let i): i.id
         case .carryOver(let i): i.id
+        case .agentMessage(let i): i.id
         }
     }
 }
@@ -491,6 +559,7 @@ extension Item: Codable {
         case "other": self = .other(try OtherItem(from: decoder))
         case "rotation": self = .rotation(try RotationItem(from: decoder))
         case "carry_over": self = .carryOver(try CarryOverItem(from: decoder))
+        case "agent_message": self = .agentMessage(try AgentMessageItem(from: decoder))
         default: throw UnknownVariant(kind: "item", value: type)
         }
     }
@@ -524,6 +593,9 @@ extension Item: Codable {
             try i.encode(to: encoder)
         case .carryOver(let i):
             try container.encode("carry_over", forKey: .type)
+            try i.encode(to: encoder)
+        case .agentMessage(let i):
+            try container.encode("agent_message", forKey: .type)
             try i.encode(to: encoder)
         }
     }

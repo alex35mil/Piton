@@ -15,6 +15,7 @@ mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod limits;
+mod messages;
 mod models;
 mod projects;
 mod protocol;
@@ -47,6 +48,7 @@ pub use self::{
     chats::{ChatEntry, ChatRequestError, ChatState},
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
+    messages::Sent as MessageSent,
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -131,6 +133,8 @@ pub struct Daemon {
     context_reads: Mutex<context::Reads>,
     /// The chats the user let start sessions until the daemon restarts (`session_starts`).
     session_starts: session_starts::Grants,
+    /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
+    mailbox: Mutex<messages::Mailbox>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -257,10 +261,12 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         limits: Mutex::new(limits::Store::default()),
         context_reads: Mutex::new(context::Reads::default()),
         session_starts: session_starts::Grants::default(),
+        mailbox: Mutex::new(messages::Mailbox::default()),
     });
     daemon.load_sessions()?;
     daemon.resume_restored();
     daemon.archive_missed();
+    daemon.messages_at_start();
     daemon.ensure_listed_chats();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
@@ -720,6 +726,7 @@ impl Daemon {
                     lock(&daemon.limits).ended(key);
                     daemon.context_ended(key);
                     lock(&daemon.sessions).remove(&key);
+                    daemon.messages_pi_ended(key);
                     daemon.pi_ended(key, reason);
                     let _ = daemon.list_changed.send(());
                 }
@@ -770,6 +777,19 @@ impl Daemon {
                         daemon.chat_session_settled(key, settled);
                     }
                 })
+            },
+            status: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, status| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        // Off the session's task: it reads the state database and the records.
+                        tokio::spawn(async move { daemon.messages_status(key, status) });
+                    }
+                })
+            },
+            messages: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, hook| daemon.upgrade().and_then(|daemon| daemon.messages_hook(key, hook)))
             },
         };
         let settles = self.records.get(key).is_some_and(|record| match record.owner {

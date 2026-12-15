@@ -136,6 +136,31 @@ impl State {
         Ok(())
     }
 
+    /// Records that chat `by`'s agent started chat `chat` (a parent's chat it started for the user), unless another
+    /// chat did first: `chat`'s messages to its parent go to `by` when its item has no parent of its own.
+    pub fn set_chat_started_by(&self, chat: ChatId, by: ChatId) -> Result<(), StateError> {
+        self.conn()
+            .execute(
+                "UPDATE chats SET started_by = ?2 WHERE id = ?1 AND started_by IS NULL",
+                params![chat as i64, by as i64],
+            )
+            .map_err(|source| sqlite(self.path(), source))?;
+        Ok(())
+    }
+
+    /// The chat whose agent started chat `chat`, when one did.
+    pub fn chat_started_by(&self, chat: ChatId) -> Result<Option<ChatId>, StateError> {
+        self.conn()
+            .query_row(
+                "SELECT started_by FROM chats WHERE id = ?1",
+                params![chat as i64],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map(|found| found.flatten().map(|by| by as ChatId))
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
     /// Every chat.
     pub fn chats(&self) -> Result<Vec<Chat>, StateError> {
         let ids: Vec<i64> = self

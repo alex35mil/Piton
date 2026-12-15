@@ -89,6 +89,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
      ALTER TABLE chats ADD COLUMN gates TEXT;",
     // 13: who started a session (`session::StartedBy`): the user, or a chat's agent; saved sessions are the user's.
     "ALTER TABLE sessions ADD COLUMN started_by TEXT NOT NULL DEFAULT '{\"kind\":\"user\"}';",
+    // 14: messages between agents (`state/messages.rs`, `crate::messages`): each with its recipient and sender (JSON
+    // `Recipient` and `Sender`, the recipient also as its key for lookups), the sender's name, its kind (JSON
+    // `MessageKind`), text, when it was sent (Unix ms), and where its delivery is (JSON `Delivery`); and the chat that
+    // started a parent's chat (its agent's `start_session`), which that chat's messages to its parent go to.
+    "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient_key TEXT NOT NULL, recipient TEXT NOT NULL, \
+     sender TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, \
+     sent_at INTEGER NOT NULL, delivery TEXT NOT NULL); \
+     CREATE INDEX messages_recipient ON messages (recipient_key); \
+     ALTER TABLE chats ADD COLUMN started_by INTEGER;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

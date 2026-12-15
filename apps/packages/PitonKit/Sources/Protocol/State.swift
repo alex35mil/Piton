@@ -124,6 +124,8 @@ public struct ViewState: Codable, Sendable, Hashable {
     public let model: ModelOption?
     public let thinkingLevel: ThinkingLevel?
     public let queue: Queue
+    /// Other agents' messages and Piton's notices waiting for the agent, read-only: they go when it can take them.
+    public let messages: [WaitingMessage]
     /// Pending extension dialogs: pi's `extension_ui_request` records.
     public let dialogs: [Dialog]
     /// Pending Piton questions, typed: answered with `session.decide`.
@@ -134,12 +136,52 @@ public struct ViewState: Codable, Sendable, Hashable {
     public let compaction: ActiveCompaction?
 
     enum CodingKeys: String, CodingKey {
-        case status, workspace, runtime, title, model, queue, dialogs, questions, run, compaction
+        case status, workspace, runtime, title, model, queue, messages, dialogs, questions, run, compaction
         case sessionID = "session_id"
         case sessionFile = "session_file"
         case sessionName = "session_name"
         case thinkingLevel = "thinking_level"
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try c.decode(SessionStatus.self, forKey: .status)
+        workspace = try c.decode(String.self, forKey: .workspace)
+        runtime = try c.decode(SessionRuntime.self, forKey: .runtime)
+        sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
+        sessionFile = try c.decodeIfPresent(String.self, forKey: .sessionFile)
+        sessionName = try c.decodeIfPresent(String.self, forKey: .sessionName)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        model = try c.decodeIfPresent(ModelOption.self, forKey: .model)
+        thinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinkingLevel)
+        queue = try c.decode(Queue.self, forKey: .queue)
+        // The daemon leaves it out when nothing waits.
+        messages = try c.decodeIfPresent([WaitingMessage].self, forKey: .messages) ?? []
+        dialogs = try c.decode([Dialog].self, forKey: .dialogs)
+        questions = try c.decode([Question].self, forKey: .questions)
+        run = try c.decodeIfPresent(ActiveRun.self, forKey: .run)
+        compaction = try c.decodeIfPresent(ActiveCompaction.self, forKey: .compaction)
+    }
+}
+
+/// A message from another agent (or Piton's notice) waiting for the agent: who sent it, what it is, and its first line.
+public struct WaitingMessage: Codable, Sendable, Hashable, Identifiable {
+    public let id: UInt64
+    public let from: String
+    public let kind: String
+    /// Its text's first line, shortened.
+    public let preview: String
+    public let state: WaitingMessageState
+}
+
+/// Where a waiting message is.
+public enum WaitingMessageState: String, Codable, Sendable, Hashable {
+    /// Goes when the agent can take it.
+    case waiting
+    /// Two agents exchanged many messages with no word from the user: it goes once the user writes.
+    case held
+    /// Given to the agent: arriving.
+    case sending
 }
 
 /// A run in progress: the verb the core picked for it ("Cooking spaghetti"), the same on every device, and what it's

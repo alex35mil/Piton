@@ -1,12 +1,20 @@
 //! The session task's queue handlers: it takes each message pi would have queued (the queue extension's `add`), hands
-//! pi one message at each boundary (`next`), applies clients' changes to queued messages, and keeps attached clients'
-//! view of the queue (pi's `queue_update` records) the daemon's. The queue itself is `session/queue.rs`.
+//! pi one message at each boundary (`next`): the user's, else, when the run would stop or settled, the batch of other
+//! agents' messages waiting for it (`crate::messages`); applies clients' changes to queued messages, and keeps attached
+//! clients' view of the queue (pi's `queue_update` records) the daemon's. The queue itself is `session/queue.rs`.
 
 use super::*;
 use crate::{
     agent::queue::{Handover as WireHandover, QueueOp, QueueResponse},
-    session::queue::{Boundary, BoxContent, Ended, Handover, QueueError, QueuedImage, Sent},
+    session::{
+        MessagesHook,
+        queue::{Boundary, BoxContent, Ended, Handover, Lane, QueueError, QueuedImage, Sent},
+    },
 };
+
+/// The queue extension's command that has an idle pi take the messages waiting for it (`pi/extensions/queue/`). An
+/// RPC prompt of an extension command runs it and adds no user message (docs/pi-findings.md).
+pub(super) const MESSAGES_COMMAND: &str = "/piton-messages";
 
 impl SessionTask {
     /// The queue extension's request.
@@ -21,14 +29,54 @@ impl SessionTask {
             QueueOp::Next { boundary, ended } => {
                 let handover = self.view.queue_mut().next(boundary, ended);
                 self.queue_changed();
-                QueueResponse::Next {
-                    handover: handover.map(|h| WireHandover {
+                let handover = match handover {
+                    Some(h) => Some(WireHandover::User {
                         deliver_as: h.lane.pi_name(),
                         text: h.content.text,
                         images: h.content.images,
                     }),
-                }
+                    None => self.agent_messages(boundary, ended),
+                };
+                QueueResponse::Next { handover }
             }
+        }
+    }
+
+    /// The batch of other agents' messages to hand pi at `boundary`, when they go there and some wait.
+    fn agent_messages(&mut self, boundary: Boundary, ended: Ended) -> Option<WireHandover> {
+        if !self.view.queue_mut().agent_messages_go(boundary, ended) || self.restarting() {
+            return None;
+        }
+        let key = lock(&self.shared).key;
+        let batch = (self.hooks.messages)(key, MessagesHook::Take)?;
+        Some(WireHandover::Messages {
+            deliver_as: Lane::FollowUp.pi_name(),
+            custom_type: crate::messages::CUSTOM_TYPE,
+            text: batch.text,
+            details: batch.details,
+        })
+    }
+
+    /// The daemon's list of messages waiting for this pi: the view state shows it, and an idle pi is asked to take what
+    /// can go now. Its queue extension's `/piton-messages` command runs the settled boundary, which asks for them.
+    pub(super) fn messages_waiting(&mut self, waiting: Vec<crate::session::WaitingMessage>) {
+        let goes = waiting.iter().any(|m| match m.state {
+            crate::session::WaitingState::Waiting => true,
+            crate::session::WaitingState::Held | crate::session::WaitingState::Sending => false,
+        });
+        self.view.set_waiting_messages(waiting);
+        self.publish_view_state();
+        let idle = !self.replay.working() && self.prompts.is_empty() && self.stopping.is_none();
+        if goes
+            && idle
+            && self
+                .view
+                .queue_mut()
+                .agent_messages_go(Boundary::Settled, Ended::Normally)
+        {
+            self.next_internal += 1;
+            let id = format!("piton:m:{}", self.next_internal);
+            self.send_to_pi(&json!({"type": "prompt", "id": id, "message": MESSAGES_COMMAND}));
         }
     }
 

@@ -86,6 +86,22 @@ For one prompt, in order: the `prompt` response (`disposition: "started"`), `age
 - Nothing in the persisted entry says the message was queued, or how: the steer/follow-up kind is known only live.
 - `clear_queue` emits one `queue_update` with the queues empty, and no user message follows for what it removed.
 
+## Custom messages from an extension (pi 1.10.0, 2026-12-15)
+
+What Piton's messages between agents rely on (#732), probed in RPC mode with the faux model:
+
+- **From idle:** `pi.sendMessage({customType, content, display, details}, {deliverAs: "followUp", triggerTurn: true})`
+  starts a run at once: `agent_start`, then the custom message's `message_start`/`message_end` with `role: "custom"`
+  and its `customType`, then the assistant's reply. The model sees `content` as its input.
+- **During a run,** the same call is held until the run would stop: it's delivered after the last tool-free turn, as
+  a new turn of the same run (one `agent_end`), like a follow-up.
+- **Saved:** pi's file keeps it as a `custom_message` entry with `customType`, `content`, `display`, and `details`
+  unchanged, so a restart can tell which messages pi already has.
+- It never passes through `input` handlers and never expands templates or skills.
+- **An extension command over RPC:** `prompt` with `/name` of a registered command runs its handler, answers
+  `{disposition: "handled"}`, and adds no user message, idle or during a run (the handler sees `ctx.isIdle()`). So the
+  daemon can make an extension act in an idle pi: the command sends the custom message with `triggerTurn`.
+
 ## Editing the queue (`edit-queue`, pi 1.5.2, 2026-12-08)
 
 pi's RPC can't edit or remove one queued message: it has `prompt` (with `streamingBehavior`), `steer`, `follow_up`,

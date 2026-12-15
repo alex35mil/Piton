@@ -123,6 +123,7 @@ node tests/e2e/network.mjs
 node tests/e2e/sandbox.mjs
 node tests/e2e/fnox-sandbox.mjs
 node tests/e2e/chats.mjs
+node tests/e2e/messages.mjs
 '''
 
 # Formatting uses a pinned nightly rustfmt: the import rules in cli/rustfmt.toml are unstable options. Builds, tests,

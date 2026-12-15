@@ -131,14 +131,20 @@ impl super::Daemon {
         lock(&self.state).record_pull_request(source, directory, pull, now_ms())
     }
 
-    /// An item's Status as `source` knows it now.
+    /// An item's Status as `source` knows it now. When it changed, the parent of the session working on it in
+    /// `project` hears it.
     pub fn tracker_item_status(
-        &self,
+        self: &std::sync::Arc<Self>,
+        project: &Path,
         item: &TrackerItemId,
         status: TrackerItemStatus,
         source: Source,
     ) -> Result<TrackerItemView> {
-        lock(&self.state).set_tracker_item_status(item, kept(status, source))
+        let (view, changed) = lock(&self.state).set_tracker_item_status(item, kept(status, source))?;
+        if let Some(status) = changed {
+            self.child_status(project, item, status);
+        }
+        Ok(view)
     }
 
     /// An item's Phase (none: it shows none) as `source` knows it now.
@@ -224,17 +230,25 @@ impl super::Daemon {
         }
     }
 
-    /// What a live read of the tracker found about `item`. A failed write is logged; the widgets show what's kept.
-    /// Answers when the latest hold the read met ends (a tool's report too young to correct), for a read then.
+    /// What a live read of the tracker found about `item` in `source`. A failed write is logged; the widgets show what's
+    /// kept. A Status that changed is a parent's notice. Answers when the latest hold the read met ends (a tool's report
+    /// too young to correct), for a read then.
     pub(super) fn tracker_item_read(
-        &self,
+        self: &std::sync::Arc<Self>,
+        source: &Path,
         item: &TrackerItem,
         status: Option<TrackerItemStatus>,
         phase: PhaseRead,
         at: u64,
     ) -> Option<u64> {
-        match lock(&self.state).read_tracker_item(item, status, phase, at) {
-            Ok(held) => held,
+        let read = lock(&self.state).read_tracker_item(item, status, phase, at);
+        match read {
+            Ok(read) => {
+                if let Some(status) = read.status {
+                    self.child_status(source, &item.id, status);
+                }
+                read.held
+            }
             Err(e) => {
                 crate::log!("relations: can't keep the read of {}: {e}", item.id);
                 None

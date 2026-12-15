@@ -308,7 +308,12 @@ fn answer(
             Err(refusal) => refused(refusal),
         },
         RelationRequest::TrackerItemStatus { item, status } => {
-            match daemon.tracker_item_status(&item, TrackerItemStatus::Lifecycle { lifecycle: status }, intent) {
+            match daemon.tracker_item_status(
+                &source,
+                &item,
+                TrackerItemStatus::Lifecycle { lifecycle: status },
+                intent,
+            ) {
                 Ok(tracker_item) => RelationAnswer::TrackerItem { tracker_item },
                 Err(e) => e.into(),
             }

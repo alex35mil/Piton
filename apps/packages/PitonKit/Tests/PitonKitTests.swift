@@ -353,9 +353,26 @@ private let decoder = JSONDecoder()
             case .user: "u"
             case .rotation: "d"
             case .carryOver: "c"
+            case .agentMessage: "m"
             case .assistant, .tools, .summary, .notice, .run, .other: "?"
             }
-        } == ["u", "d", "d", "c"], "each its own entry")
+        } == ["u", "d", "d", "c", "m"], "each its own entry")
+}
+
+/// Other agents' messages decode with their sender, its link, and what each is (an answer names its question).
+@Test func agentMessagesDecodeWithTheirSender() throws {
+    let page = try decoder.decode(ConversationHistory.self, from: fixture("chat-history.json"))
+    guard case .agentMessage(let batch) = page.items[4] else {
+        Issue.record("expected agent messages: \(page.items)")
+        return
+    }
+    #expect(batch.messages.map(\.kind) == [.question, .reply(to: 40), .notice])
+    #expect(batch.messages[0].from == AgentMessageSender(name: "#12 Fix login", session: 87, chat: nil))
+    #expect(batch.messages[1].from.chat == 2, "a chat's answer links to the chat")
+    #expect(batch.messages[2].from.session == nil, "Piton's notice links nowhere")
+    #expect(batch.timestamp == 1_793_360_000_100)
+    let again = try decoder.decode(Item.self, from: JSONEncoder().encode(Item.agentMessage(batch)))
+    #expect(again == .agentMessage(batch), "it round-trips")
 }
 
 @Test func decodesSetupReport() throws {
@@ -651,6 +668,8 @@ private let decoder = JSONDecoder()
     #expect(live.draft?.text == "and then")
     #expect(live.messageAt == 1_700_000_000_500, "when its conversation last moved")
     #expect(sessions[1].messageAt == nil, "none before its first message")
+    #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
+    #expect(sessions[1].messagesWaiting == 0, "absent: none")
     #expect(sessions[1].state == .creating(run: .first, step: .title))
     #expect(sessions[1].draft?.text == "/task #12 Fix login ")
     #expect(sessions[1].checkout == .newWorker)

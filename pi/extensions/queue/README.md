@@ -15,6 +15,11 @@ queues as it always does.
 - **What the daemon hands over** (`cli/src/session/queue.rs`): the steers waiting at a boundary merged into one message,
   or one follow-up when the run would stop; nothing after an abort (the queue waits for the user), and nothing after an
   error pi may retry or a cut-off reply until the run settles.
+- **Other agents' messages** (`messages` extension): when the user's queue has nothing for a boundary where the run
+  would stop or settled, the daemon may hand a batch of them instead. It goes to pi as one custom message
+  (`sendMessage` of type `piton-message`, with `triggerTurn`), never a user message, so nothing in it expands or runs.
+- **`/piton-messages`:** the daemon sends this command to an idle pi when messages wait for it; the command runs the
+  settled boundary, which asks for them. An RPC prompt of an extension command adds no user message.
 - **When the daemon can't take a message,** pi gets it back as it would have queued it.
 
 See "The queue" in `docs/design.md`.

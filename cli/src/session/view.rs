@@ -205,6 +205,14 @@ pub enum Item {
         #[serde(skip_serializing_if = "Option::is_none")]
         ended: Option<u64>,
     },
+    /// Messages from other agents, or the daemon's notices about a child, delivered together (`crate::messages`): each
+    /// with its sender, which links to the sending session or chat.
+    AgentMessage {
+        id: ItemId,
+        messages: Vec<crate::messages::ShownMessage>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<i64>,
+    },
 }
 
 /// One exchange a carry-over brings: the user's message and the agent's reply, capped as the agent got them.
@@ -223,6 +231,14 @@ struct CarryOverDetails {
     exchanges: Vec<Exchange>,
     #[serde(default)]
     ended: Option<u64>,
+}
+
+/// A custom message's batch of agent messages, when it's one with readable details.
+fn agent_messages(message: &Map<String, Value>) -> Option<crate::messages::BatchDetails> {
+    (message.get("customType").and_then(Value::as_str) == Some(crate::messages::CUSTOM_TYPE))
+        .then(|| message.get("details").cloned())
+        .flatten()
+        .and_then(|details| serde_json::from_value(details).ok())
 }
 
 /// A custom message's carry-over, when it's one with readable details.
@@ -244,7 +260,8 @@ impl Item {
             | Item::Run { id, .. }
             | Item::Other { id, .. }
             | Item::Rotation { id, .. }
-            | Item::CarryOver { id, .. } => *id,
+            | Item::CarryOver { id, .. }
+            | Item::AgentMessage { id, .. } => *id,
         }
     }
 }
@@ -358,6 +375,9 @@ pub struct ViewState {
     pub thinking_level: Option<crate::pi::models::ThinkingLevel>,
     /// The messages waiting for the agent (`queue.rs`).
     pub queue: QueueState,
+    /// Other agents' messages and the daemon's notices waiting for the agent (`crate::messages`): read-only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<super::WaitingMessage>,
     /// Pending extension dialogs, as pi's `extension_ui_request` records.
     pub dialogs: Vec<Value>,
     /// Pending Piton questions, typed (`agent/question.rs`): answered with `session.decide`.
@@ -516,6 +536,8 @@ pub struct View {
     thinking_level: Option<crate::pi::models::ThinkingLevel>,
     /// The messages Piton holds until pi's boundaries (`queue.rs`).
     queue: MessageQueue,
+    /// Other agents' messages waiting for this pi, as the daemon last listed them.
+    waiting_messages: Vec<super::WaitingMessage>,
     state: Option<ViewState>,
     /// A notice about how this pi started (secrets fnox couldn't read), not part of pi's conversation: it follows the
     /// conversation's items, and comes back after it whenever the list is rebuilt.
@@ -597,6 +619,7 @@ impl View {
             model: None,
             thinking_level: None,
             queue: MessageQueue::default(),
+            waiting_messages: Vec::new(),
             state: None,
             startup_notice: None,
             verbs: Verbs::default(),
@@ -640,9 +663,10 @@ impl View {
     /// messages): when it last moved, whatever the daemon or pi did since.
     pub fn last_message_at(&self) -> Option<u64> {
         self.items.iter().rev().find_map(|item| match item {
-            Item::User { timestamp, .. } | Item::Assistant { timestamp, .. } | Item::Other { timestamp, .. } => {
-                timestamp.and_then(|t| u64::try_from(t).ok())
-            }
+            Item::User { timestamp, .. }
+            | Item::Assistant { timestamp, .. }
+            | Item::Other { timestamp, .. }
+            | Item::AgentMessage { timestamp, .. } => timestamp.and_then(|t| u64::try_from(t).ok()),
             Item::Tool { .. }
             | Item::Summary { .. }
             | Item::Notice { .. }
@@ -667,7 +691,8 @@ impl View {
                 | Item::Run { .. }
                 | Item::Other { .. }
                 | Item::Rotation { .. }
-                | Item::CarryOver { .. } => None,
+                | Item::CarryOver { .. }
+                | Item::AgentMessage { .. } => None,
             })
         })
     }
@@ -777,6 +802,11 @@ impl View {
         &mut self.queue
     }
 
+    /// Other agents' messages waiting for this pi. A change shows once the state is published.
+    pub fn set_waiting_messages(&mut self, waiting: Vec<super::WaitingMessage>) {
+        self.waiting_messages = waiting;
+    }
+
     /// A new id for an image served with `session.image` (a queued message's).
     pub fn next_image_id(&mut self) -> ImageId {
         let id = self.next_image;
@@ -868,6 +898,7 @@ impl View {
             model: self.model.clone(),
             thinking_level: self.thinking_level,
             queue: self.queue.state(input.working),
+            messages: self.waiting_messages.clone(),
             dialogs: input.dialogs,
             questions: input.questions,
             run: self.run.active_verb().map(|verb| ActiveRun {
@@ -907,7 +938,8 @@ impl View {
                         Some(_) | None => None,
                     };
                 }
-                Item::User { .. } | Item::Rotation { .. } => return None,
+                // A batch of agent messages starts a turn as a user message does.
+                Item::User { .. } | Item::Rotation { .. } | Item::AgentMessage { .. } => return None,
                 Item::Summary { .. }
                 | Item::Notice { .. }
                 | Item::Run { .. }
@@ -1395,6 +1427,18 @@ impl View {
                     ended: carried.ended,
                 });
             }
+            "custom_message"
+                if entry.get("display").and_then(Value::as_bool) == Some(true)
+                    && let Some(batch) = agent_messages(entry) =>
+            {
+                let id = self.next();
+                let timestamp = entry_timestamp(entry);
+                self.push(Item::AgentMessage {
+                    id,
+                    messages: batch.messages,
+                    timestamp,
+                });
+            }
             "custom_message" if entry.get("display").and_then(Value::as_bool) == Some(true) => {
                 let id = self.next();
                 let timestamp = entry_timestamp(entry);
@@ -1634,6 +1678,14 @@ impl View {
                     id,
                     exchanges: carried.exchanges,
                     ended: carried.ended,
+                })]
+            }
+            "custom" if let Some(batch) = agent_messages(message) => {
+                let id = self.next();
+                vec![self.push(Item::AgentMessage {
+                    id,
+                    messages: batch.messages,
+                    timestamp,
                 })]
             }
             _ => {
@@ -3297,7 +3349,11 @@ mod tests {
             };
             let mut talked = record(7, worker("fix-login", Lifecycle::Live { file: file() }));
             talked.message_at = Some(1_700_000_000_500);
-            let live = SessionEntry::of(&talked, None, Some(info.clone()), typed("composer-7", "and then"));
+            let mut live = SessionEntry::of(&talked, None, Some(info.clone()), typed("composer-7", "and then"));
+            // Other agents' messages its pi doesn't have yet (the daemon counts them).
+            if let Some(live) = live.as_mut() {
+                live.messages_waiting = 2;
+            }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
             drafted.title = None;
             drafted.item = Some(crate::relations::TrackerItem {
@@ -3427,6 +3483,47 @@ mod tests {
                                 assistant: "Saved.".into(),
                             }],
                             ended: Some(1_793_340_000_500),
+                        },
+                        // Other agents' messages, delivered together: a question, an answer naming its question, and
+                        // Piton's notice.
+                        Item::AgentMessage {
+                            id: chat_base(2) + 1,
+                            timestamp: Some(1_793_360_000_100),
+                            messages: {
+                                use crate::messages::{From, ShownKind, ShownMessage};
+                                vec![
+                                    ShownMessage {
+                                        id: 41,
+                                        kind: ShownKind::Question,
+                                        from: From {
+                                            name: "#12 Fix login".into(),
+                                            session: Some(87),
+                                            chat: None,
+                                        },
+                                        text: "auth.rs or session.rs?".into(),
+                                    },
+                                    ShownMessage {
+                                        id: 43,
+                                        kind: ShownKind::Reply { to: 40 },
+                                        from: From {
+                                            name: "Epic 10".into(),
+                                            session: Some(5),
+                                            chat: Some(2),
+                                        },
+                                        text: "auth.rs".into(),
+                                    },
+                                    ShownMessage {
+                                        id: 44,
+                                        kind: ShownKind::Notice,
+                                        from: From {
+                                            name: "Piton".into(),
+                                            session: None,
+                                            chat: None,
+                                        },
+                                        text: "#12 Fix login: Status is now In Review.".into(),
+                                    },
+                                ]
+                            },
                         },
                     ],
                     "has_more": false,

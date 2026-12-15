@@ -58,7 +58,7 @@ pub use self::{
         first as first_step, following as following_step,
     },
     live::{LiveInfo, LiveState, SessionStatus},
-    record::{CheckoutOf, ListedCheckout, ListedDraft, Owner, Record, SessionEntry, checkout_of, now_ms},
+    record::{CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, SessionEntry, checkout_of, now_ms},
     started_by::StartedBy,
     task::spawn,
     view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Item, ItemId, ViewId, chat_base},
@@ -358,6 +358,11 @@ pub enum SessionCmd {
         command: QueueCommand,
         reply: oneshot::Sender<Result<QueueOutcome, queue::QueueError>>,
     },
+    /// The messages waiting for the session's pi (`daemon/messages.rs`): its view state lists them, and an idle pi is
+    /// asked to take the ones that can go.
+    Messages {
+        waiting: Vec<WaitingMessage>,
+    },
 }
 
 /// What happens on pi's `lifts` stream.
@@ -548,6 +553,45 @@ pub struct Hooks {
     /// A chat's session settled with nothing queued and pi reported its context: the daemon decides its rotation. Only
     /// a session launched with `settles: true` reports it.
     pub settled: Box<dyn Fn(SessionKey, Settled) + Send + Sync>,
+    /// The session's status changed: a child waiting for the user tells its parent (`daemon/messages.rs`).
+    pub status: Box<dyn Fn(SessionKey, SessionStatus) + Send + Sync>,
+    /// Messages between agents: the batch to hand pi now, arrivals, and the user's sends.
+    pub messages: Box<dyn Fn(SessionKey, MessagesHook) -> Option<crate::messages::Batch> + Send + Sync>,
+}
+
+/// What a session tells the daemon about messages between agents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessagesHook {
+    /// pi is at a boundary where the waiting messages go: the batch, handed over, if any.
+    Take,
+    /// pi's custom message with these messages arrived, or its file shows them.
+    Arrived { ids: Vec<crate::messages::MessageId> },
+    /// The user sent the session something: the loop limit's counts start again, and held messages go.
+    UserSent,
+}
+
+/// A message waiting for the session's pi, as its view state lists it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WaitingMessage {
+    pub id: crate::messages::MessageId,
+    pub from: String,
+    #[serde(flatten)]
+    pub kind: crate::messages::ShownKind,
+    /// Its text's first line, shortened.
+    pub preview: String,
+    pub state: WaitingState,
+}
+
+/// Where a waiting message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingState {
+    /// Goes when pi can take it.
+    Waiting,
+    /// Past the loop limit: goes when the user sends something.
+    Held,
+    /// Handed to pi: arriving.
+    Sending,
 }
 
 /// A session's state when its run settled: what a chat's rotation decides from.

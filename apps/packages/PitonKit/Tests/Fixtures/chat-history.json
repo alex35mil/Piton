@@ -29,6 +29,41 @@
         }
       ],
       "ended": 1793340000500
+    },
+    {
+      "type": "agent_message",
+      "id": 12884901889,
+      "messages": [
+        {
+          "id": 41,
+          "kind": "question",
+          "from": {
+            "name": "#12 Fix login",
+            "session": 87
+          },
+          "text": "auth.rs or session.rs?"
+        },
+        {
+          "id": 43,
+          "kind": "reply",
+          "to": 40,
+          "from": {
+            "name": "Epic 10",
+            "session": 5,
+            "chat": 2
+          },
+          "text": "auth.rs"
+        },
+        {
+          "id": 44,
+          "kind": "notice",
+          "from": {
+            "name": "Piton"
+          },
+          "text": "#12 Fix login: Status is now In Review."
+        }
+      ],
+      "timestamp": 1793360000100
     }
   ],
   "has_more": false
