@@ -10,11 +10,20 @@ import { readEntityStatus, resolveEntityDirectory } from "../../__lib/entity.js"
 import type { ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
 import { getMcpToolName, mcpResponsePayload } from "../../../../extensions/__lib/mcp.js"
 import { loadIntegrationRoles } from "../config.js"
-import { type GateOutcome, linearGateLabels, planGate, planGateConfigured } from "../gate.js"
+import { sessionGates } from "../../../../extensions/__lib/agent.js"
+import {
+    decideGate,
+    type GateOutcome,
+    gateInstruction,
+    linearGateLabels,
+    planGate,
+    planGateConfigured,
+} from "../gate.js"
 import type { GitHubApiOptions } from "../github/api.js"
 import { LinearPhaseInputSchema } from "../phase.js"
 import { requireProviderCall } from "../provider-evidence.js"
 import { requireTrackerItem, trackerPlanPublication } from "../records.js"
+import { recordPlanPassed } from "../../__lib/approvals.js"
 import { EvidenceSchema } from "../resource-ids/tool.js"
 import { trackerPublication } from "./tracker-publication.js"
 
@@ -56,17 +65,19 @@ const LinearLabelsValidator = compile(LinearPhaseInputSchema)
  */
 export type PublishPlan = ReadRequired<"published" | "labels"> | Stop | Ready<{ gate: GateOutcome } | undefined>
 
-/** What a first publication's reply says after it, with the plan gate when there is one. */
+/** What a first publication's reply says after it, with the plan gate for a Task. */
 function firstThen(gate: GateOutcome | undefined): string {
     const report =
         "Report the publication in one line, with its URL. When the record reports a failed pin, say so in that line and never retry it."
-    switch (gate?.gate) {
-        case "awaitApproval":
-            return `${report} The issue carries ${gate.label}: keep Planning and ask the user to approve the plan, unless they said "just do it".`
-        case "continue":
-        case undefined:
-            return report
-    }
+    return gate ? `${report} ${planGateThen(gate)}` : report
+}
+
+function planGateThen(gate: GateOutcome): string {
+    return gateInstruction(
+        gate,
+        'keep Planning and ask the user to approve the plan, unless they said "just do it"',
+        "set Execution and continue into implementation",
+    )
 }
 
 const RECORD = "record_tracker_publication"
@@ -95,16 +106,16 @@ export async function publishPlan(
     const publication = trackerPlanPublication(tracker).state
     const reads = publication === "unpublished" && tracker.planAnnouncement === undefined ? undefined : given.published
 
-    // A Task's first publication reports the plan gate from the issue's fresh labels, read before anything is posted.
-    // Updates don't: an approved plan doesn't wait again.
+    // A Task's first publication reports the plan gate: the issue's fresh label, read before anything is posted, else
+    // the session's gates. Updates don't: an approved plan doesn't wait again.
     const roles = loadIntegrationRoles(root)
-    const gated =
-        status.entity === "task" &&
-        publication !== "published" &&
-        roles.tracker.state === "on" &&
-        planGateConfigured(roles.tracker.config)
+    const firstOfTask = status.entity === "task" && publication !== "published"
+    const labelled = firstOfTask && roles.tracker.state === "on" && planGateConfigured(roles.tracker.config)
     let gate: GateOutcome | undefined
-    if (gated && roles.tracker.state === "on") {
+    // No label to read (the project configures no plan gate label): the session decides.
+    if (firstOfTask && !labelled) gate = decideGate("plan", await sessionGates(), { kind: "unconfigured" })
+    if (labelled && roles.tracker.state === "on") {
+        const gates = await sessionGates()
         const config = roles.tracker.config
         switch (tracker.provider) {
             case "github": {
@@ -122,7 +133,7 @@ export async function publishPlan(
                 const names = ((mcpResponsePayload(given.labels.response).labels ?? []) as unknown[]).map((label) =>
                     typeof label === "string" ? label : String((label as { name?: unknown }).name ?? ""),
                 )
-                gate = planGate(config, { provider: "github", names })
+                gate = planGate(config, gates, { provider: "github", names })
                 break
             }
             case "linear":
@@ -134,11 +145,14 @@ export async function publishPlan(
                     }
                 if (!LinearLabelsValidator.check(input.labels))
                     throw new Error("publish_plan labels: pass { catalog, applied }")
-                gate = planGate(config, linearGateLabels(input.labels))
+                gate = planGate(config, gates, linearGateLabels(input.labels))
                 break
         }
     }
     const gateFacts = gate ? { facts: { gate } } : {}
+    // An open plan gate is passed by the session's gates now; one that waits is passed when the user's approval starts
+    // execution (`set_activity`).
+    if (gate?.gate === "continue") await recordPlanPassed(directory, "published")
 
     const pending = publication === "pending" || tracker.planAnnouncement?.state === "announcing"
     if (reads && pending) {
@@ -161,7 +175,7 @@ export async function publishPlan(
                 return {
                     state: "ready",
                     next: [],
-                    then: `The plan was already published: report it in one line with its URL, ${recovered.url}${"pin" in recovered && recovered.pin.state === "failed" ? ", and that pinning it failed (never retry it)" : ""}.${gate?.gate === "awaitApproval" ? ` The issue carries ${gate.label}: keep Planning and ask the user to approve the plan.` : ""}`,
+                    then: `The plan was already published: report it in one line with its URL, ${recovered.url}${"pin" in recovered && recovered.pin.state === "failed" ? ", and that pinning it failed (never retry it)" : ""}.${gate ? ` ${planGateThen(gate)}` : ""}`,
                     ...gateFacts,
                 }
             case "announced":

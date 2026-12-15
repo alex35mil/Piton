@@ -16,6 +16,7 @@ import {
     startEntity,
 } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
+import { setSessionGates } from "../extensions/__lib/agent.ts"
 import { acceptPlanTasks } from "../workflows/extensions/__lib/plan-task-acceptance.ts"
 import { loadProjectConfig, prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { shipTask } from "../workflows/extensions/deliverable/ship.ts"
@@ -313,7 +314,7 @@ describe("workflow step tools", () => {
                     github.trackedPublishing,
                 )
                 assert.ok(marked.state === "ready", JSON.stringify(marked))
-                assert.deepEqual(marked.facts, { gate: { gate: "awaitApproval", label: "Gate: Plan" } })
+                assert.deepEqual(marked.facts, { gate: { gate: "awaitApproval", by: "label", label: "Gate: Plan" } })
 
                 // Published: an update asks for no labels and reports no gate, even with the label still set.
                 const create = marked.next[0]
@@ -361,7 +362,7 @@ describe("workflow step tools", () => {
                     github.trackedPublishing,
                 )
                 assert.ok(marked.state === "ready", JSON.stringify(marked))
-                assert.deepEqual(marked.facts, { gate: { gate: "awaitApproval", label: "Gate: Plan" } })
+                assert.deepEqual(marked.facts, { gate: { gate: "awaitApproval", by: "label", label: "Gate: Plan" } })
             } finally {
                 f.cleanup()
             }
@@ -414,7 +415,7 @@ describe("workflow step tools", () => {
             }
         })
 
-        it("reports an unmarked Task's gate as continue, and asks for no labels without a plan gate", async () => {
+        it("reports an unmarked Task's gate from the session, and asks for no labels without a plan gate", async () => {
             const gated = await fixture("github", { gate: true })
             const plain = await fixture("github")
             try {
@@ -438,16 +439,19 @@ describe("workflow step tools", () => {
                     github.trackedPublishing,
                 )
                 assert.ok(unmarked.state === "ready")
-                assert.equal(unmarked.facts?.gate.gate, "continue")
-                // Without a plan gate the first call publishes at once, with no gate.
+                assert.deepEqual(unmarked.facts?.gate, { gate: "continue", by: "session" })
+                // Without a plan gate label the first call publishes at once; the session's gates decide.
+                setSessionGates({ plan: "wait", submit: "wait", ship: "wait" })
                 const direct = await publishPlan(
                     plain.root,
                     { entityDir: plain.entityDir },
                     tools,
                     github.trackedPublishing,
                 )
-                assert.ok(direct.state === "ready" && direct.facts === undefined, JSON.stringify(direct))
+                assert.ok(direct.state === "ready", JSON.stringify(direct))
+                assert.deepEqual(direct.facts?.gate, { gate: "awaitApproval", by: "session" })
             } finally {
+                setSessionGates(undefined)
                 gated.cleanup()
                 plain.cleanup()
             }
@@ -642,7 +646,40 @@ describe("workflow step tools", () => {
                         { name: "Phase", value: null },
                     ],
                 )
+                // Today's gates wait: the user's "submit" passed it, and the reply has the ship gate asked next.
+                assert.deepEqual(
+                    (await readEntityStatus(f.directory)).approvals?.map(({ gate, by }) => ({ gate, by })),
+                    [{ gate: "submit", by: "user" }],
+                )
+                assert.ok(result.then?.includes("inspect_delivery_gate"))
             } finally {
+                f.cleanup()
+            }
+        })
+
+        it("records a submission the session's gates approved as the session's, once", async () => {
+            const f = await fixture()
+            try {
+                fs.writeFileSync(
+                    path.join(f.directory, "result.md"),
+                    "## Overview\n\nDelivered.\n\n## Changes\n\nOne.\n",
+                )
+                f.finalReview()
+                const issue = {
+                    tool: "mcp__github__issue_read",
+                    arguments: { method: "get", ...repository, issue_number: 23 },
+                    response: text({ number: 23, title: "Example", body: "Request." }),
+                }
+                setSessionGates({ plan: "proceed", submit: "proceed", ship: "wait" })
+                const result = await submitTask(f.root, { entityDir: f.entityDir, reads: { issue } }, tools)
+                assert.ok(result.state === "ready", JSON.stringify(result))
+                assert.ok(result.then?.includes("session's gates submitted it"))
+                assert.deepEqual(
+                    (await readEntityStatus(f.directory)).approvals?.map(({ gate, by }) => ({ gate, by })),
+                    [{ gate: "submit", by: "session" }],
+                )
+            } finally {
+                setSessionGates(undefined)
                 f.cleanup()
             }
         })
@@ -862,7 +899,28 @@ describe("workflow step tools", () => {
                 assert.equal(merge.next[0].arguments.expectedHeadSha, sha)
                 assert.equal(merge.next[0].arguments.commit_title, "refactor: example (#7)")
                 assert.equal(merge.next[1].tool, "mcp__github__pull_request_read")
+                // Nothing merged yet: the gate isn't passed until the read shows the merge.
+                assert.equal((await readEntityStatus(f.directory)).approvals, undefined)
             } finally {
+                f.cleanup()
+            }
+        })
+
+        it("records the ship gate once merged: the user's, or the session's, and says so", async () => {
+            const { f, pr } = await submitted()
+            try {
+                const merged = { pullRequest: pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" }) }
+                setSessionGates({ plan: "proceed", submit: "proceed", ship: "proceed" })
+                const finish = await shipTask(f.root, { entityDir: f.entityDir, reads: merged }, tools)
+                assert.ok(finish.state === "ready" && finish.then?.includes("session's gates shipped it"))
+                // A retry of the same step records nothing more.
+                await shipTask(f.root, { entityDir: f.entityDir, reads: merged }, tools)
+                assert.deepEqual(
+                    (await readEntityStatus(f.directory)).approvals?.map(({ gate, by }) => ({ gate, by })),
+                    [{ gate: "ship", by: "session" }],
+                )
+            } finally {
+                setSessionGates(undefined)
                 f.cleanup()
             }
         })
@@ -890,6 +948,11 @@ describe("workflow step tools", () => {
                 const item = source.items.get("github:alex/example#23")
                 assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "done" })
                 assert.equal(item?.phase?.value, null)
+                // Today's gates wait at ship: the user's "ship it" passed it.
+                assert.deepEqual(
+                    (await readEntityStatus(f.directory)).approvals?.map(({ gate, by }) => ({ gate, by })),
+                    [{ gate: "ship", by: "user" }],
+                )
             } finally {
                 f.cleanup()
             }

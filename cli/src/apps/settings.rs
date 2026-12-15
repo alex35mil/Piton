@@ -273,6 +273,9 @@ pub static CATALOG: &[Entry] = &[
     project("workers.permissions.create_by_agent", WORKER_PERMISSION, ask),
     project("workers.permissions.delete_by_agent", WORKER_PERMISSION, ask),
     project("workers.permissions.protected_files_update", WORKER_PERMISSION, ask),
+    project("sessions.defaults.gates.plan", GATE, proceed),
+    project("sessions.defaults.gates.submit", GATE, wait),
+    project("sessions.defaults.gates.ship", GATE, wait),
     // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
     Entry {
         editable: false,
@@ -308,6 +311,19 @@ const WORKER_PERMISSION: ValueType = ValueType::Choice {
 
 fn ask(_: &DaemonConfig) -> Value {
     json!("ask")
+}
+
+/// A `[sessions.defaults.gates]` key: unset is today's behavior.
+const GATE: ValueType = ValueType::Choice {
+    options: &["wait", "proceed"],
+};
+
+fn wait(_: &DaemonConfig) -> Value {
+    json!("wait")
+}
+
+fn proceed(_: &DaemonConfig) -> Value {
+    json!("proceed")
 }
 
 /// The entry for `key` in `scope`.
@@ -644,15 +660,15 @@ fn file_value<T: Serialize>(file: &T) -> Value {
 /// The global `config.toml`'s tables the apps show, in the file's shape.
 fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Result<Value, String> {
     let project = project.map_err(|e| e.to_string())?;
-    let titles = crate::daemon::SessionDefaults::resolve(&project)
-        .map_err(|e| e.to_string())?
-        .choice
-        .titles;
+    let defaults = crate::daemon::SessionDefaults::resolve(&project).map_err(|e| e.to_string())?;
+    let titles = defaults.choice.titles;
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
-    Ok(
-        json!({"sandbox": file_value(&sandbox), "workers": file_value(&workers), "sessions": {"defaults": {"models": {"titles": titles}}}}),
-    )
+    Ok(json!({
+        "sandbox": file_value(&sandbox),
+        "workers": file_value(&workers),
+        "sessions": {"defaults": {"models": {"titles": titles}, "gates": defaults.gates}},
+    }))
 }
 
 fn lookup<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {

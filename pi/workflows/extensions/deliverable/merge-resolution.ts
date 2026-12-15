@@ -10,7 +10,7 @@ import { foldedDiff, MAX_COMMENT_BODY } from "../integrations/publication/commen
 import { resolveResourceIdsContext } from "../integrations/resource-ids/operations.js"
 import { isResourceIdsKind, readCachedResourceIds } from "../integrations/resource-ids/resource-ids.js"
 
-// Records a pushed merge-conflict resolution on its PR: the push-approved summary plus the
+// Records a pushed merge-conflict resolution on its PR: the resolution summary plus the
 // `git show --remerge-diff` of the merge commit, folded like every other generated diff.
 
 export const MergeResolutionCommentInputSchema = Type.Object(
@@ -19,7 +19,7 @@ export const MergeResolutionCommentInputSchema = Type.Object(
         summary: Type.String({
             minLength: 1,
             description:
-                "The plain-words resolution summary the user approved with the push: what conflicted and how each side was kept or combined",
+                "The plain-words resolution summary pushed with the merge: what conflicted and how each side was kept or combined",
         }),
     },
     { additionalProperties: false },

@@ -28,7 +28,8 @@ use crate::{
         rotation::{self, Decision, Moment},
     },
     session::{
-        self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand, lock,
+        self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
+        gates::Gates, lock,
     },
 };
 
@@ -41,6 +42,8 @@ pub struct ChatView {
     pub session: Option<SessionEntry>,
     pub settings: Settings,
     pub memory: MemorySize,
+    /// Which workflow gates wait for the user in this chat: the ones the user chose, else the configured defaults.
+    pub gates: Gates,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,6 +183,7 @@ impl Daemon {
     }
 
     fn chat_view(&self, chat: &Chat) -> Result<ChatView> {
+        let gates = self.chat_gates(chat);
         let settings = self.chat_settings(&chat.scope);
         let memory = self.load_memory(chat.id)?.view(settings.memory());
         Ok(ChatView {
@@ -192,14 +196,53 @@ impl Daemon {
                 budget: memory.budget,
                 warning: memory.warning,
             },
+            gates,
         })
     }
 
-    /// The chat's settings from its scope's configuration: the global file for the app's chat, the project's chain
-    /// for the others. A configuration that can't be read leaves the defaults.
+    /// The chat's settings from its scope's configuration. A configuration that can't be read leaves the defaults.
     pub(super) fn chat_settings(&self, scope: &ChatScope) -> Settings {
+        let table = self
+            .chat_config(scope)
+            .ok()
+            .and_then(|r| r.chats.ok())
+            .unwrap_or_default();
+        scope.settings(&table)
+    }
+
+    /// The chat's gates: the ones the user chose, else the defaults its scope's configuration gives. A configuration
+    /// that can't be read leaves today's behavior.
+    pub(super) fn chat_gates(&self, chat: &Chat) -> Gates {
+        chat.gates.unwrap_or_else(|| {
+            self.chat_config(&chat.scope)
+                .ok()
+                .and_then(|r| r.sessions.ok())
+                .map(|sessions| sessions.defaults.gates.resolve())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The user's choice of the chat's gates, kept until they change it again. Its session reads them at its next
+    /// gate decision.
+    pub fn chat_set_gates(&self, id: ChatId, gates: Gates) -> Result<ChatView> {
+        let chat = self.chat(id)?;
+        lock(&self.state).set_chat_gates(id, gates)?;
+        crate::log!("chat {id}: gates changed");
+        // The list carries each chat's gates.
+        let _ = self.list_changed.send(());
+        self.chat_view(&Chat {
+            gates: Some(gates),
+            ..chat
+        })
+    }
+
+    /// The configuration a chat reads: the global file for the app's chat, the project's chain for the others.
+    fn chat_config(
+        &self,
+        scope: &ChatScope,
+    ) -> std::result::Result<crate::config::Resolved, crate::config::ConfigError> {
         let paths = self.config().paths.clone();
-        let resolved = match scope.source() {
+        match scope.source() {
             None => crate::config::resolve_global_project(&paths),
             Some(source) => crate::launch::resolve_workspace(source)
                 .map_err(|e| e.to_string())
@@ -214,9 +257,7 @@ impl Daemon {
                     .map_err(|e| e.to_string())
                 })
                 .map_err(|message| crate::config::ConfigError::invalid(source, message)),
-        };
-        let table = resolved.ok().and_then(|r| r.chats.ok()).unwrap_or_default();
-        scope.settings(&table)
+        }
     }
 
     /// Sends a message to the chat: its session is created on the first one (through the creation route, where the
@@ -314,6 +355,8 @@ impl Daemon {
             runtime: Some(runtime),
             item,
             choice: None,
+            // A chat's session follows its chat's gates, read live (`facts`): its own are never used.
+            gates: None,
         };
         let caller = Caller::Chat { chat: chat.id };
         let new_session_draft = draft.and_then(|key| self.drafts.get(&key)).filter(|d| match d.target {

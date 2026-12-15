@@ -22,7 +22,7 @@ Report its result in one line, as its `next` says. On `unpushed`, ask to push it
 
 ## Keeping it current with its base
 
-With the user's approval, merge the base into the umbrella branch: [conflict resolution](./deliverable/conflicts.md#merge-the-base-into-an-umbrella-branch) owns the steps. Push the merge after the user approves.
+Merge the base into the umbrella branch and push it: [conflict resolution](./deliverable/conflicts.md#merge-the-base-into-an-umbrella-branch) owns the steps.
 
 ## The parent's own commits
 
@@ -42,9 +42,9 @@ The parent ships its umbrella branch into its base like a Task ships its branch.
 4. **Fix** what verification finds as [the parent's own commits](#the-parents-own-commits). A finding that needs a plan or review becomes one more child, and shipping waits for it.
 5. **Result:** write `result.md` in the parent's directory for the whole initiative, in the [completion artifact](./deliverable.md#completion-artifact) shape. It becomes the PR body.
 6. **Review:** set Self-Review when Phase is configured, then call the parent's review tool with `phase: "final"`. It reviews `result.md` and the branch against the base. Handle the cycle as [review](./review.md) describes.
-7. **Stop** with the result's Overview, its unhandled cases, and any open concerns, one line each. Wait for "submit" or "ship it".
+7. **Report** the result's Overview, its unhandled cases, and any open concerns, one line each. Then call `inspect_delivery_gate` with `submit`, and after submitting with `ship`: `continue` goes on; otherwise wait for "submit" or "ship it".
 
-On "submit", follow [submission](./deliverable/submission.md); on "ship it", submission then [shipping](./deliverable/shipping.md), with the parent's directory and these differences ([GitHub forge](./integrations/forge/github.md)):
+Follow [submission](./deliverable/submission.md), then [shipping](./deliverable/shipping.md), with the parent's directory and these differences ([GitHub forge](./integrations/forge/github.md)):
 
 - **Submit** with `prepare_integration_pull_request`, `begin_resource_creation`, `render_provider_body`, `push_umbrella_branch`, the create, `record_resource_creation`, and `prepare_lifecycle_mutation` for In Review.
 - **Ship** with `prepare_integration_shipping`, `prepare_integration_merge`, and `prepare_lifecycle_mutation` for Done.

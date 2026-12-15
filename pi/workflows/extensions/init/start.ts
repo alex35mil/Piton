@@ -26,7 +26,8 @@ import {
     planGitHubLabelUpdate,
     planLinearLabelUpdate,
 } from "../integrations/labels/selection.js"
-import { type GateOutcome, linearGateLabels, planGate } from "../integrations/gate.js"
+import { type GateOutcome, gateInstruction, linearGateLabels, planGate } from "../integrations/gate.js"
+import { type Gates, sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     LinearPhaseInputSchema,
     linearPhaseFacts,
@@ -165,7 +166,7 @@ export interface StartFacts {
     kind?: DeliverableKind
     priority?: string
     comments: DiscussionComment[]
-    /** Whether the plan waits for approval, when the project has a plan gate: a marked Task takes the Planned path. */
+    /** Whether the plan waits for approval: the issue's label, else the session's gates. A waiting plan takes the Planned path. */
     gate?: GateOutcome
 }
 
@@ -191,11 +192,12 @@ export async function startTask(cwd: string, input: StartTaskInput, tools: McpTo
             `starting a Task needs ${missing.join(", ")} from the "${tracker.mcpServer}" MCP server, which isn't connected; run /mcp reconnect ${tracker.mcpServer}`,
         )
     assertEarlierReads(tracker, input.reads)
+    const gates = await sessionGates()
     switch (tracker.provider) {
         case "github":
-            return startGitHub(root, cwd, tracker, input, tools)
+            return startGitHub(root, cwd, tracker, input, gates, tools)
         case "linear":
-            return startLinear(root, cwd, tracker, input, tools)
+            return startLinear(root, cwd, tracker, input, gates, tools)
     }
 }
 
@@ -390,6 +392,7 @@ async function startGitHub(
     cwd: string,
     tracker: GitHubTracker,
     input: StartTaskInput,
+    gates: Gates,
     tools: McpToolCatalog,
 ): Promise<StartTask> {
     const server = tracker.mcpServer
@@ -399,7 +402,7 @@ async function startGitHub(
     // New work: the create set the assignee and labels, and the issue isn't on the board yet.
     const created = input.reads.created
     if (created) createdTrackerItem(server, created, { provider: "github", tracker, issueNumber: number }, tools)
-    if (created) return startNewGitHub(root, cwd, tracker, input, address, tools)
+    if (created) return startNewGitHub(root, cwd, tracker, input, address, gates, tools)
 
     // Every read the start needs that doesn't depend on another, asked for together.
     const reads: Read[] = []
@@ -466,8 +469,8 @@ async function startGitHub(
     if (Object.keys(update).length)
         next.push(call(server, "issue_write", { method: "update", ...address, ...update }, tools))
     next.push(blockerCheckCall(record))
-    const gate = planGate(tracker, { provider: "github", names: facts.labels })
-    return started(tracker, root, initialized, { ...facts, ...(gate ? { gate } : {}) }, next, skipped)
+    const gate = planGate(tracker, gates, { provider: "github", names: facts.labels })
+    return started(tracker, root, initialized, { ...facts, gate }, next, skipped)
 }
 
 /**
@@ -481,6 +484,7 @@ async function startNewGitHub(
     tracker: GitHubTracker,
     input: StartTaskInput,
     address: { owner: string; repo: string; issue_number: number },
+    gates: Gates,
     tools: McpToolCatalog,
 ): Promise<StartTask> {
     const server = tracker.mcpServer
@@ -530,8 +534,8 @@ async function startNewGitHub(
         next.push(planPriorityMutation(tracker, entity, wanted, resolveTool))
     next.push(...planActivityWrites(tracker, entity, "inProgress", "planning", resolveTool))
     next.push(blockerCheckCall(record))
-    const gate = planGate(tracker, { provider: "github", names: facts.labels })
-    return started(tracker, root, initialized, { ...facts, ...(gate ? { gate } : {}) }, next, [])
+    const gate = planGate(tracker, gates, { provider: "github", names: facts.labels })
+    return started(tracker, root, initialized, { ...facts, gate }, next, [])
 }
 
 function meLogin(server: string, evidence: Static<typeof EvidenceSchema> | undefined, tools: McpToolCatalog) {
@@ -552,6 +556,7 @@ async function startLinear(
     cwd: string,
     tracker: LinearTracker,
     input: StartTaskInput,
+    gates: Gates,
     tools: McpToolCatalog,
 ): Promise<StartTask> {
     const server = tracker.mcpServer
@@ -590,16 +595,13 @@ async function startLinear(
     const record = initialized.status.tracker
     if (record.provider !== "linear" || record.resource !== "issue")
         throw new Error("unreachable: a Linear start records a Linear issue")
-    const gate = input.labels ? planGate(tracker, linearGateLabels(input.labels)) : undefined
-    if (created)
-        return started(
-            tracker,
-            root,
-            initialized,
-            { ...facts, ...(gate ? { gate } : {}) },
-            [blockerCheckCall(record)],
-            [],
-        )
+    // Without label facts (a tracker with neither labels nor Phase), only the session decides.
+    const gate = planGate(
+        tracker,
+        gates,
+        input.labels ? linearGateLabels(input.labels) : { provider: "linear", catalog: [], applied: [] },
+    )
+    if (created) return started(tracker, root, initialized, { ...facts, gate }, [blockerCheckCall(record)], [])
     // One save: In Progress with Planning (one write with the item's labels), the assignee, and the derived labels.
     const native = input.labels ? linearPhaseFacts(input.labels) : undefined
     const labelFacts = native?.provider === "linear" ? native : undefined
@@ -630,7 +632,7 @@ async function startLinear(
     }
     const next: ProviderMutation[] = [{ tool: activity.tool, arguments: fields }, blockerCheckCall(record)]
     // The label facts are the ones read before this start's writes, so they show a gate the user set.
-    return started(tracker, root, initialized, { ...facts, ...(gate ? { gate } : {}) }, next, [])
+    return started(tracker, root, initialized, { ...facts, gate }, next, [])
 }
 
 // Shared ------------------------------------------------------------------------------------------------------------
@@ -680,10 +682,9 @@ async function started(
         branch: { name: status.branch.name, start: status.branch.start, target: status.branch.target },
         facts,
         next,
-        then:
-            facts.gate?.gate === "awaitApproval"
-                ? `${then(status.branch.name)} The issue carries ${facts.gate.label}: take the Planned path and wait for the user's approval after publish_plan, unless they said "just do it".`
-                : then(status.branch.name),
+        then: facts.gate
+            ? `${then(status.branch.name)} ${gateInstruction(facts.gate, 'take the Planned path and wait for the user\'s approval after publish_plan, unless they said "just do it"', "continue into implementation after publish_plan")}`
+            : then(status.branch.name),
         ...(skipped.length ? { skipped } : {}),
     }
 }

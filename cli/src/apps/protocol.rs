@@ -158,6 +158,13 @@ pub enum ViewRequest {
         session: u64,
         reviewer: crate::pi::models::Reviewer,
     },
+    /// Which workflow gates wait for the user in a session, live or stopped. A chat's session follows its chat's
+    /// (`chat.set_gates`).
+    #[serde(rename = "session.set_gates")]
+    SessionSetGates {
+        session: u64,
+        gates: crate::session::gates::Gates,
+    },
     #[serde(rename = "session.set_model")]
     SessionSetModel {
         session: u64,
@@ -342,6 +349,12 @@ pub enum ViewRequest {
     /// Clear Context: an app or project chat starts a new session now (refused for a parent's chat, and while it works).
     #[serde(rename = "chat.clear")]
     ChatClear { chat: crate::chat::ChatId },
+    /// Which workflow gates wait for the user in the chat, kept until changed: answers the chat's view.
+    #[serde(rename = "chat.set_gates")]
+    ChatSetGates {
+        chat: crate::chat::ChatId,
+        gates: crate::session::gates::Gates,
+    },
     /// The chat's essential memory: its entries, size, budget, and write mode.
     #[serde(rename = "chat.memory")]
     ChatMemory { chat: crate::chat::ChatId },

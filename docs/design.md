@@ -304,7 +304,7 @@ The runtime is chosen per session, defaulted by the project's configuration. Sea
   never sandboxed. See "Workers" for what "source" means.
 - **Host:** `pi --mode rpc [...]` directly. The user selects it in the app, with `piton start --host`, or in personal configuration.
 - The daemon resolves `sessions.defaults` when opening a project or receiving an implicit CLI choice. Checkout,
-  runtime and model selection inherit independently. A profile name or inline table supplies a complete selection.
+  runtime, model selection, and each gate inherit independently (see "Gates"). A profile name or inline table supplies a complete selection.
   A new worker and sandbox are the defaults. Explicit actions and stored drafts win. See [Models](daemon.md#models).
 - Committed profiles and model selections are grants. Only personal configuration can choose host. For host,
   models and trust reconfirmation the source's local file must be untracked and neither it nor its directory a symlink.
@@ -777,6 +777,8 @@ The `view` protocol's requests:
   session), and send with `mode` as in `session.send` (`{session, sent}`). The apps send every message of a chat's
   session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
+- `chat.set_gates {chat, gates}` → the chat's view: the chat's gates from now on ("Gates"), kept until the user changes
+  them; its sessions read them. A chat's entry and `chat.open` carry its gates (its own, else the configured defaults).
 - `chat.memory {chat}`, `chat.memory_change {chat, change}` (as the user), `chat.memory_source {chat, entry}` →
   `{turn}` (the exchange an agent's entry cites, capped like a history read) or `{}` for an entry the user wrote.
 
@@ -884,6 +886,28 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   then every other chat. ⌘↩ opens it in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
   session beside the selection's. It shows `ChatContent`, the chat's screen without the window's bar. On the iPhone
   the same content is a half-height sheet (`FloatingChat.Presentation`).
+
+### Gates
+
+A session's gates say which of the workflow's approval points wait for the user (`session/gates.rs`): `plan` (a Task's
+plan approval), `submit` (commit, push, pull request), and `ship` (merge, Done, cleanup), each `wait` or `proceed`.
+
+- **Chosen by the starter.** `[sessions.defaults.gates]` gives the defaults, each gate inheriting on its own, global
+  then project; a repository's committed `proceed` is a grant, kept only under trust. Unset is today's behavior:
+  `plan = proceed` (a plan waits only for its label), `submit` and `ship` `wait`. The new-session flow sends the choice
+  with the draft's target; the record keeps it (`Record.gates`). A session from the CLI or a resumed pi file takes the
+  project's defaults.
+- **Changed only by the user.** `session.set_gates` from the apps. A chat keeps its own (`Chat.gates`, saved apart from
+  its chain so no chain save undoes a change); none follows the configured defaults until `chat.set_gates`. A chat's
+  internal session reads its chat's. Nothing on the agent channel changes them: a session's agent can't raise its own.
+  What a chat gives the sessions it starts is the starter's choice, not bounded by the chat's own (#731).
+- **Read by the workflow** through `facts.gates`, live. The pi package's gate decision (`integrations/gate.ts`) takes
+  them with the item's label: a plan whose issue carries the plan gate label waits whatever the session says, otherwise
+  the session's mode decides (`inspect_gate`, `inspect_delivery_gate`, and the replies of `start_task`,
+  `publish_plan`, and `submit_task`). Each passed gate is recorded on the entity with who passed it: `user`, or
+  `session` when the session's gate proceeded (`approvals`).
+- **Not gates:** a parent's Task list acceptance, conflict resolution (the agent asks only when it needs a decision),
+  questions that need the user's input, and every message to people.
 
 ### Attaching from pi.nvim
 
@@ -1191,6 +1215,7 @@ arrive out of request order.
 | `models.list {session}` or `{target}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a failed first run's model choices, for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
+| `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `wait` or `proceed` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -2862,6 +2887,9 @@ launch and kept on the session's handle:
   `{"kind": "worker", "source", "name"}`). The worker root and project slug join it with the data folder for workers
   (#340).
 - `owner`: whose session it is, `{"kind": "standalone"}` or a chat's `{"kind": "chat", "chat", "scope"}` ("Chats").
+- `gates`: which workflow gates wait for the user, `{plan, submit, ship}` ("Gates"): the session's, or its chat's. Unlike
+  the rest, read live from the record (as `reviewer` is), so the user's change applies to the agent's next gate
+  decision. The channel has no request that changes them.
 
 Every `piton` command that reads configuration asks for it when it runs in a session (`PITON_AGENT_SOCKET` and
 `PITON_AGENT_TOKEN` set), so the workspace's environment can't move what it reads: all of them take the session's

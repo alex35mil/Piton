@@ -410,6 +410,13 @@ const tests = {
         // The session's facts name its chat, which turns the chat extension on.
         const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
         assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
+        // Its gates are the chat's: the defaults until the user changes them in the chat, then kept, read live.
+        assert.deepEqual(facts.gates, { plan: "proceed", submit: "wait", ship: "wait" });
+        const gates = { plan: "wait", submit: "proceed", ship: "proceed" };
+        assert.deepEqual((await again.req("chat.set_gates", { chat, gates })).gates, gates);
+        assert.deepEqual((await agentRequest(pi.relay, pi.token, { type: "facts" })).gates, gates);
+        assert.deepEqual((await again.req("chat.open", { scope })).gates, gates, "kept until changed");
+        await assert.rejects(again.req("session.set_gates", { session: reopened.session.key, gates }), "the chat's own");
         // And the archive: the first session's turn is found and read back.
         const found = await until(
             () => agentRequest(pi.relay, pi.token, { type: "chat", op: { kind: "history_search", query: "solarized" } }),

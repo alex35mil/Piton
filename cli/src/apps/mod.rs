@@ -470,6 +470,10 @@ fn handle(
             let daemon = daemon.clone();
             route(async move { daemon.set_reviewer(session, reviewer).await })
         }
+        ViewRequest::SessionSetGates { session, gates } => {
+            let daemon = daemon.clone();
+            route(async move { daemon.set_gates(session, gates).await })
+        }
         ViewRequest::SessionSetModel { session, model } => {
             crate::log!("view client {watcher}: session {session} uses {}", model.pattern());
             view_command(find(session), watcher, ViewCommand::SetModel(model))
@@ -831,6 +835,7 @@ fn handle(
             crate::log!("view client {watcher}: clear chat {chat}");
             chats::clear(daemon, chat)
         }
+        ViewRequest::ChatSetGates { chat, gates } => chats::set_gates(daemon, chat, gates),
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
         ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),

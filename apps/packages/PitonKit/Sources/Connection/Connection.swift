@@ -314,6 +314,11 @@ public actor Connection {
         try await send(.chatStop(chat))
     }
 
+    /// Sets which workflow gates wait for the user in a chat; kept until changed.
+    public func setChatGates(_ chat: ChatID, _ gates: Gates) async throws {
+        try await send(.chatSetGates(chat, gates))
+    }
+
     /// Clear Context: whether the chat started a new session (false when it had nothing to clear).
     public func clearChat(_ chat: ChatID) async throws -> Bool {
         try await send(.chatClear(chat))["cleared"] == .bool(true)
@@ -453,6 +458,11 @@ public actor Connection {
 
     public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async throws {
         try await send(.sessionSetReviewer(session, reviewer))
+    }
+
+    /// Sets which workflow gates wait for the user in a session, live or stopped. A chat's session follows its chat's.
+    public func setGates(_ session: SessionKey, _ gates: Gates) async throws {
+        try await send(.sessionSetGates(session, gates))
     }
 
     public func setModel(_ session: SessionKey, _ model: ModelRef) async throws {

@@ -36,6 +36,8 @@ pub struct ChatEntry {
     pub message_at: Option<u64>,
     /// A project chat whose project is a favorite: the sidebar lists that project even with nothing running.
     pub favorite: bool,
+    /// Which workflow gates wait for the user in this chat: the ones the user chose, else the configured defaults.
+    pub gates: crate::session::gates::Gates,
 }
 
 /// The name the apps show for a chat of `scope`: "Piton" for the app's; "‹project›'s Agent" for a project's (a bare
@@ -96,6 +98,7 @@ impl Daemon {
                 },
                 session: chat.session.and_then(|key| self.session_entry(key)),
                 message_at: message_at(&chat),
+                gates: self.chat_gates(&chat),
                 favorite: match &chat.scope {
                     ChatScope::Project { source } => favorites.contains(source),
                     ChatScope::App | ChatScope::Parent { .. } => false,
@@ -247,6 +250,7 @@ mod tests {
             session: None,
             chain: vec![link(Some(5)), link(Some(9)), link(None)],
             place: crate::chat::Place::Listed,
+            gates: None,
         };
         assert_eq!(message_at(&chat), Some(9));
     }

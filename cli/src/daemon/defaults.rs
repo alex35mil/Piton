@@ -11,7 +11,7 @@ use crate::{
     },
     launch::SessionRuntime,
     pi::models::ModelChoice,
-    session::NewCheckout,
+    session::{NewCheckout, gates::Gates},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -19,6 +19,7 @@ pub struct SessionDefaults {
     pub checkout: NewCheckout,
     pub runtime: SessionRuntime,
     pub choice: ModelChoice,
+    pub gates: Gates,
     #[serde(skip)]
     pub profiles: BTreeMap<String, ModelChoice>,
 }
@@ -36,6 +37,7 @@ impl Default for SessionDefaults {
             checkout: NewCheckout::NewWorker,
             runtime: SessionRuntime::Sandbox,
             choice: ModelChoice::default(),
+            gates: Gates::default(),
             profiles: BTreeMap::new(),
         }
     }
@@ -71,6 +73,7 @@ impl SessionDefaults {
             checkout,
             runtime: defaults.runtime.unwrap_or(SessionRuntime::Sandbox),
             choice,
+            gates: defaults.gates.resolve(),
             profiles,
         })
     }

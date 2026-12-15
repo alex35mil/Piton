@@ -312,6 +312,7 @@ describe("workflow guidance structure", () => {
             "prepare_integration_merge",
             "cleanup_delivery_branch",
             "prepare_merge_resolution_comment",
+            "inspect_delivery_gate",
         ]
         const required: Record<string, string[]> = {
             epic: [

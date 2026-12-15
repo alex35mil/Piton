@@ -69,10 +69,14 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
         public let checkout: CheckoutChoice
         public let runtime: SessionRuntime
         public let choice: ModelChoice
+        /// Which workflow gates wait for the user, from `[sessions.defaults.gates]`.
+        public let gates: Gates
     }
 
     public func prompt(in checkout: CheckoutChoice, item: SessionItem? = nil) -> NewSession {
-        NewSession(project: path, checkout: checkout, runtime: defaults.runtime, item: item, choice: defaults.choice)
+        NewSession(
+            project: path, checkout: checkout, runtime: defaults.runtime, item: item, choice: defaults.choice,
+            gates: defaults.gates)
     }
 }
 
@@ -270,17 +274,21 @@ public struct NewSession: Sendable, Hashable {
     public var item: SessionItem?
     /// The model and thinking level it launches with; unchosen ones are pi's defaults.
     public var choice: ModelChoice
+    /// Which workflow gates wait for the user.
+    public var gates: Gates
 
     public init(
         project: String, checkout: CheckoutChoice = .newWorker, runtime: SessionRuntime = .sandbox,
         item: SessionItem? = nil,
-        choice: ModelChoice = .defaults
+        choice: ModelChoice = .defaults,
+        gates: Gates = .defaults
     ) {
         self.project = project
         self.checkout = checkout
         self.runtime = runtime
         self.item = item
         self.choice = choice
+        self.gates = gates
     }
 
     public var target: DraftTarget { .newSession(self) }

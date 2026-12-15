@@ -16,6 +16,8 @@ import {
 import { compile, describeErrors } from "../../../extensions/__lib/schema.js"
 import { PITON_DIR } from "../../../extensions/__lib/settings.js"
 import {
+    type Approval,
+    ApprovalSchema,
     DeliverableKindSchema,
     ReadyBranchContractSchema,
     EPIC_ROOT,
@@ -159,6 +161,8 @@ export function readPendingEntries(entityDirectory: string): PendingEntry[] {
 const baseMetadataProperties = {
     slug: OneLineSchema,
     title: OneLineSchema,
+    // Who passed each gate (`approvals.ts`), oldest first.
+    approvals: Type.Optional(Type.Array(ApprovalSchema)),
 }
 // A deliverable Task owns one branch and, once submitted, one PR. A Task that ships in parts keeps `branch` as its
 // contract (the first part's branch, and the base every part starts from and targets) and records its parts and the
@@ -679,6 +683,7 @@ export function decomposeStatus(status: EntityStatus, resourceIds: WorkflowRecor
                     slug: status.slug,
                     tracker,
                     resourceIds,
+                    ...approvals(status),
                     ...(status.umbrella?.forge ? { umbrellaForge: status.umbrella.forge } : {}),
                     ...(status.accepted ? { accepted: status.accepted } : {}),
                     ...(status.convertedFrom ? { convertedFrom: status.convertedFrom } : {}),
@@ -695,6 +700,7 @@ export function decomposeStatus(status: EntityStatus, resourceIds: WorkflowRecor
                     slug: status.slug,
                     tracker,
                     resourceIds,
+                    ...approvals(status),
                     kind: status.kind,
                     ...(status.design ? { design: status.design } : {}),
                     ...(status.umbrella?.forge ? { umbrellaForge: status.umbrella.forge } : {}),
@@ -716,6 +722,7 @@ export function decomposeStatus(status: EntityStatus, resourceIds: WorkflowRecor
                     slug: status.slug,
                     tracker,
                     resourceIds,
+                    ...approvals(status),
                     kind: status.kind,
                     ...(status.design ? { design: status.design } : {}),
                     branchSource: status.branch.source,
@@ -735,6 +742,11 @@ export function decomposeStatus(status: EntityStatus, resourceIds: WorkflowRecor
             }
         }
     }
+}
+
+/** The approvals field, when there are any: a record without approvals has none. */
+function approvals(record: { approvals?: Approval[] }): { approvals?: Approval[] } {
+    return record.approvals?.length ? { approvals: record.approvals } : {}
 }
 
 function parentBranches(status: ParentEntityStatus): ParentBranches {
@@ -790,6 +802,7 @@ function composeStatus({ view, workflow }: StartedView, directory: string): Enti
             return {
                 slug: workflow.slug,
                 title,
+                ...approvals(workflow),
                 tracker,
                 entity: "epic",
                 base: branches.base,
@@ -807,6 +820,7 @@ function composeStatus({ view, workflow }: StartedView, directory: string): Enti
             return {
                 slug: workflow.slug,
                 title,
+                ...approvals(workflow),
                 tracker,
                 entity: "parentTask",
                 kind: workflow.kind,
@@ -824,6 +838,7 @@ function composeStatus({ view, workflow }: StartedView, directory: string): Enti
             return {
                 slug: workflow.slug,
                 title,
+                ...approvals(workflow),
                 tracker,
                 entity: "task",
                 kind: workflow.kind,

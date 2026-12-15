@@ -56,6 +56,9 @@ pub enum TargetRequest {
         /// A resolved snapshot. Omitted choices take the project defaults.
         #[serde(default)]
         choice: Option<Box<crate::pi::models::ModelChoice>>,
+        /// Which workflow gates wait for the user. Omitted, the project's defaults.
+        #[serde(default)]
+        gates: Option<crate::session::gates::Gates>,
     },
     Session {
         session: SessionKey,
@@ -114,11 +117,12 @@ impl Daemon {
                 runtime,
                 item,
                 choice,
+                gates,
             } => {
                 let (project, picked) = self.project_of(&project, caller)?;
-                let (checkout, runtime, choice) = match (checkout, runtime, choice) {
-                    (Some(checkout), Some(runtime), Some(choice)) => (checkout, runtime, choice),
-                    (checkout, runtime, choice) => {
+                let (checkout, runtime, choice, gates) = match (checkout, runtime, choice, gates) {
+                    (Some(checkout), Some(runtime), Some(choice), Some(gates)) => (checkout, runtime, choice, gates),
+                    (checkout, runtime, choice, gates) => {
                         let defaults = self.session_defaults(&project)?;
                         let checkout = checkout.unwrap_or(match picked {
                             CheckoutOf::Worker { name } => NewCheckout::Worker { name },
@@ -128,6 +132,7 @@ impl Daemon {
                             checkout,
                             runtime.unwrap_or(defaults.runtime),
                             choice.unwrap_or_else(|| Box::new(defaults.choice)),
+                            gates.unwrap_or(defaults.gates),
                         )
                     }
                 };
@@ -157,6 +162,7 @@ impl Daemon {
                     runtime,
                     item,
                     choice,
+                    gates,
                 })
             }
             TargetRequest::Session { session } => {

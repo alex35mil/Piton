@@ -11,7 +11,7 @@ import {
     KIND_GROUP_KEY,
     GATE_GROUP_KEY,
     gateAppliesTo,
-    GateSchema,
+    LabelGateSchema,
     type LabelItemType,
     type LinearLabelGroup,
     type LinearLabels,
@@ -171,7 +171,7 @@ function managedLabels(labels: AnyLabels | undefined, itemType: LabelItemType): 
         return managed.map(([, definition]): [string, AnyGroup] => [definition.name, group])
     })
 }
-const GateValidator = compile(GateSchema)
+const GateValidator = compile(LabelGateSchema)
 
 /** Each group that applies to an item type, with its cardinality and value label names: the catalog without its setup-only colors and descriptions. */
 export function labelGroupSummary(

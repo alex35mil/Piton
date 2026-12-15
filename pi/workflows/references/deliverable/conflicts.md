@@ -4,7 +4,7 @@ Read this when a branch must take its target's changes:
 
 - GitHub rejects a Task merge because the PR conflicts with its target;
 - the user asks to bring a Task branch up to date with its target before it's submitted, such as after siblings merged into an umbrella branch;
-- the user approves merging a parent's base into its umbrella branch.
+- a parent's umbrella branch falls behind its base.
 
 The branch takes one ordinary merge commit of the target. History isn't rewritten, nothing is force-pushed, and the PR, when there is one, records exactly what the resolution changed. Two adversarial reviews check a conflicted resolution: one before it's made and one after.
 
@@ -50,16 +50,16 @@ When the resolution needs a different approach than the approved plan, run `git 
 
 An unsubmitted Task stops here: the merge stays local, and [submission](./submission.md) pushes it. Return to Execution, or to Self-Review for a final review when the merge changed behavior.
 
-1. **Ask to push.** Show the final plain-words summary of the resolution, which becomes the PR comment. On request, show `git show --remerge-diff <merge>`.
-2. **After approval,** push the branch once, without force, so CI runs once: the stored Task branch with `git push origin <branch>`, or an umbrella branch with `push_umbrella_branch`.
+1. **Summarize** the resolution in plain words: it becomes the PR comment. On request, show `git show --remerge-diff <merge>`.
+2. **Push** the branch once, without force, so CI runs once: the stored Task branch with `git push origin <branch>`, or an umbrella branch with `push_umbrella_branch`.
 3. **Submitted Task only:**
-   - **Record it.** Call `prepare_merge_resolution_comment` with the approved summary and run its returned `mutation` unchanged; the push approval covers it.
+   - **Record it.** Call `prepare_merge_resolution_comment` with the summary and run its returned `mutation` unchanged.
    - **In Review.** Return native Status to In Review with `prepare_lifecycle_mutation` and clear native Phase when configured ([Phase](../phase.md#fresh-native-facts)).
 
-Merging the new head needs a new request to ship. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
+Merging the new head follows the `ship` gate: `inspect_delivery_gate` with `ship`. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
 
 ## Merge the base into an umbrella branch
 
-A parent keeps its umbrella branch current with the same steps, on the umbrella branch, after `sync_umbrella_branch`, with the user's approval of the merge. The parent's own review tool runs both conflict rounds. Its Phase doesn't change. Report the merge in the parent's `notes.md` as one of its own commits ([umbrella branches](../umbrella.md#the-parents-own-commits)).
+A parent keeps its umbrella branch current with the same steps, on the umbrella branch, after `sync_umbrella_branch`. The parent's own review tool runs both conflict rounds. Its Phase doesn't change. Report the merge in the parent's `notes.md` as one of its own commits ([umbrella branches](../umbrella.md#the-parents-own-commits)).
 
 Once the umbrella branch is submitted, it's a submitted branch: GitHub rejecting its merge starts this procedure, and after the push it records the PR comment and returns to In Review, as a submitted Task does.

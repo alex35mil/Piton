@@ -55,9 +55,9 @@ When the user asks to change kind, read [kind changes](./deliverable/extras.md#c
 5. Write or update the [completion artifact](#completion-artifact). Never claim verification that didn't run.
 6. Resolve every unchecked `pending.md` entry, or move it to separately queued work.
 7. Call `set_activity` with `selfReview`, then `review_task` with `phase: "final"`, and handle the cycle ([review](./review.md)).
-8. **Stop with one message:** the completion artifact's Overview and unhandled cases; open concerns from the review; any edit to the parent's plan; that nothing is pushed, and whether commit steps were committed locally. Each one line. Then wait for "submit" or "ship it". After commit steps, or on "show me the diff", read [user review](./deliverable/user-review.md).
+8. **Report in one message:** the completion artifact's Overview and unhandled cases; open concerns from the review; any edit to the parent's plan; whether commit steps were committed locally. Each one line. Then call `inspect_delivery_gate` with `submit`: `continue` submits now; else wait for "submit" or "ship it". After commit steps, or on "show me the diff", read [user review](./deliverable/user-review.md).
 9. **A change the user asks for now:** set Execution, apply it, rerun the affected checks, and update the completion artifact. Set Self-Review; run a new final review (`newReview`) only when it changes behavior. To take in a moved target, read [conflict resolution](./deliverable/conflicts.md).
-10. When they ask to submit, read [submission](./deliverable/submission.md); to ship, read [shipping](./deliverable/shipping.md).
+10. To submit, read [submission](./deliverable/submission.md); to ship, read [shipping](./deliverable/shipping.md).
 
 **When the plan defines commit steps:** run steps 1 to 6 for each, then commit it locally once its checks pass, by [commits](./deliverable/submission.md#commits). Run an interim review (`phase: "interim"`) first only when the step is risky or the user asks. After the last step, continue with step 7; the final review covers the whole branch.
 

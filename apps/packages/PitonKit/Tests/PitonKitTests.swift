@@ -478,6 +478,7 @@ private let decoder = JSONDecoder()
         var fields: [String: JSON] = [
             "key": .integer(Int64(key)), "project": .string(project), "runtime": .string("sandbox"),
             "reviewer": .object(["kind": .string("follow")]),
+            "gates": .object(["plan": .string("proceed"), "submit": .string("wait"), "ship": .string("wait")]),
             "updated_at": .integer(Int64(key)),
             "checkout": worker.map { .object(["kind": .string("worker"), "name": .string($0)]) }
                 ?? .object(["kind": .string("source")]),
@@ -504,6 +505,7 @@ private let decoder = JSONDecoder()
                 "target": .object([
                     "kind": .string("new_session"), "project": .string("/p/new"),
                     "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
+                    "gates": Gates.defaults.json,
                 ]),
             ]).decode(Draft.self)
         ])
@@ -604,6 +606,7 @@ private let decoder = JSONDecoder()
             "target": .object([
                 "kind": .string("new_session"), "project": .string("/p/new"),
                 "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
+                "gates": Gates.defaults.json,
             ]),
         ]).decode(Draft.self)
     }
@@ -686,6 +689,10 @@ private let decoder = JSONDecoder()
     #expect(list.chats.map(\.name) == ["Piton", "app's Agent", "Login rework"])
     #expect(list.chats[0].scope == .app)
     #expect(list.chats[0].session == nil && list.chats[0].messageAt == nil)
+    // Each chat's gates: the defaults, or the ones the user set (Epic #10's, driven unattended).
+    #expect(list.chats[0].gates == .defaults)
+    #expect(list.chats[2].gates == Gates(plan: .proceed, submit: .proceed, ship: .proceed))
+    #expect(sessions[0].gates == .defaults)
     #expect(list.chats[1].scope == .project(source: "/Users/me/Projects/app"))
     #expect(list.chats[1].favorite)
     #expect(list.chats[1].session?.key == 13 && list.chats[1].live != nil)
@@ -801,6 +808,17 @@ private let decoder = JSONDecoder()
     #expect(save["target"]?["runtime"]?.string == "host")
     #expect(save["target"]?["item"]?["reference"]?.string == "#1")
     #expect(save["target"]?["choice"]?["reviewer"]?["kind"]?.string == "follow")
+    #expect(save["target"]?["gates"] == Gates.defaults.json)
+    // Gates: a session's and a chat's, each the whole set.
+    let unattended = Gates(plan: .proceed, submit: .proceed, ship: .proceed)
+    let sessionGates = Request.sessionSetGates(7, unattended).json(id: "g")
+    #expect(sessionGates["type"]?.string == "session.set_gates")
+    #expect(sessionGates["session"] == .integer(7))
+    #expect(sessionGates["gates"]?["ship"]?.string == "proceed")
+    let chatGates = Request.chatSetGates(3, Gates(plan: .wait, submit: .wait, ship: .wait)).json(id: "g")
+    #expect(chatGates["type"]?.string == "chat.set_gates")
+    #expect(chatGates["chat"] == .integer(3))
+    #expect(chatGates["gates"]?["plan"]?.string == "wait")
     let reviewer = Reviewer.fixed(.exact(ModelRef(provider: "faux", id: "review")), .high)
     let update = Request.sessionSetReviewer(7, reviewer).json(id: "review")
     #expect(update["reviewer"]?["model"]?["id"]?.string == "review")
@@ -815,7 +833,7 @@ private let decoder = JSONDecoder()
         try JSON.object([
             "kind": .string("new_session"), "project": .string("/p/app"),
             "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
-            "choice": choice ?? .null,
+            "choice": choice ?? .null, "gates": Gates.defaults.json,
         ]).decode(DraftTarget.self) == chosen.target)
     // Model requests: listing for a session or a target, a failed run's choice, a live session's model and level.
     #expect(Request.modelsList(.session(3)).json(id: "m")["session"] == .integer(3))

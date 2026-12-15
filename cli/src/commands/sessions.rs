@@ -51,6 +51,7 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
         runtime,
         item: None,
         choice: None,
+        gates: None,
     };
     if draft {
         return match control(

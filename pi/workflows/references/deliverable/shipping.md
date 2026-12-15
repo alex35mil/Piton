@@ -1,11 +1,11 @@
 # Ship a Deliverable
 
-Read this when the user explicitly asks to ship a Task: "ship it", "ship this", "finish it", or equivalent.
+Read this when the user asks to ship a Task ("ship it"), or the `ship` gate answers `continue`.
 
 ## What shipping authorizes
 
 The whole remaining sequence, without another merge or cleanup question: [submission](./submission.md) when no PR exists yet, then merge, Done, and cleanup.
-- It covers the current work and the head shipping builds from it. Any later head, such as a conflict resolution, needs new approval.
+- It covers the current work and the head shipping builds from it, including a conflict resolution's.
 - An ordinary resume or an externally changed tracker status is not a request to ship.
 - It never authorizes merging a parent's umbrella branch, another target or merge method, or deleting remote or umbrella branches. A parent ships its own umbrella branch by [umbrella branches](../umbrella.md#shipping).
 

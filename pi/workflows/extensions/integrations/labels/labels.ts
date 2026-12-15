@@ -141,15 +141,15 @@ export const KIND_GROUP_KEY = "kind"
  */
 export const GATE_GROUP_KEY = "gate"
 
-/** The gates the workflow knows how to honor; config may name only these (piton's config module checks it). */
-export const GateSchema = Type.Enum(["plan"], { type: "string" })
-export type Gate = Static<typeof GateSchema>
+/** The gates a label can mark; config may name only these (piton's config module checks it). */
+export const LabelGateSchema = Type.Enum(["plan"], { type: "string" })
+export type LabelGate = Static<typeof LabelGateSchema>
 
 /**
  * Whether a gate means anything on an item type. An item whose type changes (a Task that became an Epic) drops the
  * gates that don't apply to its new type; each new gate decides this for itself.
  */
-export function gateAppliesTo(gate: Gate, itemType: LabelItemType): boolean {
+export function gateAppliesTo(gate: LabelGate, itemType: LabelItemType): boolean {
     switch (gate) {
         case "plan":
             // An Epic plan always waits for the user's acceptance, so there's nothing to gate.

@@ -23,6 +23,7 @@ import { pullRequestListing } from "../integrations/forge/github/find-pull-reque
 import { renderEntityProviderBody } from "../integrations/publication/provider-body.js"
 import { isResourceIdsKind, readCachedResourceIds } from "../integrations/resource-ids/resource-ids.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { recordApproval } from "../__lib/approvals.js"
 import { resolveResourceIdsContext, type ProviderEvidence } from "../integrations/resource-ids/operations.js"
 
 // `submit_task`: open the delivery's PR in one step. It saves the PR intent (after the checks the separate tools run:
@@ -59,6 +60,20 @@ const ReadsValidator = compile(
 
 /** `issue` titles a new PR; `pullRequests` holds every page of the PRs on a saved intent's head and target. */
 export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | Stop | Ready
+
+/** What follows a submission: the ship gate decides whether shipping waits for "ship it". */
+const AFTER_SUBMIT =
+    'Then call inspect_delivery_gate with ship: on continue, ship now; otherwise stop there: shipping needs "ship it".'
+
+/** How the report names a submission the session's gates approved. */
+function submittedBy(by: "user" | "session"): string {
+    switch (by) {
+        case "session":
+            return ", and that the session's gates submitted it without asking"
+        case "user":
+            return ""
+    }
+}
 
 /** The page size of the PR list a repeat call reads: a shorter page is the last. */
 const PULL_REQUEST_PAGE = 100
@@ -123,10 +138,11 @@ export async function submitTask(
         return { state: "stop", reason: error instanceof Error ? error.message : String(error) }
     }
 
+    const by = await recordApproval(directory, "submit")
     return {
         state: "ready",
         next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body), ...board.next],
-        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}. Stop there: shipping needs "ship it".`,
+        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${AFTER_SUBMIT}`,
     }
 }
 
@@ -208,7 +224,7 @@ async function repeatSubmission(
             return {
                 state: "ready",
                 next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body), ...board.next],
-                then: 'No PR was opened yet, so this is the same create. Report the PR in one line with its URL. Stop there: shipping needs "ship it".',
+                then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${AFTER_SUBMIT}`,
             }
         }
         case "found":
@@ -222,7 +238,7 @@ async function repeatSubmission(
                     },
                     ...board.next,
                 ],
-                then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. Stop there: shipping needs "ship it".`,
+                then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. ${AFTER_SUBMIT}`,
             }
         case "conflict":
             return {

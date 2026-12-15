@@ -24,7 +24,7 @@ A message is any text sent to people through a provider: issue and PR bodies and
 3. "Tell X", "let X know", "reply to X", or "update X on …" asks for a draft, not a send.
 4. Relaying a user's complete message unchanged, set `__pi_authorship: "user-verbatim"`.
 
-Skip the text review only when the user explicitly says to send without review (never inferred from urgency), when the text is a workflow publication ([approvals](./core.md#approvals)) or a merge-conflict resolution summary approved with its push, or when you relay a complete user-written message unchanged to a clear destination.
+Skip the text review only when the user explicitly says to send without review (never inferred from urgency), when the text is a workflow publication ([approvals](./core.md#approvals)), or when you relay a complete user-written message unchanged to a clear destination.
 
 ## Offering a workflow report
 

@@ -1129,6 +1129,16 @@ public final class Store {
         await attempt { _ = try await self.require().clearChat(chat) }
     }
 
+    /// Sets which workflow gates wait for the user in a chat; the list brings the change. False when it failed.
+    public func setChatGates(_ chat: ChatID, _ gates: Gates) async -> Bool {
+        await attempt { try await self.require().setChatGates(chat, gates) }
+    }
+
+    /// Sets which workflow gates wait for the user in a session; the list brings the change. False when it failed.
+    public func setGates(_ session: SessionKey, _ gates: Gates) async -> Bool {
+        await attempt { try await self.require().setGates(session, gates) }
+    }
+
     /// Lists a chat in History again. False when it failed (`lastError` says why).
     public func restoreChat(_ chat: ChatID) async -> Bool {
         await attempt { try await self.require().restoreChat(chat) }

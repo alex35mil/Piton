@@ -22,6 +22,14 @@ pub struct Hit {
     pub snippet: String,
 }
 
+/// A `chats` row as stored, without its chain.
+struct ChatRow {
+    scope: String,
+    session: Option<i64>,
+    retired_at: Option<i64>,
+    gates: Option<String>,
+}
+
 impl State {
     /// The chat for `scope`, saved now when there's none yet.
     pub fn chat_for(&self, scope: &ChatScope, now: u64) -> Result<Chat, StateError> {
@@ -77,18 +85,35 @@ impl State {
 
     /// The chat `id`, with its chain.
     pub fn chat(&self, id: ChatId) -> Result<Option<Chat>, StateError> {
-        let row: Option<(String, Option<i64>, Option<i64>)> = self
+        let row: Option<ChatRow> = self
             .conn()
             .query_row(
-                "SELECT scope, session, retired_at FROM chats WHERE id = ?1",
+                "SELECT scope, session, retired_at, gates FROM chats WHERE id = ?1",
                 params![id as i64],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok(ChatRow {
+                        scope: row.get(0)?,
+                        session: row.get(1)?,
+                        retired_at: row.get(2)?,
+                        gates: row.get(3)?,
+                    })
+                },
             )
             .optional()
             .map_err(|source| sqlite(self.path(), source))?;
-        let Some((scope, session, retired_at)) = row else {
+        let Some(ChatRow {
+            scope,
+            session,
+            retired_at,
+            gates,
+        }) = row
+        else {
             return Ok(None);
         };
+        let gates = gates
+            .map(|gates| serde_json::from_str(&gates))
+            .transpose()
+            .map_err(|e| self.chat_encoding(format!("chat gates: {e}")))?;
         Ok(Some(Chat {
             id,
             scope: serde_json::from_str(&scope).map_err(|e| self.chat_encoding(format!("chat scope: {e}")))?,
@@ -98,7 +123,17 @@ impl State {
                 None => Place::Listed,
                 Some(since) => Place::InHistory { since: since as u64 },
             },
+            gates,
         }))
+    }
+
+    /// Sets the gates the user chose for chat `chat`, leaving the rest alone.
+    pub fn set_chat_gates(&self, chat: ChatId, gates: crate::session::gates::Gates) -> Result<(), StateError> {
+        let json = serde_json::to_string(&gates).map_err(|e| self.chat_encoding(e.to_string()))?;
+        self.conn()
+            .execute("UPDATE chats SET gates = ?2 WHERE id = ?1", params![chat as i64, json])
+            .map_err(|source| sqlite(self.path(), source))?;
+        Ok(())
     }
 
     /// Every chat.
@@ -351,6 +386,27 @@ mod tests {
         assert_eq!(state.chat_files().unwrap().len(), 2);
         assert_eq!(state.chats().unwrap().len(), 2);
         assert!(state.tables_with_state().unwrap().contains(&"chats".to_string()));
+    }
+
+    /// A chat follows the defaults until the user sets its gates; a save of its chain from an older copy keeps them.
+    #[test]
+    fn a_chat_s_gates_are_kept_apart_from_its_chain() {
+        use crate::session::gates::{GateMode, Gates};
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let mut stale = state.chat_for(&ChatScope::App, 1).unwrap();
+        assert_eq!(stale.gates, None, "the configured defaults until the user chooses");
+        let unattended = Gates {
+            plan: GateMode::Proceed,
+            submit: GateMode::Proceed,
+            ship: GateMode::Proceed,
+        };
+        state.set_chat_gates(stale.id, unattended).unwrap();
+        stale.session = Some(3);
+        state.put_chat(&stale).unwrap();
+        let read = state.chat(stale.id).unwrap().unwrap();
+        assert_eq!(read.gates, Some(unattended));
+        assert_eq!(read.session, Some(3));
     }
 
     #[test]

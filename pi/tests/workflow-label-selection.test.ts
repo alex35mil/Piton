@@ -16,7 +16,7 @@ import {
 } from "../workflows/extensions/integrations/labels/selection.ts"
 import { parsePlanTasks } from "../workflows/extensions/__lib/plan-tasks.ts"
 import type { TrackerConfig } from "../workflows/extensions/integrations/config.ts"
-import { gateOutcome } from "../workflows/extensions/integrations/gate.ts"
+import { decideGate, labelMark, planGate } from "../workflows/extensions/integrations/gate.ts"
 import { kindLabels, linearKindGroup, linearPhaseGroup } from "./workflow-phase-fixtures.ts"
 
 const def = (name: string) => ({ name, color: "#1D76DB", description: "" })
@@ -377,21 +377,33 @@ describe("gates", () => {
         }) as unknown as TrackerConfig
     const names = (...names: string[]) => ({ provider: "github" as const, names })
 
-    it("waits at a gate only when a GitHub item carries its configured label", () => {
+    it("marks a GitHub item only when it carries its configured label", () => {
         const tracker = github({ ...labels.groups, gate: gates })
-        assert.deepEqual(gateOutcome(tracker, "plan", names("Kind: Feature", "gate: plan")), {
+        assert.deepEqual(labelMark(tracker, "plan", names("Kind: Feature", "gate: plan")), {
+            kind: "marked",
+            label: "Gate: Plan",
+        })
+        assert.deepEqual(labelMark(tracker, "plan", names("Kind: Feature")), { kind: "unmarked", label: "Gate: Plan" })
+        assert.deepEqual(labelMark(github(labels.groups), "plan", names("Gate: Plan")), { kind: "unconfigured" })
+    })
+
+    it("decides each gate from the session's mode, and a marked plan waits whatever the session says", () => {
+        const proceed = { plan: "proceed", submit: "proceed", ship: "proceed" } as const
+        const wait = { plan: "wait", submit: "wait", ship: "wait" } as const
+        for (const gate of ["plan", "submit", "ship"] as const) {
+            assert.deepEqual(decideGate(gate, proceed, { kind: "unconfigured" }), { gate: "continue", by: "session" })
+            assert.deepEqual(decideGate(gate, wait, { kind: "unconfigured" }), { gate: "awaitApproval", by: "session" })
+        }
+        // Only the asked gate's mode counts.
+        assert.equal(decideGate("ship", { ...wait, ship: "proceed" }, { kind: "unconfigured" }).gate, "continue")
+        const tracker = github({ ...labels.groups, gate: gates })
+        assert.deepEqual(planGate(tracker, proceed, names("Gate: Plan")), {
             gate: "awaitApproval",
+            by: "label",
             label: "Gate: Plan",
         })
-        assert.deepEqual(gateOutcome(tracker, "plan", names("Kind: Feature")), {
-            gate: "continue",
-            reason: "unmarked",
-            label: "Gate: Plan",
-        })
-        assert.deepEqual(gateOutcome(github(labels.groups), "plan", names("Gate: Plan")), {
-            gate: "continue",
-            reason: "unconfigured",
-        })
+        assert.deepEqual(planGate(tracker, proceed, names()), { gate: "continue", by: "session" })
+        assert.deepEqual(planGate(tracker, wait, names()), { gate: "awaitApproval", by: "session" })
     })
 
     it("counts only the Linear label in the group's scope", () => {
@@ -400,17 +412,13 @@ describe("gates", () => {
             { id: "ws", name: "Gate: Plan", isGroup: false },
         ]
         const facts = (...applied: string[]) => ({ provider: "linear" as const, catalog, applied })
-        assert.equal(gateOutcome(linear("team"), "plan", facts("team")).gate, "awaitApproval")
-        assert.deepEqual(gateOutcome(linear("team"), "plan", facts("ws")), {
-            gate: "continue",
-            reason: "unmarked",
-            label: "Gate: Plan",
-        })
-        assert.equal(gateOutcome(linear("workspace"), "plan", facts("ws")).gate, "awaitApproval")
+        assert.equal(labelMark(linear("team"), "plan", facts("team")).kind, "marked")
+        assert.deepEqual(labelMark(linear("team"), "plan", facts("ws")), { kind: "unmarked", label: "Gate: Plan" })
+        assert.equal(labelMark(linear("workspace"), "plan", facts("ws")).kind, "marked")
     })
 
     it("rejects label facts from the other provider", () => {
-        assert.throws(() => gateOutcome(linear("team"), "plan", names("Gate: Plan")), /configured Linear tracker/)
+        assert.throws(() => labelMark(linear("team"), "plan", names("Gate: Plan")), /configured Linear tracker/)
     })
 
     it("keeps the marker through a Kind change and a selection without gate, and an empty list removes it", () => {

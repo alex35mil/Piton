@@ -176,6 +176,7 @@ mod tests {
             project: project.into(),
             runtime: crate::launch::SessionRuntime::Sandbox,
             reviewer: Default::default(),
+            gates: Default::default(),
             title: None,
             item: item.map(|id| TrackerItem {
                 id: id.parse().unwrap(),

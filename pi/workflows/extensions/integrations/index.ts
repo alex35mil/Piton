@@ -33,7 +33,7 @@ import {
     trackerAddress,
     type TrackerConfig,
 } from "./config.js"
-import { GateSchema, labelItemType, type WorkflowKind } from "./labels/labels.js"
+import { LabelGateSchema, labelItemType, type WorkflowKind } from "./labels/labels.js"
 import {
     LabelFactsSchema,
     LabelSelectionFailure,
@@ -63,7 +63,9 @@ import {
 } from "./phase.js"
 import { GitHubPhaseInputSchema, GitHubPhaseInputValidator, githubPhaseFacts } from "./tracker/github/phase-evidence.js"
 import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trackerItem } from "./tracker-fields.js"
-import { gateOutcome } from "./gate.js"
+import { decideGate, labelMark } from "./gate.js"
+import { DeliveryGateSchema } from "../__lib/domain.js"
+import { sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     LinearIssueRetirementSchema,
     LinearIssueRetirementValidator,
@@ -171,12 +173,24 @@ const AcceptPlanTasksValidator = compile(AcceptPlanTasksSchema)
 export const InspectGateSchema = Type.Object(
     {
         entityDir: Type.String({ minLength: 1, description: "The Task directory" }),
-        gate: Type.Union([GateSchema], { description: "The stop point to check" }),
+        gate: LabelGateSchema,
         current: LabelFactsSchema,
     },
     { additionalProperties: false },
 )
 const InspectGateValidator = compile(InspectGateSchema)
+
+export const InspectDeliveryGateSchema = Type.Object(
+    {
+        entityDir: Type.String({
+            minLength: 1,
+            description: "The Task's, or the parent's shipping its umbrella branch",
+        }),
+        gate: DeliveryGateSchema,
+    },
+    { additionalProperties: false },
+)
+const InspectDeliveryGateValidator = compile(InspectDeliveryGateSchema)
 
 const ContextEntitySchema = Type.Enum(["epic", "task"], { type: "string" })
 const ContextTargetSchema = Type.Enum(["current", "workflow"], { type: "string" })
@@ -563,7 +577,7 @@ export default function (pi: ExtensionAPI): void {
         name: "inspect_gate",
         label: "inspect_gate",
         description:
-            "Decide whether a Task waits for the user's approval at one gate, from the item's fresh labels: `awaitApproval` when it carries that gate's configured `gate` label, otherwise `continue`. Reads local configuration only; never calls providers or changes labels.",
+            "Decide whether a Task's plan waits for the user's approval, on resume: `awaitApproval` when the item's fresh labels carry the plan gate's configured label (`by: label`), otherwise the session's gates decide (`by: session`). Reads local configuration and the session's gates only; never calls providers or changes labels.",
         parameters: InspectGateSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(InspectGateValidator, params)
@@ -579,7 +593,23 @@ export default function (pi: ExtensionAPI): void {
                 case "task":
                     break
             }
-            const result = gateOutcome(tracker, input.gate, input.current)
+            const result = decideGate(input.gate, await sessionGates(), labelMark(tracker, input.gate, input.current))
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
+        },
+    })
+
+    toolsApi.registerTool({
+        name: "inspect_delivery_gate",
+        label: "inspect_delivery_gate",
+        description:
+            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). Serves a Task and a parent shipping its umbrella branch, with or without a tracker. Never calls providers.",
+        parameters: InspectDeliveryGateSchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const input = parse(InspectDeliveryGateValidator, params)
+            assertArtifactPersistencePrepared(ctx.cwd)
+            // Checks the directory is an entity's; any entity delivers something.
+            await readWorkflowEntity(ctx.cwd, input.entityDir)
+            const result = decideGate(input.gate, await sessionGates(), { kind: "unconfigured" })
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })

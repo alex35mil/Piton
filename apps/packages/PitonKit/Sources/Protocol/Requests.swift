@@ -62,6 +62,8 @@ public enum Request: Sendable, Hashable {
     /// The model a live session's pi answers with from its next turn.
     case sessionSetModel(SessionKey, ModelRef)
     case sessionSetReviewer(SessionKey, Reviewer)
+    /// Which workflow gates wait for the user in a session, live or stopped.
+    case sessionSetGates(SessionKey, Gates)
     /// The thinking level a live session's pi uses from its next turn.
     case sessionSetThinking(SessionKey, ThinkingLevel)
     /// Deletes a session for good: its record and pi's file.
@@ -112,6 +114,8 @@ public enum Request: Sendable, Hashable {
     case chatStop(ChatID)
     /// Clear Context: an app's or project's chat starts a new session now.
     case chatClear(ChatID)
+    /// Which workflow gates wait for the user in a chat, kept until changed.
+    case chatSetGates(ChatID, Gates)
     /// A chat's essential memory.
     case chatMemory(ChatID)
     /// Changes one memory entry, as the user.
@@ -132,14 +136,16 @@ public enum Request: Sendable, Hashable {
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
-            .sessionChoose, .sessionSetModel, .sessionSetReviewer, .sessionSetThinking, .sessionDelete,
+            .sessionChoose, .sessionSetModel, .sessionSetReviewer, .sessionSetGates, .sessionSetThinking,
+            .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
             .workerDelete, .trustDecide, .sessionStop, .sessionWatch, .sessionUnwatch, .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
             .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
-            .chatSend, .chatStop, .chatClear, .chatMemory, .chatMemoryChange, .chatMemorySource, .chatRestore,
+            .chatSend, .chatStop, .chatClear, .chatSetGates, .chatMemory, .chatMemoryChange, .chatMemorySource,
+            .chatRestore,
             .chatDelete:
             false
         }
@@ -294,6 +300,10 @@ public enum Request: Sendable, Hashable {
             if case .object(let choice) = ModelChoice(reviewer: reviewer).json {
                 fields["reviewer"] = choice["reviewer"]
             }
+        case .sessionSetGates(let key, let gates):
+            fields["type"] = .string("session.set_gates")
+            session(key)
+            fields["gates"] = gates.json
         case .sessionSetModel(let key, let model):
             fields["type"] = .string("session.set_model")
             session(key)
@@ -373,6 +383,10 @@ public enum Request: Sendable, Hashable {
         case .chatClear(let chat):
             fields["type"] = .string("chat.clear")
             fields["chat"] = .integer(Int64(chat))
+        case .chatSetGates(let chat, let gates):
+            fields["type"] = .string("chat.set_gates")
+            fields["chat"] = .integer(Int64(chat))
+            fields["gates"] = gates.json
         case .chatRestore(let chat):
             fields["type"] = .string("chat.restore")
             fields["chat"] = .integer(Int64(chat))

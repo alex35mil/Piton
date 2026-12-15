@@ -212,6 +212,7 @@ mod tests {
             session: Some(9),
             chain,
             place: crate::chat::Place::Listed,
+            gates: None,
         }
     }
 
