@@ -2,7 +2,8 @@
  * Chat Extension
  *
  * A chat's side in pi (#727): active only in a chat's internal session, whose facts name the chat. It stamps each user
- * message with the date, time, and gap; brings a rotated session the previous one's last exchanges; loads the chat's
+ * message with the date, time, and gap; tells the agent its role (Piton's helper, the project's manager, or the
+ * parent's); brings a rotated session the previous one's last exchanges; loads the chat's
  * essential memory with `remember` and `forget`; gives rotating chats `history_search` and `history_read`; gives
  * project and parent chats `start_session` and `request_start_permission`; and cuts a long tool run at `turn_end`. Settings come from the daemon (`chat_state`, `[chats]`); in any other session nothing is
  * registered. See the README and "Chats" in docs/design.md.
@@ -20,8 +21,9 @@ import {
 } from "../__lib/agent.js"
 import { contributeToPitonContext } from "../__lib/piton-context.js"
 import { CARRY_OVER_TYPE, carryOver, conversationStarted, lastMessageAt, PreviousSession } from "./carry-over.js"
-import { earlierWorkContribution, registerHistoryTools } from "./history.js"
+import { registerHistoryTools } from "./history.js"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "./memory.js"
+import { ProjectAgentCache, projectAgentContribution, roleContribution } from "./role.js"
 import { cut } from "./safety-net.js"
 import { stamped, stamps } from "./stamp.js"
 import { registerStartTools } from "./starts.js"
@@ -61,8 +63,8 @@ export default async function chat(pi: ExtensionAPI): Promise<void> {
 }
 
 /**
- * Registers what a chat with `settings` has: every chat stamps and keeps memory, a project's or parent's is pointed at
- * its tracker and forge for earlier work, and a rotating one does the rest.
+ * Registers what a chat with `settings` has: every chat stamps, keeps memory, and is told its role, and a rotating one
+ * does the rest.
  */
 export function registerChat(
     pi: ExtensionAPI,
@@ -72,11 +74,17 @@ export function registerChat(
 ): void {
     const memory = new MemoryCache(session)
     contributeToPitonContext(pi, () => memoryContribution(memory.memory))
-    const earlierWork = earlierWorkContribution(scope)
-    contributeToPitonContext(pi, () => earlierWork)
+    // The user's own instructions, as the memory: read without blocking at session start and before each prompt (an
+    // edit applies to the next one), then rendered from what was read. A synchronous read while the prompt is built
+    // would hold pi's process while `piton` asks the daemon.
+    const projectAgent = new ProjectAgentCache(scope)
+    contributeToPitonContext(pi, () => roleContribution(scope, () => projectAgent.files))
+    contributeToPitonContext(pi, () => projectAgentContribution(scope, () => projectAgent.files))
     registerMemoryTools(pi, memory, settings.memory.write_mode)
     registerStartTools(pi, session, scope)
-    pi.on("session_start", () => memory.refresh())
+    pi.on("session_start", async (_event, ctx) => {
+        await Promise.all([memory.refresh(), projectAgent.refresh(ctx.cwd)])
+    })
 
     const previous = (() => {
         switch (settings.kind) {
@@ -89,7 +97,7 @@ export function registerChat(
 
     pi.on("input", async (event, ctx) => {
         if (!stamps(event)) return { action: "continue" }
-        await memory.refresh()
+        await Promise.all([memory.refresh(), projectAgent.refresh(ctx.cwd)])
         if (!settings.stamps) return { action: "continue" }
         const branch = ctx.sessionManager.getBranch()
         const last = lastMessageAt(branch) ?? (await previous?.conversation())?.last

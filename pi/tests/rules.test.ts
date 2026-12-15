@@ -248,7 +248,7 @@ describe("native rules model delivery", () => {
                 setup(root) {
                     setup(root)
                     if (policies === "with workflows off") writeConfig(root, { "workflows.enabled": false })
-                    const file = path.join(root, ".piton/policies.md")
+                    const file = path.join(root, ".piton/POLICIES.md")
                     fs.mkdirSync(path.dirname(file), { recursive: true })
                     switch (policies) {
                         case "present":
@@ -281,7 +281,7 @@ describe("native rules model delivery", () => {
                         case "unreadable":
                             // A broken file never silently drops the policies; the reason comes with the precedence.
                             assert.ok(piton.includes(`# Project Policies\n\n${PROJECT_POLICY_PRECEDENCE}`))
-                            assert.match(piton, /can't be read; tell the user[^\n]*policies\.md/)
+                            assert.match(piton, /can't be read; tell the user[^\n]*POLICIES\.md/)
                             break
                         case "absent":
                             assert.doesNotMatch(piton, /# Project Policies/)

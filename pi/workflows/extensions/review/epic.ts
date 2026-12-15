@@ -61,7 +61,7 @@ export async function buildEpicReviewPrompt(
         reviewAgentOutputInstructions(),
         "",
         policies
-            ? ["# Project Policies (policies.md)", "", fence(policies, "markdown"), "", "---", ""].join("\n")
+            ? ["# Project Policies (POLICIES.md)", "", fence(policies, "markdown"), "", "---", ""].join("\n")
             : "---",
         "",
         previousCandidate

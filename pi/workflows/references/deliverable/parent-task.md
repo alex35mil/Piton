@@ -12,7 +12,7 @@ A Task can be a [parent](../plan-tasks.md), as an Epic is: its `plan.md` lists s
 3. **Accept:** on acceptance, call `accept_plan_tasks` with the Task directory. It returns `becameParent`: the unused Task branch is deleted, the base is recorded, and under `umbrella` the umbrella branch is created ([umbrella branches](../umbrella.md#creation)). It refuses a Task with commits of its own, a submitted Task, a local Task, and a subtask; report the refusal and stop.
 4. **Issues:** call `set_activity` with `execution`, then `process_plan_tasks` with the Task directory until it completes ([Task issue processing](../plan-tasks.md#task-issue-processing)).
 5. **Publish** `plan.md` with `publish_plan`, after issue processing.
-6. **Report** the `startable` subtasks, one line each. Start one only when the user asks: follow the Task skill's Initialize with its `read`. Its work happens only on its own Task branch, after its own start, with its own plan and review.
+6. **Report** the `startable` subtasks, one line each. In the parent's chat, start them as [driving a parent](../driving.md) says; elsewhere, start one only when the user asks: follow the Task skill's Initialize with its `read`. Its work happens only on its own Task branch, after its own start, with its own plan and review.
 
 ## Resume
 

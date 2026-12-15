@@ -138,7 +138,7 @@ export function developmentCheckout(): string {
  * repository context files such as `AGENTS.md` in the system prompt, so the order has to name them.
  */
 export const PROJECT_POLICY_PRECEDENCE =
-    "For workflow behavior, the user's explicit decisions come first, then Project Policies (`policies.md`), then repository context files (`AGENTS.md` and equivalents), then the reusable workflow skills and references. When a Project Policy conflicts with a context file, the policy wins: follow it, and never propose editing the context file to resolve the conflict."
+    "For workflow behavior, the user's explicit decisions come first, then Project Policies (`POLICIES.md`), then repository context files (`AGENTS.md` and equivalents), then the reusable workflow skills and references. When a Project Policy conflicts with a context file, the policy wins: follow it, and never propose editing the context file to resolve the conflict."
 
 /** The resolved Project Policies: their combined text, none, or why they can't be read. */
 export type ProjectPolicies =
@@ -147,7 +147,7 @@ export type ProjectPolicies =
     | { kind: "unreadable"; error: string }
 
 /**
- * Project Policies: every `policies.md` in piton's configuration chain, farthest (global) first, each under a heading
+ * Project Policies: every `POLICIES[.local].md` in piton's configuration chain, farthest (global) first, each under a heading
  * naming its file when there are several; nearer parts take precedence where they conflict.
  */
 export function loadProjectPolicies(cwd: string): ProjectPolicies {

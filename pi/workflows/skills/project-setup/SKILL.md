@@ -262,7 +262,7 @@ When GitHub forge and Project configuration are both known, read [incoming PR in
 **Project Policies:**
 
 - Briefly explain the boundary ([setup](../../references/setup.md#project-policies)) and precedence ([artifacts](../../references/artifacts.md#project-policy-precedence)), then ask whether the user wants help.
-- If not, omit `.piton/policies.md` without inspecting the repository.
+- If not, omit `.piton/POLICIES.md` without inspecting the repository.
 - If yes, ask which behavior to add or override, inspect only the relevant workflow and repository guidance, and propose evidence-backed policies naming the stage or behavior, each for acceptance. Generic repository instructions stay where the harness keeps them.
 
 **Permissions:** read [setup permissions](../../references/setup/permissions.md).
@@ -280,7 +280,7 @@ When GitHub forge and Project configuration are both known, read [incoming PR in
 GitHub provisioning has its own preview and hash approval and must finish first. Apart from that and the MCP bootstrap, show one bounded proposal before any write:
 
 - **Configuration** for `configure_project`: the branch format, the tracker and forge exactly as the tools returned them, and a local username when one is needed (otherwise the existing username source, or none). The project file never holds a username.
-- **`.piton/policies.md`**, exactly, or that it will be absent.
+- **`.piton/POLICIES.md`**, exactly, or that it will be absent.
 - **Fork-only intake**, when opted in: the rendered `.github/workflows/incoming-pr-project.yml` diff, the Project and repository, the secret name, and the prerequisites. Otherwise the path stays unchanged.
 - **Head-branch deletion**, with a GitHub forge: an explicit no-op when it's on, otherwise the optional manual step.
 - **`.gitignore`:** follow the setup context's `projectLocalIgnore`: an explicit no-op for `present`, or this exact append for `append`:
@@ -302,7 +302,7 @@ The configuration files are protected: under Piton, each write shows the user it
 After approval:
 
 1. Call `configure_project` once with the approved configuration. It keeps the files' other settings.
-2. Write the approved `.piton/policies.md`, and apply the approved `.gitignore` change: append `/.piton/.local` when it isn't present.
+2. Write the approved `.piton/POLICIES.md`, and apply the approved `.gitignore` change: append `/.piton/.local` when it isn't present.
 3. When permissions are selected, call `configure_permissions` once with the approved `target`, `allow`, and `ask` (use `[]` for an unselected list). Report actual additions, skips, and conflicts; a skipped rule grants nothing. A changed conflict needing a different grant needs approval again.
 4. Call `prepare_artifacts`. Stop on any Git-membership or exclusion conflict; never fix it by changing the index.
 5. With integrations, call `inspect_integrations` with `target: "current"`.

@@ -1,5 +1,5 @@
 //! A chain of folders into one merged value, or one error, per part: each table of `config.toml`, the MCP servers,
-//! policies, and instruction folders.
+//! policies, the project agent's instructions, and instruction folders.
 
 use std::path::{Path, PathBuf};
 
@@ -95,9 +95,12 @@ pub struct Resolved {
     /// can't break them.
     #[serde(serialize_with = "section")]
     pub mcp_global: Section<ResolvedMcp>,
-    /// Every `policies.md`, farthest first.
+    /// Every `POLICIES[.local].md`, farthest first, a level's shared file before its local one.
     #[serde(serialize_with = "section")]
     pub policies: Section<Vec<FileValue<String>>>,
+    /// The project's agent's own instructions ([`ProjectAgent`]).
+    #[serde(serialize_with = "section")]
+    pub project_agent: Section<ProjectAgent>,
     /// Rule and skill folders from the `.agents/` chain.
     #[serde(serialize_with = "section")]
     pub instructions: Section<Instructions>,
@@ -136,7 +139,7 @@ impl Resolved {
     }
 
     /// Every part's name, for messages.
-    pub const PARTS: [&'static str; 17] = [
+    pub const PARTS: [&'static str; 18] = [
         "sandbox",
         "workers",
         "tools",
@@ -151,6 +154,7 @@ impl Resolved {
         "mcp",
         "mcp_global",
         "policies",
+        "project_agent",
         "instructions",
         "rules",
         "workflows",
@@ -173,6 +177,7 @@ impl Resolved {
             mcp,
             mcp_global,
             policies,
+            project_agent,
             instructions,
             rules,
             workflows,
@@ -201,6 +206,7 @@ impl Resolved {
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
+            ("project_agent", project_agent.as_ref().err()),
             ("instructions", instructions.as_ref().err()),
             ("rules", rules.as_ref().err()),
             ("workflows", workflows.as_ref().err()),
@@ -294,9 +300,44 @@ pub struct ResolvedMcp {
 pub struct McpServer {
     pub name: String,
     pub config: serde_json::Map<String, serde_json::Value>,
-    pub path: PathBuf,
-    /// The level of the file the entry came from: pi loads only global entries in a project it doesn't trust.
-    pub level: LevelKind,
+    pub origin: McpOrigin,
+}
+
+/// Where a resolved MCP server's entry comes from. Serialized as `{"kind": "file", "path", "level"}` or
+/// `{"kind": "built_in"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum McpOrigin {
+    /// An `mcp[.local].json` file, and its level: pi loads only global entries in a project it doesn't trust.
+    File { path: PathBuf, level: LevelKind },
+    /// Piton's own server (`piton mcp`), which every resolution starts with; any file's entry of the same name replaces
+    /// it.
+    BuiltIn,
+}
+
+impl McpOrigin {
+    /// What to name it in a message: the file, or Piton itself.
+    pub fn describe(&self) -> String {
+        match self {
+            McpOrigin::File { path, .. } => path.display().to_string(),
+            McpOrigin::BuiltIn => "Piton (built in)".into(),
+        }
+    }
+}
+
+/// The name of Piton's built-in MCP server.
+pub const PITON_MCP_SERVER: &str = "piton";
+
+/// Piton's own MCP server, run by `binary`: `<binary> mcp`.
+fn built_in_mcp(binary: &Path) -> McpServer {
+    let mut config = serde_json::Map::new();
+    config.insert("command".into(), binary.to_string_lossy().into_owned().into());
+    config.insert("args".into(), serde_json::json!(["mcp"]));
+    McpServer {
+        name: PITON_MCP_SERVER.into(),
+        config,
+        origin: McpOrigin::BuiltIn,
+    }
 }
 
 /// A level's `config.toml` or `config.local.toml` as read: its document, or why it can't be used. The error is kept
@@ -651,7 +692,10 @@ fn read_chain(
     for level in &piton {
         let pair = FilePair::project(&level.dir);
         watch.extend(pair.paths().map(|(_, path)| path.to_path_buf()));
-        for name in ["mcp.json", "mcp.local.json", "policies.md"] {
+        for name in ["mcp.json", "mcp.local.json"]
+            .into_iter()
+            .chain(INSTRUCTION_FILES.into_iter().flatten())
+        {
             watch.push(level.dir.join(name));
         }
     }
@@ -665,6 +709,7 @@ fn read_chain(
     let mcp = read_mcp(&mut files, &piton);
     let mcp_global = read_mcp(&mut Vec::new(), &global_levels);
     let policies = read_policies(&mut files, &piton);
+    let project_agent = read_project_agent(&mut files, &piton);
     // Every candidate folder, existing or not: clients watch them, and a missing one simply has no files.
     let instructions = Ok(Instructions {
         rules: chain.agents.iter().map(|level| level.dir.join("rules")).collect(),
@@ -711,6 +756,7 @@ fn read_chain(
         mcp,
         mcp_global,
         policies,
+        project_agent,
         instructions,
         rules: docs.merged(Table::Rules),
         workflows: docs.workflows(),
@@ -725,19 +771,60 @@ fn read_chain(
     })
 }
 
-fn read_policies(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<Vec<FileValue<String>>> {
-    let mut policies = Vec::new();
+/// A level's instruction files of one kind: the shared one, then its local one. Names are exact, as pi's own prompt
+/// files are (`SYSTEM.md`, `APPEND_SYSTEM.md`).
+const POLICIES: [&str; 2] = ["POLICIES.md", "POLICIES.local.md"];
+const PROJECT_AGENT: [&str; 2] = ["PROJECT_AGENT.md", "PROJECT_AGENT.local.md"];
+const APPEND_PROJECT_AGENT: [&str; 2] = ["APPEND_PROJECT_AGENT.md", "APPEND_PROJECT_AGENT.local.md"];
+
+/// Every instruction file name a level may hold, for the watched paths.
+const INSTRUCTION_FILES: [[&str; 2]; 3] = [POLICIES, PROJECT_AGENT, APPEND_PROJECT_AGENT];
+
+/// A project's agent's own instructions (its chat's role): a file that replaces Piton's default role, and files added
+/// after the role.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ProjectAgent {
+    /// The nearest `PROJECT_AGENT[.local].md`, a level's local file before its shared one. Never combined.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<FileValue<String>>,
+    /// Every `APPEND_PROJECT_AGENT[.local].md`, farthest first, a level's shared file before its local one.
+    pub append: Vec<FileValue<String>>,
+}
+
+/// Every level's files of `names`, farthest first, a level's shared file before its local one.
+fn read_appended(
+    files: &mut Vec<FileOrigin>,
+    levels: &[Level],
+    names: [&str; 2],
+) -> Result<Vec<FileValue<String>>, ConfigError> {
+    let mut read = Vec::new();
     for level in levels {
-        let path = level.dir.join("policies.md");
-        if let Some(text) = read_text(&path)? {
-            files.push(FileOrigin {
-                path: path.clone(),
-                level: level.kind,
-            });
-            policies.push(FileValue { path, value: text });
+        for name in names {
+            let path = level.dir.join(name);
+            if let Some(text) = read_text(&path)? {
+                files.push(FileOrigin {
+                    path: path.clone(),
+                    level: level.kind,
+                });
+                read.push(FileValue { path, value: text });
+            }
         }
     }
-    Ok(policies)
+    Ok(read)
+}
+
+fn read_policies(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<Vec<FileValue<String>>> {
+    read_appended(files, levels, POLICIES)
+}
+
+fn read_project_agent(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<ProjectAgent> {
+    let mut replacing = read_appended(files, levels, PROJECT_AGENT)?;
+    // Farthest first with the local file last in a level: the last is the nearest, and a level's local one.
+    let replace = replacing.pop();
+    Ok(ProjectAgent {
+        replace,
+        append: read_appended(files, levels, APPEND_PROJECT_AGENT)?,
+    })
 }
 
 /// Per file: `[tools.permissions]`, then the runtime's `[tools.permissions.<runtime>]`; files in merge order.
@@ -772,8 +859,18 @@ fn read_tools(docs: &Docs, runtime: SessionRuntime) -> Section<ResolvedTools> {
     })
 }
 
+/// The MCP servers: Piton's own first, when this binary can be found (a session's is the daemon's, `PITON_BIN`), then
+/// the files farthest first.
 fn read_mcp(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<ResolvedMcp> {
+    let binary = std::env::current_exe().and_then(std::fs::canonicalize).ok();
+    read_mcp_with(files, levels, binary.as_deref())
+}
+
+fn read_mcp_with(files: &mut Vec<FileOrigin>, levels: &[Level], binary: Option<&Path>) -> Section<ResolvedMcp> {
     let mut mcp = ResolvedMcp::default();
+    if let Some(binary) = binary {
+        mcp.servers.push(built_in_mcp(binary));
+    }
     for level in levels {
         for name in ["mcp.json", "mcp.local.json"] {
             let path = level.dir.join(name);
@@ -830,14 +927,20 @@ fn add_mcp_server(
         return Err(ConfigError::Conflict {
             path: origin.path.clone(),
             key: format!("mcpServers.{name}"),
-            reason: format!("conflicts with server {:?} from {}", clash.name, clash.path.display()),
+            reason: format!(
+                "conflicts with server {:?} from {}",
+                clash.name,
+                clash.origin.describe()
+            ),
         });
     }
     let server = McpServer {
         name: name.clone(),
         config,
-        path: origin.path.clone(),
-        level: origin.level,
+        origin: McpOrigin::File {
+            path: origin.path.clone(),
+            level: origin.level,
+        },
     };
     match mcp.servers.iter_mut().find(|existing| existing.name == name) {
         Some(existing) => *existing = server,
@@ -1046,7 +1149,9 @@ default_mode = "ask"
             &t.global.join("mcp.json"),
             r#"{"mcpServers":{"github":{"url":"https://a"},"docs":{"command":"d"}}}"#,
         );
-        write(&t.global.join("policies.md"), "global policy\n");
+        write(&t.global.join("POLICIES.md"), "global policy\n");
+        write(&t.global.join("PROJECT_AGENT.md"), "global role\n");
+        write(&t.global.join("APPEND_PROJECT_AGENT.local.md"), "global addition\n");
         write(&t.global.join("agents/rules/a.md"), "rule\n");
         write(
             &parent.join(".piton/config.toml"),
@@ -1094,7 +1199,11 @@ canceled = "Canceled"
             &repo.join(".piton/mcp.local.json"),
             r#"{"mcpServers":{"github":{"url":"https://b"}}}"#,
         );
-        write(&repo.join(".piton/policies.md"), "repo policy\n");
+        write(&repo.join(".piton/POLICIES.md"), "repo policy\n");
+        write(&repo.join(".piton/POLICIES.local.md"), "my repo policy\n");
+        write(&repo.join(".piton/PROJECT_AGENT.md"), "repo role\n");
+        write(&repo.join(".piton/PROJECT_AGENT.local.md"), "my repo role\n");
+        write(&repo.join(".piton/APPEND_PROJECT_AGENT.md"), "repo addition\n");
 
         let r = run(&t, &source(repo.clone()), SessionRuntime::Sandbox).unwrap();
         assert!(r.errors().is_empty(), "{:?}", r.errors());
@@ -1137,11 +1246,12 @@ canceled = "Canceled"
         );
 
         // MCP: the nearer entry replaces the whole entry, order kept; the global tier's alone stay apart.
+        // Piton's own server comes first.
         let mcp = r.mcp.as_ref().unwrap();
         let names: Vec<_> = mcp.servers.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["github", "docs"]);
-        assert_eq!(mcp.servers[0].config["url"], "https://b");
-        assert_eq!(r.mcp_global.as_ref().unwrap().servers[0].config["url"], "https://a");
+        assert_eq!(names, ["piton", "github", "docs"]);
+        assert_eq!(mcp.servers[1].config["url"], "https://b");
+        assert_eq!(r.mcp_global.as_ref().unwrap().servers[1].config["url"], "https://a");
 
         // Branches merge per key; the username comes from a local file.
         let branches = r.branches.as_ref().unwrap();
@@ -1198,7 +1308,18 @@ canceled = "Canceled"
         );
 
         let policies: Vec<_> = r.policies.as_ref().unwrap().iter().map(|p| p.value.as_str()).collect();
-        assert_eq!(policies, ["global policy\n", "repo policy\n"]);
+        assert_eq!(policies, ["global policy\n", "repo policy\n", "my repo policy\n"]);
+        // The project agent's role: the nearest level's, its local file first, never combined; additions from every
+        // level, farthest first.
+        let agent = r.project_agent.as_ref().unwrap();
+        let replace = agent.replace.as_ref().unwrap();
+        assert_eq!(
+            (replace.path.clone(), replace.value.as_str()),
+            (repo.join(".piton/PROJECT_AGENT.local.md"), "my repo role\n")
+        );
+        let append: Vec<_> = agent.append.iter().map(|a| a.value.as_str()).collect();
+        assert_eq!(append, ["global addition\n", "repo addition\n"]);
+        assert!(r.watch.contains(&repo.join(".piton/APPEND_PROJECT_AGENT.local.md")));
         let instructions = r.instructions.as_ref().unwrap();
         assert_eq!(instructions.rules.first().unwrap(), &t.global.join("agents/rules"));
         assert_eq!(instructions.rules.last().unwrap(), &repo.join(".agents/rules"));
@@ -1347,7 +1468,62 @@ deny = ["bash(rm *)"]
         let r = run(&t, &source(repo), SessionRuntime::Host).unwrap();
         assert!(matches!(r.mcp, Err(ConfigError::Conflict { .. })));
         // An untrusted project's files can't break the global servers pi loads there.
-        assert_eq!(r.mcp_global.unwrap().servers[0].name, "my-server");
+        assert_eq!(r.mcp_global.unwrap().servers[1].name, "my-server");
+    }
+
+    /// Every resolution starts with Piton's own server, run by the resolving binary, in the project's servers and the
+    /// global tier's alike; a file's `piton` entry replaces it whole, at any level.
+    #[test]
+    fn mcp_starts_with_pitons_own_server() {
+        let t = tree();
+        let repo = t.home.join("repo");
+        let levels = |repo: &Path| Chain::for_workspace(&source(repo.to_path_buf()), &t.home, &t.global).piton;
+        let binary = Path::new("/opt/piton/bin/piton");
+
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), Some(binary)).unwrap();
+        let [server] = mcp.servers.as_slice() else {
+            panic!("{:?}", mcp.servers)
+        };
+        assert_eq!(server.name, "piton");
+        assert_eq!(server.origin, McpOrigin::BuiltIn);
+        assert_eq!(
+            serde_json::Value::Object(server.config.clone()),
+            serde_json::json!({"command": "/opt/piton/bin/piton", "args": ["mcp"]})
+        );
+        assert_eq!(
+            serde_json::to_value(server).unwrap()["origin"],
+            serde_json::json!({"kind": "built_in"})
+        );
+
+        // No binary to run it: no built-in entry.
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), None).unwrap();
+        assert!(mcp.servers.is_empty());
+
+        // The user turns it off from the global tier; a repository's own entry replaces that in turn.
+        write(
+            &t.global.join("mcp.json"),
+            r#"{"mcpServers":{"piton":{"enabled":false}}}"#,
+        );
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), Some(binary)).unwrap();
+        assert_eq!(mcp.servers.len(), 1);
+        assert_eq!(
+            serde_json::Value::Object(mcp.servers[0].config.clone()),
+            serde_json::json!({"enabled": false})
+        );
+        assert_eq!(
+            mcp.servers[0].origin,
+            McpOrigin::File {
+                path: t.global.join("mcp.json"),
+                level: LevelKind::Global
+            }
+        );
+        write(
+            &repo.join(".piton/mcp.local.json"),
+            r#"{"mcpServers":{"piton":{"command":"/mine"}}}"#,
+        );
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), Some(binary)).unwrap();
+        assert_eq!(mcp.servers.len(), 1);
+        assert_eq!(mcp.servers[0].config["command"], "/mine");
     }
 
     /// `auth` sends a provider login to the server's `url`: only the user's own global files may set it.
@@ -1363,7 +1539,7 @@ deny = ["bash(rm *)"]
         write(&t.global.join("mcp.local.json"), &server("own"));
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         let names: Vec<_> = r.mcp.unwrap().servers.into_iter().map(|s| s.name).collect();
-        assert_eq!(names, ["shared", "own"]);
+        assert_eq!(names, ["piton", "shared", "own"]);
 
         for file in [
             parent.join(".piton/mcp.json"),

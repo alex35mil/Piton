@@ -20,7 +20,8 @@ The map of workflow directories, what each file means, and how it's kept out of 
 .piton/
   config.toml          # Required: branch format; optional tracker and forge; non-secret; committed; never entity state.
   config.local.toml    # Optional personal values, such as the username; always local.
-  policies.md          # Optional repository-specific workflow additions or overrides; committed.
+  POLICIES.md          # Optional repository-specific workflow additions or overrides; committed.
+  POLICIES.local.md    # Optional personal policies; always local.
   .local/              # All workflow work; never committed.
     epics/             # Initialized Epics and their Tasks.
     tasks/             # Initialized standalone Tasks.
@@ -34,7 +35,7 @@ The map of workflow directories, what each file means, and how it's kept out of 
 Precedence is in [core approvals](./core.md#approvals).
 
 - Apply Project Policies unless the user explicitly overrides one in chat. Keep an active override in `notes.md` until the plan reflects it.
-- Change `.piton/policies.md` only with the user's approval, when they want a permanent change for this repository. Never adapt the workflow by editing the reusable workflow files.
+- Change `.piton/POLICIES.md` only with the user's approval, when they want a permanent change for this repository. Never adapt the workflow by editing the reusable workflow files.
 
 ## Entity layouts
 
@@ -67,7 +68,7 @@ Each `reviews/<phase>-NNN/` holds `candidate.md` (plan and final rounds: the doc
 
 `prepare_artifacts` checks the branch configuration and persistence safety, adds only the exclusions below, and in a source checkout creates an empty `.piton/.local` when it's missing. It never changes the Git index.
 
-- **In Git:** only `.piton/config.toml`, `mcp.json`, and `policies.md`; nothing in a private setup.
+- **In Git:** only `.piton/config.toml`, `mcp.json`, and `POLICIES.md`; nothing in a private setup.
 - **Kept out by:** the `/.piton/.local` rule in `.gitignore`, which setup writes, and `/.piton/*.local.*` in `.git/info/exclude`. A private setup puts `/.piton` in `.git/info/exclude` instead.
 - **Preparation stops when** no repository rule ignores `.piton/.local`, or anything under it or any `.piton/*.local.*` file is in Git or staged. Removing a path from Git needs separate user approval.
 - **In a worker** (a clone Piton made), `.piton/.local` must be a symlink to its source checkout's folder, or its artifacts would be lost with the worker. Starting or resuming an entity stops without it: run setup in the source checkout and recreate the worker.

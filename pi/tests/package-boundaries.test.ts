@@ -55,6 +55,22 @@ describe("package boundaries", () => {
         )
     })
 
+    it("runs the piton binary synchronously only through runPitonSync, which caps how long it can block", () => {
+        // An uncapped synchronous call that asks the daemon blocks pi's process, and a test's in-process fake daemon
+        // with it, forever (docs/development.md, "No `piton` call can wait forever on a daemon").
+        const owner = path.join(PACKAGE, "extensions/__lib/settings.ts")
+        const files = [...sources(path.join(PACKAGE, "extensions")), ...sources(path.join(WORKFLOWS, "extensions"))]
+        const callers = files.filter(
+            (file) =>
+                file !== owner &&
+                /(execFileSync|spawnSync|execSync)\(\s*(bin|pitonBinary\(\))/.test(fs.readFileSync(file, "utf8")),
+        )
+        assert.deepEqual(
+            callers.map((file) => path.relative(PACKAGE, file)),
+            [],
+        )
+    })
+
     it("declares only the general part in the package manifest; the daemon adds the workflows", () => {
         const manifest = JSON.parse(fs.readFileSync(path.join(PACKAGE, "package.json"), "utf8")).pi
         assert.deepEqual(manifest.extensions, ["./extensions"])

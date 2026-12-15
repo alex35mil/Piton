@@ -772,6 +772,26 @@ impl Daemon {
         }
     }
 
+    /// The pi package's parts session `key` loads: the app's chat is about Piton, so it never loads the workflows (it
+    /// explains them from Piton's docs when asked); every other session loads what its workspace decided.
+    pub(super) fn package_for(
+        &self,
+        key: SessionKey,
+        package: crate::launch::package::PackageLoad,
+    ) -> crate::launch::package::PackageLoad {
+        use crate::agent::facts::FactOwner;
+        match self.fact_owner(key) {
+            FactOwner::Chat {
+                scope: ChatScope::App, ..
+            } => package.without_workflows(),
+            FactOwner::Chat {
+                scope: ChatScope::Project { .. } | ChatScope::Parent { .. },
+                ..
+            }
+            | FactOwner::Standalone => package,
+        }
+    }
+
     /// What a chat session's extension asks first.
     pub fn chat_state(&self, key: SessionKey) -> std::result::Result<ChatState, ChatError> {
         let chat = self.chat_of_session(key)?;

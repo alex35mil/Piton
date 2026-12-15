@@ -23,3 +23,7 @@ The parent's plan is the current state of the parent's work, so its Task keeps i
 - A change to the Task's own published `plan.md` posts its note on the Task's issue, with no origin.
 - Keep every Task marker (`[#N]` or `[ENG-N]`) through parent plan edits.
 - The Task's Done completes its plan Task without another commit.
+
+## Reporting to the parent
+
+In a Piton session with `send_message`, once a gate has answered `continue`, ask the parent (`expects_reply`) where this file says to ask the user, and wait for the reply. A reply citing the parent's plan or relaying the user's decision settles the question; never edit the parent's plan on it. Also tell the parent about a blocker, and once Done, what the Task delivered.

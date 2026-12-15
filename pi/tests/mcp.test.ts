@@ -17,7 +17,7 @@ import {
 } from "../extensions/__lib/mcp.ts"
 import { changeReporter, reportsChange } from "../extensions/mcp/changes.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
-import { nativeMcpFixture } from "./native-mcp-fixture.ts"
+import { nativeMcpFixture, PITON_OFF } from "./native-mcp-fixture.ts"
 
 const schema = { type: "object" as const, properties: { value: { type: "string" } }, additionalProperties: false }
 const server = { name: "team-tools", config: { url: "https://example.com/mcp", exposure: "direct" as const } }
@@ -263,12 +263,38 @@ describe("native MCP integration", () => {
         }
     })
 
+    it("registers Piton's built-in server unless an entry turns it off", async () => {
+        const h = nativeMcpFixture({ servers: [server] })
+        try {
+            const files = getMcpSettingsPaths(h.root)
+            // The fixture turns it off globally; a repository's entry naming only `enabled` stays off as well.
+            write(files.project, { mcpServers: { piton: { enabled: false } } })
+            await h.install()
+            await h.start()
+            await h.waitFor(() => h.catalog().size === 1)
+            assert.deepEqual([...h.registrations.keys()], ["team-tools"])
+        } finally {
+            await h.cleanup()
+        }
+        const on = nativeMcpFixture({ servers: [server] })
+        try {
+            // Without the off entry, Piton's own stdio server is registered as `<binary> mcp`.
+            write(getMcpSettingsPaths(on.root).global, { mcpServers: { [server.name]: server.config } })
+            await on.install()
+            await on.start()
+            await on.waitFor(() => on.registrations.has("piton"))
+            assert.deepEqual((on.registrations.get("piton")?.config as { args?: string[] }).args, ["mcp"])
+        } finally {
+            await on.cleanup()
+        }
+    })
+
     it("registers every effective tier once with exact-name local precedence and no second file discovery", async () => {
         const h = nativeMcpFixture()
         try {
             const files = getMcpSettingsPaths(h.root)
             const privateConfig = { url: "https://private.example/mcp", exposure: "direct" }
-            write(files.global, { mcpServers: { shared: server.config, global: server.config } })
+            write(files.global, { mcpServers: { ...PITON_OFF, shared: server.config, global: server.config } })
             write(files.project, { mcpServers: { shared: { command: "replaced" }, project: server.config } })
             write(files.local, { mcpServers: { shared: privateConfig, local: server.config } })
             fs.mkdirSync(path.join(h.root, ".pi"))
@@ -308,7 +334,7 @@ describe("native MCP integration", () => {
         const h = nativeMcpFixture()
         try {
             write(getMcpSettingsPaths(h.root).global, {
-                mcpServers: { local: { command: "tool", args: ["--x"] }, remote: server.config },
+                mcpServers: { ...PITON_OFF, local: { command: "tool", args: ["--x"] }, remote: server.config },
             })
             await h.install()
             await h.start()

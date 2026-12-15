@@ -21,6 +21,15 @@ import {
 } from "../extensions/chat/carry-over.ts"
 import { hitLine, time } from "../extensions/chat/history.ts"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "../extensions/chat/memory.ts"
+import { projectAgentContribution, roleContribution, type ProjectAgentFiles } from "../extensions/chat/role.ts"
+import { type ResolvedProjectAgent } from "../extensions/__lib/settings.ts"
+
+/** A project agent's files as read; none by default. */
+const read = (files: Partial<ResolvedProjectAgent>) => (): ProjectAgentFiles => ({
+    kind: "read",
+    files: { append: [], ...files },
+})
+const none = read({})
 import { cut, summaryText, type CutDetails } from "../extensions/chat/safety-net.ts"
 import { registerStartTools } from "../extensions/chat/starts.ts"
 import { gapText, localTime, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
@@ -338,14 +347,53 @@ describe("chat extension", () => {
             assert.ok(parent.events.includes("input"))
         })
 
-        it("points a project's and a parent's chat at the tracker and forge for earlier work", () => {
-            assert.ok(!registered(rotating()).parts.includes("chat-earlier-work"), "the app's chat has no project")
-            assert.ok(registered(rotating(), { kind: "project", source: "/p" }).parts.includes("chat-earlier-work"))
+        it("tells every chat its role, one per scope", () => {
+            const parentScope: ChatScope = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } }
             const parent = registered(
                 { kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } },
-                { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
+                parentScope,
             )
-            assert.ok(parent.parts.includes("chat-earlier-work"))
+            for (const parts of [
+                registered(rotating()).parts,
+                registered(rotating(), { kind: "project", source: "/p" }).parts,
+                parent.parts,
+            ])
+                assert.equal(parts.filter((part) => part === "chat-role").length, 1)
+            const scopes: ChatScope[] = [{ kind: "app" }, { kind: "project", source: "/p" }, parentScope]
+            const titles = new Set(scopes.map((scope) => roleContribution(scope, none).title))
+            assert.equal(titles.size, 3)
+            for (const scope of scopes) assert.equal(roleContribution(scope, none).content.kind, "note")
+        })
+
+        it("gives a project's agent the user's own instructions: a replacement keeps only the preamble", () => {
+            const project: ChatScope = { kind: "project", source: "/p" }
+            const file = (path: string, value: string) => ({ path, value })
+            const defaultRole = roleContribution(project, none).content.text
+            assert.equal(projectAgentContribution(project, none), undefined, "no files, nothing of the user's")
+
+            const appended = read({ append: [file("/g/APPEND_PROJECT_AGENT.md", "Add A")] })
+            assert.equal(roleContribution(project, appended).content.text, defaultRole)
+            const added = projectAgentContribution(project, appended)!
+            assert.deepEqual(added.content, { kind: "userContent", text: "Add A" })
+
+            const replaced = read({
+                replace: file("/r/PROJECT_AGENT.md", "Mine"),
+                append: [file("/g/APPEND_PROJECT_AGENT.md", "Add A")],
+            })
+            const preamble = roleContribution(project, replaced).content.text
+            assert.ok(preamble.length > 0 && preamble.length < defaultRole.length && defaultRole.startsWith(preamble))
+            const own = projectAgentContribution(project, replaced)!.content.text
+            assert.ok(own.indexOf("Mine") < own.indexOf("Add A") && own.includes("/r/PROJECT_AGENT.md"))
+
+            // Only a project's agent reads them.
+            for (const scope of [
+                { kind: "app" },
+                { kind: "parent", source: "/p", item: { id: "i", title: "E" } },
+            ] as ChatScope[])
+                assert.equal(projectAgentContribution(scope, replaced), undefined)
+            // Files that can't be read keep Piton's role, which says so.
+            const broken = roleContribution(project, () => ({ kind: "unreadable", error: "bad file" }))
+            assert.ok(broken.content.text.startsWith(defaultRole) && broken.content.text.includes("bad file"))
         })
 
         it("gives a project's and a parent's chat the start tools, never the app's", () => {

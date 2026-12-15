@@ -584,6 +584,7 @@ impl Daemon {
             package,
             trust,
         } = launch;
+        let package = self.package_for(key, package);
         let (runtime, mut env, origins, mut policy, proxy, mut commands, warnings, agent_dirs, sockets) = match prepared
         {
             launch::Prepared::Host { env, origins, proxy } => {

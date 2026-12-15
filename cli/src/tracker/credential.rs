@@ -233,8 +233,10 @@ mod tests {
                     crate::config::McpServer {
                         name,
                         config,
-                        path: "/g/mcp.json".into(),
-                        level: crate::config::LevelKind::Global,
+                        origin: crate::config::McpOrigin::File {
+                            path: "/g/mcp.json".into(),
+                            level: crate::config::LevelKind::Global,
+                        },
                     }
                 })
                 .collect(),

@@ -1,5 +1,5 @@
 //! One file into its parts: a project's `config[.local].toml` table by table, the global tier's host and client files
-//! whole, `mcp[.local].json`, and `policies.md` as text.
+//! whole, `mcp[.local].json`, and the instruction files (`POLICIES.md`, the project agent's) as text.
 //!
 //! A syntax error or an unknown top-level key fails the whole file; a table that doesn't match its schema, or that
 //! a file at this level (or of this sharing) may not set, fails only that table.

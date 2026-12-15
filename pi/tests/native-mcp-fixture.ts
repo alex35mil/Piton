@@ -23,6 +23,9 @@ import { resetGlobalSettings, writeGlobalSetting } from "./host-runtime.ts"
 import { registerNativeMcp } from "../extensions/mcp/index.ts"
 
 type Hook = (event: any, ctx: ExtensionToolContext) => any
+
+/** The entry that turns Piton's built-in MCP server off. */
+export const PITON_OFF = { piton: { enabled: false } }
 export function nativeMcpFixture(
     options: {
         servers?: Array<{ name: string; config: McpServerConfig }>
@@ -35,12 +38,14 @@ export function nativeMcpFixture(
     const oldAgentDir = process.env.PI_CODING_AGENT_DIR
     process.env.PI_CODING_AGENT_DIR = path.join(root, "agent")
     resetGlobalSettings()
-    if (options.servers) {
-        writeGlobalSetting("mcp.json", {
-            mcpServers: Object.fromEntries(options.servers.map(({ name, config }) => [name, config])),
-            autoEnableCodemode: false,
-        })
-    }
+    // Piton's built-in server is turned off, as a user does, so each test sees only its own servers.
+    writeGlobalSetting("mcp.json", {
+        mcpServers: {
+            ...PITON_OFF,
+            ...Object.fromEntries((options.servers ?? []).map(({ name, config }) => [name, config])),
+        },
+        ...(options.servers ? { autoEnableCodemode: false } : {}),
+    })
     const tools = new Map<string, ToolDefinition>()
     const hooks = new Map<string, Hook[]>()
     const peers = new Map<string, InMemoryTransport>()

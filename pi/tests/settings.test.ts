@@ -107,10 +107,17 @@ describe("shared settings contract", () => {
             const loaded = readMcpConfiguration(h.nested, true)
             const shared = loaded.servers.find(({ name }) => name === "shared")!
             assert.deepEqual(shared.config, local)
-            assert.equal(shared.path, path.join(h.piton, "mcp.local.json"))
-            assert.equal(shared.level, "repository")
+            assert.deepEqual(shared.origin, {
+                kind: "file",
+                path: path.join(h.piton, "mcp.local.json"),
+                level: "repository",
+            })
             assert.equal(loaded.autoEnableCodemode, false)
-            assert.deepEqual(loaded.servers.map(({ name }) => name).sort(), ["global", "project", "shared"])
+            // Piton's own server comes with every resolution.
+            assert.deepEqual(loaded.servers.map(({ name }) => name).sort(), ["global", "piton", "project", "shared"])
+            const piton = loaded.servers.find(({ name }) => name === "piton")!
+            assert.deepEqual(piton.origin, { kind: "built_in" })
+            assert.deepEqual((piton.config as { args: string[] }).args, ["mcp"])
             const inspected = inspectProjectMcp(h.nested, true).effectiveServers.find(({ name }) => name === "shared")
             assert.equal(inspected?.provider, "github")
             assert.equal(inspected?.credentialEnv, "LOCAL_TOKEN")
@@ -129,7 +136,7 @@ describe("shared settings contract", () => {
             write(path.join(h.piton, "mcp.json"), { mcpServers: { project: { command: "fixture" } } })
             assert.deepEqual(
                 readMcpConfiguration(h.nested, false).servers.map(({ name }) => name),
-                ["global"],
+                ["piton", "global"],
             )
             const untrusted = inspectProjectMcp(h.nested, false)
             assert.deepEqual(

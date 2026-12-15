@@ -781,7 +781,7 @@ mod tests {
             (global.join("config.client.toml"), Controls::Other),
             (global.join("mcp.json"), Controls::Code),
             (home.join("p/repo/.piton/mcp.local.json"), Controls::Code),
-            (global.join("policies.md"), Controls::Other),
+            (global.join("POLICIES.md"), Controls::Other),
             (global.join("agents/rules/r.md"), Controls::Other),
             (agent.join("settings.json"), Controls::Code),
             (agent.join("trust.json"), Controls::Code),

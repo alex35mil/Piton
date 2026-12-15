@@ -488,7 +488,9 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
   `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
-  the workflow tools until it restarts.
+  the workflow tools until it restarts. The app's chat never loads them.
+- **Project Policies:** `POLICIES.md` in any `.piton/` level, and `POLICIES.local.md` beside it for your own, never
+  committed; every one is combined, farthest first.
 
 ### Tracker issues in the apps
 
@@ -659,6 +661,30 @@ context; the sessions before stay searchable for the chat's agent. Each chat's e
 the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
 budget it still loads, with a warning, and the agent can only shrink it. Carry-over, stamps, and the write mode are
 the chat extension's to apply.
+
+#### What each chat's agent does
+
+- **The app's chat** helps with Piton: how it works and how to configure it, from Piton's MCP server (below) and its
+  docs. It loads no workflows and touches no repository; it explains the workflows when you ask.
+- **A project's chat** is the project's agent: it discusses what to build and whether it's worth it, files the work,
+  and starts sessions for it. The sessions implement, not the agent. By default it writes nothing in the repository
+  outside `.piton/.local/`; ask it for a small change and it commits that directly. This is an instruction to the
+  agent, not a sandbox rule.
+- **An Epic's or parent Task's chat** runs its workflow: it shapes the plan with you and, once you accept the Task
+  list and ask, drives it: starts the Tasks, answers their questions or brings them to you, starts what each
+  finished Task unblocks, and finishes the parent.
+
+The project's agent takes your own instructions, from any `.piton/` level (the global folder, parent folders, the
+repository), each with a `.local.md` file that isn't committed:
+
+```text
+PROJECT_AGENT.md          # replaces Piton's role text; the nearest level's wins (its .local.md first), never combined
+APPEND_PROJECT_AGENT.md   # added after the role; every level's, farthest first
+```
+
+With `PROJECT_AGENT.md`, one line of Piton's stays: the agent starts sessions, and they implement. Edits apply on the
+chat's next message. Names are exact, as pi's own `SYSTEM.md` and `APPEND_SYSTEM.md` are. An Epic's chat has no such
+file: its workflow and your Project Policies (`POLICIES.md`, with a personal `POLICIES.local.md`) instruct it.
 
 #### Chats start sessions
 
@@ -1462,8 +1488,19 @@ refuses to start; an older one is migrated after a `.v<N>.bak` copy.
 ## MCP server
 
 `piton mcp [--workspace DIR]` serves Piton's configuration and documentation over MCP on stdin and stdout, for any MCP
-client: the app's chat, an editor, or your own tools. Register it as a stdio server, for example in pi's `mcp.json`
-or the global tier's `~/.config/piton/mcp.json`:
+client: Piton's sessions and chats, an editor, or your own tools.
+
+**In every Piton session it's already there.** `piton config resolve` starts the MCP servers with a built-in `piton`
+entry, `<piton> mcp`, where `<piton>` is the binary resolving the configuration: in a session, the daemon's own
+(`PITON_BIN`), not the first `piton` on `PATH`. The pi package registers it like any other server, in trusted and
+untrusted projects alike. Nothing is written to your files or pi's settings. A `piton` entry in any of your
+`mcp[.local].json` files replaces it whole, and one that says only `"enabled": false` turns it off:
+
+```json
+{ "mcpServers": { "piton": { "enabled": false } } }
+```
+
+**Elsewhere** (an editor, pi outside Piton), register it as a stdio server in that client's MCP configuration:
 
 ```json
 { "mcpServers": { "piton": { "command": "piton", "args": ["mcp"] } } }

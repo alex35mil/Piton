@@ -432,8 +432,11 @@ describe("workflow project configuration", () => {
                 inspected.effectiveServers.find((server) => server.name === "linear"),
                 {
                     name: "linear",
-                    level: "repository",
-                    path: path.join(fs.realpathSync(root), ".piton/mcp.json"),
+                    origin: {
+                        kind: "file",
+                        level: "repository",
+                        path: path.join(fs.realpathSync(root), ".piton/mcp.json"),
+                    },
                     provider: "linear",
                     credentialEnv: "LINEAR_SETUP_KEY",
                 },
@@ -442,8 +445,11 @@ describe("workflow project configuration", () => {
                 inspected.effectiveServers.find((server) => server.name === "custom"),
                 {
                     name: "custom",
-                    level: "repository",
-                    path: path.join(fs.realpathSync(root), ".piton/mcp.json"),
+                    origin: {
+                        kind: "file",
+                        level: "repository",
+                        path: path.join(fs.realpathSync(root), ".piton/mcp.json"),
+                    },
                 },
             )
             assert.doesNotMatch(JSON.stringify(inspected), /literal-secret/)
