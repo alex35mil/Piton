@@ -128,18 +128,15 @@ export type Reviewer =
     | { kind: "follow"; thinking?: string }
     | { kind: "fixed"; model: string | { provider: string; id: string }; thinking?: string }
 
-/** What the workflow does at one gate: stop and ask the user, or continue without asking. */
-export type GateMode = "wait" | "proceed"
-
-/** Which workflow gates wait for the user (`session::gates::Gates` in the CLI). */
+/** Which workflow gates wait for the user (`session::gates::Gates` in the CLI): `true` waits, `false` goes on. */
 export interface Gates {
-    plan: GateMode
-    submit: GateMode
-    ship: GateMode
+    plan: boolean
+    submit: boolean
+    ship: boolean
 }
 
 /** Today's behavior, where no daemon says otherwise: a plan waits only for its label; submitting and shipping wait. */
-export const DEFAULT_GATES: Gates = { plan: "proceed", submit: "wait", ship: "wait" }
+export const DEFAULT_GATES: Gates = { plan: false, submit: true, ship: true }
 
 export interface Facts {
     reviewer: Reviewer
@@ -601,6 +598,106 @@ export function deleteWorker(
         session,
         { type: "worker_delete", path: path.resolve(worker) },
         (line) => (line.type === "worker_deleted" ? { stopped: line.stopped, warning: line.warning } : undefined),
+        signal,
+    )
+}
+
+// Sessions a chat's agent starts for the user (`cli/src/agent/session_starts.rs`): the daemon resolves the work and
+// its settings, checks the chat's limit, and asks the user as `[sessions.permissions] start_by_agent` says.
+
+/** What a chat's agent starts: a tracker item by its reference or link, or a prompt for work with no item. */
+export type StartWork = { kind: "item"; item: string } | { kind: "prompt"; text: string; title?: string }
+
+/** The session's settings the user named; each one left out is the project's default. */
+export interface StartSettings {
+    profile?: string
+    model?: string
+    thinking?: string
+    gates?: { plan?: boolean; submit?: boolean; ship?: boolean }
+}
+
+export interface StartRequest {
+    work: StartWork
+    instructions?: string
+    settings?: StartSettings
+}
+
+/** What a start made: a session, the chat an Epic's item started, or nothing until the user decides trust. */
+export type Started =
+    | { kind: "session"; session: { key: number; title?: string; workspace?: string } & Record<string, unknown> }
+    | { kind: "chat"; chat: number }
+    | { kind: "trust_needed" }
+
+/** Why the daemon didn't start it: its `kind`, and what it carries (`limit_reached` names the running sessions). */
+export type StartRefusal = { kind: string } & Record<string, unknown>
+
+export type StartOutcome<T> =
+    | { kind: "done"; value: T }
+    | { kind: "refused"; refusal: StartRefusal }
+    /** Not done: the user denied it or didn't answer, or `[sessions.permissions]` turns it off. */
+    | { kind: "notDone"; reason: string }
+
+type StartLine =
+    | { type: "session_started"; started: Started }
+    | { type: "start_allowed" }
+    | { type: "start_refused"; refusal: StartRefusal }
+    | { type: "not_done"; reason: string }
+    | { type: "ended" }
+
+function startRequest<T>(
+    session: SessionChannel,
+    request: { type: string } & Record<string, unknown>,
+    done: (line: StartLine) => T | undefined,
+    signal?: AbortSignal,
+): Promise<StartOutcome<T>> {
+    return send<StartLine, StartOutcome<T>>(
+        session,
+        request,
+        (line) => {
+            switch (line.type) {
+                case "start_refused":
+                    return { done: { kind: "refused", refusal: line.refusal } }
+                case "not_done":
+                    return { done: { kind: "notDone", reason: line.reason } }
+                case "ended":
+                    throw new Error("the session ended before the daemon answered")
+                case "session_started":
+                case "start_allowed": {
+                    const value = done(line)
+                    if (value === undefined)
+                        throw new Error(`piton's daemon answered ${request.type} with ${line.type}`)
+                    return { done: { kind: "done", value } }
+                }
+            }
+        },
+        signal,
+    )
+}
+
+/** Asks the daemon to start a session the user asked for; waits as long as the user takes to answer. */
+export function startSession(
+    session: SessionChannel,
+    request: StartRequest,
+    signal?: AbortSignal,
+): Promise<StartOutcome<Started>> {
+    return startRequest(
+        session,
+        { type: "session_start", ...request },
+        (line) => (line.type === "session_started" ? line.started : undefined),
+        signal,
+    )
+}
+
+/** Asks the user now for this chat's permission to start sessions, so later starts don't ask. */
+export function requestStartPermission(
+    session: SessionChannel,
+    reason: string,
+    signal?: AbortSignal,
+): Promise<StartOutcome<true>> {
+    return startRequest(
+        session,
+        { type: "session_start_permission", reason },
+        (line) => (line.type === "start_allowed" ? true : undefined),
         signal,
     )
 }

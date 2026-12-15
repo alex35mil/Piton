@@ -22,6 +22,10 @@ A chat's side in pi: active only in a chat's internal session, whose facts from 
   word.
 - **Earlier work** (`history.ts`, project and parent chats): a `<piton>` note that the project's plans, decisions,
   research, and delivered Tasks live in its tracker and forge, so the agent searches there with their tools.
+- **Starting sessions** (`starts.ts`, project and parent chats): `start_session` starts work the user asked for, a
+  tracker item or a prompt, with the settings the user named; `request_start_permission` asks for this chat's
+  permission up front. The daemon resolves the work, checks the chat's limit, and asks the user as
+  `[sessions.permissions] start_by_agent` says (`cli/src/agent/session_starts.rs`).
 - **Long-run safety net** (`safety-net.ts`, rotating chats): at `turn_end` of a turn that made tool calls, past the
   token budget, a `compaction` entry keeps the turn's message and results and replaces what came before with the
   extension's own summary (the request, earlier exchanges, and the steps so far). No model call. The daemon's view

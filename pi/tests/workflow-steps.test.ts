@@ -441,7 +441,7 @@ describe("workflow step tools", () => {
                 assert.ok(unmarked.state === "ready")
                 assert.deepEqual(unmarked.facts?.gate, { gate: "continue", by: "session" })
                 // Without a plan gate label the first call publishes at once; the session's gates decide.
-                setSessionGates({ plan: "wait", submit: "wait", ship: "wait" })
+                setSessionGates({ plan: true, submit: true, ship: true })
                 const direct = await publishPlan(
                     plain.root,
                     { entityDir: plain.entityDir },
@@ -670,7 +670,7 @@ describe("workflow step tools", () => {
                     arguments: { method: "get", ...repository, issue_number: 23 },
                     response: text({ number: 23, title: "Example", body: "Request." }),
                 }
-                setSessionGates({ plan: "proceed", submit: "proceed", ship: "wait" })
+                setSessionGates({ plan: false, submit: false, ship: true })
                 const result = await submitTask(f.root, { entityDir: f.entityDir, reads: { issue } }, tools)
                 assert.ok(result.state === "ready", JSON.stringify(result))
                 assert.ok(result.then?.includes("session's gates submitted it"))
@@ -910,7 +910,7 @@ describe("workflow step tools", () => {
             const { f, pr } = await submitted()
             try {
                 const merged = { pullRequest: pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" }) }
-                setSessionGates({ plan: "proceed", submit: "proceed", ship: "proceed" })
+                setSessionGates({ plan: false, submit: false, ship: false })
                 const finish = await shipTask(f.root, { entityDir: f.entityDir, reads: merged }, tools)
                 assert.ok(finish.state === "ready" && finish.then?.includes("session's gates shipped it"))
                 // A retry of the same step records nothing more.

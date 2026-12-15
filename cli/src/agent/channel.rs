@@ -567,6 +567,11 @@ pub enum Request {
     Queue { op: super::queue::QueueOp },
     /// A chat session's extension: its chat's state, history, and memory (`chats.rs`).
     Chat { op: super::chats::ChatOp },
+    /// A project's or a parent's chat starts a session the user asked for (`session_starts.rs`), as
+    /// `[sessions.permissions] start_by_agent` says.
+    SessionStart(crate::daemon::StartRequest),
+    /// A project's or a parent's chat asks for its permission to start sessions before it needs it.
+    SessionStartPermission(super::session_starts::PermissionRequest),
 }
 
 impl Request {
@@ -599,6 +604,8 @@ impl Request {
             Request::WorkflowEntities {} => "workflow_entities",
             Request::Queue { .. } => "queue",
             Request::Chat { .. } => "chat",
+            Request::SessionStart(_) => "session_start",
+            Request::SessionStartPermission(_) => "session_start_permission",
         }
     }
 
@@ -641,6 +648,12 @@ impl Request {
             Request::Queue { .. } => Asks::Never,
             // The chat's write mode is the extension's to follow; `manual` is refused, never asked.
             Request::Chat { .. } => Asks::Never,
+            // As `[sessions.permissions] start_by_agent` says, unless the user allowed this chat already.
+            Request::SessionStart(_) | Request::SessionStartPermission(_) => Asks::When(super::answer::Offered {
+                narrowest: super::answer::Narrowest::Once,
+                session: true,
+                always: true,
+            }),
         }
     }
 }
@@ -693,6 +706,10 @@ pub enum Authorized {
     Chat {
         session: SessionKey,
         op: super::chats::ChatOp,
+    },
+    SessionStart {
+        session: SessionKey,
+        ask: super::session_starts::StartAsk,
     },
 }
 
@@ -764,6 +781,14 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::Changed { server }, Caller::Pi { session }) => Ok(Authorized::Changed { session, server }),
         (Request::Queue { op }, Caller::Pi { session }) => Ok(Authorized::Queue { session, op }),
         (Request::Chat { op }, Caller::Pi { session }) => Ok(Authorized::Chat { session, op }),
+        (Request::SessionStart(request), Caller::Pi { session }) => Ok(Authorized::SessionStart {
+            session,
+            ask: super::session_starts::StartAsk::Start(request),
+        }),
+        (Request::SessionStartPermission(request), Caller::Pi { session }) => Ok(Authorized::SessionStart {
+            session,
+            ask: super::session_starts::StartAsk::Permission { reason: request.reason },
+        }),
         (
             Request::WorkflowEntityStarted {
                 directory,
@@ -915,6 +940,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Changed { .. }
             | Request::Queue { .. }
             | Request::Chat { .. }
+            | Request::SessionStart(_)
+            | Request::SessionStartPermission(_)
             | Request::WorkerCreate { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }

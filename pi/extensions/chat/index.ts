@@ -3,8 +3,8 @@
  *
  * A chat's side in pi (#727): active only in a chat's internal session, whose facts name the chat. It stamps each user
  * message with the date, time, and gap; brings a rotated session the previous one's last exchanges; loads the chat's
- * essential memory with `remember` and `forget`; gives rotating chats `history_search` and `history_read`; and cuts a
- * long tool run at `turn_end`. Settings come from the daemon (`chat_state`, `[chats]`); in any other session nothing is
+ * essential memory with `remember` and `forget`; gives rotating chats `history_search` and `history_read`; gives
+ * project and parent chats `start_session` and `request_start_permission`; and cuts a long tool run at `turn_end`. Settings come from the daemon (`chat_state`, `[chats]`); in any other session nothing is
  * registered. See the README and "Chats" in docs/design.md.
  */
 
@@ -24,6 +24,7 @@ import { earlierWorkContribution, registerHistoryTools } from "./history.js"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "./memory.js"
 import { cut } from "./safety-net.js"
 import { stamped, stamps } from "./stamp.js"
+import { registerStartTools } from "./starts.js"
 
 export default async function chat(pi: ExtensionAPI): Promise<void> {
     const session = channel()
@@ -74,6 +75,7 @@ export function registerChat(
     const earlierWork = earlierWorkContribution(scope)
     contributeToPitonContext(pi, () => earlierWork)
     registerMemoryTools(pi, memory, settings.memory.write_mode)
+    registerStartTools(pi, session, scope)
     pi.on("session_start", () => memory.refresh())
 
     const previous = (() => {

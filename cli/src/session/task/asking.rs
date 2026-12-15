@@ -48,9 +48,11 @@ impl SessionTask {
                 },
                 // The stream may have opened or closed since it was queued: decide liftability now.
                 Question::Process(process) => Question::Process(self.refresh_live(process)),
-                question @ (Question::Protected(_) | Question::Block(_) | Question::Network(_) | Question::Lift(_)) => {
-                    question
-                }
+                question @ (Question::Protected(_)
+                | Question::Block(_)
+                | Question::Network(_)
+                | Question::SessionStart(_)
+                | Question::Lift(_)) => question,
             };
             self.show(question, deadline);
             return;
@@ -98,6 +100,7 @@ impl SessionTask {
                 crate::agent::block::network_dialog(&id, &who, &network.to.to_string())
             }
             Question::Worker(asked) => asked.dialog(&id),
+            Question::SessionStart(asked) => asked.dialog(&id),
             Question::Lift(lift) => crate::agent::lift::dialog(
                 &id,
                 &crate::agent::lift::LiftRequest {
@@ -119,6 +122,11 @@ impl SessionTask {
             Question::Process(process) => self.answer_process(process, answer),
             Question::Network(network) => self.answer_network(network, deadline, answer),
             Question::Worker(asked) => self.answer_worker_question(asked, deadline, answer),
+            Question::SessionStart(asked) => {
+                if let Some(again) = asked.answer(answer) {
+                    self.show(Question::SessionStart(again), deadline);
+                }
+            }
             Question::Lift(lift) => self.answer_lift(lift, deadline, answer),
         }
     }

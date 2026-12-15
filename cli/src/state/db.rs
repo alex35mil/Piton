@@ -85,8 +85,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 12: which workflow gates wait for the user (`session::gates::Gates`): a session's, saved sessions at today's
     // behavior; a chat's, NULL while it follows the configured defaults.
     "ALTER TABLE sessions ADD COLUMN gates TEXT NOT NULL \
-     DEFAULT '{\"plan\":\"proceed\",\"submit\":\"wait\",\"ship\":\"wait\"}'; \
+     DEFAULT '{\"plan\":false,\"submit\":true,\"ship\":true}'; \
      ALTER TABLE chats ADD COLUMN gates TEXT;",
+    // 13: who started a session (`session::StartedBy`): the user, or a chat's agent; saved sessions are the user's.
+    "ALTER TABLE sessions ADD COLUMN started_by TEXT NOT NULL DEFAULT '{\"kind\":\"user\"}';",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -430,6 +432,33 @@ mod tests {
         assert_eq!(target["choice"]["thinking"], "high");
         assert_eq!(target["choice"]["reviewer"]["kind"], "follow");
         assert!(target.get("mode").is_none());
+    }
+
+    /// A database at version 11 with a session: it gets today's gates (booleans) and was started by the user.
+    #[test]
+    fn migrates_version_11_sessions_to_gates_and_their_starter() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..11] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO sessions (key, project, runtime, title, placement, created_at, updated_at) VALUES \
+             (3, '/p/app', 'sandbox', 't', \
+             '{\"kind\":\"source\",\"lifecycle\":{\"state\":\"stopped\",\"file\":\"/s.jsonl\"}}', 1, 2);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 11).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let sessions = state.sessions().unwrap();
+        assert_eq!(sessions[0].gates, crate::session::gates::Gates::default());
+        assert_eq!(sessions[0].started_by, crate::session::StartedBy::User);
     }
 
     /// A database at version 5, with sessions and drafts, gets the relations' tables, empty, and keeps its rows.

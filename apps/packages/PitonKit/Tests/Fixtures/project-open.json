@@ -13,9 +13,9 @@
           }
         },
         "gates": {
-          "plan": "proceed",
-          "submit": "wait",
-          "ship": "wait"
+          "plan": false,
+          "submit": true,
+          "ship": true
         }
       },
       "path": "/Users/me/Projects/app",
@@ -39,9 +39,9 @@
           }
         },
         "gates": {
-          "plan": "proceed",
-          "submit": "wait",
-          "ship": "wait"
+          "plan": false,
+          "submit": true,
+          "ship": true
         }
       },
       "path": "/Users/me/Projects/new",

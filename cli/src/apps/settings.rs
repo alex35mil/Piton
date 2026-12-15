@@ -273,9 +273,9 @@ pub static CATALOG: &[Entry] = &[
     project("workers.permissions.create_by_agent", WORKER_PERMISSION, ask),
     project("workers.permissions.delete_by_agent", WORKER_PERMISSION, ask),
     project("workers.permissions.protected_files_update", WORKER_PERMISSION, ask),
-    project("sessions.defaults.gates.plan", GATE, proceed),
-    project("sessions.defaults.gates.submit", GATE, wait),
-    project("sessions.defaults.gates.ship", GATE, wait),
+    project("sessions.defaults.gates.plan", Bool, no_wait),
+    project("sessions.defaults.gates.submit", Bool, waits),
+    project("sessions.defaults.gates.ship", Bool, waits),
     // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
     Entry {
         editable: false,
@@ -313,17 +313,13 @@ fn ask(_: &DaemonConfig) -> Value {
     json!("ask")
 }
 
-/// A `[sessions.defaults.gates]` key: unset is today's behavior.
-const GATE: ValueType = ValueType::Choice {
-    options: &["wait", "proceed"],
-};
-
-fn wait(_: &DaemonConfig) -> Value {
-    json!("wait")
+/// A `[sessions.defaults.gates]` key waiting for the user: unset is today's behavior.
+fn waits(_: &DaemonConfig) -> Value {
+    json!(true)
 }
 
-fn proceed(_: &DaemonConfig) -> Value {
-    json!("proceed")
+fn no_wait(_: &DaemonConfig) -> Value {
+    json!(false)
 }
 
 /// The entry for `key` in `scope`.

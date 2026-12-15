@@ -25,6 +25,7 @@ mod record;
 mod replay;
 pub mod runs;
 pub mod scope;
+pub mod started_by;
 mod task;
 mod tool_call;
 mod tool_view;
@@ -58,6 +59,7 @@ pub use self::{
     },
     live::{LiveInfo, LiveState, SessionStatus},
     record::{CheckoutOf, ListedCheckout, ListedDraft, Owner, Record, SessionEntry, checkout_of, now_ms},
+    started_by::StartedBy,
     task::spawn,
     view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Item, ItemId, ViewId, chat_base},
 };
@@ -300,6 +302,10 @@ pub enum SessionCmd {
     /// A worker operation's question (agent.sock): it waits its turn in the session's questions.
     WorkerQuestion {
         asked: crate::agent::workers::Asked,
+    },
+    /// A chat's agent asks to start a session (agent.sock): it waits its turn in the session's questions.
+    StartQuestion {
+        asked: crate::agent::session_starts::Asked,
     },
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
     Settle,

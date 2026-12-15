@@ -1671,9 +1671,9 @@ describe("workflow integration configuration", () => {
             assert.deepEqual((await inspect(work, ["Kind: Feature"])).details, { gate: "continue", by: "session" })
             await assert.rejects(inspect(epic, ["Gate: Plan"]), /Epic plan always waits/)
             // A session that waits at the plan waits without the label; one that proceeds still waits with it.
-            setSessionGates({ plan: "wait", submit: "wait", ship: "wait" })
+            setSessionGates({ plan: true, submit: true, ship: true })
             assert.deepEqual((await inspect(work, ["Kind: Feature"])).details, { gate: "awaitApproval", by: "session" })
-            setSessionGates({ plan: "proceed", submit: "proceed", ship: "proceed" })
+            setSessionGates({ plan: false, submit: false, ship: false })
             assert.equal(((await inspect(work, ["Gate: Plan"])).details as { by: string }).by, "label")
         } finally {
             setSessionGates(undefined)
@@ -1724,12 +1724,12 @@ describe("workflow integration configuration", () => {
                 for (const gate of ["submit", "ship"] as const)
                     assert.deepEqual(await inspect(dir, gate), { gate: "awaitApproval", by: "session" })
             // "Ship on your own": each gate follows its own mode.
-            setSessionGates({ plan: "proceed", submit: "proceed", ship: "wait" })
+            setSessionGates({ plan: false, submit: false, ship: true })
             for (const dir of [work, epic]) {
                 assert.deepEqual(await inspect(dir, "submit"), { gate: "continue", by: "session" })
                 assert.deepEqual(await inspect(dir, "ship"), { gate: "awaitApproval", by: "session" })
             }
-            setSessionGates({ plan: "proceed", submit: "proceed", ship: "proceed" })
+            setSessionGates({ plan: false, submit: false, ship: false })
             for (const dir of [work, epic])
                 assert.deepEqual(await inspect(dir, "ship"), { gate: "continue", by: "session" })
         } finally {

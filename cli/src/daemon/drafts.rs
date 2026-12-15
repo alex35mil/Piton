@@ -74,6 +74,35 @@ pub struct Saved {
 
 type Result<T> = std::result::Result<T, RouteError>;
 
+/// [`Daemon::worker_item`]'s rule, with `known` the relations' record of an item.
+fn worker_item(
+    worker: &crate::project::WorkerInfo,
+    item: Option<crate::relations::TrackerItem>,
+    known: impl FnOnce(&crate::relations::TrackerItemId) -> Option<crate::relations::TrackerItem>,
+) -> Result<Option<crate::relations::TrackerItem>> {
+    let Some(id) = worker.item_id.as_deref() else {
+        return Ok(item);
+    };
+    let Some(id) = crate::relations::TrackerItemId::parse(id) else {
+        // A worker for something that isn't a tracker item (an incoming PR's review): nothing to give.
+        return Ok(item);
+    };
+    match item {
+        Some(item) if item.id == id => Ok(Some(item)),
+        Some(item) => Err(RouteError::ItemMismatch {
+            worker: worker.path.clone(),
+            worker_item: id.to_string(),
+            item: item.id.to_string(),
+        }),
+        None => Ok(Some(known(&id).unwrap_or_else(|| crate::relations::TrackerItem {
+            id,
+            reference: None,
+            title: worker.label.clone(),
+            url: None,
+        }))),
+    }
+}
+
 impl Daemon {
     /// Where a new session's models are listed, and in which runtime: its existing worker, or the project's source
     /// checkout (a new worker is cloned from it).
@@ -106,6 +135,17 @@ impl Daemon {
         }
     }
 
+    /// The item of a new session in an existing worker (#659): the worker's own, for every caller. A target with no item
+    /// takes it (its reference and title as the relations know them, else the worker's label); one naming another item
+    /// is refused. A worker with no item leaves the target's.
+    fn worker_item(
+        &self,
+        worker: &crate::project::WorkerInfo,
+        item: Option<crate::relations::TrackerItem>,
+    ) -> Result<Option<crate::relations::TrackerItem>> {
+        worker_item(worker, item, |id| self.kept_tracker_item(id).map(|view| view.item))
+    }
+
     /// The target a client asks for, checked: a new session's project (roots for the apps, a checkout; a worker given
     /// as the project names its project and that worker) and existing worker, or a session whose prompt box takes a
     /// draft.
@@ -136,13 +176,17 @@ impl Daemon {
                         )
                     }
                 };
+                let mut item = item;
                 let checkout = match checkout {
                     NewCheckout::Source => NewCheckout::Source,
                     NewCheckout::NewWorker => NewCheckout::NewWorker,
                     NewCheckout::Worker { name } => {
                         let path = crate::project::workers_dir(&project).map(|dir| dir.join(&name));
                         match path.map(|p| self.worker_info(&p)) {
-                            Some(Ok(_)) => NewCheckout::Worker { name },
+                            Some(Ok(worker)) => {
+                                item = self.worker_item(&worker, item)?;
+                                NewCheckout::Worker { name }
+                            }
                             Some(Err(refusal)) => {
                                 return Err(RouteError::Project {
                                     message: refusal.to_string(),
@@ -481,5 +525,61 @@ impl Daemon {
             state: "draft",
             message: "a draft needs text or images".into(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relations::TrackerItem;
+
+    fn worker(item_id: Option<&str>) -> crate::project::WorkerInfo {
+        crate::project::WorkerInfo {
+            path: "/p/app.workers/12-fix-login".into(),
+            source: "/p/app".into(),
+            label: "Fix login".into(),
+            item_id: item_id.map(str::to_string),
+            base: crate::project::Base::Recorded { branch: "main".into() },
+        }
+    }
+
+    fn item(id: &str, title: &str) -> TrackerItem {
+        TrackerItem {
+            id: id.parse().unwrap(),
+            reference: Some("#12".into()),
+            title: title.into(),
+            url: None,
+        }
+    }
+
+    /// #659: a session in an item's worker takes the worker's item, as the relations know it, else by the worker's
+    /// label; the same item passes; another is refused; a worker with no item leaves the target's.
+    #[test]
+    fn a_session_in_an_existing_worker_takes_its_item() {
+        let id = "github:o/app#12";
+        let known = item(id, "Fix the login");
+        let taken = worker_item(&worker(Some(id)), None, |_| Some(known.clone())).unwrap();
+        assert_eq!(taken, Some(known.clone()));
+        let unknown = worker_item(&worker(Some(id)), None, |_| None).unwrap().unwrap();
+        assert_eq!(
+            (unknown.id.to_string(), unknown.title),
+            (id.to_string(), "Fix login".to_string())
+        );
+        assert_eq!(
+            worker_item(&worker(Some(id)), Some(known.clone()), |_| None).unwrap(),
+            Some(known.clone())
+        );
+        let other = item("github:o/app#13", "Other");
+        assert!(matches!(
+            worker_item(&worker(Some(id)), Some(other.clone()), |_| None),
+            Err(RouteError::ItemMismatch { .. })
+        ));
+        assert_eq!(worker_item(&worker(None), None, |_| None).unwrap(), None);
+        assert_eq!(
+            worker_item(&worker(None), Some(other.clone()), |_| None).unwrap(),
+            Some(other)
+        );
+        // An item ID that isn't a tracker item's (a PR review's worker) gives nothing.
+        assert_eq!(worker_item(&worker(Some("pr:o/app#3")), None, |_| None).unwrap(), None);
     }
 }

@@ -8,6 +8,7 @@ import { Type } from "typebox"
 import { registerChat } from "../extensions/chat/index.ts"
 import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
 import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
+import { START_TOOLS } from "../extensions/chat/starts.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
 import { registerWorkerTools } from "../extensions/workers/index.ts"
@@ -18,7 +19,7 @@ const json = (value: unknown) => JSON.parse(JSON.stringify(value))
 
 /**
  * Every tool the pi package registers, the workers extension's and the protected-file tools as in a Piton session, and
- * the chat extension's as in a rotating chat's session.
+ * the chat extension's as in a project chat's session (rotating, with the start tools).
  */
 async function registeredTools(): Promise<ToolDefinition[]> {
     const tools: ToolDefinition[] = []
@@ -39,7 +40,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerChat(
         pi,
         { kind: "session", socket: "/nowhere", token: "t" },
-        { kind: "app" },
+        { kind: "project", source: "/p" },
         {
             kind: "rotating",
             idle_gap: 1,
@@ -78,7 +79,7 @@ describe("every registered tool's schema", () => {
 
     it("includes the worker tools, one per operation", async () => {
         const names = (await registeredTools()).map((t) => t.name)
-        for (const name of [...WORKER_TOOLS, ...PROTECTED_TOOLS, ...MEMORY_TOOLS, ...HISTORY_TOOLS])
+        for (const name of [...WORKER_TOOLS, ...PROTECTED_TOOLS, ...MEMORY_TOOLS, ...HISTORY_TOOLS, ...START_TOOLS])
             assert.ok(names.includes(name), name)
     })
 })

@@ -14,9 +14,12 @@
         "kind": "follow"
       },
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
       },
       "title": "Fix login",
       "state": "live",
@@ -45,9 +48,12 @@
         "kind": "follow"
       },
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
       },
       "item": {
         "id": "github:me/app#12",
@@ -76,9 +82,12 @@
         "kind": "follow"
       },
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
       },
       "title": "Fix login",
       "state": "creating",
@@ -112,9 +121,12 @@
         "kind": "follow"
       },
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
       },
       "title": "Fix login",
       "state": "failed",
@@ -157,9 +169,12 @@
         "kind": "follow"
       },
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
       },
       "title": "Fix login",
       "state": "stopped",
@@ -177,9 +192,12 @@
         "kind": "follow"
       },
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
       },
       "title": "Fix login",
       "state": "failed",
@@ -218,9 +236,9 @@
           "title": "Fix login"
         },
         "gates": {
-          "plan": "proceed",
-          "submit": "wait",
-          "ship": "wait"
+          "plan": false,
+          "submit": true,
+          "ship": true
         }
       },
       "updated_at": 6
@@ -277,9 +295,9 @@
       "name": "Piton",
       "favorite": false,
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
       }
     },
     {
@@ -301,9 +319,12 @@
           "kind": "follow"
         },
         "gates": {
-          "plan": "proceed",
-          "submit": "wait",
-          "ship": "wait"
+          "plan": false,
+          "submit": true,
+          "ship": true
+        },
+        "started_by": {
+          "kind": "user"
         },
         "state": "live",
         "status": "working",
@@ -318,9 +339,9 @@
       "message_at": 1793350000000,
       "favorite": true,
       "gates": {
-        "plan": "proceed",
-        "submit": "wait",
-        "ship": "wait"
+        "plan": false,
+        "submit": true,
+        "ship": true
       }
     },
     {
@@ -339,9 +360,9 @@
       "message_at": 1793340000000,
       "favorite": false,
       "gates": {
-        "plan": "proceed",
-        "submit": "proceed",
-        "ship": "proceed"
+        "plan": false,
+        "submit": false,
+        "ship": false
       }
     }
   ]

@@ -564,18 +564,18 @@ titles = "claude-code/haiku:off"
 ### Gates
 
 Gates are the workflow's approval points: `plan` (a Task's plan approval), `submit` (commit, push, pull request), and
-`ship` (merge, Done, cleanup). Each is `"wait"` (the agent asks you) or `"proceed"` (it goes on without asking). Unset
+`ship` (merge, Done, cleanup). Each is `true` (the agent waits for you there) or `false` (it goes on without asking). Unset
 ones keep today's behavior: a plan waits only when its issue carries the plan gate label, and submitting and shipping
 wait for you.
 
 ```toml
 [sessions.defaults.gates]
-plan = "proceed"
-submit = "proceed"
-ship = "wait"   # show me the PR, then I'll say "ship it"
+plan = false
+submit = false
+ship = true   # show me the PR, then I'll say "ship it"
 ```
 
-Each gate inherits on its own, the global file overridden by the project's. A repository's committed `"proceed"`
+Each gate inherits on its own, the global file overridden by the project's. A repository's committed `false`
 counts only once you trust the repository. The new-session flow starts from these defaults and you can change them
 there, in a session's prompt box, or in a chat's: a chat keeps its own until you change them. The agent never changes
 its own. An issue labelled for plan approval still waits whatever `plan` says.
@@ -659,6 +659,34 @@ context; the sessions before stay searchable for the chat's agent. Each chat's e
 the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
 budget it still loads, with a warning, and the agent can only shrink it. Carry-over, stamps, and the write mode are
 the chat extension's to apply.
+
+#### Chats start sessions
+
+A project's chat and an Epic's or parent Task's chat start sessions you ask them for: "file this bug and start a
+worker for it", "start #427", "start the first two Tasks, the second with a plan gate". The agent names the work (a
+tracker item, or a prompt) and the settings you mentioned (a model profile or model, thinking, gates); the rest is
+the project's default, and Piton decides the worker (the item's own when it has one), the first prompt, and the base
+branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
+under their Epic, in the project's default runtime: the agent can't choose the host. The app's chat has no project
+and starts nothing.
+
+```toml
+[sessions.permissions]
+start_by_agent = "ask"   # ask (the default), allow, or deny; the nearest file wins
+
+[chats.project]          # and [chats.parent], each on its own
+max_running = 3          # unfinished Tasks one chat may have started at once
+```
+
+On `"ask"`, the chat asks you, showing the work, where it runs, and its settings: once, for this chat (until the
+daemon restarts), always in this project (`.piton/config.local.toml`), everywhere (the global `config.toml`), or
+deny. Telling a chat to drive an Epic, it can ask for that permission up front, so you answer once and leave. A
+repository's committed `"allow"` counts only once you trust the repository.
+
+A started Task holds one of the chat's places until it's In Review or done, as its tracker Status says; with no
+Status (an issue off the Project board), until it has a pull request; with neither, it isn't counted, since nothing
+tells a finished session from one blocked on your answer. Past `max_running`, a start is refused and the chat starts
+more as earlier ones finish. Prompts and Epics don't count.
 
 ### Credential proxy (fnox, experimental)
 

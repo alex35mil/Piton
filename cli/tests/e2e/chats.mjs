@@ -11,7 +11,7 @@ import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { configHome, liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const piton = join(root, "target/debug/piton");
@@ -411,8 +411,8 @@ const tests = {
         const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
         assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
         // Its gates are the chat's: the defaults until the user changes them in the chat, then kept, read live.
-        assert.deepEqual(facts.gates, { plan: "proceed", submit: "wait", ship: "wait" });
-        const gates = { plan: "wait", submit: "proceed", ship: "proceed" };
+        assert.deepEqual(facts.gates, { plan: false, submit: true, ship: true });
+        const gates = { plan: true, submit: false, ship: false };
         assert.deepEqual((await again.req("chat.set_gates", { chat, gates })).gates, gates);
         assert.deepEqual((await agentRequest(pi.relay, pi.token, { type: "facts" })).gates, gates);
         assert.deepEqual((await again.req("chat.open", { scope })).gates, gates, "kept until changed");
@@ -624,6 +624,205 @@ const tests = {
         const facts = await agentRequest(now.relay, now.token, { type: "facts" });
         assert.deepEqual(facts.owner?.chat, moved.chat, JSON.stringify(facts));
         assert.equal(chain(ctx, moved.chat).length, 1, "the restart kept the same file");
+        c.close();
+    },
+
+    async "a project chat starts sessions the user asked for: each answer, the limit, gates, and placement"(ctx, d) {
+        const c = viewClient(ctx);
+        const item = (n, title) => ({ id: `github:o/r#${n}`, reference: `#${n}`, title });
+        // A session in the source records the work, as the workflow tools do: Tasks #61 to #64 and Epic #70.
+        const recorder = await liveSession(c, ctx.source, { prompt: "env", title: "recorder" });
+        const rec = await sessionChannel(c, recorder.key);
+        const record = (n, title, shape, dir) =>
+            agentRequest(rec.relay, rec.token, {
+                type: "workflow_entity_started",
+                directory: join(ctx.source, `.piton/.local/${dir}`),
+                owner: { kind: "tracked", item: item(n, title) },
+                shape,
+                workflow: { kind: "feature" },
+            });
+        const task = (n) => ({ kind: "task", branch: { name: `${n}-t`, start: "main", target: "main" } });
+        for (const n of [61, 62, 63, 64]) assert.equal((await record(n, `Task ${n}`, task(n), `tasks/${n}-t`)).type, "relations");
+        const epic = { kind: "epic", branches: { base: "main", relation: "none" } };
+        assert.equal((await record(70, "Epic 70", epic, "epics/70-e")).type, "relations");
+        await c.req("session.stop", { session: recorder.key });
+        // #64 has a worker already.
+        const made = execFileSync(piton, pitonArgs(ctx.dir, ["worker", "create", "task 64", "--source", ctx.source, "--item-id", "github:o/r#64", "--json"]), { env: ctx.env }).toString();
+        const worker64 = JSON.parse(made).worker.path;
+        // A limit of 2, so two starts reach it.
+        writeFileSync(join(ctx.source, ".git/info/exclude"), "/.piton/*.local.*\n");
+        mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[chats.project]\nmax_running = 2\n");
+
+        // The project's chat, and its pi's channel.
+        const scope = { kind: "project", source: ctx.source };
+        const { chat } = await c.req("chat.open", { scope });
+        await c.req("chat.send", { chat, message_id: "m1", text: "env" });
+        const pi = await piChannel(c, chat, scope);
+        const { session: chatSession } = await idle(c, scope);
+        await c.req("session.watch", { session: chatSession.key });
+        const answered = new Set();
+        const dialog = async () => {
+            const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some((x) => x.id.startsWith("piton:start:") && !answered.has(x.id)), 30000);
+            return st.change.state.dialogs.find((x) => x.id.startsWith("piton:start:") && !answered.has(x.id));
+        };
+        const answer = async (shown, value) => {
+            answered.add(shown.id);
+            await c.req("session.answer", { session: chatSession.key, request_id: shown.id, answer: { value } });
+        };
+        const start = (request) => agentRequest(pi.relay, pi.token, { type: "session_start", ...request });
+        const itemStart = (n, settings) => start({ work: { kind: "item", item: `#${n}` }, ...(settings ? { settings } : {}) });
+
+        // Deny: nothing starts.
+        const denied = itemStart(61);
+        const asked = await dialog();
+        assert.match(asked.title, /Task: #61 Task 61/);
+        assert.match(asked.title, /In a new worker/);
+        await answer(asked, "Deny");
+        assert.equal((await denied).type, "not_done");
+        // Once, with the gates the user chose: a new worker for the item, the first prompt the item's, started by the chat.
+        const once = itemStart(61, { gates: { plan: true } });
+        const second = await dialog();
+        assert.match(second.title, /Gates: plan asks you, submit asks you, ship asks you/);
+        await answer(second, "Allow once");
+        const started61 = await once;
+        assert.equal(started61.type, "session_started", JSON.stringify(started61));
+        const s61 = started61.started.session;
+        assert.equal(s61.item.id, "github:o/r#61");
+        assert.deepEqual(s61.started_by, { kind: "chat", chat });
+        assert.deepEqual(s61.gates, { plan: true, submit: true, ship: true }, "the starter's choice");
+        // For this chat: no more questions.
+        const forChat = itemStart(62, { gates: { submit: false, ship: false } });
+        await answer(await dialog(), "Allow for this chat");
+        const started62 = await forChat;
+        assert.equal(started62.type, "session_started", JSON.stringify(started62));
+        assert.deepEqual(started62.started.session.gates, { plan: false, submit: false, ship: false }, "beyond the chat's own");
+        // The limit: two unfinished Tasks started by this chat.
+        const limited = await itemStart(63);
+        assert.equal(limited.type, "start_refused", JSON.stringify(limited));
+        assert.equal(limited.refusal.kind, "limit_reached");
+        assert.equal(limited.refusal.max_running, 2);
+        // #61 goes to In Review: its slot frees, and the chat's grant answers without asking.
+        // Reported from the chat's own channel (the same project), as a workflow tool would from #61's session.
+        const review = await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: "github:o/r#61", status: "in_review" });
+        assert.equal(review.type, "tracker_item", JSON.stringify(review));
+        const started63 = await itemStart(63);
+        assert.equal(started63.type, "session_started", JSON.stringify(started63));
+        // #62 has no Status; its pull request frees its slot. #64 then starts in its existing worker.
+        await agentRequest(pi.relay, pi.token, {
+            type: "pull_request_recorded",
+            directory: join(ctx.source, ".piton/.local/tasks/62-t"),
+            repository: "o/r",
+            number: 9,
+            url: "https://github.com/o/r/pull/9",
+            head: "62-t",
+            target: "main",
+        });
+        const started64 = await itemStart(64);
+        assert.equal(started64.type, "session_started", JSON.stringify(started64));
+        assert.equal(started64.started.session.workspace, worker64, "the item's own worker");
+        // An Epic's item starts the Epic's chat, which doesn't count toward the limit.
+        const startedEpic = await itemStart(70);
+        assert.equal(startedEpic.type, "session_started", JSON.stringify(startedEpic));
+        assert.equal(startedEpic.started.kind, "chat");
+        // Prompts don't count either; instructions go with items only.
+        const prompt = await start({ work: { kind: "prompt", text: "env", title: "Look around" } });
+        assert.equal(prompt.type, "session_started", JSON.stringify(prompt));
+        const instructed = await start({ work: { kind: "prompt", text: "x" }, instructions: "y" });
+        assert.equal(instructed.refusal?.kind, "instructions_with_prompt", JSON.stringify(instructed));
+        // Every start is listed, in the background: none was selected.
+        const listed = (await list(c)).sessions.filter((s) => s.started_by?.kind === "chat").map((s) => s.item?.id ?? s.title);
+        for (const id of ["github:o/r#61", "github:o/r#62", "github:o/r#63", "github:o/r#64", "Look around"]) assert.ok(listed.includes(id), id);
+        // A setting decides first: deny refuses even with the chat's grant.
+        writeFileSync(join(ctx.source, ".git/info/exclude"), "/.piton/*.local.*\n");
+        mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "deny"\n');
+        const off = await start({ work: { kind: "prompt", text: "env" } });
+        assert.equal(off.type, "not_done");
+        assert.match(off.reason, /start_by_agent/);
+        const offAhead = await agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "drive it" });
+        assert.equal(offAhead.type, "not_done");
+        // Allowed by the setting, asking up front answers at once.
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "allow"\n');
+        const ahead = await agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "drive it" });
+        assert.equal(ahead.type, "start_allowed", JSON.stringify(ahead));
+        c.close();
+    },
+
+    async "asking up front, and always in this project"(ctx, d) {
+        const c = viewClient(ctx);
+        const scope = { kind: "project", source: ctx.source };
+        const { chat } = await c.req("chat.open", { scope });
+        await c.req("chat.send", { chat, message_id: "m1", text: "env" });
+        const pi = await piChannel(c, chat, scope);
+        const { session } = await idle(c, scope);
+        await c.req("session.watch", { session: session.key });
+        const shown = async () =>
+            (await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some((x) => x.id.startsWith("piton:start:")), 30000)).change.state.dialogs.find((x) => x.id.startsWith("piton:start:"));
+        const asking = agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "Drive Epic #70 overnight" });
+        const question = await shown();
+        assert.match(question.title, /Drive Epic #70 overnight/);
+        assert.ok(!question.options.includes("Allow once"), "nothing to start yet");
+        await c.req("session.answer", { session: session.key, request_id: question.id, answer: { value: "Always allow in this project" } });
+        assert.equal((await asking).type, "start_allowed");
+        const saved = readFileSync(join(ctx.source, ".piton/config.local.toml"), "utf8");
+        assert.match(saved, /start_by_agent = "allow"/);
+        // A start now doesn't ask.
+        const started = await agentRequest(pi.relay, pi.token, { type: "session_start", work: { kind: "prompt", text: "env" } });
+        assert.equal(started.type, "session_started", JSON.stringify(started));
+        c.close();
+    },
+
+    async "for this chat outlives its rotation; always everywhere saves the global file"(ctx, d) {
+        const c = viewClient(ctx);
+        const scope = { kind: "project", source: ctx.source };
+        const { chat } = await c.req("chat.open", { scope });
+        await c.req("chat.send", { chat, message_id: "m1", text: "env" });
+        let pi = await piChannel(c, chat, scope);
+        let { session } = await idle(c, scope);
+        await c.req("session.watch", { session: session.key });
+        // Each session numbers its own dialogs: one is known by its session and id.
+        const seen = new Set();
+        const fresh = (m) =>
+            m.type === "change" && m.change.op === "state" && m.change.state.dialogs.find((x) => x.id.startsWith("piton:start:") && !seen.has(`${m.session}/${x.id}`));
+        const shown = async () => {
+            const line = await c.wait(fresh, 30000);
+            const dialog = fresh(line);
+            seen.add(`${line.session}/${dialog.id}`);
+            return dialog;
+        };
+        const asking = agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "Drive it" });
+        await c.req("session.answer", { session: session.key, request_id: (await shown()).id, answer: { value: "Allow for this chat" } });
+        assert.equal((await asking).type, "start_allowed");
+        // Clear Context rotates the chat to a new pi session (a new token): the chat's grant still answers.
+        assert.deepEqual(await c.req("chat.clear", { chat }), { cleared: true });
+        await say(c, chat, scope, "env", "m2");
+        assert.equal(chain(ctx, chat).length, 2, "rotated");
+        // The new pi's own env call (the second the view shows across the chain): its token.
+        await c.req("session.unwatch", { session: session.key });
+        pi = await sessionChannel(c, session.key, 2);
+        const after = await agentRequest(pi.relay, pi.token, { type: "session_start", work: { kind: "prompt", text: "env" } });
+        assert.equal(after.type, "session_started", `the grant outlived the rotation: ${JSON.stringify(after)}`);
+
+        // Another project's chat has no grant: "Always allow everywhere" saves the global file.
+        const other = join(ctx.dir, "Projects/other");
+        mkdirSync(other, { recursive: true });
+        git(other, "init", "-q", "-b", "main");
+        git(other, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+        const otherScope = { kind: "project", source: other };
+        const otherChat = (await c.req("chat.open", { scope: otherScope })).chat;
+        await c.req("chat.send", { chat: otherChat, message_id: "o1", text: "env" });
+        const otherPi = await piChannel(c, otherChat, otherScope);
+        ({ session } = await idle(c, otherScope));
+        await c.req("session.watch", { session: session.key });
+        const everywhere = agentRequest(otherPi.relay, otherPi.token, { type: "session_start_permission", reason: "Drive it" });
+        // Answered without a question would be a bug: say what came back instead of timing out.
+        const asked = await Promise.race([shown(), everywhere.then((r) => ({ answeredWithout: r }))]);
+        assert.ok(!asked.answeredWithout, `answered without asking: ${JSON.stringify(asked.answeredWithout)}`);
+        await c.req("session.answer", { session: session.key, request_id: asked.id, answer: { value: "Always allow everywhere" } });
+        assert.equal((await everywhere).type, "start_allowed");
+        assert.match(readFileSync(join(configHome(ctx.dir), "config.toml"), "utf8"), /start_by_agent = "allow"/);
+        assert.ok(!existsSync(join(other, ".piton/config.local.toml")), "not the project's file");
         c.close();
     },
 };

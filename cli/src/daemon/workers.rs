@@ -130,6 +130,21 @@ impl Daemon {
         crate::project::list_workers(from, &|source| self.worker_rows(source))
     }
 
+    /// The folder name of `source`'s worker for `item`, when it has one: where a new session for the item runs (a
+    /// parent's chat, an agent's start). Blocking.
+    pub fn item_worker(
+        &self,
+        source: &std::path::Path,
+        item: &crate::relations::TrackerItemId,
+    ) -> Result<Option<String>> {
+        let id = item.to_string();
+        Ok(self
+            .source_workers(source)?
+            .into_iter()
+            .find(|worker| worker.item_id.as_deref() == Some(id.as_str()))
+            .and_then(|worker| worker.path.file_name().map(|n| n.to_string_lossy().into_owned())))
+    }
+
     async fn source_lock(&self, source: &std::path::Path) -> tokio::sync::OwnedMutexGuard<()> {
         self.worker_locks.hold(source).await
     }

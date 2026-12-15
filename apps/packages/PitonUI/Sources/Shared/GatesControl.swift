@@ -1,8 +1,8 @@
 import PitonKit
 import SwiftUI
 
-/// Which workflow gates wait for the user: one select per gate (Plan, Submit, Ship), each Wait or Proceed. A gate that
-/// proceeds shows in the warning color: the agent goes on there without asking. The new-session flow, a session's prompt
+/// Which workflow gates wait for the user: one select per gate (Plan, Submit, Ship), each Ask (waits for you) or Auto.
+/// An Auto gate shows in the warning color: the agent goes on there without asking. The new-session flow, a session's prompt
 /// box, and a chat's bar show it; only the user changes it.
 struct GatesControl: View {
     let gates: Gates
@@ -15,14 +15,14 @@ struct GatesControl: View {
                 PitonSelect(
                     selection: Binding(
                         get: { gates[gate] },
-                        set: { mode in
+                        set: { waits in
                             var next = gates
-                            next[gate] = mode
+                            next[gate] = waits
                             if next != gates { change(next) }
                         }),
-                    options: [(GateMode.wait, "\(Self.name(gate)): Wait"), (.proceed, "\(Self.name(gate)): Proceed")],
+                    options: [(true, "\(Self.name(gate)): Ask"), (false, "\(Self.name(gate)): Auto")],
                     icon: .system(Self.symbol(gate)),
-                    role: gates[gate] == .proceed ? .warning : nil
+                    role: gates[gate] ? nil : .warning
                 )
                 .help(Self.help(gate, gates[gate]))
             }
@@ -45,16 +45,13 @@ struct GatesControl: View {
         }
     }
 
-    private static func help(_ gate: Gates.Gate, _ mode: GateMode) -> String {
+    private static func help(_ gate: Gates.Gate, _ waits: Bool) -> String {
         let what =
             switch gate {
             case .plan: "approving the plan (an issue labelled for plan approval always waits)"
             case .submit: "submitting: commit, push, and the pull request"
             case .ship: "shipping: the merge, Done, and cleanup"
             }
-        switch mode {
-        case .wait: return "Waits for you before \(what)"
-        case .proceed: return "Goes on without asking before \(what)"
-        }
+        return waits ? "Waits for you before \(what)" : "Goes on without asking before \(what)"
     }
 }

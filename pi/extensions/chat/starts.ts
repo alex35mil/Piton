@@ -1,0 +1,147 @@
+// Sessions a project's or parent's chat starts for the user. `start_session` starts work the user asked for: a tracker
+// item (the daemon decides its worker, first prompt, and base branch, and an Epic's item starts the Epic's own chat) or
+// a prompt, with the settings the user named. `request_start_permission` asks the user for this chat's permission up
+// front, so a chat the user tells to drive an Epic doesn't wait on them for each start. The daemon decides and asks
+// (`cli/src/agent/session_starts.rs`); the app's chat has no project and gets neither.
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
+import { Type } from "typebox"
+
+import {
+    requestStartPermission,
+    startSession,
+    type ChatScope,
+    type SessionChannel,
+    type StartOutcome,
+    type StartRequest,
+    type Started,
+} from "../__lib/agent.js"
+
+export const START_TOOLS = ["start_session", "request_start_permission"] as const
+
+/** The daemon's requests, replaceable in tests. */
+export interface StartApi {
+    start: typeof startSession
+    permission: typeof requestStartPermission
+}
+
+type Text = { content: Array<{ type: "text"; text: string }>; details: unknown }
+
+function text(value: string, details: unknown): Text {
+    return { content: [{ type: "text", text: value }], details }
+}
+
+function result<T>(outcome: StartOutcome<T>, done: (value: T) => string): Text {
+    switch (outcome.kind) {
+        case "done":
+            return text(done(outcome.value), outcome)
+        case "refused": {
+            const { kind, ...rest } = outcome.refusal
+            return text(`Refused (${kind}): ${JSON.stringify(rest)}`, outcome)
+        }
+        case "notDone":
+            return text(`Not done: ${outcome.reason}`, outcome)
+    }
+}
+
+/** What the agent reads about a start. */
+export function describeStarted(started: Started): string {
+    switch (started.kind) {
+        case "session": {
+            const { key, title, workspace } = started.session
+            const where = workspace ? ` in ${workspace}` : " in a new worker"
+            return `Started session ${key}${title ? ` (${title})` : ""}${where}. It runs in the background; tell the user it started.`
+        }
+        case "chat":
+            return `Started the item's own chat (chat ${started.chat}): its agent takes it from here. Tell the user it started.`
+        case "trust_needed":
+            return "Not started: the project's trust is undecided. Ask the user to open the project in Piton and decide it."
+    }
+}
+
+const SETTINGS = Type.Object({
+    profile: Type.Optional(
+        Type.String({ description: "A model profile from [models.profiles], when the user named one" }),
+    ),
+    model: Type.Optional(
+        Type.String({ description: "A model as provider/id, when the user named one (not with profile)" }),
+    ),
+    thinking: Type.Optional(
+        Type.Enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"], {
+            type: "string",
+            description: "A thinking level, when the user named one",
+        }),
+    ),
+    gates: Type.Optional(
+        Type.Object({
+            plan: Type.Optional(Type.Boolean({ description: "true: the plan waits for the user's approval" })),
+            submit: Type.Optional(Type.Boolean({ description: "true: commit, push, and the PR wait for the user" })),
+            ship: Type.Optional(
+                Type.Boolean({ description: "true: the merge waits for the user; false ships on its own" }),
+            ),
+        }),
+    ),
+})
+
+/** Registers both tools in a project's or parent's chat; the app's chat gets neither. */
+export function registerStartTools(
+    pi: ExtensionAPI,
+    session: SessionChannel,
+    scope: ChatScope,
+    api: StartApi = { start: startSession, permission: requestStartPermission },
+): void {
+    switch (scope.kind) {
+        case "app":
+            return
+        case "project":
+        case "parent":
+            break
+    }
+    pi.registerTool({
+        name: "start_session",
+        label: "start session",
+        description:
+            "Start a session for work the user asked you to start: a tracker item (by reference such as #12 or ENG-12, or a Linear Project's link), or a prompt for work with no item. Never start work the user didn't ask for. Piton decides the rest: the item's worker (an existing one or a new one), the first prompt, and the base branch; an Epic's item starts the Epic's own chat. Put in settings only what the user said (a profile or model, thinking, which gates wait for them); everything else is the project's default. The session starts in the background. piton's daemon asks the user unless their settings or an earlier answer allow it; if it isn't done, tell the user why and don't retry unless they ask. A limit_reached refusal means the chat's earlier Tasks are unfinished: start more as they finish.",
+        parameters: Type.Object({
+            work: Type.Union(
+                [
+                    Type.Object({
+                        kind: Type.Enum(["item"], { type: "string" }),
+                        item: Type.String({ description: "The tracker item's reference (#12, ENG-12) or link" }),
+                    }),
+                    Type.Object({
+                        kind: Type.Enum(["prompt"], { type: "string" }),
+                        text: Type.String({ description: "The first prompt" }),
+                        title: Type.Optional(Type.String({ description: "The session's title" })),
+                    }),
+                ],
+                { description: "What to start" },
+            ),
+            instructions: Type.Optional(
+                Type.String({ description: "For an item: what the user wants added to its first prompt" }),
+            ),
+            settings: Type.Optional(SETTINGS),
+        }),
+        async execute(_id, params, signal) {
+            const outcome = await api.start(session, params as StartRequest, signal)
+            return result(outcome, describeStarted)
+        },
+    })
+
+    pi.registerTool({
+        name: "request_start_permission",
+        label: "request start permission",
+        description:
+            'Ask the user now for this chat\'s permission to start sessions, when they ask you to start work over time without them ("drive this Epic", "start the rest as they finish"), so later starts don\'t wait for them. Not needed for a single start: start_session asks itself.',
+        parameters: Type.Object({
+            reason: Type.String({ description: "What you'll start and why, in the user's terms" }),
+        }),
+        async execute(_id, params, signal) {
+            const outcome = await api.permission(session, (params as { reason: string }).reason, signal)
+            return result(
+                outcome,
+                () => "Allowed: this chat starts the sessions the user asks for without asking again.",
+            )
+        },
+    })
+}

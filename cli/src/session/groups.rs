@@ -7,7 +7,8 @@
 //! doesn't depend on it.
 //!
 //! - Every session appears once, as a child of its nearest parent. A session for the parent's own item (an Epic's
-//!   `/epic` session from before chats) is an ordinary child of the parent's group, before its children's.
+//!   `/epic` session from before chats) is an ordinary child of the parent's group, before its children's. A session
+//!   with no item that the parent's chat started is the parent's too.
 //! - A group's head is the parent's chat when it has one; else the apps draw a header from the parent's kind,
 //!   reference, and title.
 //! - A group exists when it holds a session (its own or a nested group's) or its parent has a chat.
@@ -121,12 +122,18 @@ impl Tree<'_> {
             .sessions
             .iter()
             .filter(|s| item_of(s).as_ref() == Some(&parent.item));
-        let children_sessions = self.sessions.iter().filter(|s| {
-            item_of(s).is_some_and(|item| {
+        let chat = self.chat_of(parent);
+        let children_sessions = self.sessions.iter().filter(|s| match item_of(s) {
+            Some(item) => {
                 item != parent.item
                     && self.record_of(&item).is_none()
                     && self.parent_of(&item).is_some_and(|nearest| nearest.item == parent.item)
-            })
+            }
+            // Work with no item that the parent's chat started is the parent's.
+            None => match s.started_by {
+                super::StartedBy::Chat { chat: by } => chat == Some(by),
+                super::StartedBy::User => false,
+            },
         });
         let mut children: Vec<GroupChild> = own
             .chain(children_sessions)
@@ -141,7 +148,6 @@ impl Tree<'_> {
                 children.push(GroupChild::Group { group: Box::new(group) });
             }
         }
-        let chat = self.chat_of(parent);
         if children.is_empty() && chat.is_none() {
             return None;
         }
@@ -164,7 +170,7 @@ mod tests {
     use crate::{
         relations::TrackerItem,
         session::{
-            Lifecycle, Placement, Record,
+            Lifecycle, Placement, Record, StartedBy,
             lifecycle::{Run, Step},
         },
     };
@@ -177,6 +183,7 @@ mod tests {
             runtime: crate::launch::SessionRuntime::Sandbox,
             reviewer: Default::default(),
             gates: Default::default(),
+            started_by: Default::default(),
             title: None,
             item: item.map(|id| TrackerItem {
                 id: id.parse().unwrap(),
@@ -312,6 +319,20 @@ mod tests {
         assert_eq!(groups[0].children, [GroupChild::Session { session: 2 }]);
         assert_eq!(groups[1].chat, Some(9), "a chat alone makes the group");
         assert!(groups[1].children.is_empty());
+    }
+
+    /// Work with no item that a parent's chat started belongs to the parent's group; another chat's, or the user's, doesn't.
+    #[test]
+    fn a_parent_chat_s_itemless_starts_join_its_group() {
+        let records = app(vec![parent("github:me/app#10", ParentKind::Epic, &[])]);
+        let chats = ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), 7)]);
+        let started = |key, chat| SessionEntry {
+            started_by: StartedBy::Chat { chat },
+            ..session(key, "/p/app", None)
+        };
+        let sessions = [started(3, 7), started(4, 8), session(5, "/p/app", None)];
+        let groups = groups(&sessions, &records, &chats);
+        assert_eq!(groups[0].children, [GroupChild::Session { session: 3 }]);
     }
 
     /// A parent Task under an Epic nests as its own group whether it holds only its own session or only a subtask's.

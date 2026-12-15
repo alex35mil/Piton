@@ -22,6 +22,7 @@ import {
 import { hitLine, time } from "../extensions/chat/history.ts"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "../extensions/chat/memory.ts"
 import { cut, summaryText, type CutDetails } from "../extensions/chat/safety-net.ts"
+import { registerStartTools } from "../extensions/chat/starts.ts"
 import { gapText, localTime, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
 
 const MINUTE = 60_000
@@ -345,6 +346,53 @@ describe("chat extension", () => {
                 { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
             )
             assert.ok(parent.parts.includes("chat-earlier-work"))
+        })
+
+        it("gives a project's and a parent's chat the start tools, never the app's", () => {
+            const starts = ["request_start_permission", "start_session"]
+            const has = (tools: string[]) => starts.every((name) => tools.includes(name))
+            assert.ok(
+                !registered(rotating()).tools.some((name) => starts.includes(name)),
+                "the app's chat has no project",
+            )
+            assert.ok(has(registered(rotating(), { kind: "project", source: "/p" }).tools))
+            const parent = registered(
+                { kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } },
+                { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
+            )
+            assert.ok(has(parent.tools))
+        })
+
+        it("sends start_session's input as the daemon's request and says what started", async () => {
+            const sent: unknown[] = []
+            const tools: ToolDefinition[] = []
+            const pi = { registerTool: (t: ToolDefinition) => tools.push(t) } as unknown as ExtensionAPI
+            registerStartTools(
+                pi,
+                { kind: "session", socket: "/nowhere", token: "t" },
+                { kind: "project", source: "/p" },
+                {
+                    start: async (_session, request) => {
+                        sent.push(request)
+                        return { kind: "done", value: { kind: "session", session: { key: 4, title: "Fix login" } } }
+                    },
+                    permission: async () => ({ kind: "notDone", reason: "the user denied it" }),
+                },
+            )
+            const input = { work: { kind: "item", item: "#12" }, settings: { gates: { plan: true } } }
+            const start = tools.find((t) => t.name === "start_session")!
+            const out = await start.execute("c", input as never, undefined, undefined, {} as never)
+            assert.deepEqual(sent, [input])
+            assert.match((out.content[0] as { text: string }).text, /session 4/)
+            const permission = tools.find((t) => t.name === "request_start_permission")!
+            const denied = await permission.execute(
+                "p",
+                { reason: "drive #427" } as never,
+                undefined,
+                undefined,
+                {} as never,
+            )
+            assert.match((denied.content[0] as { text: string }).text, /^Not done/)
         })
 
         it("leaves out history with search off, and memory tools when only the user edits", () => {

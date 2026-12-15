@@ -272,6 +272,20 @@ impl Daemon {
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
+        self.chat_send_first(id, message_id, text, mode, draft, None).await
+    }
+
+    /// [`Daemon::chat_send`], with the models a session this message creates launches with (an agent's start of a
+    /// parent; `None` is the project's defaults). A chat that has a session keeps its own.
+    pub(super) async fn chat_send_first(
+        self: &Arc<Self>,
+        id: ChatId,
+        message_id: String,
+        text: String,
+        mode: session::SendMode,
+        draft: Option<session::DraftKey>,
+        first: Option<crate::pi::models::ModelChoice>,
+    ) -> Result<Value> {
         let chat = self.in_use(self.chat(id)?)?;
         let record = chat.session.and_then(|key| self.records.get(key));
         let key = match record {
@@ -287,7 +301,7 @@ impl Daemon {
             }
             // None yet, or its worker was deleted: a new one.
             Some(_) | None => {
-                return self.start_chat_session(&chat, text, draft).await;
+                return self.start_chat_session(&chat, text, draft, first).await;
             }
         };
         let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
@@ -347,6 +361,7 @@ impl Daemon {
         chat: &Chat,
         text: String,
         draft: Option<session::DraftKey>,
+        choice: Option<crate::pi::models::ModelChoice>,
     ) -> Result<Value> {
         let (project, checkout, runtime, item) = self.chat_placement(&chat.scope).await?;
         let target = super::drafts::TargetRequest::NewSession {
@@ -354,7 +369,7 @@ impl Daemon {
             checkout: Some(checkout),
             runtime: Some(runtime),
             item,
-            choice: None,
+            choice: choice.map(Box::new),
             // A chat's session follows its chat's gates, read live (`facts`): its own are never used.
             gates: None,
         };
@@ -421,19 +436,15 @@ impl Daemon {
             ChatScope::Project { source } => Ok((source.clone(), NewCheckout::Source, SessionRuntime::Sandbox, None)),
             ChatScope::Parent { source, item } => {
                 let runtime = self.session_defaults(source).map(|d| d.runtime)?;
-                let id = item.id.to_string();
                 let existing = {
-                    let source = source.clone();
+                    let (source, id) = (source.clone(), item.id.clone());
                     let daemon = self.clone();
-                    tokio::task::spawn_blocking(move || daemon.source_workers(&source)).await
+                    tokio::task::spawn_blocking(move || daemon.item_worker(&source, &id)).await
                 };
                 let existing = existing
                     .map_err(|e| self.chat_failed(&e.to_string()))?
-                    .map_err(|e| ChatError::Failed { message: e.to_string() })?
-                    .into_iter()
-                    .find(|worker| worker.item_id.as_deref() == Some(id.as_str()));
-                let checkout = match existing.and_then(|w| w.path.file_name().map(|n| n.to_string_lossy().into_owned()))
-                {
+                    .map_err(|e| ChatError::Failed { message: e.to_string() })?;
+                let checkout = match existing {
                     Some(name) => NewCheckout::Worker { name },
                     None => NewCheckout::NewWorker,
                 };
