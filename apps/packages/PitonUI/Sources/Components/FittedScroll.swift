@@ -28,9 +28,10 @@ struct FittedScroll<Content: View>: View {
 /// not exact counts.
 struct RowMetrics {
     let theme: Theme
+    var text: RowText = .list
 
     var row: CGFloat {
-        let line = theme.typography.points(.body) * 1.25
+        let line = theme.typography.points(text.title) * 1.25
         return line + 2 * theme.length("row.padding.vertical")
     }
 

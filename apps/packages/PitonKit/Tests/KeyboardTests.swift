@@ -82,10 +82,12 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     let resolve = { (path: [KeymapContext], sequence: String) in
         keymap.resolve(try seq(sequence), on: path)
     }
-    #expect(try resolve(inBox, "shift+command+m") == .action(.changeModel))
-    #expect(try resolve(inBox, "shift+command+t") == .action(.changeThinking))
+    #expect(try resolve(inBox, "shift+command+m") == .action(.openModels))
+    #expect(try resolve(inBox, "shift+command+t") == .unbound, "the direct lists have no default key")
+    #expect(keymap.sequences(for: .changeModel, on: inBox).isEmpty)
+    #expect(keymap.sequences(for: .changeThinking, on: inBox).isEmpty)
     #expect(try resolve(inBox, "shift+command+a") == .action(.attachImages))
-    #expect(try resolve(conversation, "shift+command+m") != .action(.changeModel), "not outside the box")
+    #expect(try resolve(conversation, "shift+command+m") != .action(.openModels), "not outside the box")
     #expect(KeymapContext.prompt.path == inBox)
 }
 
@@ -103,8 +105,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             #expect(keymap.resolve(sequence, on: creating.path) == .action(action))
             #expect(keymap.check(sequence, for: action, in: existing, device: nil) == .outsideContext)
         }
-        #expect(keymap.resolve(try seq("shift+command+m"), on: creating.path) == .action(.changeModel))
-        #expect(keymap.resolve(try seq("shift+command+t"), on: creating.path) == .action(.changeThinking))
+        #expect(keymap.resolve(try seq("shift+command+m"), on: creating.path) == .action(.openModels))
     }
 }
 
@@ -159,11 +160,13 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         })
     // Copy Inspected's default is ⌘C, the Edit menu's: reserved, so the window answers it, not a binding. A picker
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
-    // chat's Clear Context and memory editor are in its menu and the palette.
+    // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
+    // reached through its overview (⇧⌘M).
     #expect(
         bound
             == Set(AppAction.allCases).subtracting([
                 .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite,
+                .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
                 .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,

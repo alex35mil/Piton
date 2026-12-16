@@ -1185,23 +1185,10 @@ public final class Store {
         }
     }
 
-    /// A failed first run's model and thinking level, for its retry.
+    /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a failed
+    /// first run saves it for its retry.
     public func choose(_ session: SessionKey, _ choice: ModelChoice) async throws {
         try await require().choose(session, choice)
-    }
-
-    /// The model a live session answers with from its next turn.
-    public func setModel(_ session: SessionKey, _ model: ModelRef) async throws {
-        try await require().setModel(session, model)
-    }
-
-    /// The thinking level a live session uses from its next turn.
-    public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async throws {
-        try await require().setReviewer(session, reviewer)
-    }
-
-    public func setThinking(_ session: SessionKey, _ level: ThinkingLevel) async throws {
-        try await require().setThinking(session, level)
     }
 
     /// Deletes a session for good, with pi's file: confirm with the user first.

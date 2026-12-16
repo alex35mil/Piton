@@ -257,9 +257,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case openPromptInWorker = "worker_picker.open_prompt"
     /// The command palette's row: runs its action.
     case runCommand = "command_palette.run_command"
-    /// The prompt box's model select, opened.
+    /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
+    case openModels = "prompt.open_models"
+    /// The prompt box's model control, opened in Main's model list.
     case changeModel = "prompt.change_model"
-    /// The prompt box's thinking-level select, opened.
+    /// The prompt box's model control, opened in Main's thinking list.
     case changeThinking = "prompt.change_thinking"
     case changeCheckout = "new_session_prompt.change_checkout"
     case changeRuntime = "new_session_prompt.change_runtime"
@@ -344,6 +346,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectPreviousTab: "Previous Tab"
         case .openPromptInWorker: "Empty Prompt Here"
         case .runCommand: "Run Command"
+        case .openModels: "Models…"
         case .changeModel: "Change Model…"
         case .changeThinking: "Change Thinking Level…"
         case .changeCheckout: "Change Checkout…"
@@ -396,8 +399,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
             .runCommand,
-            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
-            .sendOrFollowUp, .editLastQueued, .cancelEdit,
+            .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+            .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             Set(ClientDevice.allCases)
@@ -424,8 +427,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .openTrackerPromptInNewWorker,
             .selectNextTab,
-            .selectPreviousTab, .openPromptInWorker, .runCommand, .changeModel, .changeThinking, .changeCheckout,
-            .changeRuntime, .attachImages,
+            .selectPreviousTab, .openPromptInWorker, .runCommand, .openModels, .changeModel, .changeThinking,
+            .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
             .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeInspector,
@@ -457,7 +460,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .renameSession,
             .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials, .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession,
-            .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
+            .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+            .sendOrSteer,
             .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
@@ -485,8 +489,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .copyHomeRelativePath, .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession,
             .openPromptInItemWorker,
             .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
-            .openPromptInWorker, .runCommand, .changeModel, .changeThinking, .changeCheckout, .changeRuntime,
-            .attachImages, .selectImages, .sendOrSteer,
+            .openPromptInWorker, .runCommand, .openModels, .changeModel, .changeThinking, .changeCheckout,
+            .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
             false

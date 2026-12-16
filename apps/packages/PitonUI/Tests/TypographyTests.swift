@@ -11,6 +11,7 @@ private let mobile: [TextSize: CGFloat] = [
     .widget(.text): 15, .widget(.value): 12, .widget(.figure): 16, .widget(.note): 13,
     .message(.text): 16, .message(.heading): 17, .message(.subheading): 15,
     .conversationCode(.text): 13, .conversationCode(.output): 12,
+    .menuRow(.title): 13, .menuRow(.detail): 11,
 ]
 
 /// The built-in theme's Mac sizes: session names and widget text a point smaller, what follows them in whole points.
@@ -63,7 +64,7 @@ private let mobileTokens: [String: Double] = [
             case .widget(.figure): 19
             case .widget(.note): 16
             case .headline, .body, .callout, .footnote, .caption, .label, .sessionCardTitle, .message,
-                .conversationCode:
+                .conversationCode, .menuRow:
                 mobile[size] ?? 0
             }
         #expect(typography.points(size) == expected, "\(size)")

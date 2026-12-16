@@ -63,6 +63,18 @@ import UniformTypeIdentifiers
     #expect(list.effective(ModelChoice(model: .exact(ModelRef(provider: "gone", id: "x")))).model == nil)
 }
 
+/// A title pattern names its listed model with or without a thinking suffix (`p/m:off`); an unknown suffix or model
+/// names none.
+@Test func titlePatternsNameTheirModelPastALevel() {
+    let haiku = ModelOption(provider: "claude-code", id: "claude-haiku-5-5", name: "Claude Haiku 5.5", thinking: [.off])
+    let list = ModelList(providers: [haiku.provider], models: [haiku], defaults: .init(model: nil, thinking: .off))
+    #expect(list.option(forTitles: "claude-code/claude-haiku-5-5") == haiku)
+    #expect(list.option(forTitles: "claude-code/claude-haiku-5-5:off") == haiku)
+    #expect(list.option(forTitles: "Claude-Code/claude-haiku-5-5:HIGH") == haiku)
+    #expect(list.option(forTitles: "claude-code/claude-haiku-5-5:loud") == nil)
+    #expect(list.option(forTitles: "claude-code/other:off") == nil)
+}
+
 /// A model a list named keeps its name for any later choice of it, exact or configured in another case, and a project's
 /// default for its own choices with no model.
 @Test func modelNamesRememberWhatListsNamed() {

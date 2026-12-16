@@ -24,52 +24,40 @@ extension EnvironmentValues {
     @Entry var windowMenuRoom: CGFloat = .infinity
 }
 
+/// The keys an open menu takes before the window's (its keymap, Esc and ⌘W closing it): a menu with keys of its own,
+/// such as one that steps between its pages. The Mac's key monitor asks it first; iOS registers `chords` as hidden
+/// shortcuts while it's the topmost modal.
+@MainActor
+protocol MenuKeys: AnyObject {
+    /// The chords it takes now.
+    var chords: [KeyChord] { get }
+    /// Runs a chord: true when it took it.
+    func press(_ chord: KeyChord) -> Bool
+}
+
 /// A small searchable list over the content: the theme's menu surface (a step above the overlay it opens over, opaque),
 /// a search field (`search`), rows with keycaps.
 /// ↑↓ move, ↩ runs, typing searches. A select's options and the picker's ⌘K and ⇧⌘K menus are these. Closing
 /// (Esc, ⌘W, a click outside) is its presenter's.
 struct PitonMenuList: View {
-    /// One instance per open menu. Keyboard and touch change the same selection, without replacing
-    /// the focused field. All pages filter against the same query.
-    @MainActor @Observable
-    final class Tabs {
-        let titles: [String]
-        var selection = 0
-        var query = ""
-
-        init(_ titles: [String]) { self.titles = titles }
-
-        var chords: [KeyChord] {
-            guard titles.count > 1 else { return [] }
-            let cycling = [KeyChord(.tab), KeyChord(.tab, [.shift])]
-            return query.isEmpty ? cycling + [KeyChord(.left), KeyChord(.right)] : cycling
-        }
-
-        @discardableResult
-        func press(_ chord: KeyChord) -> Bool {
-            guard chords.contains(chord) else { return false }
-            let back = chord == KeyChord(.tab, [.shift]) || chord == KeyChord(.left)
-            selection = (selection + (back ? titles.count - 1 : 1)) % titles.count
-            return true
-        }
-    }
-
     let entries: [MenuEntry]
-    var tabs: Tabs?
     var title: String?
+    /// A step back from the list, drawn as a chevron before its title (a page opened from another).
+    var back: (() -> Void)?
     var search: MenuSearch = .whenLong
+    /// The query, when its presenter keeps it; else the list's own.
+    var query: Binding<String>?
     var height: MenuHeight = .standard
     /// How wide it is: the standard width, or its widest entry's within bounds.
     var width: MenuWidth = .standard
+    /// ⌘↩'s: runs the highlighted entry otherwise than ↩ (and closes its presenter); none, ⌘↩ does nothing.
+    var commit: ((MenuEntry) -> Void)?
     let close: () -> Void
     /// The widest entry's natural width, measured, for `.fitting`.
     @State private var widest: CGFloat = 0
     @State private var plainQuery = ""
-    private var query: String { tabs?.query ?? plainQuery }
-    private var searchText: Binding<String> {
-        guard let tabs else { return $plainQuery }
-        return Binding(get: { tabs.query }, set: { tabs.query = $0 })
-    }
+    private var searchText: Binding<String> { query ?? $plainQuery }
+    private var typed: String { searchText.wrappedValue }
     @State private var selected = 0
     /// The title's and the search field's heights, measured: what the list leaves room for.
     @State private var titleHeight: CGFloat = 0
@@ -81,7 +69,7 @@ struct PitonMenuList: View {
 
     /// When a menu has a search field.
     enum MenuSearch {
-        /// Pickers and model lists, including short tabs.
+        /// Pickers and model lists.
         case always
         /// A bounded set like thinking levels, even with an extra inherited choice.
         case never
@@ -108,6 +96,8 @@ struct PitonMenuList: View {
         case standard
         /// As wide as its widest entry (title and keycaps in full), from `min` to `max`.
         case fitting(min: CGFloat, max: CGFloat)
+        /// A given width: a page of a dialog as wide as its other pages.
+        case fixed(CGFloat)
     }
 
     private var searchable: Bool {
@@ -121,31 +111,26 @@ struct PitonMenuList: View {
     var body: some View {
         sized(
             VStack(alignment: .leading, spacing: 0) {
-                if let tabs {
-                    @Bindable var tabs = tabs
-                    PitonSegmented(
-                        selection: $tabs.selection,
-                        options: Array(tabs.titles.enumerated()).map { ($0.offset, $0.element) }
-                    )
-                    .padding(theme.space.s)
+                if let title {
+                    HStack(spacing: theme.space.s) {
+                        if let back {
+                            Button("Back", systemImage: "chevron.left", action: back)
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.plain)
+                                .foregroundStyle(theme.dim)
+                        }
+                        Text(title)
+                    }
+                    .font(theme.typography.content(.menuRow(.title)))
+                    .foregroundStyle(theme.dim)
+                    .padding(.horizontal, theme.space.m)
+                    .padding(.top, theme.space.s)
+                    .padding(.bottom, theme.space.xs)
                     .onGeometryChange(for: CGFloat.self) {
                         $0.size.height
                     } action: {
                         titleHeight = $0
                     }
-                }
-                if let title {
-                    Text(title)
-                        .font(theme.typography.content(.footnote))
-                        .foregroundStyle(theme.dim)
-                        .padding(.horizontal, theme.space.m)
-                        .padding(.top, theme.space.s)
-                        .padding(.bottom, theme.space.xs)
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.height
-                        } action: {
-                            titleHeight = $0
-                        }
                 }
                 ScrollViewReader { proxy in
                     FittedScroll(min: 0, max: listMax) {
@@ -173,7 +158,7 @@ struct PitonMenuList: View {
                             }
                             if shown.isEmpty {
                                 Text("No matches")
-                                    .font(theme.typography.content(.footnote))
+                                    .font(theme.typography.content(.menuRow(.title)))
                                     .foregroundStyle(theme.dim)
                                     .padding(theme.space.m)
                             }
@@ -186,7 +171,6 @@ struct PitonMenuList: View {
                         proxy.scrollTo(Self.rowID(shown[index].id))
                     }
                 }
-                .id(tabs?.selection)
                 if searchable {
                     PitonDivider()
                     PitonSearchField(placeholder: "Search…", text: searchText, focus: $focus, equals: .field)
@@ -203,9 +187,7 @@ struct PitonMenuList: View {
                 }
             }
         )
-        .pitonShape(.m, fill: theme.color("menu.background"))
-        .compositingGroup()
-        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+        .menuSurface()
         // Without a field the list itself takes the keys. With one, the list stays out of focus: `.focusable(false)`
         // here would also keep the field inside from taking it.
         .modifier(ListFocus(enabled: !searchable && takesKeys, focus: $focus))
@@ -224,14 +206,8 @@ struct PitonMenuList: View {
             await Task.yield()
             focus = target
         }
-        .onChange(of: query) { selected = 0 }
-        // Switching tabs with a query selects the new page's best match, not an unfiltered index.
-        .onChange(of: tabs?.selection, initial: true) {
-            selected = query.isEmpty ? (entries.firstIndex(where: \.chosen) ?? 0) : 0
-        }
-        .tabNavigation { tabs?.press($0) == true }
-        .onKeyPress(.leftArrow) { tabs?.press(KeyChord(.left)) == true ? .handled : .ignored }
-        .onKeyPress(.rightArrow) { tabs?.press(KeyChord(.right)) == true ? .handled : .ignored }
+        .onChange(of: typed) { selected = 0 }
+        .onAppear { selected = typed.isEmpty ? (entries.firstIndex(where: \.chosen) ?? 0) : 0 }
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
         // Esc closes the menu only, wherever its focus is (on iOS the focused list or field sees it first).
@@ -239,9 +215,14 @@ struct PitonMenuList: View {
             close()
             return .handled
         }
-        .onKeyPress(.return) {
+        .onKeyPress(keys: [.return]) { press in
             guard shown.indices.contains(selected) else { return .handled }
-            run(shown[selected])
+            if press.modifiers.contains(.command) {
+                guard let commit else { return .ignored }
+                commit(shown[selected])
+            } else {
+                run(shown[selected])
+            }
             return .handled
         }
     }
@@ -266,12 +247,9 @@ struct PitonMenuList: View {
     private func row(_ entry: MenuEntry, selected: Bool) -> some View {
         PitonRow(entry.title, subtitle: entry.subtitle, systemImage: entry.systemImage, selected: selected) {
             if let shortcut = entry.shortcut { PitonKeycap(shortcut) }
-            if entry.chosen {
-                Image(systemName: "checkmark")
-                    .font(.system(size: theme.typography.points(.caption), weight: .semibold))
-                    .foregroundStyle(theme.accent.fg)
-            }
+            if entry.chosen { MenuCheck() }
         }
+        .text(.menu)
         .foregroundStyle(entry.role == .quiet ? theme.text : entry.role.colors(theme).fg)
     }
 
@@ -281,6 +259,8 @@ struct PitonMenuList: View {
         switch width {
         case .standard:
             content.frame(minWidth: 240, idealWidth: 300)
+        case .fixed(let width):
+            content.frame(width: width)
         case .fitting(let min, let max):
             content
                 .frame(width: Swift.min(Swift.max(widest, min), max))
@@ -300,9 +280,9 @@ struct PitonMenuList: View {
         }
     }
 
-    /// The theme caps the list, not the tabs, title or search field.
+    /// The theme caps the list, not the title or search field.
     private var listMax: CGFloat {
-        let metrics = RowMetrics(theme: theme)
+        let metrics = RowMetrics(theme: theme, text: .menu)
         let inset = 2 * theme.length("row.inset")
         let rows = metrics.height(rows: theme.number("menu.rows.max")) + inset
         let chrome = titleHeight + (searchable ? fieldHeight + theme.borderWidth : 0)
@@ -314,7 +294,7 @@ struct PitonMenuList: View {
     }
 
     private var shown: [MenuEntry] {
-        query.isEmpty ? entries : FuzzyMatch.rank(entries, query: query, title: \.searched)
+        typed.isEmpty || !searchable ? entries : FuzzyMatch.rank(entries, query: typed, title: \.searched)
     }
 
     private func move(_ offset: Int) -> KeyPress.Result {
@@ -340,5 +320,36 @@ struct PitonMenuList: View {
                 content
             }
         }
+    }
+}
+
+extension View {
+    /// A menu's surface: the theme's menu background in its shape, with its shadow; at `width` when given.
+    func menuSurface(width: CGFloat? = nil) -> some View {
+        modifier(MenuSurface(width: width))
+    }
+}
+
+private struct MenuSurface: ViewModifier {
+    let width: CGFloat?
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: width)
+            .pitonShape(.m, fill: theme.color("menu.background"))
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+    }
+}
+
+/// A menu entry's check: what's chosen.
+struct MenuCheck: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: theme.typography.points(.menuRow(.detail)), weight: .semibold))
+            .foregroundStyle(theme.accent.fg)
     }
 }

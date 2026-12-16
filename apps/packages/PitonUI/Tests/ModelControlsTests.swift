@@ -4,57 +4,109 @@ import Testing
 
 @testable import PitonUI
 
-@Test func promptTabsApplyCompleteChoicesAndPinDisplayedDefaults() throws {
-    let list = try JSONDecoder().decode(
-        ModelList.self,
-        from: Data(
-            """
-            {
-              "providers":["p"], "models":[{"provider":"p","id":"a","name":"A","thinking":["off","high"],"default_thinking":"high"}],
-              "default":{"model":{"provider":"p","id":"a"},"thinking":"high"},
-              "profiles":{"work":{"model":{"provider":"p","id":"a"},"thinking":"off","reviewer":{"kind":"follow","thinking":"high"},"titles":"p/title"}}
-            }
-            """.utf8))
-    func menu(_ choice: ModelChoice) -> ModelMenu {
-        let effective = list.effective(choice)
-        return ModelMenu(
-            source: .draft(NewSession(project: "/p").target), choice: choice, list: list,
-            model: effective.model, thinking: effective.thinking)
+private let profilesList = """
+    {
+      "providers":["p"],
+      "models":[
+        {"provider":"p","id":"a","name":"A","thinking":["off","high"],"default_thinking":"high"},
+        {"provider":"p","id":"b","name":"B","thinking":["off","medium","high","xhigh"]}
+      ],
+      "default":{"model":{"provider":"p","id":"a"},"thinking":"high"},
+      "profiles":{
+        "work":{"model":{"provider":"p","id":"a"},"thinking":"off","reviewer":{"kind":"follow","thinking":"high"},"titles":"p/title"},
+        "mixed":{"model":"p/a","thinking":"high","reviewer":{"kind":"fixed","model":"p/b","thinking":"xhigh"},"titles":"p/b"}
+      }
     }
-    let initial = menu(.defaults)
-    guard case .tabs(let models, .always) = initial.models, case .tabs(let levels, .never) = initial.levels else {
-        Issue.record("only model tabs should have search")
-        return
-    }
-    #expect(models.map { $0.0 } == ["Main", "Reviewer", "Profiles"])
-    #expect(levels.map { $0.0 } == ["Main", "Reviewer"])
-    #expect(models[0].1[0].highlighted == true)
-    #expect(models[0].1[0].value.model == .exact(list.models[0].ref))
-    #expect(levels[0].1[1].highlighted == true)
-    #expect(levels[0].1[1].value.thinking == .high)
-    let work = models[2].1[0].value
+    """
+
+private func decodeList(_ json: String) throws -> ModelList {
+    try JSONDecoder().decode(ModelList.self, from: Data(json.utf8))
+}
+
+private func menu(_ list: ModelList, _ choice: ModelChoice, source: ModelSource? = nil) -> ModelMenu {
+    let effective = list.effective(choice)
+    return ModelMenu(
+        source: source ?? .draft(NewSession(project: "/p").target), choice: choice, list: list,
+        model: effective.model, thinking: effective.thinking)
+}
+
+private func spot(_ agent: ModelMenu.Agent, _ setting: ModelMenu.Setting) -> ModelMenu.Spot {
+    ModelMenu.Spot(agent: agent, setting: setting)
+}
+
+private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: ModelMenu.Setting, _ title: String) throws
+    -> ModelMenu.Option
+{
+    try #require(menu.options(spot(agent, setting)).first { $0.title == title })
+}
+
+@Test func agentsAndSettingsFollowTheSource() throws {
+    let list = try decodeList(profilesList)
+    let draft = menu(list, .defaults)
+    #expect(draft.agents == [.main, .reviewer])
+    #expect(draft.settings(.main) == [.model, .thinking])
+    #expect(draft.profiles.map(\.title) == ["mixed", "work"])
+    let failed = SessionState.failed(run: .first, step: .title, error: .title, message: "boom")
+    let retry = menu(list, .defaults, source: .firstRun(1, failed))
+    #expect(retry.agents == [.main, .reviewer, .titles])
+    #expect(retry.settings(.titles) == [.model], "titles have no level")
+    #expect(retry.profiles.count == 2, "a retry offers profiles too")
+    #expect(menu(list, .defaults, source: .live(1)).agents == [.main, .reviewer])
+}
+
+@Test func valuesSayWhatEachAgentHasAndWhatItInherits() throws {
+    let list = try decodeList(profilesList)
+    let plain = menu(list, .defaults)
+    #expect(plain.value(spot(.main, .model)) == .init(text: "A"))
+    #expect(plain.value(spot(.main, .thinking)) == .init(text: "High"))
+    #expect(plain.value(spot(.reviewer, .model)) == .init(text: "Follows Main", inherited: true))
+    #expect(plain.value(spot(.reviewer, .thinking)) == .init(text: "As Main", inherited: true))
+    let fixed = menu(list, ModelChoice(reviewer: .fixed(.pattern("p/b"), nil)))
+    #expect(fixed.value(spot(.reviewer, .model)) == .init(text: "B"))
+    #expect(fixed.value(spot(.reviewer, .thinking)) == .init(text: "Pi Default", inherited: true))
+    let failed = SessionState.failed(run: .first, step: .title, error: .title, message: "boom")
     #expect(
-        work
-            == ModelChoice(
-                model: .exact(list.models[0].ref), thinking: .off, reviewer: .follow(.high), titles: "p/title"))
-    guard case .tabs(let profiles, .always) = menu(work).models else {
-        Issue.record("missing model tabs")
-        return
-    }
-    let fixed = profiles[1].1[1].value
-    guard case .tabs(let fixedLevels, .never) = menu(fixed).levels else {
-        Issue.record("missing levels")
-        return
-    }
-    let pinned = fixedLevels[1].1[2].value
+        menu(list, .defaults, source: .firstRun(1, failed)).value(spot(.titles, .model))
+            == .init(text: "Pi Default", inherited: true))
+}
+
+@Test func profileThenReviewerLevelKeepsMainAndTitles() throws {
+    let list = try decodeList(profilesList)
+    let profiles = menu(list, .defaults).profiles
+    #expect(profiles.map(\.subtitle) == ["A · High", "A · Off"])
+    #expect(profiles.allSatisfy { !$0.chosen })
+    let mixed = profiles[0].choice
+    let applied = menu(list, mixed)
+    #expect(applied.profiles[0].chosen)
+    #expect(
+        applied.breakdown(mixed).map(\.text) == ["A · High", "B · Extra high", "B"])
+    let lowered = try option(applied, .reviewer, .thinking, "Medium").choice
+    #expect(lowered.reviewer == .fixed(.pattern("p/b"), .medium))
+    #expect(lowered.model == mixed.model && lowered.thinking == mixed.thinking && lowered.titles == mixed.titles)
+    #expect(ModelMenu.label(current: nil, list: .loaded(list), choice: lowered, remembered: nil) == "A / High")
+}
+
+@Test func optionsApplyCompleteChoicesAndPinDisplayedDefaults() throws {
+    let list = try decodeList(profilesList)
+    let plain = menu(list, .defaults)
+    let main = plain.options(spot(.main, .model))
+    #expect(main[0].chosen && main[0].choice.model == .exact(list.models[0].ref))
+    let high = try option(plain, .main, .thinking, "High")
+    #expect(high.chosen && high.choice.thinking == .high)
+    #expect(try option(plain, .reviewer, .model, "Follow Main").chosen)
+    #expect(try option(plain, .reviewer, .thinking, "High").choice.reviewer == .follow(.high))
+
+    let fixed = try option(plain, .reviewer, .model, "A").choice
+    #expect(fixed.reviewer == .fixed(.exact(list.models[0].ref), nil))
+    let fixedMenu = menu(list, fixed)
+    #expect(try option(fixedMenu, .reviewer, .thinking, "Pi Default").chosen)
+    let pinned = try option(fixedMenu, .reviewer, .thinking, "High").choice
     #expect(pinned.reviewer == .fixed(.exact(list.models[0].ref), .high))
-    #expect(pinned.titles == work.titles && pinned.thinking == work.thinking)
-    guard case .tabs(let edited, .always) = menu(pinned).models else {
-        Issue.record("missing model tabs")
-        return
-    }
-    #expect(edited[1].1[0].value.reviewer == .follow(nil))
-    #expect(levels[1].1[2].value.reviewer == .follow(.high))
+    // Picking the same reviewer model again keeps its level; Follow Main drops the fixed model.
+    let again = menu(list, pinned)
+    #expect(try option(again, .reviewer, .model, "A").choice.reviewer == pinned.reviewer)
+    #expect(try option(again, .reviewer, .model, "Follow Main").choice.reviewer == .follow(nil))
+    #expect(menu(list, .defaults).options(spot(.titles, .thinking)).isEmpty)
 }
 
 @Test func configuredNamesSurviveThinkingEditsAndPicksKeepProviderBoundaries() throws {
@@ -64,35 +116,103 @@ import Testing
         providers: ["p", "p/team"], models: [short, long], defaults: .init(model: nil, thinking: .off))
     let input = #"{"model":"p/team/a","reviewer":{"kind":"fixed","model":"P/team/a","thinking":"high"}}"#
     let choice = try JSONDecoder().decode(ModelChoice.self, from: Data(input.utf8))
-    let effective = list.effective(choice)
-    #expect(effective.model == long)
+    #expect(list.effective(choice).model == long)
     let signedOut = ModelList(providers: ["p", "p/team"], models: [short], defaults: list.defaults)
     #expect(signedOut.effective(choice).model == nil)
     let excluded = ModelList(providers: ["p"], models: [short], defaults: list.defaults)
     #expect(excluded.effective(choice).model == short)
-    let menu = ModelMenu(
-        source: .draft(NewSession(project: "/p").target), choice: choice, list: list,
-        model: effective.model, thinking: effective.thinking)
-    guard case .tabs(let models, _) = menu.models, case .tabs(let levels, _) = menu.levels else {
-        Issue.record("missing model or thinking tabs")
-        return
-    }
-    #expect(levels[0].1[1].value.model == .pattern("p/team/a"))
-    #expect(levels[1].1[1].value.reviewer == .fixed(.pattern("P/team/a"), .off))
-    #expect(models[1].1[2].highlighted == true)
-    #expect(models[1].1[2].value.reviewer == .fixed(.exact(long.ref), .high))
-    #expect(models[1].1[1].value.reviewer == .fixed(.exact(short.ref), nil))
-    let picked = models[0].1[0].value
+    let shown = menu(list, choice)
+    #expect(shown.options(spot(.main, .thinking))[1].choice.model == .pattern("p/team/a"))
+    #expect(shown.options(spot(.reviewer, .thinking))[1].choice.reviewer == .fixed(.pattern("P/team/a"), .off))
+    let reviewers = shown.options(spot(.reviewer, .model))
+    #expect(reviewers[2].chosen)
+    #expect(reviewers[2].choice.reviewer == .fixed(.exact(long.ref), .high))
+    #expect(reviewers[1].choice.reviewer == .fixed(.exact(short.ref), nil))
+    let picked = shown.options(spot(.main, .model))[0].choice
     #expect(list.effective(picked).model == short)
     let roundTrip = try JSONDecoder().decode(ModelChoice.self, from: JSONEncoder().encode(picked))
     #expect(roundTrip.model == .exact(short.ref))
     #expect(roundTrip.reviewer == choice.reviewer)
 }
 
-/// The model select never shows a configured name before a list says which model it is: it names what an earlier list
-/// named, and shows nothing (a spinner) when no list has yet.
-@Test func modelLabelWaitsForTheListAndNamesWhatItCan() {
-    let opus = ModelOption(provider: "claude-code", id: "opus", name: "Opus", thinking: [.off])
+/// A live session takes a profile whole: its breakdown leaves Titles out, it matches what the session has, and it
+/// can't be chosen when it names a model the session's pi doesn't list.
+@Test func liveProfilesMatchTheSessionAndRefuseMissingModels() throws {
+    let list = try decodeList(profilesList)
+    let narrow = try decodeList(
+        profilesList.replacingOccurrences(of: #""default_thinking":"high"},"#, with: #""default_thinking":"high"}"#)
+            .split(separator: "\n").filter { !$0.contains(#""id":"b""#) }.joined(separator: "\n"))
+    #expect(narrow.models.count == 1 && narrow.profiles.count == 2)
+    func live(_ list: ModelList, reviewer: Reviewer) -> ModelMenu {
+        ModelMenu(
+            source: .live(1), choice: ModelChoice(reviewer: reviewer), list: list, model: list.models[0],
+            thinking: .high)
+    }
+    let session = live(list, reviewer: .fixed(.pattern("p/b"), .xhigh))
+    #expect(session.profiles[0].chosen && session.profiles[0].unavailable == nil)
+    #expect(!session.profiles[1].chosen)
+    #expect(session.breakdown(session.profiles[0].choice).map(\.agent) == [.main, .reviewer])
+    let missing = live(narrow, reviewer: .follow(nil)).profiles
+    #expect(missing[0].unavailable == "Not in this session: p/b")
+    #expect(missing[1].unavailable == nil)
+}
+
+/// The dialog's places and keys: the overview moves by row and cell and opens a cell's list; a pick returns to the
+/// overview where it left, a closing pick (⌘↩) closes, ← and Esc go back; ↩ on a profile applies it and closes. (A
+/// list's ↑↓, ↩, ⌘↩, and search are its `PitonMenuList`'s.)
+@MainActor
+@Test func dialogStepsBetweenTheOverviewAndASettingsList() throws {
+    let list = try decodeList(profilesList)
+    var choice = ModelChoice.defaults
+    var closed = 0
+    let dialog = ModelDialog(
+        place: .overview, menu: menu(list, choice), choose: { choice = $0 }, close: { closed += 1 })
+    #expect(dialog.isFocused(.cell(spot(.main, .model))))
+    #expect(dialog.press(KeyChord(.right)) && dialog.isFocused(.cell(spot(.main, .thinking))))
+    #expect(dialog.press(KeyChord(.down)) && dialog.isFocused(.cell(spot(.reviewer, .thinking))))
+    #expect(dialog.press(KeyChord(.return)) && dialog.place == .list(spot(.reviewer, .thinking)))
+    #expect(!dialog.press(KeyChord(.down)), "a list's own keys are the menu list's")
+    dialog.pick(try option(menu(list, choice), .reviewer, .thinking, "High"), closing: false)
+    #expect(choice.reviewer == .follow(.high))
+    #expect(dialog.place == .overview && dialog.isFocused(.cell(spot(.reviewer, .thinking))), "back where it left")
+    #expect(closed == 0)
+
+    // ← only goes back with nothing typed; a closing pick closes.
+    dialog.menu = menu(list, choice)
+    dialog.open(spot(.main, .model))
+    dialog.query = "b"
+    #expect(!dialog.press(KeyChord(.left)), "← moves the caret while something's typed")
+    dialog.pick(try option(menu(list, choice), .main, .model, "B"), closing: true)
+    #expect(choice.model == .exact(list.models[1].ref) && closed == 1)
+
+    // Esc goes back from a list, and closes from the overview.
+    dialog.open(spot(.main, .thinking))
+    #expect(dialog.query.isEmpty, "a list opens with nothing typed")
+    #expect(dialog.press(KeyChord(.escape)) && dialog.place == .overview && closed == 1)
+    #expect(dialog.press(KeyChord(.escape)) && closed == 2)
+
+    // ↓ past the agents reaches the profiles; ↩ applies one and closes.
+    dialog.menu = menu(list, .defaults)
+    #expect(dialog.press(KeyChord(.down)) && dialog.press(KeyChord(.down)))
+    #expect(dialog.isFocused(.profile("profile:mixed")))
+    #expect(dialog.press(KeyChord(.return)))
+    #expect(choice == list.profiles["mixed"] && closed == 3)
+}
+
+/// A shortcut opens straight into Main's list, even before the models load; going back lands on that cell.
+@MainActor
+@Test func aShortcutOpensMainsListAndGoesBackToItsCell() throws {
+    let list = try decodeList(profilesList)
+    let dialog = ModelDialog(place: .list(spot(.main, .thinking)), menu: nil, choose: { _ in }, close: {})
+    #expect(dialog.place == .list(spot(.main, .thinking)))
+    dialog.menu = menu(list, .defaults)
+    #expect(dialog.press(KeyChord(.left)) && dialog.isFocused(.cell(spot(.main, .thinking))))
+}
+
+/// The label never shows a configured name before a list says which model it is: it names what an earlier list named,
+/// and shows nothing (a spinner) when no list has yet. The level follows once known.
+@Test func labelWaitsForTheListAndNamesWhatItCan() {
+    let opus = ModelOption(provider: "claude-code", id: "opus", name: "Opus", thinking: [.off, .high])
     let list = ModelList(
         providers: ["claude-code"], models: [opus], defaults: .init(model: nil, thinking: .off))
     let configured = ModelChoice(model: .pattern("claude-code/opus"))
@@ -103,14 +223,15 @@ import Testing
     #expect(label(.idle, configured) == nil)
     #expect(label(.loading, configured) == nil)
     #expect(label(.loading, configured, remembered: "Opus") == "Opus")
-    #expect(label(.loaded(list), configured) == "Opus")
-    #expect(label(.loaded(list), unlisted) == "other/model")
-    #expect(label(.loaded(list), .defaults) == "Default model")
+    #expect(label(.loading, ModelChoice(model: configured.model, thinking: .high), remembered: "Opus") == "Opus / High")
+    #expect(label(.loaded(list), configured) == "Opus / Off")
+    #expect(label(.loaded(list), unlisted) == "other/model / Off")
+    #expect(label(.loaded(list), .defaults) == "Default model / Off")
     #expect(label(.failed("offline"), configured) == "claude-code/opus")
     #expect(label(.failed("offline"), configured, remembered: "Opus") == "Opus")
     #expect(label(.failed("offline"), .defaults) == "Default model")
     // A live session's own model shows before its list ever loads; a live state without one keeps the remembered name.
-    #expect(ModelMenu.label(current: (opus, .off), list: .idle, choice: .defaults, remembered: nil) == "Opus")
+    #expect(ModelMenu.label(current: (opus, .high), list: .idle, choice: .defaults, remembered: nil) == "Opus / High")
     #expect(ModelMenu.label(current: (nil, nil), list: .idle, choice: configured, remembered: "Opus") == "Opus")
     // A live session before its state comes: nothing names it (it passes no remembered name), so the spinner shows.
     #expect(ModelMenu.label(current: nil, list: .idle, choice: .defaults, remembered: nil) == nil)

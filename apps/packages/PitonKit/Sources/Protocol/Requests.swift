@@ -57,15 +57,11 @@ public enum Request: Sendable, Hashable {
     case sessionRename(SessionKey, title: String)
     /// The models a session can use, and what it starts with.
     case modelsList(ModelsFor)
-    /// A failed first run's model and thinking level: its retry launches with them.
+    /// A complete model choice: a live session's pi takes it from its next turn; a failed first run's retry launches
+    /// with it.
     case sessionChoose(SessionKey, ModelChoice)
-    /// The model a live session's pi answers with from its next turn.
-    case sessionSetModel(SessionKey, ModelRef)
-    case sessionSetReviewer(SessionKey, Reviewer)
     /// Which workflow gates wait for the user in a session, live or stopped.
     case sessionSetGates(SessionKey, Gates)
-    /// The thinking level a live session's pi uses from its next turn.
-    case sessionSetThinking(SessionKey, ThinkingLevel)
     /// Deletes a session for good: its record and pi's file.
     case sessionDelete(SessionKey)
     /// Deletes a project's pi session file that no record has.
@@ -136,7 +132,7 @@ public enum Request: Sendable, Hashable {
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
-            .sessionChoose, .sessionSetModel, .sessionSetReviewer, .sessionSetGates, .sessionSetThinking,
+            .sessionChoose, .sessionSetGates,
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
@@ -294,24 +290,10 @@ public enum Request: Sendable, Hashable {
             if case .object(let chosen) = choice.json {
                 for (name, value) in chosen { fields[name] = value }
             }
-        case .sessionSetReviewer(let key, let reviewer):
-            fields["type"] = .string("session.set_reviewer")
-            session(key)
-            if case .object(let choice) = ModelChoice(reviewer: reviewer).json {
-                fields["reviewer"] = choice["reviewer"]
-            }
         case .sessionSetGates(let key, let gates):
             fields["type"] = .string("session.set_gates")
             session(key)
             fields["gates"] = gates.json
-        case .sessionSetModel(let key, let model):
-            fields["type"] = .string("session.set_model")
-            session(key)
-            fields["model"] = .object(["provider": .string(model.provider), "id": .string(model.id)])
-        case .sessionSetThinking(let key, let level):
-            fields["type"] = .string("session.set_thinking")
-            session(key)
-            fields["level"] = .string(level.rawValue)
         case .sessionDelete(let key):
             fields["type"] = .string("session.delete")
             session(key)

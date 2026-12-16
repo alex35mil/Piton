@@ -114,6 +114,10 @@ pub enum RouteError {
     /// The parent's chat an Epic's or parent Task's first prompt went to refused it.
     #[error("{error}")]
     Chat { error: crate::chat::ChatError },
+    /// A live session's pi didn't take a model or thinking level (`session.choose`): its message, or why the model
+    /// couldn't be found.
+    #[error("{message}")]
+    ModelChange { message: String },
     #[error("{message}")]
     State { message: String },
     /// An image wasn't attached, or isn't there.
@@ -816,12 +820,59 @@ impl Daemon {
         Ok(())
     }
 
-    /// Changes a failed first run's model and thinking level: its retry launches with them. Refused in any other state
-    /// (a live session changes its pi's with `session.set_model` and `session.set_thinking`).
+    /// Applies a complete model choice (a profile, or one agent's setting changed in it). A live session's pi takes
+    /// Main's model, then its level (so pi clamps to the new model), and the record takes the reviewer; titles don't
+    /// apply once a session runs. A failed first run saves it for its retry. Refused in any other state.
     pub async fn choose_model(&self, key: SessionKey, choice: crate::pi::models::ModelChoice) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
-        self.transition(key, Event::Choose(choice))?;
-        crate::log!("session {key}: its first run's model changed");
+        match self.live_model_source(key) {
+            Some(handle) => {
+                let record = self.record(key)?;
+                self.apply_main(&record, &handle, &choice)
+                    .await
+                    .map_err(|e| RouteError::ModelChange { message: e.to_string() })?;
+                self.update(key, |record| {
+                    let changed = record.reviewer != choice.reviewer;
+                    record.reviewer = choice.reviewer.clone();
+                    changed
+                })?;
+                crate::log!("session {key}: its model choice changed");
+            }
+            None => {
+                self.transition(key, Event::Choose(choice))?;
+                crate::log!("session {key}: its first run's model changed");
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets a choice's Main model and level on a session's running pi, the model first: a name is resolved as its
+    /// launch would (discovering one with several slashes in the session's workspace). What the choice leaves unset
+    /// stays as pi has it.
+    async fn apply_main(
+        &self,
+        record: &Record,
+        handle: &SessionHandle,
+        choice: &crate::pi::models::ModelChoice,
+    ) -> std::result::Result<(), StepError> {
+        if let Some(model) = choice.model.as_deref() {
+            let model = model
+                .resolve(async |pattern| {
+                    let workspace = record.workspace().ok_or_else(|| LaunchError::NotADirectory {
+                        path: record.project.clone(),
+                    })?;
+                    self.prepare_session(&workspace, record.runtime)
+                        .await?
+                        .main_model(&self.agent_tokens, pattern)
+                        .await
+                })
+                .await
+                .map_err(|e| StepError::Launch { message: e.to_string() })?;
+            Self::first_command(handle, ViewCommand::SetModel(model)).await?;
+        }
+        if let Some(level) = choice.thinking {
+            Self::first_command(handle, ViewCommand::SetThinking(level)).await?;
+        }
         Ok(())
     }
 
@@ -1331,27 +1382,7 @@ impl Daemon {
             && let Some(choice) = first.placement.choice()
             && let Some(handle) = self.session(key)
         {
-            let apply = async {
-                if let Some(model) = choice.model.as_deref() {
-                    let model = model
-                        .resolve(async |pattern| {
-                            let workspace = first.workspace().ok_or_else(|| LaunchError::NotADirectory {
-                                path: first.project.clone(),
-                            })?;
-                            self.prepare_session(&workspace, first.runtime)
-                                .await?
-                                .main_model(&self.agent_tokens, pattern)
-                                .await
-                        })
-                        .await
-                        .map_err(|e| StepError::Launch { message: e.to_string() })?;
-                    Self::first_command(&handle, ViewCommand::SetModel(model)).await?;
-                }
-                if let Some(level) = choice.thinking {
-                    Self::first_command(&handle, ViewCommand::SetThinking(level)).await?;
-                }
-                Ok(())
-            };
+            let apply = self.apply_main(&first, &handle, choice);
             if let Err(error) = tokio::time::timeout(PROMPT_TIMEOUT, apply)
                 .await
                 .unwrap_or(Err(StepError::TimedOut {

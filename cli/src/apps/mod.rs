@@ -432,23 +432,19 @@ fn handle(
             let daemon = daemon.clone();
             route(async move { daemon.rename_session(session, &title).await })
         }
-        ViewRequest::ModelsList(ModelsFor::Session { session }) => match daemon.live_model_source(session) {
-            // A live session's pi knows its models.
-            Some(handle) => view_command(Ok(handle), watcher, ViewCommand::Models),
-            None => {
-                let daemon = daemon.clone();
-                Handled::Later(
-                    async move {
-                        daemon
-                            .session_models(session)
-                            .await
-                            .map(|list| json!(list))
-                            .map_err(|e| e.to_string())
-                    }
-                    .boxed(),
-                )
-            }
-        },
+        ViewRequest::ModelsList(ModelsFor::Session { session }) => {
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    daemon
+                        .session_models(session)
+                        .await
+                        .map(|list| json!(list))
+                        .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
+        }
         ViewRequest::ModelsList(ModelsFor::Target { target }) => {
             let daemon = daemon.clone();
             Handled::Later(

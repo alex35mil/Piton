@@ -338,7 +338,8 @@ defaults:
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
-- **`prompt.`:** `change_model` (⇧⌘M), `change_thinking` (⇧⌘T), `attach_images` (⇧⌘A), `select_images` (⇧⌘I),
+- **`prompt.`:** `open_models` (⇧⌘M: the model control's overview), `change_model` and `change_thinking` (no key: the
+  model control straight in Main's model or thinking list), `attach_images` (⇧⌘A), `select_images` (⇧⌘I),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
   works), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
@@ -409,7 +410,7 @@ family lists, weights `regular`, `medium`, `semibold`, `bold`, and a keyword tok
 its overlay when the gap allows. Palettes and the theme don't reference each other.
 
 Text sizes start at `font.body.size`: the text styles (`font.headline.size`, `font.callout.size`, and the rest) derive
-from it and are shared by every screen, so setting one changes every text drawn in it. Five kinds of text also have
+from it and are shared by every screen, so setting one changes every text drawn in it. Six kinds of text also have
 a size of their own, derived from the base, so each can change alone (built in, at the base of 16; where the Mac's
 differs, the built-in theme sets it a point smaller, in its `mac` section):
 
@@ -420,7 +421,9 @@ differs, the built-in theme sets it a point smaller, in its `mac` section):
   and notes keep their proportion to it, in whole points);
 - `conversation.message.text.size` (16): a message's text, its inline code, headings, and tables;
 - `conversation.code.text.size` (13): code blocks in messages and a tool call's diff; a tool's input and output keep their
-  proportion to it.
+  proportion to it;
+- `menu.row.text.size` (13): a menu's entries (a select's options, a picker's ⌘K actions, the model control's
+  choices); their second lines keep their proportion to it.
 
 The icons beside each follow it. Spacing stays on `font.body.size`. Set one as a number, or as an expression on the
 base (`"{font.body.size} * 1.1"`) to keep following it.
@@ -608,12 +611,16 @@ on its own at startup. If it is missing or multiple files register the provider,
 or fix the extension settings and reload pi. If the provider would send the review to a different address
 after sign-in, Piton stops the review. Piton does not write pi's settings.
 
-Model and Thinking have Main and Reviewer tabs. Type a model name on Main and switch to Reviewer to keep
-filtering by the same text. Thinking has no search. In both dropdowns ⇥ and ⇧⇥ cycle tabs. → and ← also switch
-tabs when the field is empty, otherwise they move the caret. Esc and ⌘W close the dropdown.
-The model dropdown's Profiles tab applies a complete profile to a new prompt. Drafts keep their choices;
+The prompt box has one model control, labeled with Main's model and level. It opens an overview: a row per agent
+(Main, Reviewer) with its model and its thinking level, then your profiles. Choose a model or level to open its list;
+picking one returns to the overview, so you can change Reviewer's model and then its level in one go. ↑↓ move between
+rows, ←→ between a row's model and level, ↩ opens a list, picks in it, or applies a profile (and closes). In a list,
+type to search models, ⌘↩ picks and closes, and ← or Esc goes back. Esc on the overview, ⌘W, or a click outside
+closes it. A profile applies all of its choices, to a new prompt or a running session alike (a running session keeps
+its title, and a profile naming a model that session can't use is shown but can't be chosen); the highlighted one
+shows what it sets for each agent. Drafts keep their choices;
 changing defaults doesn't retarget them or change an existing session. A live reviewer edit applies next review, not during a report correction.
-If title generation fails, use the model dropdown's Titles tab to change the saved title model before retrying.
+If title generation fails, the overview has a Titles row: change the saved title model there before retrying.
 
 A repository's committed `config.toml` can set checkout or sandbox, never host. Its model selections and profiles
 are grants subject to repository trust. Only your global, parent-folder or local files may default to host.

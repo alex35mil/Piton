@@ -456,21 +456,9 @@ public actor Connection {
         try await send(.sessionChoose(session, choice))
     }
 
-    public func setReviewer(_ session: SessionKey, _ reviewer: Reviewer) async throws {
-        try await send(.sessionSetReviewer(session, reviewer))
-    }
-
     /// Sets which workflow gates wait for the user in a session, live or stopped. A chat's session follows its chat's.
     public func setGates(_ session: SessionKey, _ gates: Gates) async throws {
         try await send(.sessionSetGates(session, gates))
-    }
-
-    public func setModel(_ session: SessionKey, _ model: ModelRef) async throws {
-        try await send(.sessionSetModel(session, model))
-    }
-
-    public func setThinking(_ session: SessionKey, _ level: ThinkingLevel) async throws {
-        try await send(.sessionSetThinking(session, level))
     }
 
     public func delete(_ session: SessionKey) async throws {

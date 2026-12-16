@@ -839,7 +839,7 @@ private let decoder = JSONDecoder()
     #expect(chatGates["chat"] == .integer(3))
     #expect(chatGates["gates"]?["plan"] == .bool(true))
     let reviewer = Reviewer.fixed(.exact(ModelRef(provider: "faux", id: "review")), .high)
-    let update = Request.sessionSetReviewer(7, reviewer).json(id: "review")
+    let update = Request.sessionChoose(7, ModelChoice(reviewer: reviewer)).json(id: "review")
     #expect(update["reviewer"]?["model"]?["id"]?.string == "review")
     #expect(update["reviewer"]?["thinking"]?.string == "high")
     // A chosen model and level travel with the target, and back.
@@ -854,16 +854,16 @@ private let decoder = JSONDecoder()
             "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
             "choice": choice ?? .null, "gates": Gates.defaults.json,
         ]).decode(DraftTarget.self) == chosen.target)
-    // Model requests: listing for a session or a target, a failed run's choice, a live session's model and level.
+    // Model requests: listing for a session or a target, and a complete choice (a live session's or a failed run's).
     #expect(Request.modelsList(.session(3)).json(id: "m")["session"] == .integer(3))
     #expect(Request.modelsList(.target(chosen.target)).json(id: "m")["target"]?["kind"]?.string == "new_session")
     let choose = Request.sessionChoose(3, ModelChoice(thinking: .high)).json(id: "m")
     #expect(choose["type"]?.string == "session.choose")
     #expect(choose["thinking"]?.string == "high" && choose["model"] == nil)
-    let setModel = Request.sessionSetModel(3, ModelRef(provider: "faux", id: "faux-1")).json(id: "m")
-    #expect(setModel["model"] == .object(["provider": .string("faux"), "id": .string("faux-1")]))
-    #expect(setModel["id"]?.string == "m", "the request's id, not the model's")
-    #expect(Request.sessionSetThinking(3, .xhigh).json(id: "m")["level"]?.string == "xhigh")
+    let exact = Request.sessionChoose(3, ModelChoice(model: .exact(ModelRef(provider: "faux", id: "faux-1"))))
+        .json(id: "m")
+    #expect(exact["model"] == .object(["provider": .string("faux"), "id": .string("faux-1")]))
+    #expect(exact["id"]?.string == "m", "the request's id, not the model's")
     #expect(
         Request.draftSave(key: "d2", target: .session(7), text: "x", at: 1).json(id: "s")["target"]
             == .object(["kind": .string("session"), "session": .integer(7)]))

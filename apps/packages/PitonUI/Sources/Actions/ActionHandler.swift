@@ -205,7 +205,7 @@ public final class ActionHandler {
             .runCommand:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
-        case .changeModel, .changeThinking, .attachImages, .selectImages: return modals.isEmpty
+        case .openModels, .changeModel, .changeThinking, .attachImages, .selectImages: return modals.isEmpty
         case .changeCheckout, .changeRuntime:
             guard case .newSession = selected else { return false }
             return modals.isEmpty
@@ -257,8 +257,9 @@ public final class ActionHandler {
         case .switchSession: switchingSession = true
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
-        case .changeModel: promptRequests.model += 1
-        case .changeThinking: promptRequests.thinking += 1
+        case .openModels: promptRequests.models.open(.overview)
+        case .changeModel: promptRequests.models.open(.list(ModelMenu.Spot(agent: .main, setting: .model)))
+        case .changeThinking: promptRequests.models.open(.list(ModelMenu.Spot(agent: .main, setting: .thinking)))
         case .changeCheckout: promptRequests.checkout += 1
         case .changeRuntime: promptRequests.runtime += 1
         case .attachImages: promptRequests.images += 1
@@ -401,10 +402,10 @@ public final class ActionHandler {
     /// over it, takes the picker's keys.
     private var pickers: [(id: UUID, model: PickerModel, close: () -> Void)] = []
 
-    /// A dropdown underneath another modal never takes its keys.
-    var activeMenuTabs: PitonMenuList.Tabs? {
+    /// The open menu's own keys, while it's the topmost modal: a menu underneath another never takes them.
+    var activeMenuKeys: (any MenuKeys)? {
         guard let menu, modals.topID == menu.id, !ShortcutRecording.shared.isRecording else { return nil }
-        return menu.tabs
+        return menu.keys
     }
 
     /// The picker the keys go to: the last opened, when it's the topmost modal.
@@ -648,8 +649,8 @@ struct PromptBoxState: Equatable {
 
 /// Requests from the keys for the prompt box on screen: each count's change opens that control.
 struct PromptRequests: Equatable {
-    var model = 0
-    var thinking = 0
+    /// The model control's dialog: its overview, or one of Main's lists.
+    var models = ModelMenuOpening()
     var checkout = 0
     var runtime = 0
     var images = 0
@@ -664,6 +665,17 @@ struct PromptRequests: Equatable {
     struct Send: Equatable {
         let mode: SendMode
         let count: Int
+    }
+}
+
+/// A key's request to open the prompt's model control: each new count opens it at `place`.
+struct ModelMenuOpening: Equatable {
+    private(set) var count = 0
+    private(set) var place: ModelDialog.Place?
+
+    mutating func open(_ place: ModelDialog.Place) {
+        self.place = place
+        count += 1
     }
 }
 
