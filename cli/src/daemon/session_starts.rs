@@ -554,10 +554,14 @@ impl Daemon {
                 Err(_) => false,
             }
         };
-        let first = unused.then_some(choice);
+        let first = unused.then(|| choice.clone());
         let chat = self.start_in_parent_chat(project, item, text, None, first).await?;
         if unused && let Err(e) = lock(&self.state).set_chat_gates(chat, gates) {
             crate::log!("chat {chat}: can't keep the gates it was started with: {e}");
+        }
+        // Its next sessions run with the models it was started with, as its gates stay.
+        if unused && let Err(e) = self.keep_chat_models(chat, &choice) {
+            crate::log!("chat {chat}: can't keep the models it was started with: {e}");
         }
         Ok(chat)
     }

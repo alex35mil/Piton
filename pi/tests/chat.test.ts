@@ -32,7 +32,14 @@ const read = (files: Partial<ResolvedProjectAgent>) => (): ProjectAgentFiles => 
 const none = read({})
 import { cut, summaryText, type CutDetails } from "../extensions/chat/safety-net.ts"
 import { registerStartTools } from "../extensions/chat/starts.ts"
-import { gapText, localTime, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
+import { gapText, localTime, STAMP, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
+
+/** The stamp cases the daemon reads back too (`cli/src/chat/stamp.rs`). */
+const stampCases = JSON.parse(fs.readFileSync(new URL("./fixtures/chat-stamps.json", import.meta.url), "utf-8")) as {
+    pattern: string
+    stamp: string
+    cases: { typed: string; stamped: string; by: "extension" | "pi" }[]
+}
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -70,7 +77,7 @@ function rotating(overrides: Partial<Extract<ChatSettings, { kind: "rotating" }>
     return {
         kind: "rotating",
         idle_gap: 30 * MINUTE,
-        token_budget: 30_000,
+        token_budget: { kind: "tokens", tokens: 30_000 },
         carry_over: { exchanges: 2, max_chars: 2000 },
         stamps: true,
         history_search: { state: "on", hits: 5, max_chars: 400 },
@@ -117,6 +124,16 @@ describe("chat extension", () => {
             assert.ok(stamped("hello", now, undefined).startsWith("[2026-12-14 15:20"))
             assert.ok(stamped("hello", now, undefined).endsWith("]\nhello"))
             assert.ok(stamped("/skill:task go", now, undefined).startsWith("/skill:task go\n[2026-12-14 15:20"))
+        })
+
+        it("writes the stamps the daemon reads back", () => {
+            const now = new Date(2026, 11, 14, 15, 20)
+            assert.equal(stampCases.pattern, STAMP)
+            assert.match(stampCases.stamp, new RegExp(`^${STAMP}$`))
+            const line = stamp(now, now.getTime() - 2 * HOUR)
+            for (const c of stampCases.cases.filter((c) => c.by === "extension")) {
+                assert.equal(stamped(c.typed, now, now.getTime() - 2 * HOUR), c.stamped.replace(stampCases.stamp, line))
+            }
         })
 
         it("leaves queued input to its hand-over and never stamps twice", () => {
@@ -345,6 +362,12 @@ describe("chat extension", () => {
             assert.deepEqual(parent.tools, ["forget", "remember"])
             assert.ok(!parent.events.includes("turn_end") && !parent.events.includes("before_agent_start"))
             assert.ok(parent.events.includes("input"))
+        })
+
+        it("leaves a chat whose budget is the model's window to pi's compaction: no turn_end cut", () => {
+            const window = registered(rotating({ token_budget: { kind: "window" } }))
+            assert.ok(!window.events.includes("turn_end"))
+            assert.ok(window.events.includes("before_agent_start"), "it still carries the last session over")
         })
 
         it("tells every chat its role, one per scope", () => {

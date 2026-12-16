@@ -102,6 +102,14 @@ private struct KeyDispatch: ViewModifier {
                                 return true
                             }
                         }
+                        // In the floating chat's box, Esc cancels an edit of a queued message before it closes the chat.
+                        if chord == KeyChord(.escape), !composing, handler.screenUncovered,
+                            handler.floatingModal != nil,
+                            handler.canRun(.cancelEdit, on: handler.path)
+                        {
+                            handler.perform(.cancelEdit, on: handler.path)
+                            return true
+                        }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
                             handler.modals.closeTop()

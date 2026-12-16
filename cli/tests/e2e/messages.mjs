@@ -392,6 +392,30 @@ const tests = {
         c.close();
     },
 
+    async "a child's notice never wakes its parent: it waits for the parent's next run"(ctx) {
+        const c = viewClient(ctx);
+        const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
+        const pi = await channelOf(c, task.key);
+        await recordEpic(ctx, pi, pi);
+        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const chat = (await c.req("chat.open", { scope })).chat;
+        await c.req("chat.send", { chat, message_id: "a", text: "hello" });
+        const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
+        const key = opened.session.key;
+        await c.req("session.watch", { session: key });
+        // A Status change: a notice, listed as waiting; the idle chat runs nothing for it.
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.messages_waiting === 1, "the notice isn't listed as waiting");
+        await sleep(2000);
+        assert.equal((await c.req("chat.open", { scope })).session.status, "idle", "no run for a notice");
+        assert.equal(agentMessages(c, key).length, 0, "not delivered yet");
+        // The user's next message runs the chat: the notice goes at that run's end.
+        await c.req("chat.send", { chat, message_id: "b", text: "again" });
+        const delivered = await until(() => agentMessages(c, key), (found) => found.length > 0, "the notice never arrived", 60000);
+        assert.match(delivered[0].messages[0].text, /Status is now In Review/);
+        c.close();
+    },
+
     async "a message to a chat past its idle gap starts a new session first, as the user's would"(ctx) {
         const c = viewClient(ctx);
         // The project's chat starts a session for work the user asked for; that session's parent is the chat.

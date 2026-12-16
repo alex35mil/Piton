@@ -93,6 +93,9 @@ pub enum ControlRequest {
         /// Delete despite uncommitted changes or unpushed commits.
         #[serde(default)]
         force: bool,
+        /// Delete a parent's worker with its children's workers (refused with their names without it).
+        #[serde(default)]
+        with_children: bool,
         /// How the source is fast-forwarded afterwards when the update changes protected files.
         #[serde(default)]
         update: crate::project::update::DeleteUpdate,

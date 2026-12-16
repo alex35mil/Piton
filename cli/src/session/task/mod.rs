@@ -160,7 +160,8 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         super::Numbering::Session => View::new(spec.key),
         super::Numbering::Chat { base, earlier } => {
             let mut view = View::numbered_from(spec.key, base);
-            view.set_earlier(earlier);
+            // No watcher yet: nothing to tell.
+            let _ = view.set_earlier(earlier);
             view
         }
     };
@@ -626,7 +627,14 @@ impl SessionTask {
                 let _ = reply.send(Ok(self.view.conversation_history(before, limit)));
             }
             SessionCmd::NumberNextFrom { base } => self.view.number_next_from(base),
-            SessionCmd::Earlier(earlier) => self.view.set_earlier(earlier),
+            SessionCmd::Earlier(earlier) => {
+                // A rotation's new conversation is rebuilt (and sent) before the chain says the old one is earlier
+                // history: watchers had a snapshot with nothing before it, so an empty one stayed empty. A reset sends
+                // each a snapshot that says there's more.
+                if self.view.set_earlier(earlier) {
+                    self.broadcast(vec![view::Change::Reset]);
+                }
+            }
             SessionCmd::ToolOutput { call_id, reply } => {
                 let _ = reply.send(
                     self.view

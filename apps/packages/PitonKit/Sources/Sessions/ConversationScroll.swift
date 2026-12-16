@@ -403,7 +403,9 @@ public struct ConversationScroll: Sendable, Equatable {
             case .loading: break
             case .none, .available, .failed: history = more ? .available : .none
             }
-            return nil
+            // History that came while the conversation shows (a chat's earlier session, once its rotation is recorded):
+            // the top may already be near, with nothing scrolling to ask for it.
+            return loadIfNear()
         case .loadedEarlier(let load):
             switch load {
             case .loaded(let more): history = more ? .available : .none

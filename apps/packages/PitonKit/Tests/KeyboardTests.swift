@@ -116,8 +116,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.resolve(try seq("escape"), on: conversation) != .action(.closeInspector))
     #expect(KeymapContext.inspector.path == [.app, .inspector])
     #expect(AppAction.closeInspector.context == .inspector)
-    // ⌘W is the window menu's on the Mac: no binding takes it (the window closes the Inspector before the keymap).
-    #expect(ClientDevice.mac.reservedChords.contains(try chord("command+w")))
+    // ⌘W is the window menu's on the Mac: a binding may take it over, but the window closes the Inspector before the
+    // keymap.
+    #expect(ClientDevice.mac.owner(of: try chord("command+w")) == .standard("Close"))
 }
 
 @Test func theDaemonsBlocksDecode() throws {
@@ -142,14 +143,23 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         ])
 }
 
-/// Every default runs in its context, isn't reserved or a plain key where text is typed, and clashes with nothing, on
-/// every device; every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions
-/// and has no key unless the user binds one.
-@Test func theDefaultsAreValid() {
+/// Every default runs in its context, isn't the system's or a plain key where text is typed, and clashes with nothing,
+/// on every device; only Open Gates' ⇧⌘G takes a standard command's key over (Find Previous, which Piton doesn't
+/// have). Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
+/// no key unless the user binds one.
+@Test func theDefaultsAreValid() throws {
+    let takenOver: Set<KeySequence> = [try seq("shift+command+g")]
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
         for path in KeymapContext.allCases.map(\.path) {
-            let unclean = keymap.resolved(on: path).filter { !$0.issues.isEmpty }
+            let unclean = keymap.resolved(on: path).filter { entry in
+                entry.issues.contains { issue in
+                    switch issue {
+                    case .takesStandard: !takenOver.contains(entry.binding.sequence)
+                    case .outsideContext, .systemKey, .fieldKey, .prefixClash, .unmarkedOverride: true
+                    }
+                }
+            }
             #expect(unclean.isEmpty, "\(device) \(path): \(unclean.map { "\($0.binding) \($0.issues)" })")
         }
     }
@@ -158,7 +168,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             if case .action(let action) = binding.action { return action }
             return nil
         })
-    // Copy Inspected's default is ⌘C, the Edit menu's: reserved, so the window answers it, not a binding. A picker
+    // Copy Inspected's default is ⌘C, the Edit menu's: the window answers it while the Inspector is open, not a binding. A picker
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M).
@@ -331,7 +341,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         return keymap.resolved(on: path).filter { $0.binding.sequence == wanted }.flatMap(\.issues)
     }
     #expect(try issues("j", window) == [.fieldKey(.types)])
-    #expect(try issues("command+c", window) == [.reserved])
+    // A standard command's key: bound, taking it over, with a warning; the system's: not bound.
+    #expect(try issues("command+c", window) == [.takesStandard("Copy")])
     #expect(try issues("command+k", conversation) == [.outsideContext])
     // A user binding taking a default's key in a deeper context, without `override`: bound, with a warning.
     #expect(try issues("command+n", list) == [.unmarkedOverride(.startSession)])
@@ -402,9 +413,12 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         keymap.check(try seq("command+p"), for: .startSession, in: .app, device: .ipad)
             == .conflict(.openCommandPalette, .app, .ipad))
-    // ⌘E is reserved on the Mac only.
+    // ⌘E is a standard command's on the Mac only: a binding may take it over there too. ⌘Space is the system's.
     #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, device: .ipad) == .ok)
-    #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, device: nil) == .reserved(.mac))
+    #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, device: nil) == .ok)
+    #expect(keymap.check(try seq("command+space"), for: .startSession, in: .app, device: nil) == .systemKey(.mac))
+    // Text editing's keys stay the system's on iOS: its shortcuts are registered with the system.
+    #expect(keymap.check(try seq("command+c"), for: .startSession, in: .app, device: .iphone) == .systemKey(.iphone))
     #expect(keymap.check(try seq("k"), for: .startSession, in: .app, device: nil) == .fieldKey(.types))
     #expect(keymap.check(try seq("j"), for: .selectNextSession, in: .sessionList, device: nil) == .ok)
     #expect(keymap.check(try seq("command+k"), for: .changeModel, in: .app, device: nil) == .outsideContext)
@@ -500,8 +514,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         AppAction.available(on: window, device: .mac) == [
             .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
             .startSessionFromTrackerInCurrentProject, .renameSession, .stopSession, .clearContext, .editChatMemory,
-            .openFloatingChat, .refreshCredentials, .openCommandPalette, .switchSession, .selectNextSession,
-            .selectPreviousSession,
+            .openFloatingChat, .openAppChat, .refreshCredentials, .openCommandPalette, .switchSession,
+            .selectNextSession, .selectPreviousSession,
         ])
     #expect(AppAction.available(on: [.app, .conversation, .prompt], device: .mac).contains(.changeModel))
     #expect(!AppAction.available(on: list, device: .mac).contains(.changeModel))
@@ -619,7 +633,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.resolve(try seq("return"), on: prompt) == .action(.sendOrSteer))
     #expect(keymap.resolve(try seq("option+return"), on: prompt) == .action(.sendOrFollowUp))
     #expect(keymap.resolve(try seq("shift+return"), on: prompt) == .unbound, "⇧↩ breaks the line")
-    #expect(keymap.resolved(on: prompt).flatMap(\.issues).isEmpty)
+    #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
     #expect(
         keymap.check(try seq("return"), for: .sendOrFollowUp, in: .prompt, device: nil)
             == .conflict(.sendOrSteer, .prompt, .mac))
@@ -637,7 +651,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     let prompt: [KeymapContext] = [.app, .conversation, .prompt]
     #expect(keymap.resolve(try seq("up"), on: prompt) == .action(.editLastQueued))
     #expect(keymap.resolve(try seq("up"), on: [.app, .conversation]) == .unbound, "only in the box")
-    #expect(keymap.resolved(on: prompt).flatMap(\.issues).isEmpty)
+    #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
     #expect(keymap.check(try seq("down"), for: .editLastQueued, in: .prompt, device: nil) == .ok)
     // Another action on ↑ in the box would take the caret's key: refused.
     #expect(keymap.check(try seq("up"), for: .changeModel, in: .prompt, device: nil) == .fieldKey(.moves))
@@ -654,5 +668,5 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     let prompt: [KeymapContext] = [.app, .conversation, .prompt]
     #expect(keymap.resolve(try seq("escape"), on: prompt) == .action(.cancelEdit))
     #expect(keymap.resolve(try seq("escape"), on: [.app, .conversation]) == .unbound, "only in the box")
-    #expect(keymap.resolved(on: prompt).flatMap(\.issues).isEmpty)
+    #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
 }

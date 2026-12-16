@@ -1,0 +1,158 @@
+import PitonKit
+import SwiftUI
+
+/// The heading of a session's or a chat's screen on the Mac: its project in small text over its title, and its menu,
+/// in the conversation column, so the title starts where the conversation and the box do and the menu ends where they
+/// end. It's the detail's top row (`WindowHeader`, the window having no title bar), over the conversation and the
+/// widgets' panel alike, level with the sidebar's row, and it drags the window. A screen names its heading
+/// (`.sessionHeading`); the detail draws it (`DetailHeading`). A standalone session's project is its own; a parent's
+/// chat (an Epic, a parent Task) names its project too; a project's chat and the app's name theirs already, and show the
+/// title alone. iOS keeps the navigation bar (its back button on the phone): `SessionView` and `ChatView` put the title
+/// there instead.
+struct SessionHeading: View {
+    let project: String?
+    let title: String
+    let menu: AnyView
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    var body: some View {
+        HStack(alignment: .center, spacing: theme.space.s) {
+            VStack(alignment: .leading, spacing: 1) {
+                if let project {
+                    Text(project)
+                        .font(typography.content(.caption))
+                        .foregroundStyle(theme.dim)
+                        .lineLimit(1)
+                }
+                // Apart from the conversation's text under it: larger and heavier than a message.
+                Text(title)
+                    .font(typography.content(.headline).weight(.semibold))
+                    .foregroundStyle(theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: theme.space.m)
+            menu
+        }
+        // The cards' and the box's inset in the column, so the title and the menu line up with them.
+        .padding(.horizontal, theme.space.l)
+        .inConversationColumn()
+    }
+
+    /// A project's name, from its source checkout's path.
+    static func projectName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
+}
+
+/// What a screen puts in the detail's heading: its project, its title, and its menu.
+struct HeadingContent: Equatable {
+    let id: String
+    let project: String?
+    let title: String
+    let menu: AnyView
+
+    static func == (a: HeadingContent, b: HeadingContent) -> Bool {
+        a.id == b.id && a.project == b.project && a.title == b.title
+    }
+}
+
+/// The shown screen's heading, handed up to the detail's top row.
+struct HeadingKey: PreferenceKey {
+    static var defaultValue: HeadingContent? { nil }
+    static func reduce(value: inout HeadingContent?, nextValue: () -> HeadingContent?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// How far the shown conversation is scrolled from its top, in points: the fade under the heading grows with it, so the
+/// first message isn't cut while it's at the top. None for a screen without a conversation, which gets no fade.
+struct ScrolledFromTopKey: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = value ?? nextValue()
+    }
+}
+
+extension View {
+    /// This screen's heading (the Mac's detail draws it, over the conversation and the widgets): its project, title,
+    /// and menu. `id` tells two screens' menus apart (a session's key, a chat's id).
+    func sessionHeading<Menu: View>(
+        id: String, project: String?, title: String, @ViewBuilder menu: () -> Menu
+    ) -> some View {
+        preference(
+            key: HeadingKey.self, value: HeadingContent(id: id, project: project, title: title, menu: AnyView(menu())))
+    }
+}
+
+#if os(macOS)
+    /// The Mac's detail under its top row: the shown screen's heading (`HeadingKey`) laid out on the conversation column
+    /// the layout gives, or an empty row for a screen with none (a new session's, no selection), so every screen's
+    /// content starts at the same height. While the sidebar is hidden it leaves the traffic lights and the sidebar's
+    /// toggle room.
+    struct DetailHeading<Content: View>: View {
+        let column: ConversationColumn
+        /// The conversation's area's width, from the detail's leading edge: the panel starts after it.
+        let conversationArea: CGFloat
+        let sidebarShown: Bool
+        @ViewBuilder var content: () -> Content
+        @State private var heading: HeadingContent?
+        /// How far the conversation is scrolled from its top (`ScrolledFromTopKey`).
+        @State private var scrolled: CGFloat?
+        @Environment(\.theme) private var theme
+
+        var body: some View {
+            VStack(spacing: 0) {
+                // The heading keeps to the conversation column whatever's at the row's leading end: the traffic lights
+                // and the toggle (the sidebar hidden) sit over the row, not before the heading.
+                WindowHeader(toggle: !sidebarShown) {
+                    if let heading {
+                        SessionHeading(project: heading.project, title: heading.title, menu: heading.menu)
+                            .environment(\.conversationColumn, column)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                }
+                content()
+                    .onPreferenceChange(HeadingKey.self) { heading = $0 }
+                    .onPreferenceChange(ScrolledFromTopKey.self) { scrolled = $0 }
+                    // What scrolls up under the heading fades out on the way, so the conversation's first line never
+                    // sits against the title: over the conversation's area only, never the widgets' panel beside it.
+                    // It grows with the scroll, from none at the top (the first message shows whole) to its full
+                    // height once that much has scrolled under it.
+                    .overlay(alignment: .topLeading) {
+                        let height = min(max(scrolled ?? 0, 0), theme.space.l)
+                        if height > 0 {
+                            LinearGradient(
+                                colors: [theme.base, theme.base.opacity(0)], startPoint: .top, endPoint: .bottom
+                            )
+                            .frame(width: conversationArea, height: height)
+                            .allowsHitTesting(false)
+                        }
+                    }
+            }
+        }
+    }
+#endif
+
+/// The heading's menu button: Piton's glyph, opening the system menu (a presentation, as a context menu is) with
+/// `items`.
+struct HeadingMenu<Items: View>: View {
+    @ViewBuilder var items: () -> Items
+
+    var body: some View {
+        Menu {
+            items()
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.button)
+        .buttonStyle(PitonButton(.glyph, role: .quiet))
+        #if os(macOS)
+            .menuIndicator(.hidden)
+        #endif
+        .fixedSize()
+        .help("Actions")
+        .accessibilityLabel("Actions")
+    }
+}

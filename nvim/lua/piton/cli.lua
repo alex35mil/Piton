@@ -26,6 +26,7 @@
 ---| { kind: "unknown_default", checkout: string }
 ---| { kind: "not_a_worker", path: string }
 ---| { kind: "leftovers", path: string, lines: string[] }
+---| { kind: "has_children", path: string, children: string[] }
 ---| { kind: "invalid_configuration", message: string }
 ---| { kind: "fetch", checkout: string, message: string }
 ---| { kind: "protected_files_update", into: PitonUpdateTarget, upstream: string, target: string, files: string[] }
@@ -64,6 +65,7 @@ local REFUSAL_KINDS = {
     unknown_default = true,
     not_a_worker = true,
     leftovers = true,
+    has_children = true,
     invalid_configuration = true,
     fetch = true,
     protected_files_update = true,
@@ -215,16 +217,22 @@ function M.list(from)
 end
 
 --- Stop the worker's sessions and delete it. Every refusal comes before
---- anything changes: `leftovers` (uncommitted changes or unpushed commits)
---- unless `force`, and `protected_files_update` unless `update` answers it.
+--- anything changes: `has_children` (a parent's worker, whose children's
+--- workers go with it) unless `with_children`, `leftovers` (uncommitted
+--- changes or unpushed commits) unless `force`, and `protected_files_update`
+--- unless `update` answers it.
 ---@param path string
 ---@param force boolean
 ---@param update? PitonProtectedUpdate
+---@param with_children? boolean
 ---@return PitonDeleteResult
-function M.delete(path, force, update)
+function M.delete(path, force, update, with_children)
     local args = { "delete", path }
     if force then
         table.insert(args, "--force")
+    end
+    if with_children then
+        table.insert(args, "--with-children")
     end
     vim.list_extend(args, update_args(update or { kind = "ask" }))
     local response = run(args)
@@ -264,6 +272,8 @@ function M.describe(refusal_value)
         return r.path .. " is not an agent"
     elseif r.kind == "leftovers" then
         return r.path .. " isn't clean:\n" .. table.concat(r.lines, "\n")
+    elseif r.kind == "has_children" then
+        return r.path .. " is a parent's agent; its children's agents go with it:\n" .. table.concat(r.children, "\n")
     elseif
         r.kind == "invalid_configuration"
         or r.kind == "fetch"

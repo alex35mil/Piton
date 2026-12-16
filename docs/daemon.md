@@ -46,7 +46,7 @@ piton worker create "Fix login" --item-id KID-5   # from the current checkout: .
 piton worker create "Fix login" --source ~/p/app  # from another checkout (or any of its workers)
 piton worker ls [--source <checkout>]
 piton worker info [<path>]                         # the worker containing a path; works without the daemon
-piton worker delete ../<repo>.workers/fix-login [--force]
+piton worker delete ../<repo>.workers/fix-login [--force] [--with-children]  # a parent's: its children's workers too
 ```
 
 Each repository's workers live in one folder beside it, `<repo>.workers/`, created with the first worker and removed
@@ -311,6 +311,11 @@ inside that, `inspector`, and `picker` with each picker's own inside it: `sessio
 `tracker_picker`, `worker_picker`, and `command_palette`. A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
+On the Mac you may bind any key but the ones the system takes before the app (⌘Tab, ⌘Space, the screenshot keys, ⌃ +
+arrows). A key a standard command has (⌘C Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns
+which command it takes over, and removing your binding gives the key back. On iPhone and iPad the text-editing keys
+(⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
+
 An action is named `<context>.<verb>_<object>`: the context it runs in, then what it does. It can be bound in its
 context or one inside it, never elsewhere: the file fails on `project_picker.toggle_folder` in a `tracker_picker` block,
 saying where the action runs. The configuration schema (`piton mcp`) describes each one. The actions and their
@@ -319,7 +324,7 @@ defaults:
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
   `rename_session`, `stop_session`, `clear_context` (an app's or project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `refresh_credentials`,
+  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating), `refresh_credentials`,
   `open_command_palette` (⌘P), `switch_session` (⌘T), `select_next_session`, and `select_previous_session`.
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
@@ -338,7 +343,8 @@ defaults:
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
-- **`prompt.`:** `open_models` (⇧⌘M: the model control's overview), `change_model` and `change_thinking` (no key: the
+- **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
+  overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘A), `select_images` (⇧⌘I),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
   works), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
@@ -582,8 +588,10 @@ ship = true   # show me the PR, then I'll say "ship it"
 
 Each gate inherits on its own, the global file overridden by the project's. A repository's committed `false`
 counts only once you trust the repository. The new-session flow starts from these defaults and you can change them
-there, in a session's prompt box, or in a chat's: a chat keeps its own until you change them. The agent never changes
-its own. An issue labelled for plan approval still waits whatever `plan` says.
+there, in a session's prompt box, or in a chat's: a chat keeps its own until you change them. In a prompt box they're
+one control naming the gates that ask you ("Gates: Plan & Submit", "Gates: All", "Gates: None"; on an iPhone, how
+many ask); it opens a switch per gate (⇧⌘G), and a gate that goes on without asking shows a warning symbol beside its
+switch. The agent never changes its own. An issue labelled for plan approval still waits whatever `plan` says.
 
 For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
 `.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a
@@ -618,7 +626,9 @@ rows, ←→ between a row's model and level, ↩ opens a list, picks in it, or 
 type to search models, ⌘↩ picks and closes, and ← or Esc goes back. Esc on the overview, ⌘W, or a click outside
 closes it. A profile applies all of its choices, to a new prompt or a running session alike (a running session keeps
 its title, and a profile naming a model that session can't use is shown but can't be chosen); the highlighted one
-shows what it sets for each agent. Drafts keep their choices;
+shows what it sets for each agent. A chat's prompt box has the control too, before its first message as well: what
+you choose there is the chat's, and every session it runs (after a new conversation, a stop, or a restart) uses it until
+you change it again. Drafts keep their choices;
 changing defaults doesn't retarget them or change an existing session. A live reviewer edit applies next review, not during a report correction.
 If title generation fails, the overview has a Titles row: change the saved title model there before retrying.
 
@@ -643,7 +653,7 @@ Task (see "Chats" in [design.md](design.md)). The app's chat runs sandboxed in P
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
 conversation. The apps' sidebar lists the app's chat first, every favorite project with its chat (even with nothing
-running), and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
+running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
 for New Session that Piton has never worked in opens its chat first.
 
 `[chats]` sets how each kind runs, per key, nearest file first; the app's chat reads the global `config.toml`, the
@@ -652,7 +662,8 @@ others their project's chain. The values below are the defaults:
 ```toml
 [chats.app]       # and [chats.project]: the same keys
 idle_gap = "30m"         # a prompt after this gap starts a new session first
-token_budget = 30000     # a settled session past this context starts a new one
+token_budget = "window"  # or a number of tokens: past it a settled session starts a new one, and a long run's
+                         # earlier steps are summarized; "window" leaves it to pi's compaction near the model's window
 carry_over = { exchanges = 2, max_chars = 2000 }
 stamps = true
 history_search = { enabled = true, hits = 5, max_chars = 400 }
@@ -663,8 +674,8 @@ stamps = true
 memory = { budget = 1500, write_mode = "save-explicit" }
 ```
 
-An app or project chat starts a new pi session after the idle gap, past the token budget, or when you clear its
-context; the sessions before stay searchable for the chat's agent. Each chat's essential memory is a small file in
+An app or project chat starts a new pi session after the idle gap, past a token budget in tokens, or when you clear
+its context; with `"window"`, a long discussion keeps its conversation, and pi compacts it near the model's window; the sessions before stay searchable for the chat's agent. Each chat's essential memory is a small file in
 the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
 budget it still loads, with a warning, and the agent can only shrink it. Carry-over, stamps, and the write mode are
 the chat extension's to apply.
@@ -1531,7 +1542,9 @@ and the repository grants its launch kept), like `piton config`.
 - `check`: what `piton config check` reports: each part's errors with file and line, the files read, warnings,
   workflows on or off, and the repository's trust.
 - `set`: changes keys of one file (`global`, `repository`, `host`, or `client`, and `local` for its
-  `config.local.toml`), keeping comments and layout. A change a file's readers would refuse is refused.
+  `config.local.toml`), keeping comments and layout. A change a file's readers would refuse is refused. Its `outcome`
+  is `approved` (in a session, with `edited_by_user` when you changed the proposed text before approving), `applied`
+  (outside a session), `unchanged` (the file already holds the values), `rejected`, `refused`, or `ended`.
 - `search_docs`: finds sections of this document and [logging.md](logging.md) by words, best first.
 
 **Resources.** `piton://docs/daemon` and `piton://docs/logging` are the whole files, built into the binary.

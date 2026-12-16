@@ -19,7 +19,7 @@ use std::{
 };
 
 pub use self::worker::{
-    Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerRefusal, clone as clone_worker,
+    Base, CreateRequest, Mise, Removal, WorkerInfo, WorkerItem, WorkerRefusal, clone as clone_worker,
     containing as worker_containing, info as worker_info, items as worker_items, leftovers as worker_leftovers,
     list as list_workers, path as worker_path, permissions as worker_permissions, plan_removal,
     remove as remove_worker, source_of,

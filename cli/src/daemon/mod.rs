@@ -69,7 +69,9 @@ pub use self::{
         OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
         Projects, TrackerState, WorkflowsState,
     },
-    workers::{DeleteCheck, DeleteCheckChat, DeleteCheckSession, DeleteCheckWorker, SessionFate},
+    workers::{
+        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckSession, DeleteCheckWorker, SeenWorker, SessionFate,
+    },
 };
 use crate::{
     config::DaemonConfig,
@@ -921,8 +923,14 @@ impl Daemon {
         name: Option<String>,
     ) -> Result<SessionHandle, LaunchError> {
         let launch = self.prepare_session(workspace, runtime).await?;
-        let main = match run {
-            session::Run::First { choice, .. } => crate::pi::models::MainModel {
+        // A first run launches with its choice. A resume keeps the model its file last used, except a chat's: its
+        // sessions run with the chat's models, which the user may have changed while it was stopped.
+        let chosen = match run {
+            session::Run::First { choice, .. } => Some((**choice).clone()),
+            session::Run::Resume { .. } => self.resumed_chat_models(key),
+        };
+        let main = match chosen {
+            Some(choice) => crate::pi::models::MainModel {
                 model: match choice.model.as_deref() {
                     Some(selection) => Some(
                         selection
@@ -933,7 +941,7 @@ impl Daemon {
                 },
                 thinking: choice.thinking,
             },
-            session::Run::Resume { .. } => crate::pi::models::MainModel::default(),
+            None => crate::pi::models::MainModel::default(),
         };
         let session = match run.file() {
             Some(file) => SessionArg::Resume(file.clone(), main),

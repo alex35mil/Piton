@@ -32,6 +32,7 @@
     "app.clear_context",
     "app.edit_chat_memory",
     "app.open_floating_chat",
+    "app.open_app_chat",
     "app.refresh_credentials",
     "app.open_command_palette",
     "app.switch_session",
@@ -68,6 +69,7 @@
     "worker_picker.open_prompt",
     "command_palette.run_command",
     "prompt.open_models",
+    "prompt.open_gates",
     "prompt.change_model",
     "prompt.change_thinking",
     "new_session_prompt.change_checkout",
@@ -125,6 +127,10 @@
     "app.open_floating_chat": {
       "context": "app",
       "description": "Opens a chat over the window without leaving what's open."
+    },
+    "app.open_app_chat": {
+      "context": "app",
+      "description": "Opens the app's chat (Piton's helper) over the window, from anywhere."
     },
     "app.refresh_credentials": {
       "context": "app",
@@ -269,6 +275,10 @@
     "prompt.open_models": {
       "context": "prompt",
       "description": "Opens the prompt box's model control: each agent's model and thinking level, and the profiles."
+    },
+    "prompt.open_gates": {
+      "context": "prompt",
+      "description": "Opens the prompt box's gates control: whether the agent asks you before the plan, submitting, and shipping."
     },
     "prompt.change_model": {
       "context": "prompt",

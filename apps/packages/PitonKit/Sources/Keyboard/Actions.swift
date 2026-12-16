@@ -189,6 +189,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case editChatMemory = "app.edit_chat_memory"
     /// A chat over what's open, without leaving it: the chat for what's selected, switchable to any other.
     case openFloatingChat = "app.open_floating_chat"
+    /// The app's chat over the window: Piton's own helper, from anywhere.
+    case openAppChat = "app.open_app_chat"
     /// Picks up rotated credentials: the host clears the chosen secrets from its credential proxy's cache and restarts
     /// the sessions that use them, once they're idle.
     case refreshCredentials = "app.refresh_credentials"
@@ -259,6 +261,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case runCommand = "command_palette.run_command"
     /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
     case openModels = "prompt.open_models"
+    /// The prompt box's gates control, opened: a switch per workflow gate.
+    case openGates = "prompt.open_gates"
     /// The prompt box's model control, opened in Main's model list.
     case changeModel = "prompt.change_model"
     /// The prompt box's model control, opened in Main's thinking list.
@@ -312,6 +316,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .clearContext: "Clear Context"
         case .editChatMemory: "Chat Memory…"
         case .openFloatingChat: "Floating Chat"
+        case .openAppChat: "Piton's Chat"
         case .refreshCredentials: "Refresh Credentials…"
         case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
@@ -346,6 +351,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectPreviousTab: "Previous Tab"
         case .openPromptInWorker: "Empty Prompt Here"
         case .runCommand: "Run Command"
+        case .openGates: "Gates…"
         case .openModels: "Models…"
         case .changeModel: "Change Model…"
         case .changeThinking: "Change Thinking Level…"
@@ -388,7 +394,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
+            .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
             .openPromptInNewWorker,
@@ -399,7 +406,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
             .runCommand,
-            .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+            .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
+            .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
@@ -423,11 +431,13 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
+            .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .openTrackerPromptInNewWorker,
             .selectNextTab,
-            .selectPreviousTab, .openPromptInWorker, .runCommand, .openModels, .changeModel, .changeThinking,
+            .selectPreviousTab, .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel,
+            .changeThinking,
             .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
@@ -458,9 +468,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .renameSession,
-            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials, .openCommandPalette,
+            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat, .refreshCredentials,
+            .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession,
-            .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+            .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
+            .selectImages,
             .sendOrSteer,
             .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
@@ -480,7 +492,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .refreshCredentials,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
+            .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
             .openPromptInNewWorker,
@@ -489,7 +502,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .copyHomeRelativePath, .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession,
             .openPromptInItemWorker,
             .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
-            .openPromptInWorker, .runCommand, .openModels, .changeModel, .changeThinking, .changeCheckout,
+            .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout,
             .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
@@ -503,36 +516,49 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// Who owns a chord on a device before any binding does.
+public enum ChordOwner: Sendable, Hashable {
+    /// The system takes it before the app sees it (⌘Tab, ⌘Space, screenshots): a binding would never run.
+    case system
+    /// A standard command the app's menus or text editing give it (⇧⌘G Find Previous, ⌘C Copy). On the Mac the
+    /// app's key handler sees every key first, so a binding takes the key over; without one, the command has it again.
+    case standard(String)
+}
+
 extension ClientDevice {
-    /// Chords the system or the app's standard menus and text editing take on this device: no binding may start
-    /// with one.
-    public var reservedChords: Set<KeyChord> {
+    /// Who owns `chord` on this device before the keymap: the system, a standard command, or nobody (nil).
+    public func owner(of chord: KeyChord) -> ChordOwner? {
         let cmd: Set<Modifier> = [.command]
         let shiftCmd: Set<Modifier> = [.shift, .command]
-        let editing: [KeyChord] = [
-            KeyChord(.z, cmd), KeyChord(.z, shiftCmd), KeyChord(.x, cmd), KeyChord(.c, cmd), KeyChord(.v, cmd),
-            KeyChord(.a, cmd),
+        let editing: [KeyChord: String] = [
+            KeyChord(.z, cmd): "Undo", KeyChord(.z, shiftCmd): "Redo", KeyChord(.x, cmd): "Cut",
+            KeyChord(.c, cmd): "Copy", KeyChord(.v, cmd): "Paste", KeyChord(.a, cmd): "Select All",
         ]
         switch self {
         case .mac:
-            let system: [KeyChord] = [
+            let system: Set<KeyChord> = [
                 KeyChord(.tab, cmd), KeyChord(.grave, cmd), KeyChord(.space, cmd), KeyChord(.q, [.control, .command]),
                 KeyChord(.escape, [.option, .command]), KeyChord(.digit3, shiftCmd), KeyChord(.digit4, shiftCmd),
                 KeyChord(.digit5, shiftCmd), KeyChord(.left, [.control]), KeyChord(.right, [.control]),
                 KeyChord(.up, [.control]), KeyChord(.down, [.control]),
             ]
-            let menus: [KeyChord] = [
-                KeyChord(.q, cmd), KeyChord(.h, cmd), KeyChord(.h, [.option, .command]), KeyChord(.comma, cmd),
-                KeyChord(.w, cmd), KeyChord(.m, cmd), KeyChord(.f, [.control, .command]), KeyChord(.f, cmd),
-                KeyChord(.g, cmd), KeyChord(.g, shiftCmd), KeyChord(.e, cmd),
+            let menus: [KeyChord: String] = [
+                KeyChord(.q, cmd): "Quit", KeyChord(.h, cmd): "Hide", KeyChord(.h, [.option, .command]): "Hide Others",
+                KeyChord(.comma, cmd): "Settings", KeyChord(.w, cmd): "Close", KeyChord(.m, cmd): "Minimize",
+                KeyChord(.f, [.control, .command]): "Full Screen", KeyChord(.f, cmd): "Find",
+                KeyChord(.g, cmd): "Find Next", KeyChord(.g, shiftCmd): "Find Previous",
+                KeyChord(.e, cmd): "Use Selection for Find",
             ]
-            return Set(system + menus + editing)
+            if system.contains(chord) { return .system }
+            return (menus[chord] ?? editing[chord]).map(ChordOwner.standard)
         case .iphone, .ipad:
-            let system: [KeyChord] = [
+            // The window registers its shortcuts with the system, which keeps text editing's: they stay the system's
+            // until a device shows a binding can take them.
+            let system: Set<KeyChord> = [
                 KeyChord(.h, cmd), KeyChord(.space, cmd), KeyChord(.tab, cmd), KeyChord(.digit3, shiftCmd),
                 KeyChord(.digit4, shiftCmd),
             ]
-            return Set(system + editing)
+            return system.contains(chord) || editing[chord] != nil ? .system : nil
         }
     }
 }

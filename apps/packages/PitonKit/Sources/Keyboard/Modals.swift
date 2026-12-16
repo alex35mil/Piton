@@ -13,6 +13,15 @@ public final class ModalStack {
 
     public var isEmpty: Bool { entries.isEmpty }
 
+    /// Whether nothing is open over `modal` (nil: the window itself): a prompt box inside a modal (the floating chat's)
+    /// takes focus and its keys while that modal is the topmost.
+    public func isClear(above modal: UUID?) -> Bool {
+        switch modal {
+        case nil: entries.isEmpty
+        case let id?: entries.last?.id == id
+        }
+    }
+
     /// The topmost modal's id: a picker takes keys only while it's on top (no sheet or confirmation over it).
     public var topID: UUID? { entries.last?.id }
 

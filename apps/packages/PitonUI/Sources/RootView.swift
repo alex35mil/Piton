@@ -83,28 +83,51 @@ public struct RootView: View {
 
     public var body: some View {
         NavigationSplitView(columnVisibility: columns, preferredCompactColumn: compactColumn) {
-            sidebar
-                // Room for a title and the workspace/status line; the user can still drag it.
-                .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 480)
-                .canvasBars()
-                #if os(iOS)
-                    .toolbar {
-                        if settings != nil {
-                            ToolbarItem(placement: .bottomBar) {
-                                Picker("Show", selection: $mode) {
-                                    Label("Sessions", systemImage: "bubble.left.and.text.bubble.right")
-                                    .tag(RootMode.sessions)
-                                    Label("Settings", systemImage: "gearshape").tag(RootMode.settings)
-                                }
-                                .pickerStyle(.segmented)
-                                .fixedSize()
+            Group {
+                #if os(macOS)
+                    // The window has no title bar: the sidebar's own top row, above the list, has the traffic lights'
+                    // room, New Session, and the sidebar's toggle. No system toggle: the toolbar that drew it is gone.
+                    VStack(spacing: 0) {
+                        sidebarHeader
+                        sidebar
+                    }
+                    // One surface, the row included (the list's canvas is its own).
+                    .background(GridBackground())
+                    .ignoresSafeArea(.container, edges: .top)
+                    .toolbar(removing: .sidebarToggle)
+                #else
+                    sidebar
+                #endif
+            }
+            // Room for a title and the workspace/status line; the user can still drag it.
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 480)
+            .canvasBars()
+            #if os(iOS)
+                .toolbar {
+                    if settings != nil {
+                        ToolbarItem(placement: .bottomBar) {
+                            Picker("Show", selection: $mode) {
+                                Label("Sessions", systemImage: "bubble.left.and.text.bubble.right")
+                                .tag(RootMode.sessions)
+                                Label("Settings", systemImage: "gearshape").tag(RootMode.settings)
                             }
+                            .pickerStyle(.segmented)
+                            .fixedSize()
                         }
                     }
-                #endif
+                }
+            #endif
         } detail: {
             NavigationStack(path: inspectorPath) {
                 detail
+                    #if os(macOS)
+                        // The window has no title bar: the detail's top row is the shown screen's heading
+                        // (`DetailHeading`, in `SessionLayout`); while the sidebar is hidden, it leaves the traffic
+                        // lights room and has the sidebar's toggle.
+                        .environment(\.sidebarShown, columns.wrappedValue != .detailOnly)
+                        .environment(\.sidebarToggle, AnyView(sidebarToggle))
+                        .ignoresSafeArea(.container, edges: .top)
+                    #endif
                     .navigationDestination(for: SessionInspector.self) { inspector in
                         InspectorView(inspector: inspector)
                             .canvasBars()
@@ -115,6 +138,10 @@ public struct RootView: View {
                     }
             }
         }
+        #if os(macOS)
+            // The traffic lights on the top rows, whichever columns show (the sidebar hidden too).
+            .background(TrafficLights())
+        #endif
         .environment(\.openInspector, OpenInspector(actions))
         .readingType()
         .environment(\.windowWidth, windowWidth)
@@ -161,15 +188,20 @@ public struct RootView: View {
                 .modalKeys()
         }
         .modalDismissal(isPresented: actions.refreshingCredentials) { actions.refreshingCredentials = false }
-        .sheet(item: $actions.editingMemory) { chat in
-            MemoryEditorView(store: store, chat: chat) { actions.editingMemory = nil }
+        // The memory editor on the iPhone: a sheet (elsewhere a panel over the window, after the floating chat's).
+        .sheet(
+            item: Binding(
+                get: { PanelPresentation.current == .sheet ? actions.editingMemory : nil },
+                set: { if $0 == nil { actions.editingMemory = nil } })
+        ) { chat in
+            MemoryEditorView(store: store, chat: chat, presentation: .sheet) { actions.editingMemory = nil }
                 .modalKeys()
         }
         .modalDismissal(isPresented: actions.editingMemory != nil) { actions.editingMemory = nil }
         // The floating chat on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(
             isPresented: Binding(
-                get: { actions.floating != nil && FloatingChat.Presentation.current == .sheet },
+                get: { actions.floating != nil && PanelPresentation.current == .sheet },
                 set: { if !$0 { actions.floating = nil } })
         ) {
             if let chat = actions.floating {
@@ -178,6 +210,26 @@ public struct RootView: View {
                     .modalKeys()
             }
         }
+        // The floating chat (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
+        .overlay {
+            if let chat = actions.floating, PanelPresentation.current == .floating {
+                FloatingChat(store: store, chat: chat, presentation: .floating)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.floating)
+        // The memory editor (Mac, iPad): the same kind of panel, over the floating chat when both are open.
+        .overlay {
+            if let chat = actions.editingMemory, PanelPresentation.current == .floating {
+                PitonPanel(surface: .overlay, size: MemoryEditorView.size(in:), close: { actions.editingMemory = nil })
+                {
+                    _ in
+                    MemoryEditorView(store: store, chat: chat, presentation: .floating) { actions.editingMemory = nil }
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.editingMemory?.chat)
         .overlay {
             // It joins the modal stack itself (`PitonPicker`), under the id its key handling checks.
             if let path = actions.palette {
@@ -247,6 +299,35 @@ public struct RootView: View {
         return selection
     }
 
+    #if os(macOS)
+        /// The sidebar's top row: the traffic lights' room, then the sidebar's toggle and New Session at its trailing end.
+        private var sidebarHeader: some View {
+            WindowHeader(trafficLights: true) {
+                Spacer(minLength: 0)
+                Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.listPath) }
+                    .buttonStyle(PitonButton(.glyph, role: .quiet))
+                    .disabled(!actions.canRun(.startSession, on: Self.listPath))
+                    .help("New Session")
+                sidebarToggle
+                    .padding(.trailing, theme.space.s)
+            }
+        }
+
+        /// Shows or hides the sidebar, as the system's toggle did.
+        private var sidebarToggle: some View {
+            Button("Toggle Sidebar", systemImage: "sidebar.left") {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    sidebarColumns = sidebarColumns == .detailOnly ? .all : .detailOnly
+                }
+            }
+            .buttonStyle(PitonButton(.glyph, role: .quiet))
+            .help("Toggle Sidebar")
+        }
+
+        /// The session list's context, where New Session runs from its row.
+        private static let listPath = KeymapContext.sessionList.path
+    #endif
+
     private var selectedBinding: Binding<Selected?> {
         Binding(get: { actions.selected }, set: { actions.selected = $0 })
     }
@@ -280,17 +361,9 @@ public struct RootView: View {
         }
     }
 
-    /// The selected session in the conversation column, with its widgets (`SessionLayout`), and the floating chat over
-    /// it: the main area only, so the sidebar stays as it is.
+    /// The selected session in the conversation column, with its widgets (`SessionLayout`).
     private var sessionDetail: some View {
         SessionLayout(store: store, session: shownSession) { selectedDetail }
-            .overlay {
-                if let chat = actions.floating, FloatingChat.Presentation.current == .floating {
-                    FloatingChat(store: store, chat: chat, presentation: .floating)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: actions.floating)
     }
 
     /// The session whose context the widgets show: the selected one while its conversation shows (it's live). A session
@@ -331,6 +404,7 @@ public struct RootView: View {
                 #endif
         } else {
             PitonEmptyState("Select a session", symbol: .robot)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(GridBackground())
                 .canvasBars()
         }

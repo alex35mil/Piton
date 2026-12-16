@@ -194,6 +194,27 @@ pub enum MessageKind {
     Notice { event: events::ChildEvent },
 }
 
+impl MessageKind {
+    /// Whether it wakes its recipient: an agent's message starts a run (a stopped recipient resumes for it); the
+    /// daemon's notice waits for the recipient's next run, whatever starts it.
+    pub fn wakes(&self) -> bool {
+        match self {
+            MessageKind::Message | MessageKind::Question | MessageKind::Reply { .. } => true,
+            MessageKind::Notice { .. } => false,
+        }
+    }
+}
+
+impl ShownKind {
+    /// As `MessageKind::wakes`.
+    pub fn wakes(&self) -> bool {
+        match self {
+            ShownKind::Message | ShownKind::Question | ShownKind::Reply { .. } => true,
+            ShownKind::Notice => false,
+        }
+    }
+}
+
 /// Where a message is in its delivery. Changes only through [`Delivery::after`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]

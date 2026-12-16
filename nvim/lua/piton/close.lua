@@ -83,9 +83,22 @@ function M.delete(agent)
             end
         end
 
-        -- The daemon checks leftovers, then the source's update, before it changes anything: each answer retries.
-        local force, update = false, nil
-        local result = cli.delete(agent.path, force, update)
+        -- The daemon checks a parent's children, leftovers, then the source's update, before it changes anything: each
+        -- answer retries.
+        local force, update, with_children = false, nil, false
+        local result = cli.delete(agent.path, force, update, with_children)
+        if result.kind == "refused" and result.refusal.kind == "has_children" then
+            local message = "Agent "
+                .. agent.label
+                .. " is a parent's. Its children's agents are deleted with it, their work included:\n"
+                .. table.concat(result.refusal.children, "\n")
+            if not config.confirm(message .. "\n\nDelete them all?") then
+                log.info("Kept agent: " .. agent.path)
+                return
+            end
+            with_children = true
+            result = cli.delete(agent.path, force, update, with_children)
+        end
         if result.kind == "refused" and result.refusal.kind == "leftovers" then
             local message = "Agent " .. agent.label .. " isn't clean:\n" .. table.concat(result.refusal.lines, "\n")
             if not config.confirm(message .. "\n\nDelete anyway?") then
@@ -93,7 +106,7 @@ function M.delete(agent)
                 return
             end
             force = true
-            result = cli.delete(agent.path, force, update)
+            result = cli.delete(agent.path, force, update, with_children)
         end
         if result.kind == "refused" and result.refusal.kind == "protected_files_update" then
             update = source_update(agent, result.refusal --[[@as { kind: "protected_files_update", target: string, into: { kind: "source", checkout: string } }]])
@@ -101,7 +114,7 @@ function M.delete(agent)
                 log.info("Kept agent: " .. agent.path)
                 return
             end
-            result = cli.delete(agent.path, force, update)
+            result = cli.delete(agent.path, force, update, with_children)
         end
 
         if result.kind == "refused" then

@@ -148,7 +148,11 @@ where
         return Answer::error("refused", format!("piton's daemon refused: {message}"));
     }
     match serde_json::from_value::<ConfigSetOutcome>(value.clone()) {
-        Ok(outcome @ (ConfigSetOutcome::Applied { .. } | ConfigSetOutcome::Unchanged { .. })) => Answer {
+        Ok(
+            outcome @ (ConfigSetOutcome::Approved { .. }
+            | ConfigSetOutcome::Applied { .. }
+            | ConfigSetOutcome::Unchanged { .. }),
+        ) => Answer {
             value: serde_json::to_value(outcome).unwrap_or_default(),
             is_error: false,
         },
@@ -223,11 +227,7 @@ fn outside(server: &Server, call: SetCall) -> Answer {
     }
     match file.write(&server.paths, &changes) {
         Ok(()) => Answer {
-            value: serde_json::to_value(ConfigSetOutcome::Applied {
-                path: plan.path,
-                modified: false,
-            })
-            .unwrap_or_default(),
+            value: serde_json::to_value(ConfigSetOutcome::Applied { path: plan.path }).unwrap_or_default(),
             is_error: false,
         },
         Err(e) => Answer::error("invalid", e.to_string()),

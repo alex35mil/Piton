@@ -1,6 +1,8 @@
 //! Worker operations, one function each, for every caller: the control socket (`piton worker`, so nvim) and a
 //! session's channel (`agent/workers.rs`, after the user approves). Operations on one source run one at a time,
-//! whoever asks: each create or delete holds its source's lock from its first check to its last change.
+//! whoever asks: each create or delete holds its source's lock from its first check to its last change. Deleting a
+//! parent's worker (an Epic's, a parent Task's) deletes its children's workers with it, nested parents' included: the
+//! parent's work is done, so theirs is too.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -26,8 +28,9 @@ pub struct Deleted {
 /// How a worker deletion was agreed to.
 #[derive(Debug, Clone)]
 pub enum DeleteConsent {
-    /// The control socket and an agent's `delete_worker`: leftovers refuse unless `force`.
-    Leftovers { force: bool },
+    /// The control socket and an agent's `delete_worker`: leftovers refuse unless `force`, and a parent's worker with
+    /// children's workers refuses unless `with_children` (the caller asked about them).
+    Leftovers { force: bool, with_children: bool },
     /// The apps: the user saw `seen` (from [`Daemon::worker_delete_check`]) and confirmed it, with whether to delete the
     /// worker's sessions too.
     Confirmed {
@@ -36,10 +39,20 @@ pub enum DeleteConsent {
     },
 }
 
-/// What a deletion's confirmation showed: every session in the worker and the leftovers. A deletion whose worker
-/// differs from it is refused, so the user never deletes what they didn't see.
+/// What a deletion's confirmation showed: every session in the worker and the leftovers, then each child worker's. A
+/// deletion whose workers differ from it is refused, so the user never deletes what they didn't see.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteSeen {
+    pub sessions: Vec<SessionKey>,
+    pub leftovers: Vec<String>,
+    #[serde(default)]
+    pub children: Vec<SeenWorker>,
+}
+
+/// One child worker as its deletion's confirmation showed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenWorker {
+    pub path: PathBuf,
     pub sessions: Vec<SessionKey>,
     pub leftovers: Vec<String>,
 }
@@ -55,8 +68,26 @@ pub struct DeleteCheck {
     pub chat: Option<DeleteCheckChat>,
     /// Uncommitted changes and unpushed commits, as lines.
     pub leftovers: Vec<String>,
+    /// A parent's children's workers (nested parents' included), deleted with it, each as its own check shows it.
+    pub children: Vec<DeleteCheckChild>,
     /// What the confirmation sends back.
     pub seen: DeleteSeen,
+}
+
+/// A child's worker deleted with its parent's.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheckChild {
+    pub worker: DeleteCheckWorker,
+    /// Its item's reference (`#12`), when the relations know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// Its item isn't Done or Canceled as last kept: its work may not be finished.
+    pub unfinished: bool,
+    pub sessions: Vec<DeleteCheckSession>,
+    /// A child parent Task's chat, which moves to History with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<DeleteCheckChat>,
+    pub leftovers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,22 +249,74 @@ impl Daemon {
             .collect())
     }
 
-    /// What deleting the worker at `path` would do: its sessions and the work it would lose.
+    /// What deleting the worker at `path` would do: its sessions and the work it would lose, and each of its children's
+    /// workers deleted with it (a parent's).
     pub async fn worker_delete_check(self: &Arc<Self>, path: PathBuf) -> Result<DeleteCheck> {
         let daemon = self.clone();
         let worker = blocking(move || daemon.worker_info(&path)).await?;
         let name = worker_name(&worker)?;
-        let live: std::collections::BTreeSet<SessionKey> = lock(&self.sessions).keys().copied().collect();
-        let chat = self
-            .worker_parent_chat(&worker.source, worker.item_id.as_deref())
+        let chat = self.delete_check_chat(&worker);
+        let sessions = self.delete_check_sessions(&worker, &name);
+        let path = worker.path.clone();
+        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
+        let mut children = Vec::new();
+        for child in self.child_workers(&worker).await? {
+            let name = worker_name(&child.worker)?;
+            let path = child.worker.path.clone();
+            children.push(DeleteCheckChild {
+                chat: self.delete_check_chat(&child.worker),
+                sessions: self.delete_check_sessions(&child.worker, &name),
+                leftovers: blocking(move || Ok(crate::project::worker_leftovers(&path))).await?,
+                reference: child.reference,
+                unfinished: child.unfinished,
+                worker: DeleteCheckWorker {
+                    name,
+                    path: child.worker.path,
+                    label: Some(child.worker.label).filter(|l| !l.is_empty()),
+                },
+            });
+        }
+        let seen = DeleteSeen {
+            sessions: sessions.iter().map(|s| s.key).collect(),
+            leftovers: leftovers.clone(),
+            children: children
+                .iter()
+                .map(|child| SeenWorker {
+                    path: child.worker.path.clone(),
+                    sessions: child.sessions.iter().map(|s| s.key).collect(),
+                    leftovers: child.leftovers.clone(),
+                })
+                .collect(),
+        };
+        Ok(DeleteCheck {
+            worker: DeleteCheckWorker {
+                name,
+                path: worker.path,
+                label: Some(worker.label).filter(|l| !l.is_empty()),
+            },
+            sessions,
+            chat,
+            leftovers,
+            children,
+            seen,
+        })
+    }
+
+    /// The parent's chat that runs in `worker`, as a deletion's check names it.
+    fn delete_check_chat(&self, worker: &WorkerInfo) -> Option<DeleteCheckChat> {
+        self.worker_parent_chat(&worker.source, worker.item_id.as_deref())
             .map(|chat| DeleteCheckChat {
                 chat: chat.id,
                 name: crate::daemon::chats::chat_name(&chat.scope),
-            });
-        // A chat's own session is the chat's: it goes to History with it (`chat`), never deleted with the worker's.
-        let sessions: Vec<DeleteCheckSession> = self
-            .records
-            .in_worker(&worker.source, &name)
+            })
+    }
+
+    /// The user's sessions in `worker`, with what its deletion does to each. A chat's own session is the chat's: it goes
+    /// to History with it, never deleted with the worker's.
+    fn delete_check_sessions(&self, worker: &WorkerInfo, name: &str) -> Vec<DeleteCheckSession> {
+        let live: std::collections::BTreeSet<SessionKey> = lock(&self.sessions).keys().copied().collect();
+        self.records
+            .in_worker(&worker.source, name)
             .into_iter()
             .filter(standalone)
             .filter_map(|record| {
@@ -257,28 +340,64 @@ impl Daemon {
                     fate,
                 })
             })
-            .collect();
-        let path = worker.path.clone();
-        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
-        let seen = DeleteSeen {
-            sessions: sessions.iter().map(|s| s.key).collect(),
-            leftovers: leftovers.clone(),
+            .collect()
+    }
+
+    /// The workers of `worker`'s item's children, when it's a parent's: every child item the relations record under it
+    /// (a nested parent Task's children too), each that has a worker of the same source, deepest first.
+    async fn child_workers(self: &Arc<Self>, worker: &WorkerInfo) -> Result<Vec<ChildWorker>> {
+        let Some(item) = worker
+            .item_id
+            .as_deref()
+            .and_then(crate::relations::TrackerItemId::parse)
+        else {
+            return Ok(Vec::new());
         };
-        Ok(DeleteCheck {
-            worker: DeleteCheckWorker {
-                name,
-                path: worker.path,
-                label: Some(worker.label).filter(|l| !l.is_empty()),
-            },
-            sessions,
-            chat,
-            leftovers,
-            seen,
-        })
+        let parents = self.parents(&worker.source);
+        let daemon = self.clone();
+        let from = worker.source.clone();
+        let workers = blocking(move || daemon.source_workers(&from)).await?;
+        let mut found = Vec::new();
+        collect_children(&item, &parents, &mut Vec::new(), &mut found);
+        Ok(found
+            .into_iter()
+            .filter_map(|child| {
+                let id = child.to_string();
+                let worker = workers
+                    .iter()
+                    .find(|w| w.item_id.as_deref() == Some(id.as_str()))?
+                    .clone();
+                let kept = self.kept_tracker_item(&child);
+                let unfinished = match kept
+                    .as_ref()
+                    .and_then(|view| view.status.as_ref())
+                    .map(|kept| &kept.value)
+                {
+                    Some(crate::relations::TrackerItemStatus::Lifecycle {
+                        lifecycle: crate::relations::Lifecycle::Done | crate::relations::Lifecycle::Canceled,
+                    }) => false,
+                    Some(crate::relations::TrackerItemStatus::Lifecycle {
+                        lifecycle:
+                            crate::relations::Lifecycle::Backlog
+                            | crate::relations::Lifecycle::Todo
+                            | crate::relations::Lifecycle::InProgress
+                            | crate::relations::Lifecycle::InReview,
+                    })
+                    | Some(crate::relations::TrackerItemStatus::Unmapped { .. })
+                    | None => true,
+                };
+                Some(ChildWorker {
+                    worker,
+                    reference: kept.and_then(|view| view.item.reference),
+                    unfinished,
+                })
+            })
+            .collect())
     }
 
     /// Checks a deletion and plans the source's update, so every question comes before anything changes; then stops
-    /// the worker's sessions, deletes its files, and archives or deletes its sessions.
+    /// the worker's sessions, deletes its files, and archives or deletes its sessions. A parent's worker takes its
+    /// children's workers with it: each is checked and planned first, then deleted before the parent's.
     pub async fn delete_worker(
         self: &Arc<Self>,
         path: PathBuf,
@@ -287,21 +406,73 @@ impl Daemon {
     ) -> Result<Deleted> {
         let daemon = self.clone();
         let worker = blocking(move || daemon.worker_info(&path)).await?;
-        let name = worker_name(&worker)?;
         let _held = self.source_lock(&worker.source).await;
-        // Every session in the worker, held until it's archived: a running step ends first, and none starts meanwhile
-        // (a launch would put a pi in the folder being deleted). Steps never wait for a source lock while holding a
-        // session in this worker: only a pending worker's worker step does, and it isn't in this worker.
-        let held = self.hold_worker_sessions(&worker.source, &name).await;
-        // The confirmation is compared while the sessions are held, so nothing can change after it; stopping pis can't
-        // add or remove sessions.
+        let children = self.child_workers(&worker).await?;
         let (force, sessions) = match &consent {
-            DeleteConsent::Leftovers { force } => (*force, crate::daemon::WorkerSessions::Archive),
-            DeleteConsent::Confirmed { seen, sessions } => {
-                self.check_seen(&worker, &name, seen).await?;
-                (true, *sessions)
+            DeleteConsent::Leftovers { force, with_children } => {
+                if !children.is_empty() && !with_children {
+                    return Err(WorkerRefusal::HasChildren {
+                        path: worker.path.clone(),
+                        children: children.iter().map(ChildWorker::line).collect(),
+                    });
+                }
+                (*force, crate::daemon::WorkerSessions::Archive)
             }
+            DeleteConsent::Confirmed { sessions, .. } => (true, *sessions),
         };
+        // Every worker, its sessions held until they're archived: a running step ends first, and none starts meanwhile
+        // (a launch would put a pi in a folder being deleted). Steps never wait for a source lock while holding a
+        // session in these workers: only a pending worker's worker step does, and it isn't in them. The confirmation is
+        // compared while the sessions are held, so nothing can change after it; stopping pis can't add or remove
+        // sessions.
+        let mut planned = Vec::new();
+        for (target, role) in children
+            .into_iter()
+            .map(|child| (child.worker, DeleteRole::Child))
+            .chain(std::iter::once((worker, DeleteRole::Parent)))
+        {
+            let name = worker_name(&target)?;
+            let held = self.hold_worker_sessions(&target.source, &name).await;
+            if let DeleteConsent::Confirmed { seen, .. } = &consent {
+                self.check_seen(&target, &name, role, seen).await?;
+            }
+            planned.push((target, name, held));
+        }
+        if let DeleteConsent::Confirmed { seen, .. } = &consent
+            && seen.children.len() + 1 != planned.len()
+        {
+            let path = planned.last().map(|(w, _, _)| w.path.clone()).unwrap_or_default();
+            return Err(WorkerRefusal::Changed { path });
+        }
+        let mut deleted = Deleted {
+            stopped: 0,
+            warning: None,
+        };
+        let mut removals = Vec::new();
+        let last = planned.len().saturating_sub(1);
+        for (index, (target, name, held)) in planned.into_iter().enumerate() {
+            // The children's base branches aren't brought up to date in the source: only the parent's is, as asked.
+            let update = match index == last {
+                true => update.clone(),
+                false => DeleteUpdate::Skip,
+            };
+            removals.push((self.plan_worker_removal(target, force, update).await?, name, held));
+        }
+        for (removal, name, held) in removals {
+            let child = self.remove_planned(removal, name, held, sessions).await?;
+            deleted.stopped += child.stopped;
+            deleted.warning = child.warning;
+        }
+        Ok(deleted)
+    }
+
+    /// Plans one worker's removal: its leftovers (unless `force`) and its source's update.
+    async fn plan_worker_removal(
+        &self,
+        worker: WorkerInfo,
+        force: bool,
+        update: DeleteUpdate,
+    ) -> Result<PlannedRemoval> {
         // Deletion doesn't depend on the source's sandbox: without it, the source is only left as it is.
         let workspace = Workspace {
             path: worker.source.clone(),
@@ -322,6 +493,19 @@ impl Daemon {
         .await?;
         // Before any session stops: mise, for the worker's trust, enabled but not installed refuses the deletion.
         let mise = self.worker_mise()?;
+        Ok(PlannedRemoval { removal, git, mise })
+    }
+
+    /// Carries out one planned removal: stops the worker's sessions, deletes its files, archives or deletes its
+    /// sessions (`held`), and moves its parent's chat to History.
+    async fn remove_planned(
+        &self,
+        planned: PlannedRemoval,
+        name: String,
+        held: super::route::HeldSessions,
+        sessions: crate::daemon::WorkerSessions,
+    ) -> Result<Deleted> {
+        let PlannedRemoval { removal, git, mise } = planned;
         let worker = removal.worker.clone();
         let handles: Vec<_> = lock(&self.sessions)
             .values()
@@ -350,8 +534,20 @@ impl Daemon {
         Ok(Deleted { stopped, warning })
     }
 
-    /// Refuses a confirmed deletion when the worker changed since the user saw it.
-    async fn check_seen(&self, worker: &WorkerInfo, name: &str, seen: &DeleteSeen) -> Result<()> {
+    /// Refuses a confirmed deletion when a worker changed since the user saw it: the parent's (`role`) against `seen`
+    /// itself, a child's against its entry. A child's worker the confirmation didn't show is a change.
+    async fn check_seen(&self, worker: &WorkerInfo, name: &str, role: DeleteRole, seen: &DeleteSeen) -> Result<()> {
+        let (sessions, leftovers) = match role {
+            DeleteRole::Parent => (&seen.sessions, &seen.leftovers),
+            DeleteRole::Child => match seen.children.iter().find(|child| child.path == worker.path) {
+                Some(child) => (&child.sessions, &child.leftovers),
+                None => {
+                    return Err(WorkerRefusal::Changed {
+                        path: worker.path.clone(),
+                    });
+                }
+            },
+        };
         let mut now: Vec<SessionKey> = self
             .records
             .in_worker(&worker.source, name)
@@ -367,12 +563,12 @@ impl Daemon {
             })
             .map(|r| r.key)
             .collect();
-        let mut shown = seen.sessions.clone();
+        let mut shown = sessions.clone();
         now.sort_unstable();
         shown.sort_unstable();
         let path = worker.path.clone();
-        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
-        match now == shown && leftovers == seen.leftovers {
+        let found = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
+        match now == shown && &found == leftovers {
             true => Ok(()),
             false => Err(WorkerRefusal::Changed {
                 path: worker.path.clone(),
@@ -404,6 +600,68 @@ impl Daemon {
         .map_err(|e| WorkerRefusal::InvalidConfiguration {
             message: format!("can't sandbox Git for {}: {e}", workspace.checkout.display()),
         })
+    }
+}
+
+/// Which worker of a deletion a check is about: the one the user asked to delete, or one of its children's.
+#[derive(Debug, Clone, Copy)]
+enum DeleteRole {
+    Parent,
+    Child,
+}
+
+/// A child's worker found under a parent's.
+struct ChildWorker {
+    worker: WorkerInfo,
+    reference: Option<String>,
+    /// Its item isn't Done or Canceled as last kept.
+    unfinished: bool,
+}
+
+impl ChildWorker {
+    /// How a refusal names it: its item's reference and its worker's folder, and whether its work may be unfinished.
+    fn line(&self) -> String {
+        let name = self
+            .worker
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let reference = self.reference.as_deref().map(|r| format!("{r} ")).unwrap_or_default();
+        match self.unfinished {
+            true => format!("{reference}{name} (not done)"),
+            false => format!("{reference}{name}"),
+        }
+    }
+}
+
+/// A worker removal checked and planned, with what carrying it out needs.
+struct PlannedRemoval {
+    removal: crate::project::Removal,
+    git: Arc<std::result::Result<crate::launch::git::CheckoutGit, String>>,
+    mise: Option<crate::project::Mise>,
+}
+
+/// Adds `item`'s children to `found`, each nested parent's children before the parent itself, so a deletion removes the
+/// deepest first. `seen` guards against a cycle in the records.
+fn collect_children(
+    item: &crate::relations::TrackerItemId,
+    parents: &[crate::relations::ParentRecord],
+    seen: &mut Vec<crate::relations::TrackerItemId>,
+    found: &mut Vec<crate::relations::TrackerItemId>,
+) {
+    if seen.contains(item) {
+        return;
+    }
+    seen.push(item.clone());
+    let Some(parent) = parents.iter().find(|p| &p.item == item) else {
+        return;
+    };
+    for child in &parent.children {
+        collect_children(child, parents, seen, found);
+        if !found.contains(child) && child != item {
+            found.push(child.clone());
+        }
     }
 }
 
@@ -439,6 +697,33 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    /// A parent's children, a nested parent Task's before the nested parent, and none for an item that isn't a parent.
+    #[test]
+    fn a_parents_children_deepest_first() {
+        let id = |n: u64| crate::relations::TrackerItemId::parse(&format!("github:o/r#{n}")).unwrap();
+        let parent = |n: u64, kind, children: Vec<u64>| crate::relations::ParentRecord {
+            item: id(n),
+            reference: Some(format!("#{n}")),
+            title: "P".into(),
+            kind,
+            children: children.into_iter().map(id).collect(),
+            status: None,
+        };
+        // Epic #10: Task #11 and parent Task #12, whose children are #13 and #14.
+        let parents = [
+            parent(10, crate::relations::ParentKind::Epic, vec![11, 12]),
+            parent(12, crate::relations::ParentKind::Task, vec![13, 14]),
+        ];
+        let children = |n| {
+            let mut found = Vec::new();
+            collect_children(&id(n), &parents, &mut Vec::new(), &mut found);
+            found
+        };
+        assert_eq!(children(10), [id(11), id(13), id(14), id(12)]);
+        assert_eq!(children(12), [id(13), id(14)]);
+        assert!(children(11).is_empty(), "a Task isn't a parent");
+    }
 
     /// Two operations on one source run one after another; on two sources, at once.
     #[tokio::test]

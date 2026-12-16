@@ -1059,6 +1059,12 @@ pub static TOKENS: &[Token] = &[
         "How far below the window's top an overlay sits.",
     ),
     token(
+        "panel.padding",
+        Length,
+        "\"{space.base} * 5\"",
+        "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+    ),
+    token(
         "toast.duration",
         Number,
         "2.4",

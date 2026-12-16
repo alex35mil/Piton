@@ -27,6 +27,28 @@
     "Uncommitted changes:",
     " M src/login.rs"
   ],
+  "children": [
+    {
+      "worker": {
+        "name": "oauth",
+        "path": "/Users/me/Projects/app.workers/oauth",
+        "label": "OAuth"
+      },
+      "reference": "#13",
+      "unfinished": true,
+      "sessions": [
+        {
+          "key": 21,
+          "title": "OAuth",
+          "fate": "archived"
+        }
+      ],
+      "leftovers": [
+        "Unpushed commits:",
+        "abc1234 Add OAuth"
+      ]
+    }
+  ],
   "seen": {
     "sessions": [
       7,
@@ -36,6 +58,18 @@
     "leftovers": [
       "Uncommitted changes:",
       " M src/login.rs"
+    ],
+    "children": [
+      {
+        "path": "/Users/me/Projects/app.workers/oauth",
+        "sessions": [
+          21
+        ],
+        "leftovers": [
+          "Unpushed commits:",
+          "abc1234 Add OAuth"
+        ]
+      }
     ]
   }
 }

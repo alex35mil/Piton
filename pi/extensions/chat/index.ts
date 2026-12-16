@@ -131,11 +131,19 @@ export function registerChat(
             break
     }
 
+    // The long-run safety net, for a budget in tokens only: with the model's window as its budget, pi compacts.
+    const budget = rotating.token_budget
+    switch (budget.kind) {
+        case "tokens":
+            break
+        case "window":
+            return
+    }
     pi.on("turn_end", (event, ctx) => {
         if (event.outcome !== "completed" || event.toolResults.length === 0) return
         const draft = cut({
             contextTokens: ctx.getContextUsage()?.tokens,
-            budget: rotating.token_budget,
+            budget: budget.tokens,
             context: ctx.sessionManager.buildContextEntries(),
             keep: event.messageEntryId,
             limits: rotating.carry_over,

@@ -262,7 +262,8 @@ public struct KeyboardSettings: View {
     static func describe(_ issue: KeymapIssue) -> String {
         switch issue {
         case .outsideContext: "Not bound: it can't run there"
-        case .reserved: "Not bound: the system uses it"
+        case .systemKey: "Not bound: the system uses it"
+        case .takesStandard(let name): "Takes it over from \(name); remove this shortcut to give it back"
         case .fieldKey(let use): "Not bound: \(describe(use))"
         case .prefixClash(let other): "Not bound: clashes with \(KeyEquivalents.display(other))"
         case .unmarkedOverride(let other): "Takes it from \(other.title) (add override = true to silence)"
@@ -327,7 +328,7 @@ public struct KeyboardSettings: View {
             case .ok: nil
             case .conflict(let other, let context, let device):
                 "\(KeyEquivalents.display(sequence)) is \(other.title)'s (\(context.title)) on \(Self.name(device)). Remove it there first."
-            case .reserved(let device):
+            case .systemKey(let device):
                 "\(KeyEquivalents.display(sequence)) is taken by the system on \(Self.name(device))."
             case .fieldKey(let use): "Not here: \(Self.describe(use))."
             case .outsideContext: "\(action.title) can't run in \(pending.context.title)."

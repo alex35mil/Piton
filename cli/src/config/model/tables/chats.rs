@@ -30,9 +30,11 @@ pub struct RotatingChat {
     /// The gap since the last message after which the next prompt starts a new session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_gap: Option<ConfigDuration>,
-    /// The context, in tokens, past which a settled session rotates.
+    /// How large a session's context grows before the chat acts: a number of tokens (past it, a long run's earlier steps
+    /// are summarized, and a settled session starts a new one), or `"window"`: the model's whole context window, where
+    /// pi's own compaction takes over and the chat never starts a new session for its size. Default: `"window"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub token_budget: Option<u64>,
+    pub token_budget: Option<TokenBudget>,
     #[serde(skip_serializing_if = "CarryOver::is_empty")]
     pub carry_over: CarryOver,
     /// Whether each message carries its date and time, and the gap since the last one. Default: true.
@@ -149,6 +151,28 @@ impl Memory {
     }
 }
 
+/// A chat's context budget: a number of tokens, or the model's context window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TokenBudget {
+    Tokens(u64),
+    Window(WindowWord),
+}
+
+/// The word `"window"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowWord {
+    Window,
+}
+
+crate::config::model::schema::described!(TokenBudget, "TokenBudget", {
+    "oneOf": [
+        { "type": "integer", "minimum": 1, "description": "Tokens." },
+        { "const": "window", "description": "The model's context window: pi's own compaction." }
+    ]
+});
+
 impl TableValue for ChatsTable {
     /// Counts of zero can't run a chat: a zero budget would rotate after every run, and a zero cap carries nothing.
     fn check(&self) -> Result<(), Issue> {
@@ -166,7 +190,7 @@ impl TableValue for ChatsTable {
             return zero(&["chats", "parent", "max_running"]);
         }
         for (scope, chat) in [("app", &self.app), ("project", &self.project)] {
-            if chat.token_budget == Some(0) {
+            if chat.token_budget == Some(TokenBudget::Tokens(0)) {
                 return zero(&["chats", scope, "token_budget"]);
             }
             if chat.carry_over.max_chars == Some(0) {
@@ -238,7 +262,13 @@ mod tests {
         near.check().unwrap();
         far.merge(near);
         assert_eq!(far.app.idle_gap, Some(ConfigDuration::from_millis(300_000)));
-        assert_eq!(far.app.token_budget, Some(30000));
+        assert_eq!(far.app.token_budget, Some(TokenBudget::Tokens(30000)));
+        let window: ChatsTable = toml::from_str("[project]\ntoken_budget = 'window'").unwrap();
+        assert_eq!(
+            window.project.token_budget,
+            Some(TokenBudget::Window(WindowWord::Window))
+        );
+        assert!(toml::from_str::<ChatsTable>("[project]\ntoken_budget = 'huge'").is_err());
         assert_eq!(far.app.memory.budget, Some(1500));
         assert_eq!(far.app.memory.write_mode, Some(WriteMode::SaveExplicit));
         assert_eq!(far.parent.stamps, Some(false));

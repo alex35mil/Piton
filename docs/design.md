@@ -386,9 +386,14 @@ A worker is an APFS copy-on-write clone of a source checkout, `<parent>/<repo>.w
 
   The pi package's Task issue processing records a parent's planned children whenever it completes, so a parent fills
   them in on its next resume.
-- **`piton worker delete <path> [--force] [--approve-protected-files <sha> | --skip-source-update]`:** refuses with
+- **`piton worker delete <path> [--force] [--with-children] [--approve-protected-files <sha> | --skip-source-update]`:**
+  a parent's worker (an Epic's, a parent Task's) takes its children's workers with it, nested parents' included: their
+  items are the relations' children of its item, and each child's worker is the one made for its item. Without
+  `--with-children` it refuses with `has_children`, naming each (`#13 oauth`, with `(not done)` when its item isn't Done
+  or Canceled); the Neovim plugin asks once and sends it again. A child's base isn't brought up to date in the source;
+  the parent's is. Children still in progress don't refuse. It refuses with
   the uncommitted changes and unpushed commits unless forced, and plans the update of the worker's base branch in the
-  source, both before changing anything; then stops the worker's sessions, drops mise's trust in the folder, unlinks
+  source, both before changing anything, for every worker it deletes; then stops the worker's sessions, drops mise's trust in the folder, unlinks
   `.piton/.local`, deletes the folder, and brings the base up to the remote's commit, since a shipped worker's changes
   are there now. Whatever the source has checked out:
   - on the base, clean and behind: fast-forward in the sandbox, with the protected-files question below;
@@ -740,7 +745,8 @@ created: it exists for its scope, and its pi starts on its first prompt, through
   NewConversation`, refused while pi works, holds a prompt, or has queued messages) when the current link has a
   message and one of these holds:
   - **Budget:** at `agent_settled` with nothing queued, a chat's session asks pi's stats (`get_session_stats`) and
-    reports its context; past `token_budget`, it rotates.
+    reports its context; past `token_budget` in tokens, it rotates. With `token_budget = "window"` (the default) it
+    never rotates for size: pi compacts near the model's window (`chat::Budget`).
   - **Idle gap:** before a prompt to an idle (or stopped, resumed first) session, when the gap since the current link's
     last message passed `idle_gap`.
   - **Clear Context:** `chat.clear`, at once (refused while it works: `busy`).
@@ -763,14 +769,15 @@ created: it exists for its scope, and its pi starts on its first prompt, through
 
 **The list** (`daemon/chats/list.rs`): the `sessions` broadcast carries `chats`, the app's first, then by name: `{chat,
 scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Piton" for the app's, "‹project›'s
-Agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' Agent"), a parent's own title.
+agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' agent"), a parent's own title.
 `parent` is a parent's kind (`epic` or `task`) from the relations. `session` is its session's list entry while it has
 one (a chat's session is listed nowhere else). `message_at` is its newest message across its chain. `favorite` marks a
 project chat whose project is in `favorites`. The list has the app's chat, every chat the state database keeps, a chat
-for every favorite project, and a chat for every Epic and parent Task the relations record that isn't Done or Canceled
-(a Status nothing has said counts as going), saved (no pi starts) at
-start, after each configuration change, and after the relations change, so a favorite and a recorded parent are always
-listed (`ensure_listed_chats`). The list is sent again when a chat is opened for the first time, gets its session, or its
+for every favorite project and every project with a session of the user's that isn't archived, and a chat for every
+Epic and parent Task the relations record that isn't Done or Canceled (a Status nothing has said counts as going),
+saved (no pi starts) at start, after each configuration change, and after the relations change, so a favorite, a
+project worked in, and a recorded parent are always listed (`ensure_listed_chats`); a new session of the user's saves
+its project's chat at once. The list is sent again when a chat is opened for the first time, gets its session, or its
 chain or last message changes. Its groups are headed by the parents' chats ("Session list" under "Session view").
 
 The `view` protocol's requests:
@@ -784,8 +791,21 @@ The `view` protocol's requests:
   session), and send with `mode` as in `session.send` (`{session, sent}`). The apps send every message of a chat's
   session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
-- `chat.set_gates {chat, gates}` → the chat's view: the chat's gates from now on ("Gates"), kept until the user changes
-  them; its sessions read them. A chat's entry and `chat.open` carry its gates (its own, else the configured defaults).
+- `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
+  changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
+  configured defaults). The app's and a project's chat drive no work of their own, so they have none: no `gates` in
+  their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
+- `chat.choose {chat, model?, thinking?, reviewer, titles?}` → the chat's view: the chat's models from now on, kept
+  until the user changes them (`Chat.models`, saved apart from its chain), as `session.choose`'s choice. A live
+  session takes them from its next turn (through `session.choose`); otherwise the next session the chat starts
+  launches with them, and a stopped one resumes with them (`--model` and `--thinking`, which win over the model its
+  file last used), whoever resumes it: a message, another agent's message, a daemon restart. A `session.choose` on a
+  chat's session is the chat's choice too. pi starts a rotation's new conversation at its own default model, so after
+  each rotation the daemon sets the chat's models on its pi again. A chat's entry and `chat.open` carry its `models`
+  (its own, else `[sessions.defaults] models` from its scope's configuration: the global file for the app's chat).
+  `models.list {chat}` lists them: its live session's pi's, else where it runs (the app's folder, the project, a
+  parent's worker, or the project before it has one). An agent's start of a parent's unused chat keeps the models it
+  started it with, as it keeps its gates.
 - `chat.memory {chat}`, `chat.memory_change {chat, change}` (as the user), `chat.memory_source {chat, entry}` →
   `{turn}` (the exchange an agent's entry cites, capped like a history read) or `{}` for an entry the user wrote.
 
@@ -817,7 +837,10 @@ A refused op answers `{type: "chat_refused", error}` (`error.kind`, and a memory
 with the settings `state` answers:
 
 - **Stamp** (every chat with `stamps`): the user message gets `[date time offset, gap since the last message]` through
-  pi's `input` hook, never the system prompt. What the queue extension takes is stamped when it's handed over.
+  pi's `input` hook, never the system prompt. What the queue extension takes is stamped when it's handed over. pi
+  keeps the stamp in the message; the daemon takes it out wherever it shows or matches what the user typed (a chat
+  view's user items and carry-over, the queue's hand-off), through `chat/stamp.rs`, its only reader of the format.
+  `pi/tests/fixtures/chat-stamps.json` holds the format's cases, which both sides test.
 - **Carry-over** (rotating chats): a session's first run adds a visible `piton-chat-carry-over` message with the
   previous file's last exchanges, capped and dated. `previous` is asked at the first prompt, not at startup: pi starts
   a new session's extensions before it answers `new_session`, and the chain records the rotation only after that
@@ -841,7 +864,8 @@ with the settings `state` answers:
   `continue`, it asks its parent with `send_message` where it would ask the user, and tells it about a blocker and
   what it delivered. A parent's reply that cites its plan or relays the user's decision settles the child's question
   (the `messages` note); it never passes a gate.
-- **Long-run safety net** (rotating chats): at `turn_end` of a turn with tool calls past `token_budget`, a `compaction`
+- **Long-run safety net** (rotating chats with a budget in tokens; none with `"window"`): at `turn_end` of a turn with
+  tool calls past `token_budget`, a `compaction`
   entry keeps that turn and replaces what came before with the extension's own summary. pi reports it only as
   `entry_appended`; the session's view rebuilds from entries on it, as after `compaction_end`.
 
@@ -874,7 +898,8 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   message makes a new worker for the item and carries the conversation on there), and `chat.delete` deletes it for
   good: its pi files, memory, archive, its sessions' records, and its rows. A listed chat isn't deleted, nor one
   whose session runs. Using the chat again (`chat.open`, its item's Start, a `chat.send` such as an outbox's) brings
-  it back to the list, as Restore does, so a chat never runs unlisted.
+  it back to the list, as Restore does, so a chat never runs unlisted. Deleting the worker deletes its children's
+  workers too (see `piton worker delete`): a child parent Task's chat moves to History with its own.
 
 **Chats start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a project's
 or a parent's chat starts work the user asked for. The chat extension's `start_session {work, instructions?,
@@ -923,17 +948,25 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 - **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
   is working) shows in the same dialog.
-- **Memory** (`app.edit_chat_memory`, the chat's menu): a sheet (`MemoryEditorView`) with the size against the budget
+- **Memory** (`app.edit_chat_memory`, the chat's menu): a panel over the window like the floating chat's (a sheet on
+  the iPhone), closed with Done at its bottom (↩), Esc, ⌘W, or a click outside (`MemoryEditorView`), with the size against the budget
   (the bar in the warning's color past it, and the daemon's warning), a line saying the chat also follows the project's
   policies and `AGENTS.md`, each entry with its source ("You", or "From conversation" with a source link that
   unfolds the exchange through `chat.memory_source`), edit and remove, an add field, and when the agent writes (the
   write mode). Every change is the user's (`chat.memory_change`).
-- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu): a panel centered over the main area, which
-  dims; the sidebar stays. It opens on the chat nearest what's on screen: the parent chat of the group holding the
-  selected session, else its project's, else the app's (`Store.floatingTargets`); its header's menu lists those first,
-  then every other chat. ⌘↩ opens it in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
-  session beside the selection's. It shows `ChatContent`, the chat's screen without the window's bar. On the iPhone
-  the same content is a half-height sheet (`FloatingChat.Presentation`).
+- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_app_chat`, ⇧⌘J, for the app's): a
+  panel centered over the window, which dims, the sidebar too. It opens on the chat one level up from what's on screen:
+  for a session, the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the
+  chat above it (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none
+  over the app's chat (`Store.floatingTargets`). Its header's menu lists those first, then every other chat but the one
+  on screen, and a chat's menu has no Open Floating for the chat on screen. ⌘↩ opens it in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
+  session beside the selection's. It shows `ChatContent`, the chat's screen without the window's heading. On the
+  iPhone the same content is a half-height sheet (`PanelPresentation`).
+- **Panels** (`PitonPanel`, the floating chat's and the memory editor's): one surface over the window, with the theme's
+  corners, a hairline edge, and a shadow. A chat's is on the main area's canvas (its base color and grid), so it reads
+  as the chat does in the window; the memory editor, a dialog, is on the overlay's surface (`PanelSurface`). Each has
+  a header row with a hairline under it across the panel (`PitonPanelHeader`), and `panel.padding` (20 pt by default)
+  from the panel's edges to the header, the conversation, and the box.
 
 ### Messages between agents
 
@@ -965,15 +998,18 @@ itself (`messages/`, `daemon/messages.rs`, `agent/messages.rs`, `state/messages.
   An idle pi is woken by the session task sending `prompt` with `/piton-messages`, the queue extension's command, which
   runs its settled boundary (an extension command over RPC adds no user message, `docs/pi-findings.md`). A stopped
   recipient is resumed first (a chat through its session); a chat with no session yet keeps them until it first runs.
+  Only an agent's message wakes (`MessageKind::wakes`): the daemon's notices wait for the recipient's next run, the
+  user's or a message's, and go with its batch at that run's end.
   The session task marks a batch delivered at its custom message's `message_end`.
 - **What the agent reads:** each message framed as `<piton-message id kind from session|chat>…</piton-message>`, a
   question ending with how to answer it; `details` carries `{messages: [{id, kind, to?, from: {name, session?, chat?},
   text}]}`. The `messages` extension's `<piton>` note says a message is never the user, approves and decides nothing,
   and how to answer.
 - **The daemon's notices** (`messages/events.rs`, sender `Piton`): a child's item's Status changed (a workflow tool's
-  report or a live read), its session waits for the user (`NeedsInput`), failed at a step (with the error), or ended
-  (stopped; a shutdown or a restart isn't an end). Each change is sent once; a repeat sends nothing. Push
-  notifications (#200) are meant to read the same events.
+  report or a live read), its session failed at a step (with the error), or ended (stopped; a shutdown or a restart
+  isn't an end). Each change is sent once; a repeat sends nothing. A notice never wakes its parent: an agent driving
+  the work sees it on its next run, and while the user drives it costs no run. A child waiting for the user isn't
+  one: no parent can answer it, and the user sees the question in the child.
 - **Loop limit:** messages between two agents are counted per pair, both ways, since the user last sent either of them
   something (`Pairs`, until the daemon restarts). Past 10 a new one is held, listed but not delivered, and released by
   the user's next message to the recipient (any client's send, pi.nvim's included). The daemon's notices are never
@@ -996,9 +1032,9 @@ user there) or `false` (goes on without asking), as the plan gate label marks an
   `plan = false` (a plan waits only for its label), `submit` and `ship` `true`. The new-session flow sends the choice
   with the draft's target; the record keeps it (`Record.gates`). A session from the CLI or a resumed pi file takes the
   project's defaults.
-- **Changed only by the user.** `session.set_gates` from the apps. A chat keeps its own (`Chat.gates`, saved apart from
-  its chain so no chain save undoes a change); none follows the configured defaults until `chat.set_gates`. A chat's
-  internal session reads its chat's. Nothing on the agent channel changes them: a session's agent can't raise its own.
+- **Changed only by the user.** `session.set_gates` from the apps. A parent's chat keeps its own (`Chat.gates`, saved
+  apart from its chain so no chain save undoes a change); none follows the configured defaults until `chat.set_gates`.
+  A chat's internal session reads its chat's (the app's and a project's, the configured defaults). Nothing on the agent channel changes them: a session's agent can't raise its own.
   What a chat gives the sessions it starts is the starter's choice, not bounded by the chat's own (#731).
 - **Read by the workflow** through `facts.gates`, live. The pi package's gate decision (`integrations/gate.ts`) takes
   them with the item's label: a plan whose issue carries the plan gate label waits whatever the session says, otherwise
@@ -1313,15 +1349,15 @@ arrive out of request order.
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
 | `session.rename {session, title}` | `{}`; any state |
-| `models.list {session}` or `{target}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
+| `models.list {session}`, `{chat}`, or `{target}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
-| `worker.delete_check {path}` | `{worker: {name, path, label?}, sessions: [{key, title?, fate}], chat?: {chat, name}, leftovers, seen}`: every session in the worker with what deleting does to it (`stops`, `archived`, `removed`), the parent's chat that moves to History with it, and its uncommitted changes and unpushed commits |
-| `worker.delete {path, seen, delete_sessions?, update?}` | `{stopped, warning?}`, or `{refused, message}`: `changed` when the worker's sessions or leftovers differ from `seen` (check again), or a protected-files question about the source's update. Leftovers and live sessions don't refuse: the user confirmed them. See "Sessions" |
+| `worker.delete_check {path}` | `{worker: {name, path, label?}, sessions: [{key, title?, fate}], chat?: {chat, name}, leftovers, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what deleting does to it (`stops`, `archived`, `removed`), the parent's chat that moves to History with it, its uncommitted changes and unpushed commits, and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
+| `worker.delete {path, seen, delete_sessions?, update?}` | `{stopped, warning?}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, or a child's worker came or went (check again), or a protected-files question about the source's update. Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.watch {session, from?, limit?}` | `{}`; then a `snapshot` (or, with `from: {view, seq}`, a `catch_up` when it can) and every change, and for a live session its `context` lines |
@@ -1382,15 +1418,19 @@ chat ("Chats"); a favorite project is listed even with nothing running, for its 
 from before chats) and its children's. The group's head is the parent's chat, a chat row with the kind tag before the
 title; a parent with no chat yet gets a header with its kind, title, and reference that selects nothing
 (`ParentHeader`). The children are indented under the head, with one hairline from under it down to the last child,
-turning with a small rounded corner into the middle of that child's leading edge (a nested group's head, for a nested
-group); no frame, no fill (`ParentGroup`). Groups mirror the work as a tree: a parent Task under an Epic is its own
+turning with a small rounded corner into that child's first line (a nested group's head, for a nested group); no
+frame, no fill. Each item of a group is a list row of its own (`GroupedSessions.lines`, `GroupLine`): indented by its
+depth, each row draws its slice of the hairlines (`GroupRails`), so a nested card has its own context menu, swipe
+actions, and selection, as a top-level card has. Groups mirror the work as a tree: a parent Task under an Epic is its own
 group nested in the Epic's, so every session appears once. The daemon decides the groups and sends them with the list
 (`groups`, `session/groups.rs`): from each project's work relations (`State::parents`: started Epics and parent Tasks
 with their children's items in plan order, planned and started) and the parents' chats; a session goes to its nearest
 parent (a subtask's parent Task, not that Task's Epic), a session for a parent's own item to that parent, and a group
 exists when it holds a session or its parent has a chat. The apps place a top-level group where its first session would
 be, and one with only its chat after the project's sessions (`ProjectRow`, `GroupedSessions`), and decide nothing else;
-a group is one list row, so a grouped card stops through its context menu (no swipe of its own on touch); a project's
+each card's context menu is the system's, on the card (on touch its long press lifts the card's shape, not the row);
+on touch the rows are a native list (its row selection, swipe actions), on the Mac a plain stack in a scroll view, so a
+right-click and the menu's outline are the card's own and a group's hairlines run unbroken; a project's
 stopped sessions fold inside groups too, and the next and previous session actions move through the chats and cards in
 the order drawn.
 
@@ -1780,12 +1820,20 @@ under the key of whichever box made it, and another key for it replaces it (imag
 opened before another device made its draft joins that draft when it shows up (`PromptDraft.follow(session:)`): it
 takes its key, so its next save and image go to the same draft, and text typed here stays and saves into it. Before,
 the box kept its own key: attaching an image on the iPad to a draft started on the Mac made a new draft that replaced
-the Mac's, its text gone and the Mac's thumbnails asking for images no longer there. The session view's toolbar menu and the list's context menu offer what applies to the session: Rename; Stop,
-Resume, Discard, or Cancel Resume; Delete Session (confirmed); and for a session in a worker, New Session in This
-Worker and Delete Worker. That opens a confirmation from
+the Mac's, its text gone and the Mac's thumbnails asking for images no longer there. The session's heading menu (on the
+Mac `SessionHeading`: the project over the title, in the conversation column, with the menu at the column's trailing
+edge; on iOS the navigation bar's) and the list's context menu offer what applies to
+the session: Rename…; Stop Session…, Resume, Discard, or Cancel Resume; Delete Session…; and for a session in a
+worker, under a "Worker ‹name›" title, New Session Here and Delete Worker…. A chat has the same heading on the Mac,
+with its project only for a parent's chat (a project's and the app's chat name theirs already). The Mac's window has no
+title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row at one height (`WindowHeader`), which
+drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
+and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
+hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row. That opens a confirmation from
 `worker.delete_check`: plain when only the asking session is affected, otherwise naming the running sessions that will
 stop, the ones that move to History, the parent's chat that moves there with them, and the work that will be lost,
-with a "Delete all worker sessions" toggle. The project's History resumes and deletes its entries; archived ones show
+with a "Delete all worker sessions" toggle. A parent's worker lists each child's worker deleted with it (its item, "not
+done" when it isn't, the sessions that stop, its chat, and its leftovers) under a warning. The project's History resumes and deletes its entries; archived ones show
 as `archived · <worker>`, and a parent's chat as `<kind> chat · worker deleted`, with Restore.
 
 #### Lost replies
@@ -2249,15 +2297,20 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   menus and the focused view, so a context's `false` or override always wins over a menu's shortcut. On iOS the
   window registers hidden shortcuts for the active first chords (a plain key only while its context has focus), and
   while a sequence is pending an invisible view takes first responder so typing can't reach the composer.
-- **Issues,** shown in Settings: a binding outside its action's context or kinds, one whose first chord is reserved,
+- **Issues,** shown in Settings: a binding outside its action's context or kinds, one whose first chord is the system's,
   a first key a focused field uses (`FieldUse`: one without ⌘, ⌃, or ⌥ that types, edits (⌫, ⌦, ⇧↩), moves (the
   arrows, Home, End, Page keys), or closes (Esc), in a context that holds text; ↩, ⇥, and function keys are free, and
   a key that moves, edits, or closes may go to an action that gives it back when it can't run), or a sequence that's
   both bound and the prefix of another active binding isn't bound. Settings says which of them it is. A user binding that takes a key an earlier layer gives another
   action still applies, with a warning unless its block says `override = true`.
-- **Reserved chords:** the system's (⌘Tab, ⌘Space, screenshots, ⌃ + arrows on the Mac) and the standard app-menu and
-  text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,, the Find menu, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A). Shortcuts the user defined in
-  System Settings aren't read.
+- **Who owns a chord** (`ClientDevice.owner(of:)`): the system's (⌘Tab, ⌘Space, screenshots, ⌃ + arrows on the Mac)
+  reach no app, so a binding on one isn't bound. The standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
+  the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
+  sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
+  removing it gives the key back. Open Gates' default, ⇧⌘G, takes Find Previous (Piton has no Find). The window's
+  own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
+  iOS, where the window's shortcuts are registered with the system, text editing's keys stay the system's. Shortcuts
+  the user defined in System Settings aren't read.
 - **Command palette** (⌘P; a toolbar button on iOS): a picker over what can run on the focus path it was opened
   from, each action a row with every shortcut it has there as keycaps; ↩ (`command_palette.run_command`) runs it.
 - **Pickers** (`PitonPicker`, its state `PickerModel` in PitonKit): a search field over sectioned two-line rows,

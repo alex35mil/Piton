@@ -288,9 +288,10 @@ public struct ModelNames: Sendable, Hashable {
     }
 }
 
-/// What `models.list` lists for: a session (live: its pi's; a first run not launched: its project's), or a new
-/// session's target.
+/// What `models.list` lists for: a session (live: its pi's; a first run not launched: its project's), a chat (its live
+/// session's pi's, else where it runs), or a new session's target.
 public enum ModelsFor: Sendable, Hashable {
     case session(SessionKey)
+    case chat(ChatID)
     case target(DraftTarget)
 }

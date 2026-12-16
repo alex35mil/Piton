@@ -112,6 +112,8 @@ public enum Request: Sendable, Hashable {
     case chatClear(ChatID)
     /// Which workflow gates wait for the user in a chat, kept until changed.
     case chatSetGates(ChatID, Gates)
+    /// A chat's models, kept across its sessions until changed; a live session takes them from its next turn.
+    case chatChoose(ChatID, ModelChoice)
     /// A chat's essential memory.
     case chatMemory(ChatID)
     /// Changes one memory entry, as the user.
@@ -140,8 +142,8 @@ public enum Request: Sendable, Hashable {
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
             .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
-            .chatSend, .chatStop, .chatClear, .chatSetGates, .chatMemory, .chatMemoryChange, .chatMemorySource,
-            .chatRestore,
+            .chatSend, .chatStop, .chatClear, .chatSetGates, .chatChoose, .chatMemory, .chatMemoryChange,
+            .chatMemorySource, .chatRestore,
             .chatDelete:
             false
         }
@@ -282,6 +284,7 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("models.list")
             switch target {
             case .session(let key): session(key)
+            case .chat(let chat): fields["chat"] = .integer(Int64(chat))
             case .target(let target): fields["target"] = target.json
             }
         case .sessionChoose(let key, let choice):
@@ -369,6 +372,12 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("chat.set_gates")
             fields["chat"] = .integer(Int64(chat))
             fields["gates"] = gates.json
+        case .chatChoose(let chat, let choice):
+            fields["type"] = .string("chat.choose")
+            fields["chat"] = .integer(Int64(chat))
+            if case .object(let chosen) = choice.json {
+                for (name, value) in chosen { fields[name] = value }
+            }
         case .chatRestore(let chat):
             fields["type"] = .string("chat.restore")
             fields["chat"] = .integer(Int64(chat))

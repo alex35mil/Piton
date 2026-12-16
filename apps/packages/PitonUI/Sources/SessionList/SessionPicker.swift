@@ -37,7 +37,6 @@ struct SessionPicker: View {
             let status: [PickerAccessory] = chat.live.map { [.badge($0.status.label, tone($0.status))] } ?? []
             return PickerItem(
                 id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference),
-                systemImage: chat.scope == .app ? "sparkle" : "bubble.left",
                 accessories: [.badge(kind(chat), .quiet)] + status,
                 keywords: [project, reference].compactMap { $0 },
                 actions: [

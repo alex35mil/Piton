@@ -43,7 +43,16 @@ struct InspectorFrame<Switch: View, Actions: View, Content: View>: View {
                 .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, theme.space.m)
-            .padding(.vertical, theme.space.s)
+            #if os(macOS)
+                // The window has no title bar: this is its top row, past the traffic lights (the sidebar is hidden), and
+                // it drags the window.
+                .padding(.leading, WindowHeader<EmptyView>.trafficLightsWidth)
+                .frame(height: WindowHeader<EmptyView>.height)
+                .contentShape(Rectangle())
+                .gesture(WindowDragGesture())
+            #else
+                .padding(.vertical, theme.space.s)
+            #endif
             // Its controls take clicks, never keyboard focus (no focus ring): every one has its key (Esc, ⇥, ⌘C), and
             // the Inspector's keys don't follow focus.
             .focusable(false)

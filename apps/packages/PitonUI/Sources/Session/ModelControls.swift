@@ -2,18 +2,23 @@ import PitonKit
 import SwiftUI
 
 /// Where a prompt box's model and thinking level come from, and where a choice goes: a session not running yet saves
-/// it with its launch (a new session's draft, a failed first run), a live session tells its pi.
+/// it with its launch (a new session's draft, a failed first run, a chat with no session running), a live session tells
+/// its pi.
 enum ModelSource: Equatable {
     /// A new session's draft: the list is its project's; a choice retargets the draft.
     case draft(DraftTarget)
     /// A failed first run: the list is its project's; a choice is saved for its retry.
     case firstRun(SessionKey, SessionState)
+    /// A chat before its first message: the list is where it runs; a choice is the chat's, for every session it starts.
+    /// (A chat's live session is `live`: a choice there is the chat's too.)
+    case chat(ChatID)
     /// A live session: the list is its pi's; a choice takes effect from the next turn.
     case live(SessionKey)
 
     var listFor: ModelsFor {
         switch self {
         case .draft(let target): .target(target)
+        case .chat(let chat): .chat(chat)
         case .firstRun(let key, _), .live(let key): .session(key)
         }
     }
@@ -41,6 +46,7 @@ struct ModelControls: View {
     /// The open dialog, while it's the window's menu.
     @State private var dialog: ModelDialog?
     @Environment(ActionHandler.self) private var actions
+    @Environment(\.inModal) private var inModal
 
     enum Load: Equatable {
         case idle
@@ -69,7 +75,8 @@ struct ModelControls: View {
             if isShown { actions.menu?.anchor = $0 }
         }
         .onChange(of: actions.promptRequests.models) { _, opening in
-            guard let place = opening.place else { return }
+            // Only the box in front: the window's own is still there under the floating chat.
+            guard let place = opening.place, actions.isFront(inModal) else { return }
             open(at: place)
         }
         // The open dialog follows the list as it loads, the choice as it changes, and the session's own state.
@@ -81,7 +88,7 @@ struct ModelControls: View {
             list = .idle
             listed = source
             switch source {
-            case .draft, .firstRun: load()
+            case .draft, .firstRun, .chat: load()
             case .live: break
             }
         }
@@ -213,7 +220,7 @@ struct ModelMenu: Equatable {
                 switch source {
                 case .firstRun(_, let state):
                     if case .failed(.first, .title, _, _) = state { true } else { false }
-                case .draft, .live: false
+                case .draft, .chat, .live: false
                 }
             }
         }
@@ -396,7 +403,7 @@ struct ModelMenu: Equatable {
     private var isLive: Bool {
         switch source {
         case .live: true
-        case .draft, .firstRun: false
+        case .draft, .firstRun, .chat: false
         }
     }
 
@@ -432,7 +439,7 @@ struct ModelMenu: Equatable {
     /// session's is its pi's model and level (what the profile leaves unset stays) and its reviewer.
     private func applied(_ profile: ModelChoice) -> Bool {
         switch source {
-        case .draft, .firstRun: return profile == choice
+        case .draft, .firstRun, .chat: return profile == choice
         case .live:
             let sameModel = profile.model.map { list.option(for: $0)?.ref == model?.ref } ?? true
             let sameLevel = profile.thinking.map { $0 == thinking } ?? true

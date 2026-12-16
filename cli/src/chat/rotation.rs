@@ -1,5 +1,6 @@
 //! When a chat starts a new pi session: the rotation decision, made by the daemon at three moments and never during a
-//! run. A rotating chat rotates when its settled session's context passes the token budget, when a prompt comes after
+//! run. A rotating chat rotates when its settled session's context passes a token budget in tokens (with the model's
+//! window as its budget, pi compacts instead), when a prompt comes after
 //! the idle gap, or when the user clears it; a parent chat keeps one session. A session with no message yet never
 //! rotates: pi hasn't written its file, and there's nothing to carry over.
 
@@ -39,7 +40,11 @@ pub fn decide(settings: &Settings, current: Option<&ChainLink>, moment: Moment) 
         return Ok(Decision::Keep);
     };
     let rotate = match moment {
-        Moment::Settled { context_tokens } => context_tokens.is_some_and(|tokens| tokens > settings.token_budget),
+        Moment::Settled { context_tokens } => match settings.token_budget {
+            super::Budget::Tokens { tokens: budget } => context_tokens.is_some_and(|tokens| tokens > budget),
+            // pi compacts near the window itself: the chat never starts a new session for its size.
+            super::Budget::Window => false,
+        },
         Moment::BeforePrompt { now } => u128::from(now.saturating_sub(last_message_at)) > settings.idle_gap.as_millis(),
         Moment::Clear => true,
     };
@@ -92,6 +97,25 @@ mod tests {
             Decision::Rotate(Rotation::IdleGap)
         );
         assert_eq!(at(Moment::BeforePrompt { now: 11_000 }), Decision::Keep);
+        assert_eq!(at(Moment::Clear), Decision::Rotate(Rotation::Clear));
+    }
+
+    /// A chat whose budget is the model's window never rotates for its size; the gap and Clear still rotate it.
+    #[test]
+    fn a_window_budget_rotates_only_on_the_gap_or_clear() {
+        let s = ChatScope::App.settings(&toml::from_str("[app]\nidle_gap = '10s'").unwrap());
+        let talked = link(Some(1_000));
+        let at = |moment| decide(&s, Some(&talked), moment).unwrap();
+        assert_eq!(
+            at(Moment::Settled {
+                context_tokens: Some(900_000)
+            }),
+            Decision::Keep
+        );
+        assert_eq!(
+            at(Moment::BeforePrompt { now: 11_001 }),
+            Decision::Rotate(Rotation::IdleGap)
+        );
         assert_eq!(at(Moment::Clear), Decision::Rotate(Rotation::Clear));
     }
 

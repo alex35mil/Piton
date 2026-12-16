@@ -621,9 +621,9 @@ extension View {
     /// The user's text font and roomier line spacing, for the session list and conversations.
     func readingType() -> some View { modifier(ReadingType()) }
 
-    /// The Mac's window toolbar in the canvas color, so the window reads as one surface. Apply to each column's root
-    /// view. Nothing on iOS: its bar is already transparent over the grid, and forcing a bar background there hid the
-    /// large navigation title.
+    /// The Mac's window bar strip without a background of its own, so each column's top row (`WindowHeader`) shows
+    /// through it and the window reads as one surface. Apply to each column's root view. Nothing on iOS: its bar is
+    /// already transparent over the grid, and forcing a bar background there hid the large navigation title.
     func canvasBars() -> some View { modifier(CanvasBars()) }
 
     /// A Form or List on the theme's canvas instead of the system's grouped background (black on iOS in dark). Its rows
@@ -646,9 +646,9 @@ private struct CanvasBars: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-            content
-                .toolbarBackground(theme.base, for: .windowToolbar)
-                .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            // The window has no title bar (`WindowHeader`): the bar's strip stays over the content's top, and a background
+            // there covered each column's own top row.
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         #else
             content
         #endif
@@ -677,7 +677,7 @@ struct SectionLabel: View {
     }
 }
 
-/// The canvas behind every screen, with a faint grid.
+/// The canvas behind every screen, with a faint grid. A panel over the window (`PitonPanel`) is drawn on it too.
 struct GridBackground: View {
     @Environment(\.theme) private var theme
 

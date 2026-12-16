@@ -98,6 +98,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
      sent_at INTEGER NOT NULL, delivery TEXT NOT NULL); \
      CREATE INDEX messages_recipient ON messages (recipient_key); \
      ALTER TABLE chats ADD COLUMN started_by INTEGER;",
+    // 15: the models the user chose for a chat (JSON `pi::models::ModelChoice`), kept across its sessions; NULL while it
+    // follows the configured defaults.
+    "ALTER TABLE chats ADD COLUMN models TEXT;",
+    // 16: a child waiting for the user is no longer one of a child's events (no parent can answer it): its notices go,
+    // delivered or not, since a row whose kind no longer decodes would make its recipient's messages unreadable.
+    "DELETE FROM messages WHERE json_extract(kind, '$.kind') = 'notice' \
+     AND json_extract(kind, '$.event.event') = 'waiting_for_user';",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -468,6 +475,70 @@ mod tests {
         let sessions = state.sessions().unwrap();
         assert_eq!(sessions[0].gates, crate::session::gates::Gates::default());
         assert_eq!(sessions[0].started_by, crate::session::StartedBy::User);
+    }
+
+    /// A database at version 15 with a waiting-for-user notice among a chat's messages: the notice goes, and the chat's
+    /// other messages read.
+    #[test]
+    fn migrates_version_15_messages_without_waiting_for_user_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..15] {
+            conn.execute_batch(migration).unwrap();
+        }
+        let insert = |kind: &str, text: &str| {
+            format!(
+                "INSERT INTO messages (recipient_key, recipient, sender, sender_name, kind, text, sent_at, delivery) \
+                 VALUES ('chat:4', '{{\"kind\":\"chat\",\"chat\":4}}', '{{\"kind\":\"piton\"}}', 'Piton', '{kind}', \
+                 '{text}', 1, '{{\"state\":\"waiting\"}}');"
+            )
+        };
+        conn.execute_batch(&format!(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); {} {}",
+            insert(
+                "{\"kind\":\"notice\",\"event\":{\"event\":\"waiting_for_user\"}}",
+                "waits"
+            ),
+            insert("{\"kind\":\"message\"}", "done"),
+        ))
+        .unwrap();
+        conn.pragma_update(None, "user_version", 15).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let waiting = state
+            .undelivered_messages(crate::messages::Recipient::Chat { chat: 4 })
+            .unwrap();
+        assert_eq!(waiting.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["done"]);
+    }
+
+    /// A database at version 14 with a chat: the chat keeps its gates and follows the configured models.
+    #[test]
+    fn migrates_version_14_chats_to_their_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..14] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO chats (id, scope_key, scope, created_at, gates) VALUES \
+             (1, 'app', '{\"kind\":\"app\"}', 1, '{\"plan\":true,\"submit\":true,\"ship\":true}');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 14).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let chat = state.chat(1).unwrap().unwrap();
+        assert_eq!(chat.models, None);
+        assert!(chat.gates.is_some_and(|g| g.plan));
     }
 
     /// A database at version 5, with sessions and drafts, gets the relations' tables, empty, and keeps its rows.

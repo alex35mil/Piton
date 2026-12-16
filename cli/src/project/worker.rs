@@ -229,6 +229,10 @@ pub enum WorkerRefusal {
     NotAWorker { path: PathBuf },
     #[error("{path} has uncommitted changes or unpushed commits")]
     Leftovers { path: PathBuf, lines: Vec<String> },
+    /// A parent's worker (an Epic's, a parent Task's) whose children have workers: they're deleted with it, so the
+    /// caller asks first and sends the deletion again saying so. Each line names one child's worker.
+    #[error("{} is a parent's worker: its children's workers are deleted with it", path.display())]
+    HasChildren { path: PathBuf, children: Vec<String> },
     /// A confirmed deletion's worker changed since the user saw it (a session or leftovers came or went): check again.
     #[error("{} changed since the deletion was confirmed; check again", path.display())]
     Changed { path: PathBuf },

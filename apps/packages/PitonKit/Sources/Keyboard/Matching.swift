@@ -70,8 +70,9 @@ public enum BindingCheck: Sendable, Hashable {
     case ok
     /// The action can't run in that context.
     case outsideContext
-    /// The system or a standard menu takes its first chord on `device`.
-    case reserved(ClientDevice)
+    /// The system takes its first chord on `device`: the app never sees it. (A standard command's key is allowed: the
+    /// binding takes it over, and the resolved keymap says so.)
+    case systemKey(ClientDevice)
     /// Its first chord has no ⌘, ⌃, or ⌥ in a context that holds text, and the field uses it.
     case fieldKey(FieldUse)
     /// `action`, bound in `context`, already uses the sequence (or one that starts it, or that it starts) on `device`,
@@ -91,7 +92,10 @@ extension Keymap {
         // there: the action's own kinds, or every kind of a picker whose rows have them.
         let paths = KeymapContext.allCases.filter { $0.isWithin(context) }.map(\.path)
         for device in target.devices where action.devices.contains(device) {
-            if device.reservedChords.contains(first) { return .reserved(device) }
+            switch device.owner(of: first) {
+            case .system: return .systemKey(device)
+            case .standard, nil: break
+            }
             let keymap = Keymap(file: file, device: device)
             for path in paths {
                 let kinds: [PickerRowKind?] =

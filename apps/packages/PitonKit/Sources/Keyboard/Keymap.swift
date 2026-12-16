@@ -387,8 +387,11 @@ public enum Resolution: Sendable, Hashable {
 public enum KeymapIssue: Sendable, Hashable {
     /// The action can't run in the context it's bound in, or on the kind of row it's bound for. Not bound.
     case outsideContext
-    /// Its first chord is taken by the system or a standard menu on this device. Not bound.
-    case reserved
+    /// Its first chord is the system's on this device: the app never sees it. Not bound.
+    case systemKey
+    /// Its first chord is a standard command's (`name`: Find Previous, Copy), which this binding takes over; removing
+    /// it gives the key back. Bound.
+    case takesStandard(String)
     /// Its first chord has no ⌘, ⌃, or ⌥ in a context that holds text, and the field uses it (`FieldUse`). Not bound.
     case fieldKey(FieldUse)
     /// It's also the prefix of another binding active with it (or the other way round), and this one lost. Not bound.
@@ -399,8 +402,8 @@ public enum KeymapIssue: Sendable, Hashable {
     /// Whether the binding is still in effect.
     public var keepsBinding: Bool {
         switch self {
-        case .outsideContext, .reserved, .fieldKey, .prefixClash: false
-        case .unmarkedOverride: true
+        case .outsideContext, .systemKey, .fieldKey, .prefixClash: false
+        case .takesStandard, .unmarkedOverride: true
         }
     }
 }
@@ -449,6 +452,7 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
+            (KeySequence(KeyChord(.j, [.shift, .command])), .action(.openAppChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
             (KeySequence(KeyChord(.down, [.option])), .action(.selectNextSession)),
             (KeySequence(KeyChord(.up, [.option])), .action(.selectPreviousSession)),
@@ -471,6 +475,7 @@ public struct Keymap: Sendable, Hashable {
             values: [
                 // The model control's overview; its direct lists (`change_model`, `change_thinking`) have no key.
                 (KeySequence(KeyChord(.m, [.shift, .command])), .action(.openModels)),
+                (KeySequence(KeyChord(.g, [.shift, .command])), .action(.openGates)),
                 (KeySequence(KeyChord(.a, [.shift, .command])), .action(.attachImages)),
                 (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
@@ -696,8 +701,8 @@ public struct Keymap: Sendable, Hashable {
         return entries.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
-    /// What's wrong with a binding on its own: outside its action's context or kinds, reserved, a key the focused field
-    /// uses. `false` has none.
+    /// What's wrong with a binding on its own: outside its action's context or kinds, the system's key, a standard
+    /// command's key it takes over (bound, with a warning), a key the focused field uses. `false` has none.
     static func ownIssues(_ binding: ActiveBinding, device: ClientDevice) -> [KeymapIssue] {
         guard case .action(let action) = binding.binding else { return [] }
         var issues: [KeymapIssue] = []
@@ -708,7 +713,11 @@ public struct Keymap: Sendable, Hashable {
             }
         if !binding.context.isWithin(action.context) || !fitsKind { issues.append(.outsideContext) }
         let first = binding.sequence.first
-        if device.reservedChords.contains(first) { issues.append(.reserved) }
+        switch device.owner(of: first) {
+        case .system: issues.append(.systemKey)
+        case .standard(let name): issues.append(.takesStandard(name))
+        case nil: break
+        }
         if let use = binding.context.refusal(first, for: action) { issues.append(.fieldKey(use)) }
         return issues
     }

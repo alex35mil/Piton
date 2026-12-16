@@ -237,6 +237,10 @@ async fn writes_outside_a_session() {
     .await;
     assert!(!is_error(&applied), "{applied}");
     assert_eq!(structured(&applied)["outcome"], "applied");
+    assert!(
+        structured(&applied).get("edited_by_user").is_none(),
+        "no one approved it"
+    );
     let after = std::fs::read_to_string(f.repo.join(".piton/config.toml")).unwrap();
     assert!(after.starts_with("# the project's\n"), "{after}");
     assert!(after.contains("stamps = true"), "{after}");
@@ -314,7 +318,7 @@ async fn writes_in_a_session() {
     let (ours, theirs) = tokio::io::duplex(4096);
     let daemon = fake_daemon(
         theirs,
-        json!({ "outcome": "applied", "path": "/r/.piton/config.toml", "modified": false }),
+        json!({ "outcome": "approved", "path": "/r/.piton/config.toml", "edited_by_user": true }),
         Duration::from_secs(40),
     );
     let ticks = std::sync::atomic::AtomicU32::new(0);
@@ -329,7 +333,8 @@ async fn writes_in_a_session() {
     )
     .await;
     assert!(!applied.is_error, "{}", applied.value);
-    assert_eq!(applied.value["outcome"], "applied");
+    assert_eq!(applied.value["outcome"], "approved");
+    assert_eq!(applied.value["edited_by_user"], true);
     let sent = daemon.await.unwrap();
     assert_eq!(sent["token"], "t");
     assert_eq!(

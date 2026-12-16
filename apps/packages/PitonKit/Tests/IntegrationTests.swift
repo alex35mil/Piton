@@ -638,7 +638,7 @@ struct IntegrationTests {
         let chat = try await store.openChat(.project(source: daemon.workspace.path))
         try await eventually(state: describe) { store.chat(chat) != nil }
         // The workspace is `ws`: a name ending in "s" takes a bare apostrophe.
-        #expect(store.chat(chat)?.name == "ws' Agent")
+        #expect(store.chat(chat)?.name == "ws' agent")
         #expect(store.chat(chat)?.session == nil)
         #expect(store.projects.isEmpty, "not a favorite, nothing running: no project in the sidebar yet")
         guard case .ready(let again) = try await store.openProject(daemon.workspace.path) else { return }

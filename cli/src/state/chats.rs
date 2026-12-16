@@ -28,6 +28,7 @@ struct ChatRow {
     session: Option<i64>,
     retired_at: Option<i64>,
     gates: Option<String>,
+    models: Option<String>,
 }
 
 impl State {
@@ -88,7 +89,7 @@ impl State {
         let row: Option<ChatRow> = self
             .conn()
             .query_row(
-                "SELECT scope, session, retired_at, gates FROM chats WHERE id = ?1",
+                "SELECT scope, session, retired_at, gates, models FROM chats WHERE id = ?1",
                 params![id as i64],
                 |row| {
                     Ok(ChatRow {
@@ -96,6 +97,7 @@ impl State {
                         session: row.get(1)?,
                         retired_at: row.get(2)?,
                         gates: row.get(3)?,
+                        models: row.get(4)?,
                     })
                 },
             )
@@ -106,6 +108,7 @@ impl State {
             session,
             retired_at,
             gates,
+            models,
         }) = row
         else {
             return Ok(None);
@@ -114,6 +117,10 @@ impl State {
             .map(|gates| serde_json::from_str(&gates))
             .transpose()
             .map_err(|e| self.chat_encoding(format!("chat gates: {e}")))?;
+        let models = models
+            .map(|models| serde_json::from_str(&models))
+            .transpose()
+            .map_err(|e| self.chat_encoding(format!("chat models: {e}")))?;
         Ok(Some(Chat {
             id,
             scope: serde_json::from_str(&scope).map_err(|e| self.chat_encoding(format!("chat scope: {e}")))?,
@@ -124,7 +131,17 @@ impl State {
                 Some(since) => Place::InHistory { since: since as u64 },
             },
             gates,
+            models,
         }))
+    }
+
+    /// Sets the models the user chose for chat `chat`, leaving the rest alone.
+    pub fn set_chat_models(&self, chat: ChatId, models: &crate::pi::models::ModelChoice) -> Result<(), StateError> {
+        let json = serde_json::to_string(models).map_err(|e| self.chat_encoding(e.to_string()))?;
+        self.conn()
+            .execute("UPDATE chats SET models = ?2 WHERE id = ?1", params![chat as i64, json])
+            .map_err(|source| sqlite(self.path(), source))?;
+        Ok(())
     }
 
     /// Sets the gates the user chose for chat `chat`, leaving the rest alone.
@@ -413,7 +430,8 @@ mod tests {
         assert!(state.tables_with_state().unwrap().contains(&"chats".to_string()));
     }
 
-    /// A chat follows the defaults until the user sets its gates; a save of its chain from an older copy keeps them.
+    /// A chat follows the defaults until the user sets its gates and models; a save of its chain from an older copy keeps
+    /// them.
     #[test]
     fn a_chat_s_gates_are_kept_apart_from_its_chain() {
         use crate::session::gates::Gates;
@@ -427,10 +445,17 @@ mod tests {
             ship: false,
         };
         state.set_chat_gates(stale.id, unattended).unwrap();
+        assert_eq!(stale.models, None, "the configured models until the user chooses");
+        let models = crate::pi::models::ModelChoice {
+            thinking: Some(crate::pi::models::ThinkingLevel::High),
+            ..Default::default()
+        };
+        state.set_chat_models(stale.id, &models).unwrap();
         stale.session = Some(3);
         state.put_chat(&stale).unwrap();
         let read = state.chat(stale.id).unwrap().unwrap();
         assert_eq!(read.gates, Some(unattended));
+        assert_eq!(read.models, Some(models));
         assert_eq!(read.session, Some(3));
     }
 

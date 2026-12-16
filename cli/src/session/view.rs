@@ -241,12 +241,17 @@ fn agent_messages(message: &Map<String, Value>) -> Option<crate::messages::Batch
         .and_then(|details| serde_json::from_value(details).ok())
 }
 
-/// A custom message's carry-over, when it's one with readable details.
+/// A custom message's carry-over, when it's one with readable details. Its user messages are shown as the user typed
+/// them: a chat's carry their stamp (`crate::chat::stamp`).
 fn carry_over(message: &Map<String, Value>) -> Option<CarryOverDetails> {
-    (message.get("customType").and_then(Value::as_str) == Some(CARRY_OVER_TYPE))
+    let mut carried: CarryOverDetails = (message.get("customType").and_then(Value::as_str) == Some(CARRY_OVER_TYPE))
         .then(|| message.get("details").cloned())
         .flatten()
-        .and_then(|details| serde_json::from_value(details).ok())
+        .and_then(|details| serde_json::from_value(details).ok())?;
+    for exchange in &mut carried.exchanges {
+        exchange.user = crate::chat::stamp::unstamped(&exchange.user);
+    }
+    Some(carried)
 }
 
 impl Item {
@@ -406,8 +411,51 @@ pub enum RunActivity {
     Tool { name: String },
 }
 
-/// A user message this view saw delivered from the queue: matched again to its item by time and text when the list is
-/// rebuilt.
+/// Whose conversation a view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Conversation {
+    /// A session's: its user messages are what the user sent.
+    Session,
+    /// A chat's: its user messages carry the chat extension's stamp (`crate::chat::stamp`), for the agent only.
+    Chat,
+}
+
+impl Conversation {
+    /// What the user typed, from a user message's `text`.
+    fn typed(self, text: &str) -> String {
+        match self {
+            Conversation::Session => text.to_string(),
+            Conversation::Chat => crate::chat::stamp::unstamped(text),
+        }
+    }
+
+    /// A user message's `content` as the user typed it: in a chat, its text without the stamp.
+    fn typed_content(self, content: Value) -> Value {
+        match self {
+            Conversation::Session => content,
+            Conversation::Chat => match content {
+                Value::String(text) => Value::String(crate::chat::stamp::unstamped(&text)),
+                Value::Array(blocks) => Value::Array(
+                    blocks
+                        .into_iter()
+                        .map(|mut block| {
+                            if block.get("type").and_then(Value::as_str) == Some("text")
+                                && let Some(Value::String(text)) = block.get_mut("text")
+                            {
+                                *text = crate::chat::stamp::unstamped(text);
+                            }
+                            block
+                        })
+                        .collect(),
+                ),
+                other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
+            },
+        }
+    }
+}
+
+/// A user message this view saw delivered from the queue: matched again to its item by time and text (as the user typed
+/// it) when the list is rebuilt.
 struct Delivered {
     timestamp: Option<i64>,
     text: String,
@@ -515,6 +563,8 @@ pub struct View {
     first_id: ItemId,
     /// A chat's earlier sessions have history before this view's items (`set_earlier`).
     earlier: bool,
+    /// Whose conversation this is: a chat's user messages carry the chat extension's stamp, which the view takes out.
+    conversation: Conversation,
     next_id: ItemId,
     /// Tool items by pi's `toolCallId`.
     tools: HashMap<String, ItemId>,
@@ -588,6 +638,7 @@ impl View {
         let mut view = Self::new(key);
         view.first_id = base;
         view.next_id = base;
+        view.conversation = Conversation::Chat;
         view
     }
 
@@ -605,6 +656,7 @@ impl View {
             changed: HashMap::new(),
             first_id: 1,
             earlier: false,
+            conversation: Conversation::Session,
             next_id: 1,
             tools: HashMap::new(),
             outputs: HashMap::new(),
@@ -714,8 +766,11 @@ impl View {
     }
 
     /// Whether a chat's earlier sessions have history before this view's items: a snapshot says there's more then.
-    pub fn set_earlier(&mut self, earlier: bool) {
+    /// Returns whether it changed: a watcher's snapshot said otherwise, so it needs a new one.
+    pub fn set_earlier(&mut self, earlier: bool) -> bool {
+        let changed = self.earlier != earlier;
         self.earlier = earlier;
+        changed
     }
 
     /// The items of the newest `limit` entries before item `before`. A `before` inside a run counts the rest of the run as
@@ -1260,7 +1315,9 @@ impl View {
                 if message.get("role").and_then(Value::as_str) != Some("user") {
                     return None;
                 }
-                let text = text_of(message.get("content").unwrap_or(&Value::Null));
+                let text = self
+                    .conversation
+                    .typed(&text_of(message.get("content").unwrap_or(&Value::Null)));
                 let delivery = self.queue.delivered(&text)?;
                 self.delivered.push(Delivered {
                     timestamp: message.get("timestamp").and_then(Value::as_i64),
@@ -1573,7 +1630,9 @@ impl View {
             "system" => Vec::new(),
             "user" => {
                 let id = self.next();
-                let content = message.get("content").cloned().unwrap_or(Value::Null);
+                let content = self
+                    .conversation
+                    .typed_content(message.get("content").cloned().unwrap_or(Value::Null));
                 let delivery = self.delivery_of(timestamp, &content);
                 vec![self.push(Item::User {
                     id,
@@ -2422,6 +2481,54 @@ mod tests {
         );
         apply_all(&mut view, vec![user_start("later", 1)]);
         assert!(state_now(&mut view).unwrap().queue.messages.is_empty());
+    }
+
+    /// In a chat, pi's user messages carry the chat extension's stamp: a queued message stamped at its hand-off is still
+    /// recognized as delivered, and every user message, live or rebuilt, shows as the user typed it. A session's view
+    /// shows a stamp-like first line as it is.
+    #[test]
+    fn a_chat_shows_and_delivers_its_messages_without_the_stamp() {
+        use super::super::queue::Boundary;
+        let stamp = "[2026-12-15 20:21 +03:00, <1 min since the last message]";
+        let mut view = View::numbered_from(1, chat_base(0));
+        let first = format!("{stamp}\ngo");
+        apply_all(
+            &mut view,
+            vec![
+                json!({"type":"agent_start"}),
+                user_start(&first, 1),
+                user_end(&first, 1),
+            ],
+        );
+        queued(&mut view, Lane::Steer, "also");
+        assert_eq!(hand_off(&mut view, Boundary::TurnEnd).as_deref(), Some("also"));
+        let steer = format!("{stamp}\nalso");
+        apply_all(&mut view, vec![user_start(&steer, 2), user_end(&steer, 2)]);
+        assert!(view.queue_mut().messages().is_empty(), "delivered");
+        let users = |view: &View| -> Vec<(Value, Value)> {
+            view.snapshot(50)["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["type"] == "user")
+                .map(|i| (i["content"][0]["text"].clone(), i["delivery"].clone()))
+                .collect()
+        };
+        let shown = vec![(json!("go"), Value::Null), (json!("also"), json!("steer"))];
+        assert_eq!(users(&view), shown);
+        let message = |id: &str, parent: Option<&str>, text: &str, at: i64| json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":[{"type":"text","text":text}],"timestamp":at}});
+        view.begin_reset();
+        view.finish_reset(
+            &entries(vec![
+                message("e1", None, &first, 1),
+                message("e2", Some("e1"), &steer, 2),
+            ]),
+            &[],
+        );
+        assert_eq!(users(&view), shown, "rebuilt");
+        let mut session = View::new(1);
+        apply_all(&mut session, vec![user_end(&first, 1)]);
+        assert_eq!(users(&session), vec![(json!(first), Value::Null)]);
     }
 
     /// Tags and run lines survive a rebuild of the same conversation (compaction), and none carry over to another one.
@@ -3786,16 +3893,22 @@ mod tests {
                         message_at: None,
                         favorite: false,
                         gates: Default::default(),
+                        models: Default::default(),
                     },
                     crate::daemon::ChatEntry {
                         chat: 2,
                         scope: crate::chat::ChatScope::Project { source: "/Users/me/Projects/app".into() },
-                        name: "app's Agent".into(),
+                        name: "app's agent".into(),
                         parent: None,
                         session: chat_session.clone(),
                         message_at: Some(1_793_350_000_000),
                         favorite: true,
                         gates: Default::default(),
+                        // The user picked a level for this chat: its sessions keep it.
+                        models: crate::pi::models::ModelChoice {
+                            thinking: Some(crate::pi::models::ThinkingLevel::High),
+                            ..Default::default()
+                        },
                     },
                     crate::daemon::ChatEntry {
                         chat: 3,
@@ -3813,12 +3926,13 @@ mod tests {
                         session: None,
                         message_at: Some(1_793_340_000_000),
                         favorite: false,
+                        models: Default::default(),
                         // Driven unattended: the user let this Epic's chat submit and ship on its own.
-                        gates: crate::session::gates::Gates {
+                        gates: Some(crate::session::gates::Gates {
                             plan: false,
                             submit: false,
                             ship: false,
-                        },
+                        }),
                     },
                 ]})
                 .to_string(),
@@ -3930,9 +4044,30 @@ mod tests {
                         name: "Fix login".into(),
                     }),
                     leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
+                    children: vec![crate::daemon::DeleteCheckChild {
+                        worker: crate::daemon::DeleteCheckWorker {
+                            name: "oauth".into(),
+                            path: "/Users/me/Projects/app.workers/oauth".into(),
+                            label: Some("OAuth".into()),
+                        },
+                        reference: Some("#13".into()),
+                        unfinished: true,
+                        sessions: vec![crate::daemon::DeleteCheckSession {
+                            key: 21,
+                            title: Some("OAuth".into()),
+                            fate: crate::daemon::SessionFate::Archived,
+                        }],
+                        chat: None,
+                        leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
+                    }],
                     seen: crate::daemon::DeleteSeen {
                         sessions: vec![7, 11, 15],
                         leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
+                        children: vec![crate::daemon::SeenWorker {
+                            path: "/Users/me/Projects/app.workers/oauth".into(),
+                            sessions: vec![21],
+                            leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
+                        }],
                     },
                 })
                 .to_string(),
@@ -4278,7 +4413,9 @@ mod tests {
         view.number_next_from(chat_base(2));
         view.begin_reset();
         view.finish_reset(&entries(vec![]), &[]);
-        view.set_earlier(true);
+        // The chain learns of the rotation after the rebuild: a change, so watchers get a snapshot that says so.
+        assert!(view.set_earlier(true));
+        assert!(!view.set_earlier(true), "no change, no new snapshot");
         let next = view.snapshot(50);
         assert_eq!(next["first_id"], chat_base(2));
         assert_eq!(next["has_more"], true, "the earlier sessions are there");
