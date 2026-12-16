@@ -541,16 +541,8 @@ impl Daemon {
                 };
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
-                // Messages about to wake it: it isn't done (the gap before their run starts).
-                if waiting.going > 0
-                    && let session::ListedState::Live { live } = &mut entry.state
-                {
-                    match live.status {
-                        session::SessionStatus::Idle => live.status = session::SessionStatus::Working,
-                        session::SessionStatus::Working
-                        | session::SessionStatus::NeedsInput
-                        | session::SessionStatus::Stopping => {}
-                    }
+                if let session::ListedState::Live { live } = &mut entry.state {
+                    live.status = waiting.listed_status(live.status);
                 }
                 Some(entry)
             })

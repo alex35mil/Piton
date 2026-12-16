@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     chat::ChatId,
     relations::{TrackerItem, TrackerItemId},
-    session::{SessionKey, StartedBy},
+    session::{SessionKey, SessionStatus, StartedBy},
 };
 
 /// A message's identity in the state database.
@@ -285,6 +285,46 @@ pub struct Message {
     /// Unix milliseconds.
     pub sent_at: u64,
     pub delivery: Delivery,
+}
+
+impl Message {
+    /// Whether it's about to wake its recipient: an agent's message (`MessageKind::wakes`) pi doesn't have yet and that
+    /// isn't held for the user.
+    pub fn wakes(&self) -> bool {
+        self.kind.wakes()
+            && match self.delivery {
+                Delivery::Waiting | Delivery::Handed => true,
+                Delivery::Held | Delivery::Delivered { .. } => false,
+            }
+    }
+}
+
+/// The messages a recipient's pi doesn't have yet, for the session list: all of them, and those about to wake it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Waiting {
+    pub total: usize,
+    pub waking: usize,
+}
+
+impl Waiting {
+    /// The counts of `undelivered`, the recipient's messages pi doesn't have yet.
+    pub fn of(undelivered: &[Message]) -> Waiting {
+        Waiting {
+            total: undelivered.len(),
+            waking: undelivered.iter().filter(|m| m.wakes()).count(),
+        }
+    }
+
+    /// The status the list shows for a live recipient whose pi reports `status`: an idle one with messages about to
+    /// wake it isn't done (the gap before their run starts). Notices alone never wake it, so they leave it idle.
+    pub fn listed_status(&self, status: SessionStatus) -> SessionStatus {
+        match status {
+            SessionStatus::Idle if self.waking > 0 => SessionStatus::Working,
+            SessionStatus::Idle | SessionStatus::Working | SessionStatus::NeedsInput | SessionStatus::Stopping => {
+                status
+            }
+        }
+    }
 }
 
 /// A message about to be stored.
@@ -614,6 +654,50 @@ mod tests {
             text: "done\n".into(),
             sent_at: 0,
             delivery: Delivery::Waiting,
+        }
+    }
+
+    #[test]
+    fn only_an_agents_message_about_to_go_turns_an_idle_recipient_working() {
+        let agent = Sender::Agent {
+            session: 87,
+            chat: None,
+        };
+        let notice = |id| {
+            message(
+                id,
+                MessageKind::Notice {
+                    event: events::ChildEvent::Ended,
+                },
+                Sender::Piton,
+            )
+        };
+        let held = Message {
+            delivery: Delivery::Held,
+            ..message(3, MessageKind::Message, agent.clone())
+        };
+        let handed = Message {
+            delivery: Delivery::Handed,
+            ..message(4, MessageKind::Question, agent.clone())
+        };
+
+        // Notices wait for the recipient's next run: an idle chat with only notices stays idle.
+        let notices = Waiting::of(&[notice(1), notice(2)]);
+        assert_eq!(notices, Waiting { total: 2, waking: 0 });
+        assert_eq!(notices.listed_status(SessionStatus::Idle), SessionStatus::Idle);
+        // A held message waits for the user.
+        let held_only = Waiting::of(&[notice(1), held.clone()]);
+        assert_eq!(held_only, Waiting { total: 2, waking: 0 });
+        assert_eq!(held_only.listed_status(SessionStatus::Idle), SessionStatus::Idle);
+        // An agent's message waiting, or handed to pi, wakes it.
+        for waking in [message(5, MessageKind::Message, agent.clone()), handed] {
+            let waiting = Waiting::of(&[notice(1), held.clone(), waking]);
+            assert_eq!(waiting, Waiting { total: 3, waking: 1 });
+            assert_eq!(waiting.listed_status(SessionStatus::Idle), SessionStatus::Working);
+            assert_eq!(
+                waiting.listed_status(SessionStatus::NeedsInput),
+                SessionStatus::NeedsInput
+            );
         }
     }
 

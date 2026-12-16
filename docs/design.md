@@ -1015,7 +1015,8 @@ itself (`messages/`, `daemon/messages.rs`, `agent/messages.rs`, `state/messages.
   the user's next message to the recipient (any client's send, pi.nvim's included). The daemon's notices are never
   counted or held, so a manager driving an Epic unattended always hears its Tasks finish.
 - **The list:** a session's entry (a chat's, its session's) carries `messages_waiting` (its pi doesn't have them yet);
-  a live idle one with messages about to go is listed `working`, so it doesn't look done before their run starts. The
+  a live idle one with messages about to wake it is listed `working`, so it doesn't look done before their run starts
+  (`messages::Waiting`, by `Message::wakes`); waiting notices count in `messages_waiting` but leave it idle. The
   view state lists them, read-only (`messages: [{id, from, kind, preview, state}]`).
 - **In the apps** (`Session/AgentMessageView.swift`): an `agent_message` item shows each message as a card with its
   sender, which opens the sending session or chat, and what it is (message, question, answer, notice); the waiting
