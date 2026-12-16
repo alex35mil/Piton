@@ -295,10 +295,10 @@
       },
       "name": "Piton",
       "favorite": false,
-      "gates": {
-        "plan": false,
-        "submit": true,
-        "ship": true
+      "models": {
+        "reviewer": {
+          "kind": "follow"
+        }
       }
     },
     {
@@ -307,7 +307,7 @@
         "kind": "project",
         "source": "/Users/me/Projects/app"
       },
-      "name": "app's Agent",
+      "name": "app's agent",
       "session": {
         "key": 13,
         "project": "/Users/me/Projects/app",
@@ -339,10 +339,11 @@
       },
       "message_at": 1793350000000,
       "favorite": true,
-      "gates": {
-        "plan": false,
-        "submit": true,
-        "ship": true
+      "models": {
+        "thinking": "high",
+        "reviewer": {
+          "kind": "follow"
+        }
       }
     },
     {
@@ -364,6 +365,11 @@
         "plan": false,
         "submit": false,
         "ship": false
+      },
+      "models": {
+        "reviewer": {
+          "kind": "follow"
+        }
       }
     }
   ]

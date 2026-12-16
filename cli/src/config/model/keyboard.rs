@@ -231,6 +231,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Opens a chat over the window without leaving what's open.",
     ),
     (
+        "app.open_app_chat",
+        "Opens the app's chat (Piton's helper) over the window, from anywhere.",
+    ),
+    (
         "app.refresh_credentials",
         "Clears rotated secrets from the credential proxy and restarts the sessions that use them.",
     ),
@@ -340,6 +344,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     (
         "prompt.open_models",
         "Opens the prompt box's model control: each agent's model and thinking level, and the profiles.",
+    ),
+    (
+        "prompt.open_gates",
+        "Opens the prompt box's gates control: whether the agent asks you before the plan, submitting, and shipping.",
     ),
     (
         "prompt.change_model",

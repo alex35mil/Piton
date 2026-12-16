@@ -1,31 +1,81 @@
 import PitonKit
 import SwiftUI
 
-/// Which workflow gates wait for the user: one select per gate (Plan, Submit, Ship), each Ask (waits for you) or Auto.
-/// An Auto gate shows in the warning color: the agent goes on there without asking. The new-session flow, a session's prompt
-/// box, and a chat's bar show it; only the user changes it.
+/// Which workflow gates wait for the user: one prompt control (`figure.teen.shield.fill`) naming the gates that ask
+/// (`Gates: Plan & Submit`, `Gates: All`, `Gates: None`; on a compact width how many ask, `Gates: 2`), never colored by
+/// what they are. It opens a dialog with a switch per gate (on: the agent asks you there, off: it goes on without
+/// asking); an off gate has a warning symbol beside its switch whose tooltip says what the agent does without asking.
+/// ↑↓ move, Space or ↩ flips the highlighted gate, Esc closes; `prompt.open_gates` (⇧⌘G) opens it. The new-session flow,
+/// a session's prompt box, and a chat's show it; only the user changes it.
 struct GatesControl: View {
     let gates: Gates
     let change: (Gates) -> Void
-    @Environment(\.theme) private var theme
+    @State private var frame: CGRect = .zero
+    @State private var dialog: GatesDialog?
+    @Environment(ActionHandler.self) private var actions
+    @Environment(\.inModal) private var inModal
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        HStack(spacing: theme.space.xs) {
-            ForEach(Gates.Gate.allCases, id: \.self) { gate in
-                PitonSelect(
-                    selection: Binding(
-                        get: { gates[gate] },
-                        set: { waits in
-                            var next = gates
-                            next[gate] = waits
-                            if next != gates { change(next) }
-                        }),
-                    options: [(true, "\(Self.name(gate)): Ask"), (false, "\(Self.name(gate)): Auto")],
-                    icon: .system(Self.symbol(gate)),
-                    role: gates[gate] ? nil : .warning
-                )
-                .help(Self.help(gate, gates[gate]))
-            }
+        Button(action: open) {
+            SelectTriggerLabel(label: .text(Self.label(gates, compact: width == .compact)), icon: .system(Self.symbol))
+        }
+        .buttonStyle(PromptControl())
+        // Only while the dialog is closed: open, it would cover the dialog, which says it all.
+        .pitonTooltip(isShown ? nil : Self.summary(gates), tap: .containerClicks)
+        .accessibilityLabel("Gates")
+        .accessibilityValue(Self.summary(gates))
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            frame = $0
+            if isShown { actions.menu?.anchor = $0 }
+        }
+        // The open dialog follows the gates as they change (its own flips come back through the caller).
+        .onChange(of: gates) { _, now in dialog?.gates = now }
+        // Only the box in front: the window's own is still there under the floating chat.
+        .onChange(of: actions.promptRequests.gates) { if actions.isFront(inModal) { open() } }
+    }
+
+    static let symbol = "figure.teen.shield.fill"
+
+    private var isShown: Bool { dialog != nil && actions.menu?.id == dialog?.menuID }
+
+    private func open() {
+        // The box's tooltip, if it shows, would cover the dialog.
+        actions.tooltip = nil
+        let dialog = GatesDialog(gates: gates, change: change) { close() }
+        self.dialog = dialog
+        let menu = WindowMenu(anchor: frame, content: AnyView(GatesDialogView(dialog: dialog)), keys: dialog)
+        dialog.menuID = menu.id
+        actions.menu = menu
+    }
+
+    private func close() {
+        if isShown { actions.menu = nil }
+        dialog = nil
+    }
+
+    /// The box's text: the gates that ask, by name (`Gates: Plan & Submit`), all or none in a word; on a compact width
+    /// how many ask (`Gates: 2`).
+    static func label(_ gates: Gates, compact: Bool) -> String {
+        let asking = Gates.Gate.allCases.filter { gates[$0] }
+        switch asking.count {
+        case Gates.Gate.allCases.count: return "Gates: All"
+        case 0: return "Gates: None"
+        default:
+            return compact ? "Gates: \(asking.count)" : "Gates: " + asking.map(name).joined(separator: " & ")
+        }
+    }
+
+    /// The gates in words, for the box's tooltip: where the agent asks and where it goes on.
+    static func summary(_ gates: Gates) -> String {
+        let asking = Gates.Gate.allCases.filter { gates[$0] }.map(name)
+        let going = Gates.Gate.allCases.filter { !gates[$0] }.map(name)
+        switch (asking.isEmpty, going.isEmpty) {
+        case (_, true): return "Asks you before \(list(asking))"
+        case (true, _): return "Goes on without asking before \(list(going))"
+        case (false, false): return "Asks you before \(list(asking)); goes on without asking before \(list(going))"
         }
     }
 
@@ -37,6 +87,119 @@ struct GatesControl: View {
         }
     }
 
+    private static func list(_ names: [String]) -> String {
+        switch names.count {
+        case 0, 1: names.first ?? ""
+        case 2: "\(names[0]) and \(names[1])"
+        default: names.dropLast().joined(separator: ", ") + ", and " + (names.last ?? "")
+        }
+    }
+}
+
+/// The gates control's open dialog: the gates as they are now, the highlighted one, and the keys the window hands it.
+@MainActor @Observable
+final class GatesDialog: MenuKeys {
+    var gates: Gates
+    private(set) var focus: Gates.Gate = .plan
+    /// The window menu showing it: the control compares it with the window's to know it's still open.
+    @ObservationIgnored var menuID: UUID?
+    @ObservationIgnored private let change: (Gates) -> Void
+    @ObservationIgnored private let close: () -> Void
+
+    init(gates: Gates, change: @escaping (Gates) -> Void, close: @escaping () -> Void) {
+        self.gates = gates
+        self.change = change
+        self.close = close
+    }
+
+    /// Flips `gate`, highlighting it: the change goes to the caller at once.
+    func flip(_ gate: Gates.Gate) {
+        focus = gate
+        gates[gate].toggle()
+        change(gates)
+    }
+
+    func highlight(_ gate: Gates.Gate) { focus = gate }
+
+    var chords: [KeyChord] {
+        [KeyChord(.up), KeyChord(.down), KeyChord(.space), KeyChord(.return), KeyChord(.escape)]
+    }
+
+    func press(_ chord: KeyChord) -> Bool {
+        let all = Gates.Gate.allCases
+        let index = all.firstIndex(of: focus) ?? 0
+        switch chord {
+        case KeyChord(.up): focus = all[max(index - 1, 0)]
+        case KeyChord(.down): focus = all[min(index + 1, all.count - 1)]
+        case KeyChord(.space), KeyChord(.return): flip(focus)
+        case KeyChord(.escape): close()
+        default: return false
+        }
+        return true
+    }
+}
+
+/// The gates dialog as the window's menu: a title, then a row per gate with its symbol, name, what it covers, the
+/// warning symbol while it goes on without asking, and its switch.
+private struct GatesDialogView: View {
+    let dialog: GatesDialog
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel("Approval Needed For")
+                .padding(.horizontal, theme.space.m)
+                .padding(.top, theme.space.s + theme.length("row.inset"))
+                .padding(.bottom, theme.length("row.inset"))
+            ForEach(Gates.Gate.allCases, id: \.self) { gate in row(gate) }
+        }
+        .padding(.bottom, theme.length("row.inset"))
+        .menuSurface(width: min(max(theme.length("menu.width.min"), 340), theme.length("menu.width.max")))
+    }
+
+    private func row(_ gate: Gates.Gate) -> some View {
+        let asks = dialog.gates[gate]
+        return HStack(spacing: theme.space.s + 2) {
+            Image(systemName: Self.symbol(gate))
+                .font(.system(size: theme.typography.points(.menuRow(.title))))
+                .foregroundStyle(theme.secondary)
+                .frame(width: theme.typography.points(.menuRow(.title)) * 1.4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(GatesControl.name(gate))
+                    .font(theme.typography.content(.menuRow(.title)))
+                    .foregroundStyle(theme.text)
+                Text(Self.covers(gate))
+                    .font(theme.typography.content(.menuRow(.detail)))
+                    .foregroundStyle(theme.dim)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: theme.space.m)
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: theme.typography.points(.menuRow(.detail))))
+                .foregroundStyle(theme.warning.fg)
+                .pitonTooltip(Self.withoutAsking(gate))
+                .opacity(asks ? 0 : 1)
+                .accessibilityHidden(asks)
+                .accessibilityLabel(Self.withoutAsking(gate))
+            Toggle(GatesControl.name(gate), isOn: Binding(get: { asks }, set: { _ in dialog.flip(gate) }))
+                .labelsHidden()
+                .toggleStyle(PitonToggle())
+                .fixedSize()
+        }
+        .padding(.horizontal, theme.length("row.padding.horizontal"))
+        .padding(.vertical, theme.space.s)
+        .stateLayers(
+            dialog.focus == gate ? .read("row.selected", from: theme) : StateLayers(),
+            radius: theme.length("row.radius")
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { dialog.flip(gate) }
+        #if os(macOS)
+            .onHover { inside in if inside { dialog.highlight(gate) } }
+        #endif
+        .padding(.horizontal, theme.length("row.inset"))
+    }
+
     private static func symbol(_ gate: Gates.Gate) -> String {
         switch gate {
         case .plan: "list.bullet.clipboard"
@@ -45,13 +208,23 @@ struct GatesControl: View {
         }
     }
 
-    private static func help(_ gate: Gates.Gate, _ waits: Bool) -> String {
-        let what =
-            switch gate {
-            case .plan: "approving the plan (an issue labelled for plan approval always waits)"
-            case .submit: "submitting: commit, push, and the pull request"
-            case .ship: "shipping: the merge, Done, and cleanup"
-            }
-        return waits ? "Waits for you before \(what)" : "Goes on without asking before \(what)"
+    /// What the gate covers, under its name, as actions: with the title, "Approval needed for Submit: commit, push, and
+    /// open PR".
+    private static func covers(_ gate: Gates.Gate) -> String {
+        switch gate {
+        case .plan: "The plan, before implementing it"
+        case .submit: "Commit, push, and open PR"
+        case .ship: "Merge and clean up"
+        }
+    }
+
+    /// What the agent does at the gate when it doesn't ask: the warning symbol's tooltip.
+    private static func withoutAsking(_ gate: Gates.Gate) -> String {
+        switch gate {
+        case .plan:
+            "The agent approves its own plan and starts implementing, without asking you. An issue labelled for plan approval still waits."
+        case .submit: "The agent commits, pushes, and opens the pull request without asking you."
+        case .ship: "The agent merges, marks the work Done, and cleans up without asking you."
+        }
     }
 }

@@ -4,7 +4,7 @@
 //
 // Usage (in cli/): cargo build && node tests/e2e/chats.mjs, or `mise run cli:test:host`. App and project chats run
 // sandboxed and sandboxes don't nest, so in a sandbox (`piton sandbox inside`) it fails at once, naming the group.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -210,7 +210,7 @@ const tests = {
             first.chats.map((chat) => [chat.scope.kind, chat.name, chat.favorite]),
             [
                 ["app", "Piton", false],
-                ["project", "repo's Agent", true],
+                ["project", "repo's agent", true],
             ],
         );
         assert.equal(first.chats[1].scope.source, ctx.source);
@@ -291,6 +291,22 @@ const tests = {
         c.close();
     },
 
+    async "a project with a session of the user's has its chat listed, favorite or not"(ctx, d) {
+        const c = viewClient(ctx);
+        const other = join(ctx.dir, "Projects/other");
+        mkdirSync(other);
+        git(other, "init", "-q", "-b", "main");
+        const chatOf = (l) => l.chats.find((chat) => chat.scope.kind === "project" && chat.scope.source === other);
+        assert.equal(chatOf(await list(c)), undefined, "not listed before it's worked in");
+        // A session there, its chat never opened: the list carries the chat, with no pi.
+        await liveSession(c, other, { title: "work" });
+        const listed = await until(() => list(c), (l) => chatOf(l), "the project's chat isn't listed");
+        assert.equal(chatOf(listed).favorite, false);
+        assert.equal(chatOf(listed).session, undefined, "no pi until its first message");
+        assert.equal((await c.req("project.open", { project: other })).project.first_open, false);
+        c.close();
+    },
+
     async "a project chat is opened, starts on its first prompt, and stays out of the session list and History"(ctx, d) {
         const c = viewClient(ctx);
         const scope = { kind: "project", source: ctx.source };
@@ -318,6 +334,44 @@ const tests = {
         const attach = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.source, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
         const code = await new Promise((r) => attach.on("exit", r));
         assert.equal(code, 3, "nothing to join in the source");
+        c.close();
+    },
+
+    async "a chat's models: chosen before its first message, kept across a rotation, a stop, and a choice in its session"(ctx, d) {
+        const c = viewClient(ctx);
+        const scope = { kind: "project", source: ctx.source };
+        const { chat } = await c.req("chat.open", { scope });
+        const entry = async () => (await list(c)).chats.find((x) => x.chat === chat);
+        assert.deepEqual((await entry()).models, { reviewer: { kind: "follow" } }, "the configured defaults");
+        // Before its first message: the list is where it runs, and a choice is the chat's.
+        const before = await c.req("models.list", { chat });
+        assert.ok(before.models.some((m) => m.id === "faux-2"), JSON.stringify(before.models));
+        const faux2 = { model: { provider: "faux", id: "faux-2" }, thinking: "high", reviewer: { kind: "follow" } };
+        const chosen = await c.req("chat.choose", { chat, ...faux2 });
+        assert.equal(chosen.models.thinking, "high");
+        assert.deepEqual((await entry()).models.model, faux2.model);
+        // Its first session launches with it; pi says so in its model list's default.
+        await say(c, chat, scope, "one", "a");
+        const running = async () => c.req("models.list", { chat });
+        assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" });
+        // Clear Context: pi's new conversation starts at its own default; the daemon sets the chat's again.
+        await c.req("chat.clear", { chat });
+        assert.equal(chain(ctx, chat).length, 2);
+        assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" }, "kept across the rotation");
+        // A choice in its session's prompt box is the chat's too.
+        const { session } = await idle(c, scope);
+        const faux1 = { model: { provider: "faux", id: "faux-1" }, reviewer: { kind: "follow" } };
+        await c.req("session.choose", { session: session.key, ...faux1 });
+        assert.deepEqual((await entry()).models.model, faux1.model);
+        await say(c, chat, scope, "two", "b");
+        await c.req("chat.clear", { chat });
+        assert.equal((await running()).default.model.id, "faux-1", "the session's choice outlives its rotation");
+        // Stopped, then chosen: the resumed pi takes the chat's choice before the next message.
+        await c.req("chat.stop", { chat });
+        await until(() => entry(), (e) => e.session?.state === "stopped", "the chat's session didn't stop");
+        await c.req("chat.choose", { chat, ...faux2 });
+        await say(c, chat, scope, "three", "c");
+        assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" }, "taken on resume");
         c.close();
     },
 
@@ -489,6 +543,13 @@ const tests = {
             });
             assert.equal(started.type, "relations", JSON.stringify(started));
         }
+        // Epic 20 plans Task 21 (it gets its own worker below).
+        const planned = await agentRequest(pi.relay, pi.token, {
+            type: "children_planned",
+            parent: item(20).id,
+            children: [{ id: "github:o/r#21", reference: "#21", title: "Task 21" }],
+        });
+        assert.equal(planned.type, "relations", JSON.stringify(planned));
         await c.req("session.stop", { session: key });
         // Not a recorded parent: refused.
         const unknown = await c.reqRaw("chat.open", { scope: { kind: "parent", source: ctx.source, item: item(30) } });
@@ -516,11 +577,25 @@ const tests = {
         const reused = await until(() => c.req("chat.open", { scope: other }), (o) => o.session?.state === "live", "no reused session", 60000);
         assert.equal(reused.session.workspace, worker);
         assert.equal(readdirSync(join(ctx.dir, "Projects/repo.workers")).length, 2, "no third worker");
+        // Task 21 has its own worker: deleting the Epic's worker takes the child's with it.
+        const childMade = execFileSync(piton, pitonArgs(ctx.dir, ["worker", "create", "task twenty-one", "--source", ctx.source, "--item-id", "github:o/r#21", "--json"]), { env: ctx.env }).toString();
+        const childWorker = JSON.parse(childMade).worker.path;
+        // `piton worker delete` refuses without --with-children, naming the child's worker.
+        const refused = spawnSync(piton, pitonArgs(ctx.dir, ["worker", "delete", worker, "--json"]), { env: ctx.env });
+        assert.equal(refused.status, 4, refused.stderr.toString());
+        const refusal = JSON.parse(refused.stdout.toString()).refusal;
+        assert.equal(refusal.kind, "has_children", JSON.stringify(refusal));
+        assert.match(refusal.children[0], /#21 task-twenty-one \(not done\)/);
+        assert.ok(existsSync(childWorker) && existsSync(worker), "nothing deleted");
         // Deleting the Epic's worker: its work is done, so its chat goes to the project's History, named in the
-        // confirmation, out of the list.
+        // confirmation, out of the list; the confirmation lists the child's worker, deleted with it.
         const check = await c.req("worker.delete_check", { path: worker });
         assert.deepEqual(check.chat, { chat: opened.chat, name: "Epic 20" }, JSON.stringify(check));
+        assert.deepEqual(check.children.map((child) => [child.reference, child.worker.path, child.unfinished]), [["#21", childWorker, true]]);
+        assert.deepEqual(check.seen.children.map((child) => child.path), [childWorker]);
         await c.req("worker.delete", { path: worker, seen: check.seen });
+        assert.ok(!existsSync(childWorker), "the child's worker is deleted with its Epic's");
+        assert.ok(!existsSync(worker));
         await until(() => list(c), (l) => !l.chats.some((chat) => chat.chat === opened.chat), "the chat is still listed");
         const history = await c.req("project.sessions", { project: ctx.source });
         const retired = history.sessions.find((e) => e.kind === "chat");

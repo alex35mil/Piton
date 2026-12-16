@@ -70,6 +70,7 @@ pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> Exi
         WorkerAction::Delete {
             path,
             force,
+            with_children,
             source_update,
         } => {
             let update = match source_update {
@@ -80,7 +81,12 @@ pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> Exi
                     Err(message) => return report(Err(message)),
                 },
             };
-            ControlRequest::WorkerDelete { path, force, update }
+            ControlRequest::WorkerDelete {
+                path,
+                force,
+                with_children,
+                update,
+            }
         }
     };
     let response = match control(&config.socket, request).await {
@@ -141,6 +147,12 @@ fn print(response: ControlResponse, json: bool, is_delete: bool) -> ExitCode {
                 for line in lines {
                     eprintln!("  {line}");
                 }
+            }
+            if let crate::project::WorkerRefusal::HasChildren { children, .. } = &refusal {
+                for child in children {
+                    eprintln!("  {child}");
+                }
+                eprintln!("  To delete them all, run the command again with --with-children");
             }
             if let crate::project::WorkerRefusal::ProtectedFilesUpdate(blocked) = &refusal {
                 eprintln!(

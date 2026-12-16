@@ -1,8 +1,9 @@
 //! The chats the apps list: the app's chat, every project's and parent's chat the state database has, a chat for every
-//! favorite project (saved when the configuration names it, so a favorite is always listed), and a chat for every Epic
+//! favorite project (saved when the configuration names it, so a favorite is always listed) and for every project with
+//! a session of the user's (saved with the session), and a chat for every Epic
 //! and parent Task the relations record (saved when one is recorded, so an Epic in progress is listed before its chat's
 //! first message). Each entry carries
-//! the name the apps show, decided here ("Piton", "Kiddo's Agent", a parent's title), its session's entry while it has
+//! the name the apps show, decided here ("Piton", "kiddo's agent", a parent's title), its session's entry while it has
 //! one, and when its conversation last moved. Sent with the session list on every change.
 
 use std::path::{Path, PathBuf};
@@ -36,20 +37,25 @@ pub struct ChatEntry {
     pub message_at: Option<u64>,
     /// A project chat whose project is a favorite: the sidebar lists that project even with nothing running.
     pub favorite: bool,
-    /// Which workflow gates wait for the user in this chat: the ones the user chose, else the configured defaults.
-    pub gates: crate::session::gates::Gates,
+    /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
+    /// configured defaults). None for the app's and a project's chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gates: Option<crate::session::gates::Gates>,
+    /// The models its sessions run with: the ones the user chose, else the configured defaults.
+    pub models: crate::pi::models::ModelChoice,
 }
 
-/// The name the apps show for a chat of `scope`: "Piton" for the app's; "‹project›'s Agent" for a project's (a bare
-/// apostrophe after a name ending in "s"); a parent's own title.
+/// The name the apps show for a chat of `scope`: "Piton" for the app's; "‹project›'s agent" for a project's (a bare
+/// apostrophe after a name ending in "s"; "agent" lowercase, so it reads with a lowercase project name); a parent's own
+/// title.
 pub fn chat_name(scope: &ChatScope) -> String {
     match scope {
         ChatScope::App => "Piton".into(),
         ChatScope::Project { source } => {
             let project = project_name(source);
             match project.ends_with('s') || project.ends_with('S') {
-                true => format!("{project}' Agent"),
-                false => format!("{project}'s Agent"),
+                true => format!("{project}' agent"),
+                false => format!("{project}'s agent"),
             }
         }
         ChatScope::Parent { item, .. } => item.title.clone(),
@@ -99,6 +105,7 @@ impl Daemon {
                 session: chat.session.and_then(|key| self.session_entry(key)),
                 message_at: message_at(&chat),
                 gates: self.chat_gates(&chat),
+                models: self.chat_models(&chat),
                 favorite: match &chat.scope {
                     ChatScope::Project { source } => favorites.contains(source),
                     ChatScope::App | ChatScope::Parent { .. } => false,
@@ -140,21 +147,50 @@ impl Daemon {
             .collect()
     }
 
-    /// Saves the app's chat, a chat for every favorite project, and a chat for every recorded Epic and parent Task, each
-    /// that has none, so the list always has them; saving one starts no pi. Run at start, after the configuration
-    /// changes, and after the relations change (each sends the list after). A failure is logged; the list shows what's
-    /// saved.
+    /// Saves the app's chat, a chat for every favorite project and every project with a session of the user's that isn't
+    /// archived, and a chat for every recorded Epic and parent Task, each that has none, so the list always has them;
+    /// saving one starts no pi. Run at start, after the configuration changes, and after the relations change (each
+    /// sends the list after). A failure is logged; the list shows what's saved.
     pub(in crate::daemon) fn ensure_listed_chats(&self) {
-        let now = session::now_ms();
         let favorites = self
             .favorite_sources()
             .into_iter()
             .map(|source| ChatScope::Project { source });
+        let worked_in: std::collections::BTreeSet<PathBuf> = self
+            .records
+            .standalone()
+            .into_iter()
+            .filter(|record| match &record.placement {
+                session::Placement::Source { .. }
+                | session::Placement::Worker {
+                    worker: session::WorkerPlacement::Active { .. } | session::WorkerPlacement::Pending { .. },
+                } => true,
+                session::Placement::Worker {
+                    worker: session::WorkerPlacement::Archived { .. },
+                } => false,
+            })
+            .map(|record| record.project)
+            .collect();
         let parents = self.recorded_parent_scopes();
         let scopes: Vec<ChatScope> = std::iter::once(ChatScope::App)
             .chain(favorites)
+            .chain(worked_in.into_iter().map(|source| ChatScope::Project { source }))
             .chain(parents)
             .collect();
+        self.save_listed_chats(scopes);
+    }
+
+    /// Saves the chat of the project a new session of the user's runs in, when it has none, so the list has it; the
+    /// caller sends the list after.
+    pub(in crate::daemon) fn ensure_project_chat(&self, source: &Path) {
+        self.save_listed_chats([ChatScope::Project {
+            source: source.to_path_buf(),
+        }]);
+    }
+
+    /// Saves each of `scopes`' chats that has none; saving one starts no pi. A failure is logged.
+    fn save_listed_chats(&self, scopes: impl IntoIterator<Item = ChatScope>) {
+        let now = session::now_ms();
         let state = lock(&self.state);
         for scope in scopes {
             match state.chat_known(&scope) {
@@ -212,13 +248,13 @@ mod tests {
             chat_name(&ChatScope::Project {
                 source: "/p/kiddo".into()
             }),
-            "kiddo's Agent"
+            "kiddo's agent"
         );
         assert_eq!(
             chat_name(&ChatScope::Project {
                 source: "/p/Notes".into()
             }),
-            "Notes' Agent"
+            "Notes' agent"
         );
         assert_eq!(
             chat_name(&ChatScope::Parent {
@@ -251,6 +287,7 @@ mod tests {
             chain: vec![link(Some(5)), link(Some(9)), link(None)],
             place: crate::chat::Place::Listed,
             gates: None,
+            models: None,
         };
         assert_eq!(message_at(&chat), Some(9));
     }

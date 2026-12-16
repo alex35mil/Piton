@@ -1,0 +1,31 @@
+{
+    "pattern": "\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} [+-]\\d{2}:\\d{2}, [^\\]\\n]*\\]",
+    "stamp": "[2026-12-14 15:20 +03:00, 2 h since the last message]",
+    "cases": [
+        {
+            "typed": "hello",
+            "stamped": "[2026-12-14 15:20 +03:00, 2 h since the last message]\nhello",
+            "by": "extension"
+        },
+        {
+            "typed": "two\n\nparagraphs",
+            "stamped": "[2026-12-14 15:20 +03:00, 2 h since the last message]\ntwo\n\nparagraphs",
+            "by": "extension"
+        },
+        {
+            "typed": "/skill:task go",
+            "stamped": "/skill:task go\n[2026-12-14 15:20 +03:00, 2 h since the last message]",
+            "by": "extension"
+        },
+        {
+            "typed": "look at this\n\n[Image 1: resized to 800x600]",
+            "stamped": "[2026-12-14 15:20 +03:00, 2 h since the last message]\nlook at this\n\n[Image 1: resized to 800x600]",
+            "by": "pi"
+        },
+        {
+            "typed": "<skill name=\"task\" location=\"/s/SKILL.md\">\nbody\n</skill>\n\ngo\n\n[Image 1: resized to 800x600]",
+            "stamped": "<skill name=\"task\" location=\"/s/SKILL.md\">\nbody\n</skill>\n\ngo\n[2026-12-14 15:20 +03:00, 2 h since the last message]\n\n[Image 1: resized to 800x600]",
+            "by": "pi"
+        }
+    ]
+}

@@ -2,17 +2,18 @@ import PitonKit
 import SwiftUI
 
 /// What can be done to a session, in a menu: the session view's toolbar and the list's context menu show the same
-/// items. Each acts through the window's actions (confirmations included) or the store.
+/// items. Each acts through the window's actions (confirmations included) or the store. An entry that asks first (a
+/// dialog, a confirmation) ends with …; a session in a worker ends with the worker's entries, titled with its name.
 struct SessionMenuItems: View {
     let store: Store
     let session: SessionEntry
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
-        Button("Rename", systemImage: "pencil") { actions.rename(session) }
+        Button("Rename\u{2026}", systemImage: "pencil") { actions.rename(session) }
         switch session.state {
         case .live:
-            Button("Stop Session", systemImage: "stop") { actions.confirmStop(session) }
+            Button("Stop Session\u{2026}", systemImage: "stop.fill") { actions.confirmStop(session) }
         case .stopped:
             Button("Resume", systemImage: "play") {
                 actions.run("Session didn't resume") { try await store.resume(session.key) }
@@ -31,18 +32,21 @@ struct SessionMenuItems: View {
         switch session.state {
         case .failed, .stopped:
             Divider()
-            Button("Delete Session", systemImage: "trash", role: .destructive) { actions.confirmDelete(session) }
+            Button("Delete Session\u{2026}", systemImage: "trash", role: .destructive) {
+                actions.confirmDelete(session)
+            }
         case .creating, .live:
             EmptyView()
         }
         switch session.checkout {
         case .worker(let name) where session.workspace != nil:
-            Divider()
-            Button("New Session in This Worker", systemImage: "plus") {
-                actions.newPrompt(in: name, project: session.project)
-            }
-            Button("Delete Worker \(name)…", systemImage: "trash.square", role: .destructive) {
-                actions.confirmDeleteWorker(of: session)
+            Section("Worker \(name)") {
+                Button("New Session Here", systemImage: "plus") {
+                    actions.newPrompt(in: name, project: session.project)
+                }
+                Button("Delete Worker\u{2026}", systemImage: "trash.square", role: .destructive) {
+                    actions.confirmDeleteWorker(of: session)
+                }
             }
         case .source, .newWorker, .worker:
             EmptyView()
@@ -72,9 +76,10 @@ extension View {
     }
 }
 
-/// The worker deletion's confirmation: what the deletion stops, archives, and loses, from the host's check. Plain when
-/// nothing else is affected; otherwise each affected thing is named and the confirm button warns. Deleting with a
-/// stale check is refused by the host, and the sheet checks again.
+/// The worker deletion's confirmation: what the deletion stops, archives, and loses, from the host's check, and for a
+/// parent's worker each child's worker deleted with it. Plain when nothing else is affected; otherwise each affected
+/// thing is named and the confirm button warns. Deleting with a stale check is refused by the host, and the sheet checks
+/// again.
 struct DeleteWorkerSheet: View {
     @Environment(\.theme) private var theme
     let store: Store
@@ -119,10 +124,11 @@ struct DeleteWorkerSheet: View {
         #endif
     }
 
-    /// Whether the deletion touches anything besides the asking session: other sessions, or unsaved work.
+    /// Whether the deletion touches anything besides the asking session: other sessions, unsaved work, or children's
+    /// workers.
     private var affected: Bool {
         guard let check else { return false }
-        return !check.leftovers.isEmpty || check.sessions.contains { $0.key != current }
+        return !check.leftovers.isEmpty || check.sessions.contains { $0.key != current } || !check.children.isEmpty
     }
 
     @ViewBuilder private func content(_ check: WorkerDeleteCheck) -> some View {
@@ -173,7 +179,20 @@ struct DeleteWorkerSheet: View {
                     .foregroundStyle(theme.danger.fg)
             }
         }
-        if !check.sessions.isEmpty {
+        if !check.children.isEmpty {
+            Section {
+                ForEach(check.children) { child in childRow(child) }
+            } header: {
+                Label(
+                    "These child workers are deleted too (\(check.children.count))",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .foregroundStyle(theme.danger.fg)
+            } footer: {
+                Text("Their running sessions stop, and their uncommitted changes and unpushed commits are lost.")
+            }
+        }
+        if !check.sessions.isEmpty || check.children.contains(where: { !$0.sessions.isEmpty }) {
             Section {
                 Toggle("Delete all worker sessions", isOn: $deleteSessions)
             } footer: {
@@ -181,6 +200,33 @@ struct DeleteWorkerSheet: View {
                     deleteSessions
                         ? "Their conversations are deleted for good."
                         : "Their conversations stay in the project's History, archived.")
+            }
+        }
+    }
+
+    /// One child's worker: its item and name, whether its work may be unfinished, and what deleting it stops and loses.
+    @ViewBuilder private func childRow(_ child: WorkerDeleteCheck.Child) -> some View {
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            HStack {
+                Text(
+                    [child.reference, child.worker.label ?? child.worker.name].compactMap { $0 }.joined(separator: " ")
+                )
+                .font(typography.content())
+                Spacer()
+                if child.unfinished {
+                    Text("not done").font(typography.data(.caption)).foregroundStyle(theme.warning.fg)
+                }
+            }
+            let running = child.sessions.filter { $0.fate == .stops }
+            if !running.isEmpty {
+                Text("Stops: " + running.map { $0.title ?? "Session \($0.key)" }.joined(separator: ", "))
+                    .font(typography.data(.caption)).foregroundStyle(theme.warning.fg)
+            }
+            if let chat = child.chat {
+                Text("Chat \(chat.name) moves to History").font(typography.data(.caption)).foregroundStyle(theme.dim)
+            }
+            ForEach(Array(child.leftovers.enumerated()), id: \.offset) { _, line in
+                Text(line).font(typography.data(.caption)).foregroundStyle(theme.danger.fg)
             }
         }
     }

@@ -1,7 +1,9 @@
 //! A child's events the daemon reports to its parent itself, with no agent involved: its item's Status changed, its
-//! session waits for the user, failed, or ended. Each is sent once per change: a Status when the relations' kept value
-//! changes (so a restart or a read that confirms it sends nothing), a session's state when it differs from the last one
-//! sent ([`LastSent`]). Push notifications (#200) are meant to read the same events.
+//! session failed, or ended. Each is sent once per change: a Status when the relations' kept value changes (so a restart
+//! or a read that confirms it sends nothing), a session's state when it differs from the last one sent ([`LastSent`]).
+//! A notice never wakes its parent: it waits for the parent's next run (the agent sees it then, if it's driving the
+//! work), so a child's events cost nothing while the user drives. A child waiting for the user isn't one: no parent
+//! can answer it, and the user sees the question in the child.
 
 use std::collections::HashMap;
 
@@ -18,8 +20,6 @@ use crate::{
 pub enum ChildEvent {
     /// Its item's Status is now this.
     Status { status: TrackerItemStatus },
-    /// Its session waits for the user: a question or a dialog shows.
-    WaitingForUser,
     /// Its session failed at a step, with why.
     Failed { error: String },
     /// Its session stopped.
@@ -31,7 +31,6 @@ impl ChildEvent {
     pub fn text(&self, child: &str) -> String {
         match self {
             ChildEvent::Status { status } => format!("{child}: Status is now {}.", status_name(status)),
-            ChildEvent::WaitingForUser => format!("{child} is waiting for the user's answer."),
             ChildEvent::Failed { error } => format!("{child} failed: {error}"),
             ChildEvent::Ended => format!("{child}'s session ended."),
         }
@@ -90,8 +89,9 @@ mod tests {
     #[test]
     fn each_session_change_is_sent_once() {
         let mut last = LastSent::default();
-        assert!(last.is_new(5, &ChildEvent::WaitingForUser));
-        assert!(!last.is_new(5, &ChildEvent::WaitingForUser), "a repeat sends nothing");
+        let failed = ChildEvent::Failed { error: "x".into() };
+        assert!(last.is_new(5, &failed));
+        assert!(!last.is_new(5, &failed), "a repeat sends nothing");
         assert!(last.is_new(5, &ChildEvent::Ended), "the session's state changed");
         assert!(last.is_new(6, &ChildEvent::Ended), "another session has its own");
         last.session_moved(5);
@@ -111,7 +111,7 @@ mod tests {
             .text("#12"),
             "#12 failed: launch: pi exited"
         );
-        let wire = serde_json::to_value(ChildEvent::WaitingForUser).unwrap();
-        assert_eq!(wire, serde_json::json!({"event": "waiting_for_user"}));
+        let wire = serde_json::to_value(ChildEvent::Ended).unwrap();
+        assert_eq!(wire, serde_json::json!({"event": "ended"}));
     }
 }

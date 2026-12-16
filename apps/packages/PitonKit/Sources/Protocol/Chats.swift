@@ -70,7 +70,7 @@ public enum ChatScope: Codable, Sendable, Hashable {
 public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let chat: ChatID
     public let scope: ChatScope
-    /// What the apps call it, as the daemon names it ("Piton", "Kiddo's Agent", a parent's title).
+    /// What the apps call it, as the daemon names it ("Piton", "kiddo's agent", a parent's title).
     public let name: String
     /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent not recorded yet.
     public let parentKind: SessionGroup.Kind?
@@ -80,20 +80,24 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let messageAt: UInt64?
     /// A project chat whose project is a favorite: the sidebar lists the project even with nothing running.
     public let favorite: Bool
-    /// Which workflow gates wait for the user in this chat: the ones the user chose, else the configured defaults.
-    public let gates: Gates
+    /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
+    /// configured defaults). Nil for the app's and a project's chat: they drive no work of their own.
+    public let gates: Gates?
+    /// The models its sessions run with, kept across them: the ones the user chose, else the configured defaults.
+    public let models: ModelChoice
 
     public var id: ChatID { chat }
 
     enum CodingKeys: String, CodingKey {
-        case chat, scope, name, session, favorite, gates
+        case chat, scope, name, session, favorite, gates, models
         case parentKind = "parent"
         case messageAt = "message_at"
     }
 
     public init(
         chat: ChatID, scope: ChatScope, name: String, parentKind: SessionGroup.Kind? = nil,
-        session: SessionEntry? = nil, messageAt: UInt64? = nil, favorite: Bool = false, gates: Gates = .defaults
+        session: SessionEntry? = nil, messageAt: UInt64? = nil, favorite: Bool = false, gates: Gates? = nil,
+        models: ModelChoice = .defaults
     ) {
         self.chat = chat
         self.scope = scope
@@ -103,6 +107,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
         self.messageAt = messageAt
         self.favorite = favorite
         self.gates = gates
+        self.models = models
     }
 
     /// Its session's live state, while it runs.

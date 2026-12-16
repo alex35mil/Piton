@@ -389,6 +389,17 @@ private func found(_ entry: ItemID, offset: CGFloat) -> ConversationScroll {
     #expect(tall.history == .available)
 }
 
+/// History that turns up while a short conversation shows (a chat's new conversation, once its rotation is recorded):
+/// the page loads at once, with no scroll to ask for it. Once at a time.
+@Test func historyThatTurnsUpWhileShowingLoads() {
+    var scroll = ConversationScroll()
+    _ = scroll.handle(.hasEarlier(false))
+    _ = scroll.handle(.geometry(metrics(at: 0, content: 300)))
+    _ = scroll.handle(.settled)
+    #expect(scroll.handle(.hasEarlier(true)) == .loadEarlier)
+    #expect(scroll.handle(.hasEarlier(true)) == nil, "one at a time")
+}
+
 /// A page that goes in above keeps what was at the visible top where it was: to its entry, then the offset into it.
 @Test func aPageKeepsTheSpot() {
     var scroll = reading(at: 300, more: true)

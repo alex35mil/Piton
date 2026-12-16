@@ -1,10 +1,11 @@
 import PitonKit
 import SwiftUI
 
-/// A chat in the session list: one compact tile with its symbol and the name the daemon gives it ("Piton", "Kiddo's
-/// Agent", a parent's title), a parent's kind tag in front of the title and its reference after, the status dot while
-/// its session runs, and when it last moved. A chat that never ran shows neither. Selection is the tile's own
-/// (`PitonTile`'s `.selected`: square leading corners and the full-height accent bar).
+/// A chat in the session list: one compact single-line tile with the name the daemon gives it ("Piton", "kiddo's
+/// agent", a parent's title), the app's or a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, the status dot while
+/// its session runs, and when it last moved. A chat that never ran shows neither. Only the title gives way when the row
+/// is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
+/// bar).
 struct ChatRow: View {
     let chat: ChatEntry
     let selected: Bool
@@ -27,6 +28,7 @@ struct ChatRow: View {
             Spacer(minLength: theme.space.s)
             if let live = chat.live {
                 PitonStatusDot(color: theme.status(live.status), label: live.status.label)
+                    .fixedSize()
             }
             if case .parent(_, let item) = chat.scope, let reference = item.reference {
                 Text(reference)
@@ -60,23 +62,27 @@ struct ChatRow: View {
     }
 }
 
-/// A chat's symbol, in the accent color: the app's spark, or a speech bubble for a project's or a parent's.
+/// A chat's symbol in front of its name, small and quiet: the app's sparkles, a project's dotted square. A parent's chat
+/// has none: its kind tag says what it is.
 struct ChatSymbol: View {
     let scope: ChatScope
     @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
 
     var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(theme.accent.fg)
-            .frame(height: 0)
-            .accessibilityHidden(true)
+        if let name = Self.name(scope) {
+            Image(systemName: name)
+                .font(.system(size: typography.points(.caption), weight: .regular))
+                .foregroundStyle(theme.dim)
+                .accessibilityHidden(true)
+        }
     }
 
-    private var name: String {
+    static func name(_ scope: ChatScope) -> String? {
         switch scope {
-        case .app: "sparkle"
-        case .project, .parent: "bubble.left"
+        case .app: "sparkles"
+        case .project: "app.background.dotted"
+        case .parent: nil
         }
     }
 }
@@ -91,88 +97,76 @@ private struct ChatAge: View {
         let date = Date(timeIntervalSince1970: TimeInterval(at) / 1000)
         TimelineView(.periodic(from: .now, by: 60)) { context in
             Text(RelativeAge.short(since: date, now: context.date))
+                .lineLimit(1)
         }
+        .fixedSize()
         .font(typography.data(.caption))
         .foregroundStyle(theme.dim)
         .help(date.formatted(date: .abbreviated, time: .shortened))
     }
 }
 
-/// A parent's group in the session list: its head (the parent's chat, or a header with its kind, reference, and title
-/// while it has none), then its children indented under it, with one hairline from under the head down to the last
-/// child, turning into the middle of that child's leading edge. No frame: the indent and the line are the grouping.
-struct ParentGroup<Head: View, Child: View>: View {
-    let children: [GroupedSessions.Child]
-    @ViewBuilder var head: () -> Head
-    @ViewBuilder var child: (GroupedSessions.Child) -> Child
+/// One row of a parent's group in the session list, indented by its depth, with its slice of the groups' hairlines in
+/// the indent: each enclosing group's line runs down past it to a later child (`through`, `beside`) or turns into it
+/// (`turn`, the group's last child), and a head with children starts its own line under it. Each row is its own list
+/// row, so the slices meet across the rows' gap: a slice reaches up into the gap above (`gap`). No frame: the indent
+/// and the lines are the grouping. Applied as `.groupRails(line)`.
+struct GroupRails: ViewModifier {
+    let line: GroupLine
     @Environment(\.theme) private var theme
-    /// The middle of the last child's head (its card, or a nested group's head), from the top of the children's stack.
-    @State private var lastMiddle: CGFloat = 0
 
-    /// How far the children sit in from the head's leading edge.
+    /// How far each level sits in from the one above.
     private var indent: CGFloat { theme.space.m + 2 }
-    /// Where the hairline runs: inside the indent, a little in from the head's edge.
-    private var rail: CGFloat { theme.space.s - 2 }
+    /// Where a level's line runs: inside its indent, a little in from its head's edge.
+    private var inset: CGFloat { theme.space.s - 2 }
+    /// The gap between two of a group's rows the slice reaches up into: a group row's top inset, its bottom one being 0
+    /// (`listRowStyle(tight:)`).
+    private var gap: CGFloat { 3 }
+    /// Where a turn meets its row: a chat row's or a card's first line, or a shorter row's middle.
+    private var turnAt: CGFloat { 18 }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: theme.space.s - 2) {
-            head()
-            if !children.isEmpty {
-                VStack(alignment: .leading, spacing: theme.space.s - 2) {
-                    ForEach(children) { item in
-                        child(item)
-                            .anchorPreference(key: LastChildMiddle.self, value: .bounds) { anchor in
-                                item.id == children.last?.id ? [anchor] : []
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, CGFloat(line.depth) * indent)
+            .background(alignment: .topLeading) {
+                GeometryReader { proxy in
+                    let height = proxy.size.height
+                    Path { path in
+                        for (level, rail) in line.rails.enumerated() {
+                            let x = CGFloat(level) * indent + inset
+                            switch rail {
+                            case .through, .beside:
+                                path.move(to: CGPoint(x: x, y: -gap))
+                                path.addLine(to: CGPoint(x: x, y: height))
+                            case .turn:
+                                let y = min(turnAt, height / 2)
+                                let corner = theme.space.xs
+                                path.move(to: CGPoint(x: x, y: -gap))
+                                path.addLine(to: CGPoint(x: x, y: y - corner))
+                                path.addQuadCurve(
+                                    to: CGPoint(x: x + corner, y: y), control: CGPoint(x: x, y: y))
+                                path.addLine(to: CGPoint(x: (CGFloat(level) + 1) * indent, y: y))
+                            case .none:
+                                break
                             }
-                    }
-                }
-                .padding(.leading, indent)
-                .backgroundPreferenceValue(LastChildMiddle.self) { anchors in
-                    GeometryReader { proxy in
-                        if let last = anchors.first {
-                            let frame = proxy[last]
-                            // A nested group's head is its first line: the turn meets it, not the group's middle.
-                            let middle = frame.minY + min(frame.height, headHeight) / 2
-                            Rail(depth: middle + theme.space.s - 2, run: indent - rail, corner: theme.space.xs)
-                                .stroke(theme.hairline, lineWidth: theme.gridLineWidth * 2)
-                                .frame(width: indent, alignment: .leading)
-                                .offset(x: rail, y: -(theme.space.s - 2))
+                        }
+                        // A head with children: its own line starts under it, at the next level.
+                        if line.opensGroup {
+                            let x = CGFloat(line.depth) * indent + inset
+                            path.move(to: CGPoint(x: x, y: height - 2))
+                            path.addLine(to: CGPoint(x: x, y: height))
                         }
                     }
+                    .stroke(theme.hairline, lineWidth: theme.gridLineWidth * 2)
                 }
             }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    /// The height of a group's first line: a chat row or a session card's top. A card shorter than this is met in its
-    /// own middle.
-    private var headHeight: CGFloat { 36 }
-}
-
-/// The hairline of a group: down from its top, then a rounded turn into the last child's leading edge.
-private struct Rail: Shape {
-    /// From the line's top to where it turns.
-    let depth: CGFloat
-    /// From the line to the child's edge.
-    let run: CGFloat
-    let corner: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 0, y: 0))
-        path.addLine(to: CGPoint(x: 0, y: max(depth - corner, 0)))
-        path.addQuadCurve(to: CGPoint(x: corner, y: depth), control: CGPoint(x: 0, y: depth))
-        path.addLine(to: CGPoint(x: run, y: depth))
-        return path
     }
 }
 
-/// The last child's bounds, for its group's hairline.
-private struct LastChildMiddle: PreferenceKey {
-    static let defaultValue: [Anchor<CGRect>] = []
-    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
-        value += nextValue()
+extension View {
+    /// This row as one of a parent's group (`GroupRails`): indented by its depth, the groups' hairlines beside it.
+    func groupRails(_ line: GroupLine) -> some View {
+        modifier(GroupRails(line: line))
     }
 }
 

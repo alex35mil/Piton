@@ -54,6 +54,7 @@
     "menu.width.min": 320.0,
     "overlay.offset": 80.0,
     "overlay.width": 576.0,
+    "panel.padding": 20.0,
     "picker.height": 0.9,
     "picker.rows.min": 3.0,
     "prompt.control.height": 28.0,

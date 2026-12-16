@@ -188,6 +188,20 @@ public struct SessionGroup: Decodable, Sendable, Hashable, Identifiable {
         return nil
     }
 
+    /// The chat of the nearest group around the one `chat` heads: a nested parent Task's Epic's. Nil when `chat` heads no
+    /// group here, or no group around it has a chat.
+    public func headChat(around chat: ChatID) -> ChatID? {
+        for child in children {
+            switch child {
+            case .group(let nested) where nested.chat == chat: return self.chat
+            case .group(let nested):
+                if nested.chats.contains(chat) { return nested.headChat(around: chat) ?? self.chat }
+            case .session: continue
+            }
+        }
+        return nil
+    }
+
     /// Every chat heading the group or a nested one.
     public var chats: [ChatID] {
         (chat.map { [$0] } ?? [])

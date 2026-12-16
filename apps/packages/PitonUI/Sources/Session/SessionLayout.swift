@@ -23,6 +23,8 @@ struct SessionLayout<Content: View>: View {
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
     @Environment(\.windowWidth) private var windowWidth
+    /// Whether the window's sidebar is shown: the heading's row leaves the traffic lights room when it isn't.
+    @Environment(\.sidebarShown) private var sidebarShown
     #if os(iOS)
         /// The panel's visible width while a finger moves it; nil otherwise.
         @State private var dragged: CGFloat?
@@ -33,36 +35,18 @@ struct SessionLayout<Content: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = layout(geometry)
-            // One place for the conversation whatever the arrangement: in two branches it would be two views, and
-            // the panel showing or hiding (a resize, the sidebar collapsing) would rebuild it, losing its scroll
-            // position, its box's focus and draft.
-            HStack(alignment: .top, spacing: 0) {
-                content()
-                    .environment(
-                        \.conversationColumn,
-                        ConversationColumn(leading: CGFloat(layout.leading), width: CGFloat(layout.width))
-                    )
-                    .frame(width: CGFloat(layout.area))
-                switch (session, layout.panel) {
-                case (let session?, .docked):
-                    SessionWidgetsView(store: store, session: session)
-                        .frame(width: theme.length("layout.panel.width"))
-                case (nil, _), (.some, .hidden):
-                    EmptyView()
+            #if os(macOS)
+                // The window has no title bar: the detail's top row is the shown screen's heading, over the conversation
+                // and the panel alike, its title on the column.
+                DetailHeading(
+                    column: ConversationColumn(leading: CGFloat(layout.leading), width: CGFloat(layout.width)),
+                    conversationArea: CGFloat(layout.area),
+                    sidebarShown: sidebarShown
+                ) {
+                    arrangement(layout, geometry)
                 }
-                Spacer(minLength: 0)
-            }
-            #if os(iOS)
-                // A leftward swipe anywhere over the conversation pulls the panel in, as a rightward one anywhere goes
-                // back to the list.
-                .gesture(
-                    pull(width: panelWidth(in: geometry.size.width), isEnabled: session != nil && !actions.contextShown)
-                )
-                .overlay {
-                    if let session {
-                        sliding(session, width: panelWidth(in: geometry.size.width))
-                    }
-                }
+            #else
+                arrangement(layout, geometry)
             #endif
         }
         // Around the column and the panel: the same canvas as the conversation's.
@@ -73,6 +57,41 @@ struct SessionLayout<Content: View>: View {
             // back open when the session goes live.
             .onChange(of: session == nil) { _, none in
                 if none { actions.contextShown = false }
+            }
+        #endif
+    }
+
+    /// The conversation and its panel, side by side.
+    @ViewBuilder private func arrangement(_ layout: ConversationLayout, _ geometry: GeometryProxy) -> some View {
+        // One place for the conversation whatever the arrangement: in two branches it would be two views, and
+        // the panel showing or hiding (a resize, the sidebar collapsing) would rebuild it, losing its scroll
+        // position, its box's focus and draft.
+        HStack(alignment: .top, spacing: 0) {
+            content()
+                .environment(
+                    \.conversationColumn,
+                    ConversationColumn(leading: CGFloat(layout.leading), width: CGFloat(layout.width))
+                )
+                .frame(width: CGFloat(layout.area))
+            switch (session, layout.panel) {
+            case (let session?, .docked):
+                SessionWidgetsView(store: store, session: session)
+                    .frame(width: theme.length("layout.panel.width"))
+            case (nil, _), (.some, .hidden):
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+        }
+        #if os(iOS)
+            // A leftward swipe anywhere over the conversation pulls the panel in, as a rightward one anywhere goes
+            // back to the list.
+            .gesture(
+                pull(width: panelWidth(in: geometry.size.width), isEnabled: session != nil && !actions.contextShown)
+            )
+            .overlay {
+                if let session {
+                    sliding(session, width: panelWidth(in: geometry.size.width))
+                }
             }
         #endif
     }

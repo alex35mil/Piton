@@ -366,9 +366,10 @@ impl Daemon {
         match self.recipient_of(key) {
             Some(recipient @ Recipient::Session { .. }) => self.tell_waiting(key, recipient),
             Some(Recipient::Chat { chat }) => {
+                // Only an agent's message wakes it: notices wait for its next run.
                 let waits = lock(&self.state)
                     .undelivered_messages(Recipient::Chat { chat })
-                    .is_ok_and(|m| !m.is_empty());
+                    .is_ok_and(|m| m.iter().any(|m| m.kind.wakes()));
                 if !waits {
                     return;
                 }
@@ -426,7 +427,8 @@ impl Daemon {
             for message in waiting.iter().filter(|m| m.delivery == Delivery::Handed) {
                 self.message_event(message.id, DeliveryEvent::Lost);
             }
-            if waiting.iter().any(|m| m.delivery != Delivery::Held) {
+            // Notices alone wake no one: they wait for the recipient's next run.
+            if waiting.iter().any(|m| m.delivery != Delivery::Held && m.kind.wakes()) {
                 self.messages_changed(recipient);
             }
         }
@@ -591,21 +593,28 @@ impl Daemon {
             kind: MessageKind::Notice { event },
         };
         match lock(&self.state).put_message(&message, Delivery::Waiting, session::now_ms()) {
-            Ok(id) => crate::log!("message {id}: notice about session {key} to {parent:?}"),
+            Ok(id) => crate::log!("message {id}: notice about session {key} to {parent:?}, for its next run"),
             Err(e) => {
                 crate::log!("session {key}: can't keep the notice for its parent: {e}");
                 return;
             }
         }
-        self.messages_changed(parent);
+        // Never woken for it: it goes with the parent's next run (a message, the user's prompt), where its pi takes the
+        // waiting messages at the run's end. The list shows it waiting meanwhile.
+        let _ = self.list_changed.send(());
+        if let Some(key) = self.recipient_session(parent)
+            && self.session(key).is_some()
+        {
+            self.tell_waiting(key, parent);
+        }
     }
 
-    /// A session's status changed: a child waiting for the user tells its parent.
+    /// A session's status changed: one working again has its next failure or end as news. A child waiting for the user
+    /// tells no parent: no parent can answer it, and the user sees the question in the child.
     pub(super) fn messages_status(self: &Arc<Self>, key: SessionKey, status: SessionStatus) {
         match status {
-            SessionStatus::NeedsInput => self.child_event(key, ChildEvent::WaitingForUser),
             SessionStatus::Working => self.child_moved(key),
-            SessionStatus::Idle | SessionStatus::Stopping => {}
+            SessionStatus::NeedsInput | SessionStatus::Idle | SessionStatus::Stopping => {}
         }
     }
 }

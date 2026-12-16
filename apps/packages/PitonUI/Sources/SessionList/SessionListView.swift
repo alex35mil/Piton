@@ -1,10 +1,6 @@
 import PitonKit
 import SwiftUI
 
-#if os(macOS)
-    import AppKit
-#endif
-
 /// Every session grouped by project (its workers under it), in an order that never follows state (`Store.projects`), with
 /// a button to start one. Each project's header counts its sessions waiting on the user, per reason. Cards are normal or
 /// compact as `[layout] session_cards` says for this device. A project's stopped sessions fold
@@ -37,7 +33,7 @@ struct SessionListView: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-            List(selection: nativeSelection) {
+            container {
                 if let app = store.appChat {
                     chatRow(app).listRowStyle()
                 }
@@ -60,7 +56,9 @@ struct SessionListView: View {
                     ForEach(actions.shownRows(in: project)) { projectRow in
                         switch projectRow {
                         case .session(let session): row(session)
-                        case .group(let group): groupRow(group)
+                        case .group(let group):
+                            // One list row per item, so each card has its own menu, swipe actions, and selection.
+                            ForEach(group.lines) { line in groupLine(line) }
                         }
                     }
                     if !stopped.isEmpty {
@@ -74,11 +72,8 @@ struct SessionListView: View {
                     }
                 }
             }
-            .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, 0)
             // Its bindings while focus is in the list.
             .keymapContext(.sessionList)
-            .scrollContentBackground(.hidden)
             // Room after the last row, so it doesn't sit on the list's bottom edge.
             .contentMargins(.bottom, theme.space.l, for: .scrollContent)
             // No scroll bar, as the conversation and the session's widgets: with a mouse connected the Mac's scroll bars are
@@ -86,10 +81,8 @@ struct SessionListView: View {
             .scrollIndicators(.never)
             .background(GridBackground())
             #if os(macOS)
-                // A click never takes focus from the prompt box, so its caret doesn't blink away and back.
-                .background(ListRefusesFocus())
                 .onChange(of: selection) { _, key in
-                    if let key { proxy.scrollTo(key) }
+                    if let key { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(key) } }
                 }
             #endif
         }
@@ -102,24 +95,45 @@ struct SessionListView: View {
         }
         .modalDismissal(isPresented: history != nil) { history = nil }
         .navigationTitle("Sessions")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("New session", systemImage: "plus") { actions.perform(.startSession, on: Self.path) }
+        #if os(iOS)
+            // On the Mac, New Session is the window's own top row (`RootView`): the window has no toolbar.
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New session", systemImage: "plus") { actions.perform(.startSession, on: Self.path) }
                     .disabled(!actions.canRun(.startSession, on: Self.path))
-            }
-            #if os(iOS)
+                }
                 // The palette without a keyboard.
                 ToolbarItem(placement: .secondaryAction) {
                     Button("Command Palette", systemImage: "command") {
                         actions.perform(.openCommandPalette, on: Self.path)
                     }
                 }
-            #endif
-        }
+            }
+        #endif
     }
 
     /// The list's buttons run in its context.
     private static let path = KeymapContext.sessionList.path
+
+    /// What holds the rows. On touch the native list: its row selection (a tap that turns into a scroll cancels), swipe
+    /// actions, and long-press menus. On the Mac a plain stack in a scroll view: each card is its own view, so a
+    /// right-click and the menu's outline are the card's (a list row's cell was bigger than the card, and took a
+    /// right-click beside it), and a group's hairlines run unbroken between rows (the table spaced its cells apart). The
+    /// rows are the same; the list-only modifiers on them (`listRow*`, `swipeActions`, `selectionDisabled`, `tag`) do
+    /// nothing in the stack.
+    @ViewBuilder private func container<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
+        #if os(macOS)
+            // A plain stack takes no keyboard focus on a click (a `List`'s table did): the prompt box keeps its caret.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) { rows() }
+            }
+        #else
+            List(selection: nativeSelection) { rows() }
+                .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 0)
+                .scrollContentBackground(.hidden)
+        #endif
+    }
 
     /// A row's identity in the native list: a session, a chat, or a draft.
     enum RowKey: Hashable {
@@ -179,7 +193,6 @@ struct SessionListView: View {
                 DraftCard(draft: draft, selected: isSelected, cards: cards).tag(RowKey.draft(draft.key))
             #endif
         }
-        .listRowStyle()
         .contextMenu {
             Button("Delete Draft", systemImage: "trash", role: .destructive) {
                 Task {
@@ -189,83 +202,71 @@ struct SessionListView: View {
                 }
             }
         }
+        .cardMenuPreview(cardShape)
+        .listRowStyle()
     }
 
     private func row(_ session: SessionEntry) -> some View {
         card(session)
             .listRowStyle()
-            .swipeActions(edge: .trailing) {
-                if session.live != nil {
-                    Button("Stop", systemImage: "xmark") { actions.confirmStop(session) }
-                        .tint(theme.danger.fg)
-                }
-            }
+            .swipeActions(edge: .trailing) { stopAction(session) }
     }
 
-    /// A parent's group: one list row holding its head (the parent's chat, or a header) and its children's cards, each
-    /// selected on its own: a click on the Mac, a tap on touch.
-    private func groupRow(_ group: GroupedSessions) -> some View {
-        parentGroup(group).listRowStyle()
+    /// A swipe's Stop, for a live session.
+    @ViewBuilder private func stopAction(_ session: SessionEntry) -> some View {
+        if session.live != nil {
+            Button("Stop", systemImage: "xmark") { actions.confirmStop(session) }
+                .tint(theme.danger.fg)
+        }
     }
 
-    /// A parent's group and what it holds: its sessions' cards, and a nested parent Task's group inside it. Erased: a
-    /// view that contains itself has no static type.
-    private func parentGroup(_ group: GroupedSessions) -> AnyView {
-        AnyView(
-            ParentGroup(children: group.children) {
-                if let chat = group.chat {
-                    nestedChat(chat)
-                } else {
-                    ParentHeader(parent: group.parent)
-                }
-            } child: { child in
-                switch child {
-                case .session(let session): nestedCard(session)
-                case .group(let nested): parentGroup(nested)
-                }
-            })
+    /// One row of a parent's group: its head (the parent's chat, or a header), or one of its sessions, indented by its
+    /// depth with the groups' hairlines beside it (`GroupRails`). Each is a list row of its own: a card's menu, swipe
+    /// actions, and selection are the card's.
+    @ViewBuilder private func groupLine(_ line: GroupLine) -> some View {
+        switch line.item {
+        case .chat(let chat, _):
+            chatRow(chat)
+                .groupRails(line)
+                .listRowStyle(tight: true)
+        case .header(let parent):
+            ParentHeader(parent: parent)
+                .groupRails(line)
+                .listRowStyle(tight: true)
+                .selectionDisabled()
+        case .session(let session):
+            card(session)
+                .groupRails(line)
+                .listRowStyle(tight: true)
+                .swipeActions(edge: .trailing) { stopAction(session) }
+        }
     }
 
-    /// A chat's row, selecting it: a button on the Mac; on touch the native list's row selection.
+    /// The shape a long press lifts and a right-click outlines: the card's own, not the row around it.
+    private var cardShape: PitonShape { PitonShape(.l, in: theme) }
+
+    /// A chat's row, selecting it: a button on the Mac; on touch the native list's row selection (it cancels when the
+    /// finger moves, where a button would fire).
     private func chatRow(_ chat: ChatEntry) -> some View {
         Group {
             #if os(macOS)
-                nestedChat(chat)
+                Button {
+                    selected = .chat(chat.chat)
+                } label: {
+                    ChatRow(chat: chat, selected: chatSelection == chat.chat)
+                }
+                .buttonStyle(.plain)
             #else
                 ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(RowKey.chat(chat.chat))
             #endif
         }
-        .id(RowKey.chat(chat.chat))
-    }
-
-    /// A chat inside a row of its own button (a group's head is part of the group's one list row).
-    private func nestedChat(_ chat: ChatEntry) -> some View {
-        Button {
-            selected = .chat(chat.chat)
-        } label: {
-            ChatRow(chat: chat, selected: chatSelection == chat.chat)
-        }
-        .buttonStyle(.plain)
-        .id(RowKey.chat(chat.chat))
         .contextMenu { ChatMenuItems(store: store, chat: chat) }
+        .cardMenuPreview(cardShape)
+        .id(RowKey.chat(chat.chat))
     }
 
-    /// A card inside a group. The native list selects whole rows, so a nested card selects by its own button
-    /// everywhere. Swipe actions belong to a whole list row too, and a group is one row: a grouped card stops through its
-    /// context menu.
-    private func nestedCard(_ session: SessionEntry) -> some View {
-        Button {
-            selected = .session(session.key)
-        } label: {
-            SessionCard(session: session, selected: selection == session.key, cards: cards)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selection == session.key ? .isSelected : [])
-        .id(session.key)
-        .contextMenu { SessionMenuItems(store: store, session: session) }
-    }
-
-    /// A session's card, selecting it: a button on the Mac; on touch the native list's row selection.
+    /// A session's card, selecting it: a button on the Mac; on touch the native list's row selection (it cancels when
+    /// the finger moves, where a button would fire).
     private func card(_ session: SessionEntry) -> some View {
         Group {
             #if os(macOS)
@@ -281,8 +282,9 @@ struct SessionListView: View {
                     .tag(RowKey.session(session.key))
             #endif
         }
-        .id(session.key)
         .contextMenu { SessionMenuItems(store: store, session: session) }
+        .cardMenuPreview(cardShape)
+        .id(session.key)
     }
 
     /// A project's menu under its `…`: a new session there, and its history.
@@ -316,51 +318,30 @@ struct SessionListView: View {
     }
 }
 
-#if os(macOS)
-    /// Makes the list it's attached to refuse keyboard focus: a click on a row or on the empty area below them leaves
-    /// focus where it was. A Mac `List` is an `NSTableView` that becomes first responder on any click that isn't on a
-    /// button; SwiftUI has no modifier for that (`.focusable(false)` doesn't stop it, checked in a probe). The table is
-    /// found among the views beside this one, nearest first.
-    private struct ListRefusesFocus: NSViewRepresentable {
-        func makeNSView(context: Context) -> NSView { Finder() }
-        func updateNSView(_ view: NSView, context: Context) {}
-
-        final class Finder: NSView {
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                guard window != nil else { return }
-                // Once the list's table has joined the window too.
-                DispatchQueue.main.async { [weak self] in
-                    var container = self?.superview
-                    while let view = container {
-                        if let table = Self.table(in: view) {
-                            table.refusesFirstResponder = true
-                            return
-                        }
-                        container = view.superview
-                    }
-                    AppLogging.shared.record("session_list.table_not_found", category: "prompt", detail: .info)
-                }
-            }
-
-            private static func table(in view: NSView) -> NSTableView? {
-                if let table = view as? NSTableView { return table }
-                for child in view.subviews {
-                    if let table = table(in: child) { return table }
-                }
-                return nil
-            }
-        }
-    }
-#endif
-
 extension View {
-    /// A row on the grid: no system background or separator.
-    fileprivate func listRowStyle() -> some View {
-        self
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+    /// On touch, a long press lifts `shape` (the card), not the row around it. The Mac's menu outlines its row: it has
+    /// no preview shape.
+    @ViewBuilder fileprivate func cardMenuPreview(_ shape: PitonShape) -> some View {
+        #if os(macOS)
+            self
+        #else
+            contentShape(.contextMenuPreview, shape)
+        #endif
+    }
+
+    /// A row on the grid: no system background or separator, inset from the column's edges and the rows around it (in
+    /// the native list, its row insets; in the Mac's stack, its padding). `tight`: a group's row, closer to the next one.
+    fileprivate func listRowStyle(tight: Bool = false) -> some View {
+        let insets = EdgeInsets(top: tight ? 3 : 4, leading: 12, bottom: tight ? 0 : 4, trailing: 12)
+        #if os(macOS)
+            return padding(insets)
+        #else
+            return
+                self
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(insets)
+        #endif
     }
 }
 

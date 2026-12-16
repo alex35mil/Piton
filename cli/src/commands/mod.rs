@@ -399,6 +399,10 @@ enum WorkerAction {
         /// Delete despite uncommitted changes or unpushed commits.
         #[usage(long)]
         force: bool,
+        /// A parent's worker (an Epic's, a parent Task's): delete its children's workers with it (default: refuse and
+        /// name them).
+        #[usage(long)]
+        with_children: bool,
         /// What happens to the source when its update changes protected files (default: refuse, so you can decide).
         #[usage(arg_group)]
         source_update: Option<SourceUpdateFlag>,

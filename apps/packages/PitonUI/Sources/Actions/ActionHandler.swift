@@ -68,6 +68,17 @@ public final class ActionHandler {
     private(set) var matcher = SequenceMatcher()
     /// The window's open modals: Esc and ⌘W close the topmost.
     let modals = ModalStack()
+    /// The floating chat's modal id while it's open: its content is a screen of its own (a conversation, a prompt box),
+    /// which takes focus and the keymap's keys while it's the topmost modal, as the window's content does with none.
+    var floatingModal: UUID?
+
+    /// Whether the screen that takes the keys is uncovered: no modal is open, or the topmost is the floating chat (its
+    /// screen is the one in front then).
+    var screenUncovered: Bool { modals.isClear(above: floatingModal) }
+
+    /// Whether the screen a view is in (`inModal`: the modal it's inside, nil for the window's own) is in front: nothing
+    /// is open over it. The window's own screen isn't while the floating chat is open.
+    func isFront(_ inModal: UUID?) -> Bool { modals.isClear(above: inModal) }
 
     init(store: Store) {
         self.store = store
@@ -187,7 +198,9 @@ public final class ActionHandler {
         case .clearContext:
             return modals.isEmpty && selectedChat.map { $0.scope.rotates && $0.session != nil } ?? false
         case .editChatMemory: return store.link == .connected && modals.isEmpty && selectedChat != nil
-        case .openFloatingChat: return store.link == .connected && floating == nil && !store.chats.isEmpty
+        case .openAppChat: return store.link == .connected && store.appChat != nil && floating != store.appChat?.chat
+        case .openFloatingChat:
+            return store.link == .connected && floating == nil && store.floatingChat(for: floatingFocus) != nil
         case .refreshCredentials: return store.link == .connected
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
@@ -205,16 +218,18 @@ public final class ActionHandler {
             .runCommand:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
-        case .openModels, .changeModel, .changeThinking, .attachImages, .selectImages: return modals.isEmpty
+        // (The floating chat's box counts: it's the screen in front.)
+        case .openGates, .openModels, .changeModel, .changeThinking, .attachImages, .selectImages:
+            return screenUncovered
         case .changeCheckout, .changeRuntime:
             guard case .newSession = selected else { return false }
             return modals.isEmpty
         // The box on the focus path sends, unless a menu or a modal is open.
-        case .sendOrSteer, .sendOrFollowUp: return modals.isEmpty && menu == nil
+        case .sendOrSteer, .sendOrFollowUp: return screenUncovered && menu == nil
         // The box on the focus path is empty, and its session has a queued message to open.
-        case .editLastQueued: return modals.isEmpty && menu == nil && promptBox.editable
+        case .editLastQueued: return screenUncovered && menu == nil && promptBox.editable
         // The box on the focus path holds a queued message.
-        case .cancelEdit: return modals.isEmpty && menu == nil && promptBox.editing
+        case .cancelEdit: return screenUncovered && menu == nil && promptBox.editing
         // The conversation on screen: a live session's, with no modal over it.
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse:
@@ -252,11 +267,13 @@ public final class ActionHandler {
         case .clearContext: if let chat = selectedChat { confirmClear(chat) }
         case .editChatMemory: editingMemory = selectedChat
         case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
+        case .openAppChat: floating = store.appChat?.chat
         case .refreshCredentials: refreshingCredentials = true
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
+        case .openGates: promptRequests.gates += 1
         case .openModels: promptRequests.models.open(.overview)
         case .changeModel: promptRequests.models.open(.list(ModelMenu.Spot(agent: .main, setting: .model)))
         case .changeThinking: promptRequests.models.open(.list(ModelMenu.Spot(agent: .main, setting: .thinking)))
@@ -455,8 +472,9 @@ public final class ActionHandler {
         }
     }
 
-    /// Whether the window's keys go to the keymap: not while Settings records a shortcut or a modal is open.
-    var dispatching: Bool { !ShortcutRecording.shared.isRecording && modals.isEmpty }
+    /// Whether the window's keys go to the keymap: not while Settings records a shortcut or a modal is open (but the
+    /// floating chat, whose screen takes them while it's in front).
+    var dispatching: Bool { !ShortcutRecording.shared.isRecording && screenUncovered }
 
     /// A pressed chord: what the matcher decides for the focus path. An action runs only when it can; one that can't
     /// still takes the key, so it never falls through to a menu item the keymap gave another meaning.
@@ -651,6 +669,8 @@ struct PromptBoxState: Equatable {
 struct PromptRequests: Equatable {
     /// The model control's dialog: its overview, or one of Main's lists.
     var models = ModelMenuOpening()
+    /// The gates control's dialog.
+    var gates = 0
     var checkout = 0
     var runtime = 0
     var images = 0
@@ -785,6 +805,12 @@ struct WorkerToDelete: Identifiable, Hashable {
 public final class ShortcutRecording {
     public static let shared = ShortcutRecording()
     public internal(set) var isRecording = false
+}
+
+extension EnvironmentValues {
+    /// The modal a view is inside (the floating chat's id), or nil for the window's own screen: `ActionHandler.isFront`
+    /// tells whether that screen is in front.
+    @Entry var inModal: UUID?
 }
 
 extension FocusedValues {

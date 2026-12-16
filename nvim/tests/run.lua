@@ -305,6 +305,24 @@ test("approved worker deletion retries with force through the daemon", function(
     equal({ false, true }, forced)
 end)
 
+test("a parent's worker asks once about its children's, then deletes them with it", function()
+    local agent = { path = directory("parent worker"), label = "Epic" }
+    local asked = {}
+    replace(cli, "delete", function(path, _, _, with_children)
+        asked[#asked + 1] = with_children or false
+        if with_children then return { kind = "deleted", stopped = 0 } end
+        return { kind = "refused", refusal = { kind = "has_children", path = path, children = { "#13 oauth" } } }
+    end)
+    local message
+    piton.setup({ confirm = function(m)
+        message = m
+        return true
+    end })
+    close.delete(agent)
+    assert(message:find("#13 oauth", 1, true))
+    equal({ false, true }, asked)
+end)
+
 local PROTECTED = {
     kind = "protected_files_update",
     into = { kind = "source", checkout = "/p/repo" },

@@ -46,8 +46,11 @@ pub struct ConfigSetRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ConfigSetOutcome {
-    /// The user approved and the file was written; `modified` when they changed the text first.
-    Applied { path: PathBuf, modified: bool },
+    /// In a session: the user approved the diff and the file was written. `edited_by_user` when they changed the proposed
+    /// text before approving, so the file holds their version, not the one asked for.
+    Approved { path: PathBuf, edited_by_user: bool },
+    /// Outside a session: the file was written, with no one to approve it (`piton mcp`'s own write).
+    Applied { path: PathBuf },
     /// The file already holds these values: nothing to ask.
     Unchanged { path: PathBuf },
     /// The user rejected it, with their notes.
@@ -83,7 +86,10 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: ConfigSetReque
     });
     match super::write::serve(daemon, session, write).await {
         super::write::ProtectedResponse::Write(outcome) => match outcome {
-            super::WriteOutcome::Approved { modified, .. } => ConfigSetOutcome::Applied { path, modified },
+            super::WriteOutcome::Approved { modified, .. } => ConfigSetOutcome::Approved {
+                path,
+                edited_by_user: modified,
+            },
             super::WriteOutcome::Rejected { notes } => ConfigSetOutcome::Rejected { path, notes },
             super::WriteOutcome::Refused { reason } => ConfigSetOutcome::Refused { reason },
         },

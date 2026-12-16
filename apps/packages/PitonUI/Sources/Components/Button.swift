@@ -53,9 +53,17 @@ struct PitonButton: ButtonStyle {
                 // The whole frame, not the symbol's shape: the room around it is what makes it easy to hit.
                 glyph(colors: colors, control: control)
                     .opacity(isEnabled ? (configuration.isPressed ? control.pressed : 1) : control.disabled)
-            case .filled, .outline, .ghost, .icon:
+            case .ghost:
+                // Text alone: nothing to move, so a press dims it.
                 styled(colors: colors, control: control)
                     .opacity(isEnabled ? (configuration.isPressed ? control.pressed : 1) : control.disabled)
+                    .contentShape(PitonShape(.s, in: theme))
+            case .filled, .outline, .icon:
+                // A solid button keeps its colors under a press and moves down a point, back up when let go.
+                styled(colors: colors, control: control)
+                    .offset(y: isEnabled && configuration.isPressed ? 1 : 0)
+                    .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
+                    .opacity(isEnabled ? 1 : control.disabled)
                     .contentShape(PitonShape(.s, in: theme))
             }
         }

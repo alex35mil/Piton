@@ -356,6 +356,14 @@ pub enum ViewRequest {
         chat: crate::chat::ChatId,
         gates: crate::session::gates::Gates,
     },
+    /// The chat's models, kept until changed: every session it starts, resumes, or rotates to runs with them, and a live
+    /// one takes them from its next turn. Answers the chat's view.
+    #[serde(rename = "chat.choose")]
+    ChatChoose {
+        chat: crate::chat::ChatId,
+        #[serde(flatten)]
+        choice: crate::pi::models::ModelChoice,
+    },
     /// The chat's essential memory: its entries, size, budget, and write mode.
     #[serde(rename = "chat.memory")]
     ChatMemory { chat: crate::chat::ChatId },
@@ -383,12 +391,13 @@ pub struct ResumePoint {
     pub seq: u64,
 }
 
-/// What `models.list` lists for: a session (live: its pi; a first run not launched: its project), or a new session's
-/// target.
+/// What `models.list` lists for: a session (live: its pi; a first run not launched: its project), a chat (its live
+/// session's pi, else where it runs), or a new session's target.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ModelsFor {
     Session { session: u64 },
+    Chat { chat: crate::chat::ChatId },
     Target { target: crate::daemon::DraftTargetRequest },
 }
 
@@ -504,6 +513,19 @@ mod tests {
         let request = parse(serde_json::json!({"id": "r3", "type": "models.list", "session": 3}));
         assert!(
             matches!(request, ViewRequest::ModelsList(ModelsFor::Session { session: 3 })),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": "r3c", "type": "models.list", "chat": 4}));
+        assert!(
+            matches!(request, ViewRequest::ModelsList(ModelsFor::Chat { chat: 4 })),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({
+            "id": "r3d", "type": "chat.choose", "chat": 4, "thinking": "high", "reviewer": {"kind": "follow"}
+        }));
+        assert!(
+            matches!(&request, ViewRequest::ChatChoose { chat: 4, choice }
+                if choice.thinking == Some(crate::pi::models::ThinkingLevel::High)),
             "{request:?}"
         );
         let request = parse(serde_json::json!({

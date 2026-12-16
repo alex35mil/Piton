@@ -63,9 +63,14 @@ impl Daemon {
                 Ok(workers) => ControlResponse::Workers { workers },
                 Err(refusal) => ControlResponse::WorkerRefused { refusal },
             },
-            ControlRequest::WorkerDelete { path, force, update } => {
+            ControlRequest::WorkerDelete {
+                path,
+                force,
+                with_children,
+                update,
+            } => {
                 match self
-                    .delete_worker(path, super::DeleteConsent::Leftovers { force }, update)
+                    .delete_worker(path, super::DeleteConsent::Leftovers { force, with_children }, update)
                     .await
                 {
                     Ok(super::Deleted { stopped, warning }) => ControlResponse::WorkerDeleted { stopped, warning },

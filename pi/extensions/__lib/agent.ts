@@ -1228,13 +1228,19 @@ export interface ChatMemorySettings {
     write_mode: MemoryWriteMode
 }
 
+/**
+ * How large a rotating chat's session grows before the chat acts on its size: a number of tokens (a long run's earlier
+ * steps are summarized past it, and a settled session rotates), or the model's window (pi's own compaction).
+ */
+export type ChatTokenBudget = { kind: "tokens"; tokens: number } | { kind: "window" }
+
 /** A chat's settings, by its kind: a rotating chat (the app's, a project's) or a parent's, which keeps one session. */
 export type ChatSettings =
     | {
           kind: "rotating"
           /** Milliseconds. */
           idle_gap: number
-          token_budget: number
+          token_budget: ChatTokenBudget
           carry_over: { exchanges: number; max_chars: number }
           stamps: boolean
           history_search: { state: "on"; hits: number; max_chars: number } | { state: "off" }

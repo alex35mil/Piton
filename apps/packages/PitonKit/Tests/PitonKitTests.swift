@@ -267,8 +267,9 @@ private let decoder = JSONDecoder()
 /// A chat's history across a rotation, as the daemon pages it: the earlier session's message, a divider per rotation
 /// (with its reason, or none when it wasn't kept), and the next session's carry-over, each its own entry, in id order.
 /// An empty chat session's snapshot pages back from its first id.
-/// The floating chat opens on the chat nearest what's on screen and lists the chats around it first: for a session, the
-/// chat of the nearest group holding it, then its project's, then the app's; the others after.
+/// The floating chat opens on the chat one level up from what's on screen and lists the chats above it first: for a
+/// session, the chat of the nearest group holding it, then its project's, then the app's; for a chat, the same above it,
+/// never itself. The others after.
 @Test func theFloatingChatsTargetsStartNearestWhatsOnScreen() {
     let item = SessionItem(id: "github:o/r#10", reference: "#10", title: "Epic")
     let app = ChatEntry(chat: 1, scope: .app, name: "Piton")
@@ -294,7 +295,11 @@ private let decoder = JSONDecoder()
         targets(.session(8)).around.map(\.chat) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
     #expect(targets(.session(7)).around.map(\.chat) == [3, 2, 1])
     #expect(targets(.session(9)).around.map(\.chat) == [2, 1], "a session in no group: its project's")
-    #expect(targets(.chat(5)).around.map(\.chat) == [5, 1], "a chat itself first")
+    #expect(targets(.chat(4)).around.map(\.chat) == [3, 2, 1], "a parent Task's chat: its Epic's, the project's")
+    #expect(targets(.chat(3)).around.map(\.chat) == [2, 1], "an Epic's chat: its project's")
+    #expect(targets(.chat(5)).around.map(\.chat) == [1], "a project's chat: the app's, never itself")
+    #expect(targets(.chat(1)).around.isEmpty, "the app's chat: nothing above it")
+    #expect(!targets(.chat(5)).others.map(\.chat).contains(5))
     #expect(targets(.project("/p/app")).around.map(\.chat) == [2, 1])
     #expect(targets(.nothing).around.map(\.chat) == [1])
     #expect(targets(.session(8)).others.map(\.chat) == [3, 5], "the rest, as the list has them")
@@ -572,6 +577,24 @@ private let decoder = JSONDecoder()
     #expect(drawn.chat == epicChat, "the Epic's chat heads its group")
     #expect(nested.chat == nil)
     #expect(nested.children.map(\.id) == ["session:3", "session:4"])
+    // The list's rows, one per item: the Epic's chat, its sessions a level in, the parent Task's header, and its
+    // sessions two levels in. The Epic's rail runs past its children and turns into its last (the Task's header), and
+    // stops there: nothing of it beside the Task's sessions; the Task's own rail turns into its last session.
+    let lines = drawn.lines
+    #expect(
+        lines.map(\.id) == [
+            "group:github:me/app#10", "session:1", "session:2", "group:github:me/app#20", "session:3", "session:4",
+        ])
+    #expect(lines.map(\.depth) == [0, 1, 1, 1, 2, 2])
+    #expect(
+        lines.map(\.rails) == [
+            [], [.through], [.through], [.turn], [.none, .through], [.none, .turn],
+        ])
+    #expect(lines.map(\.opensGroup) == [true, false, false, true, false, false])
+    // A nested group that isn't the last: the outer rail runs on beside its rows.
+    let middle = GroupedSessions(
+        parent: drawn.parent, chat: nil, children: [.group(nested), drawn.children[0]])
+    #expect(middle.lines.map(\.rails) == [[], [.through], [.beside, .through], [.beside, .turn], [.turn]])
     // Only session 4 shown (the rest filtered out): the nested group stays, as a header over it.
     let onlySubtask = drawn.filtered { $0.key == 4 }
     #expect(onlySubtask?.sessions.map(\.key) == [4])
@@ -705,12 +728,16 @@ private let decoder = JSONDecoder()
     #expect(nested.chat == nil)
     // The chats: the app's (never used), the favorite project's (running in session 13, which isn't in `sessions`),
     // and the Epic's.
-    #expect(list.chats.map(\.name) == ["Piton", "app's Agent", "Login rework"])
+    #expect(list.chats.map(\.name) == ["Piton", "app's agent", "Login rework"])
     #expect(list.chats[0].scope == .app)
     #expect(list.chats[0].session == nil && list.chats[0].messageAt == nil)
-    // Each chat's gates: the defaults, or the ones the user set (Epic #10's, driven unattended).
-    #expect(list.chats[0].gates == .defaults)
+    // Only a parent's chat has gates (Epic #10's, driven unattended); the app's and a project's have none.
+    #expect(list.chats[0].gates == nil)
+    #expect(list.chats[1].gates == nil)
     #expect(list.chats[2].gates == Gates(plan: false, submit: false, ship: false))
+    // Each chat's models: the defaults, or the ones the user chose (the project's chat's level).
+    #expect(list.chats[0].models == .defaults)
+    #expect(list.chats[1].models == ModelChoice(thinking: .high))
     #expect(sessions[0].gates == .defaults)
     #expect(list.chats[1].scope == .project(source: "/Users/me/Projects/app"))
     #expect(list.chats[1].favorite)
@@ -755,6 +782,9 @@ private let decoder = JSONDecoder()
     #expect(check.chat == WorkerDeleteCheck.Chat(chat: 4, name: "Fix login"), "the parent's chat moves to History")
     #expect(check.leftovers.first == "Uncommitted changes:")
     #expect(check.seen["sessions"] == .array([.integer(7), .integer(11), .integer(15)]))
+    #expect(check.children.map(\.reference) == ["#13"], "a parent's children's workers go with it")
+    #expect(check.children.first?.unfinished == true)
+    #expect(check.children.first?.leftovers.first == "Unpushed commits:")
     let workers = try #require(
         try JSONDecoder().decode(JSON.self, from: fixture("project-workers.json"))["workers"]?.decode(
             [ProjectWorker].self))
@@ -864,6 +894,11 @@ private let decoder = JSONDecoder()
         .json(id: "m")
     #expect(exact["model"] == .object(["provider": .string("faux"), "id": .string("faux-1")]))
     #expect(exact["id"]?.string == "m", "the request's id, not the model's")
+    // A chat's models: its list, and its choice, kept for its sessions.
+    #expect(Request.modelsList(.chat(4)).json(id: "m")["chat"] == .integer(4))
+    let chatChoice = Request.chatChoose(4, ModelChoice(thinking: .low)).json(id: "m")
+    #expect(chatChoice["type"]?.string == "chat.choose" && chatChoice["chat"] == .integer(4))
+    #expect(chatChoice["thinking"]?.string == "low" && chatChoice["reviewer"]?["kind"]?.string == "follow")
     #expect(
         Request.draftSave(key: "d2", target: .session(7), text: "x", at: 1).json(id: "s")["target"]
             == .object(["kind": .string("session"), "session": .integer(7)]))

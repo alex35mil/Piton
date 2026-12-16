@@ -423,12 +423,16 @@ impl Daemon {
         }
     }
 
-    /// Saves a new record and tells the apps.
+    /// Saves a new record and tells the apps. A session of the user's saves its project's chat too, so the list has it.
     fn insert(&self, record: &Record) -> Result<()> {
         let mut records = lock(&self.records.records);
         lock(&self.state).put_session(record)?;
         records.insert(record.key, record.clone());
         drop(records);
+        match record.owner {
+            session::Owner::Standalone => self.ensure_project_chat(&record.project),
+            session::Owner::Chat { .. } => {}
+        }
         let _ = self.list_changed.send(());
         Ok(())
     }
@@ -822,9 +826,11 @@ impl Daemon {
 
     /// Applies a complete model choice (a profile, or one agent's setting changed in it). A live session's pi takes
     /// Main's model, then its level (so pi clamps to the new model), and the record takes the reviewer; titles don't
-    /// apply once a session runs. A failed first run saves it for its retry. Refused in any other state.
+    /// apply once a session runs. A failed first run saves it for its retry. Refused in any other state. A chat's
+    /// session's choice is its chat's too: the chat's next sessions (a rotation's, a resume's) run with it.
     pub async fn choose_model(&self, key: SessionKey, choice: crate::pi::models::ModelChoice) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
+        let owner = self.record(key)?.owner;
         match self.live_model_source(key) {
             Some(handle) => {
                 let record = self.record(key)?;
@@ -839,9 +845,13 @@ impl Daemon {
                 crate::log!("session {key}: its model choice changed");
             }
             None => {
-                self.transition(key, Event::Choose(choice))?;
+                self.transition(key, Event::Choose(choice.clone()))?;
                 crate::log!("session {key}: its first run's model changed");
             }
+        }
+        match owner {
+            session::Owner::Chat { chat } => self.keep_chat_models(chat, &choice)?,
+            session::Owner::Standalone => {}
         }
         Ok(())
     }
@@ -849,7 +859,7 @@ impl Daemon {
     /// Sets a choice's Main model and level on a session's running pi, the model first: a name is resolved as its
     /// launch would (discovering one with several slashes in the session's workspace). What the choice leaves unset
     /// stays as pi has it.
-    async fn apply_main(
+    pub(super) async fn apply_main(
         &self,
         record: &Record,
         handle: &SessionHandle,
@@ -882,7 +892,7 @@ impl Daemon {
         match record.owner {
             session::Owner::Standalone => Some(record.gates),
             session::Owner::Chat { .. } => match self.chat_of_session(key) {
-                Ok(chat) => Some(self.chat_gates(&chat)),
+                Ok(chat) => Some(self.chat_session_gates(&chat)),
                 Err(e) => {
                     crate::log!("session {key}: can't read its chat's gates: {e}");
                     None

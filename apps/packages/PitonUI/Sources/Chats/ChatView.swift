@@ -1,56 +1,45 @@
 import PitonKit
 import SwiftUI
 
-/// A chat in the detail column, under the chat's own bar (`ChatBar`: its name, and its menu). Once it has a session,
-/// that session's screen in any state (`SessionView` over its key, without the session's own bar): its conversation
-/// while live, its progress while starting, Resume when stopped; its messages go through the chat (`chat.send`).
-/// Before its first message, the chat's own screen (`ChatStart`).
+/// A chat in the detail column, under its heading: on the Mac the detail's top row, on the conversation column
+/// (`SessionHeading`), on iOS the navigation bar, as a session's is (its title, its project as the subtitle, its menu);
+/// both name a parent's chat's project (a project's and the app's name theirs already). Once it has a session, that session's screen in any state
+/// (`SessionView` over its key, without the session's own heading): its conversation while live, its progress while
+/// starting, Resume when stopped; its messages go through the chat (`chat.send`). Before its first message, the chat's
+/// own screen (`ChatStart`).
 struct ChatView: View {
     let store: Store
     let chat: ChatEntry
 
     var body: some View {
-        VStack(spacing: 0) {
-            ChatBar(store: store, chat: chat)
-            PitonDivider()
+        #if os(macOS)
             ChatContent(store: store, chat: chat)
-        }
+                .sessionHeading(id: "chat:\(chat.chat)", project: project, title: chat.name) {
+                    HeadingMenu { ChatMenuItems(store: store, chat: chat) }
+                }
+        #else
+            ChatContent(store: store, chat: chat)
+                .navigationTitle(chat.name)
+                .navigationSubtitle(project ?? "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            ChatMenuItems(store: store, chat: chat)
+                        } label: {
+                            Label("Chat", systemImage: "ellipsis.circle")
+                        }
+                    }
+                }
+        #endif
     }
-}
 
-/// A chat's bar: its symbol and name, and its menu (`ChatMenu`) behind a glyph, in the window's menu.
-private struct ChatBar: View {
-    let store: Store
-    let chat: ChatEntry
-    @Environment(ActionHandler.self) private var actions
-    @Environment(\.theme) private var theme
-    @Environment(\.typography) private var typography
-    @State private var anchor: CGRect = .zero
-
-    var body: some View {
-        HStack(spacing: theme.space.s) {
-            ChatSymbol(scope: chat.scope)
-            Text(chat.name)
-                .font(typography.content(.headline))
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button("Chat Actions", systemImage: "ellipsis") {
-                let entries = ChatMenu.entries(store: store, chat: chat, actions: actions)
-                actions.menu = WindowMenu(
-                    anchor: anchor, side: .below,
-                    content: AnyView(PitonMenuList(entries: entries, close: { actions.menu = nil })))
-            }
-            .buttonStyle(PitonButton(.glyph, role: .quiet))
-            .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .global)
-            } action: {
-                anchor = $0
-            }
+    /// The project line: a parent's chat's project; none for a project's (its name is the project's) or the app's.
+    private var project: String? {
+        switch chat.scope {
+        case .parent(let source, _): SessionHeading.projectName(source)
+        case .app, .project: nil
         }
-        .padding(.horizontal, theme.space.m)
-        .padding(.vertical, theme.space.s)
     }
 }
 
@@ -71,22 +60,28 @@ struct ChatContent: View {
 
 /// What can be done to a chat: its memory, the floating chat on it, Clear Context (an app's or project's that ran), and
 /// Stop while it runs. A chat is always there: no rename, discard, or delete; its session resumes with its next
-/// message. The chat's bar shows them in the window's menu, a sidebar row in its context menu (`ChatMenuItems`).
+/// message. The chat's heading menu and a sidebar row's context menu show them (`ChatMenuItems`).
 enum ChatMenu {
     @MainActor static func entries(store: Store, chat: ChatEntry, actions: ActionHandler) -> [MenuEntry] {
         var entries = [
-            MenuEntry(id: "memory", title: "Edit Memory…", systemImage: "brain") { actions.editingMemory = chat },
-            MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.on.rectangle") {
-                actions.floating = chat.chat
-            },
+            MenuEntry(id: "memory", title: "Edit Memory…", systemImage: "books.vertical") {
+                actions.editingMemory = chat
+            }
         ]
+        // Not over itself: the chat on screen is already shown.
+        if actions.selectedChat?.chat != chat.chat {
+            entries.append(
+                MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.stack") {
+                    actions.floating = chat.chat
+                })
+        }
         if chat.scope.rotates, chat.session != nil {
             entries.append(
                 MenuEntry(id: "clear", title: "Clear Context…", systemImage: "eraser") { actions.confirmClear(chat) })
         }
         if chat.live != nil {
             entries.append(
-                MenuEntry(id: "stop", title: "Stop", systemImage: "stop", role: .danger) {
+                MenuEntry(id: "stop", title: "Stop", systemImage: "stop.fill", role: .danger) {
                     actions.run("Chat didn't stop") { try await store.stopChat(chat.chat) }
                 })
         }
@@ -133,7 +128,7 @@ private struct ChatStart: View {
 
     var body: some View {
         VStack(spacing: theme.space.m) {
-            PitonEmptyState(title, symbol: .system(chat.scope == .app ? "sparkle" : "bubble.left"), hint: hint)
+            PitonEmptyState(title, symbol: .system(ChatSymbol.name(chat.scope) ?? "bubble.left"), hint: hint)
             if workflows == .notSetUp {
                 Button("Set Up Piton") { send("/project-setup") }
                     .buttonStyle(PitonButton(.filled))
@@ -156,8 +151,18 @@ private struct ChatStart: View {
                 store: store, draft: draft, images: images, placeholder: "Message \(chat.name)\u{2026}",
                 state: sending ? .disabled : .enabled, send: .first { text in send(text) }
             ) {
-                // The chat's gates: what its own work waits for ("drive this Epic unattended"), kept until changed.
-                GatesControl(gates: chat.gates) { gates in request { try await store.setChatGates(chat.chat, gates) } }
+                // The chat's models: every session it starts runs with them, kept until changed.
+                ModelControls(store: store, source: .chat(chat.chat), project: chat.scope.project, choice: chat.models)
+                {
+                    choice in request { try await store.chooseChatModels(chat.chat, choice) }
+                }
+                // A parent's chat's gates: what its own work waits for ("drive this Epic unattended"), kept until
+                // changed. The app's and a project's chat have none.
+                if let chatGates = chat.gates {
+                    GatesControl(gates: chatGates) { gates in
+                        request { try await store.setChatGates(chat.chat, gates) }
+                    }
+                }
             }
             .padding(.horizontal)
             .inConversationColumn()

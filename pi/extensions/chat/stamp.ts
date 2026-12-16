@@ -1,6 +1,8 @@
 // The stamp on a chat's user message: the date, the local time with its offset, and the gap since the last message, so
 // the agent tells "just now" from "yesterday". It goes on the message (an `input` transform), never in the system
-// prompt, so the cached prompt stays the same from turn to turn (docs/pi-findings.md, "Prompt sections").
+// prompt, so the cached prompt stays the same from turn to turn (docs/pi-findings.md, "Prompt sections"). pi keeps it
+// in the message; the daemon takes it out wherever it shows or matches what the user typed (`cli/src/chat/stamp.rs`).
+// Both read the format from the cases in `pi/tests/fixtures/chat-stamps.json`: change it in all three together.
 
 /** What an `input` event carries that decides whether it's stamped. */
 export interface StampInput {
@@ -9,7 +11,7 @@ export interface StampInput {
     streamingBehavior?: "steer" | "followUp"
 }
 
-const STAMP = String.raw`\[\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{2}:\d{2}, [^\]\n]*\]`
+export const STAMP = String.raw`\[\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{2}:\d{2}, [^\]\n]*\]`
 const LEADING = new RegExp(`^${STAMP}\\n`)
 const TRAILING = new RegExp(`\\n${STAMP}$`)
 

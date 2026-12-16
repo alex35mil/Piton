@@ -4,9 +4,12 @@ import SwiftUI
 /// A chat's essential memory, to read and edit: its size against its budget (with the daemon's warning past it), one
 /// line on what memory is, each entry with where it came from (you, or the conversation: "source" unfolds the exchange
 /// the agent saved it from), edit and remove per entry, an add field, and when the agent writes to it. Every change is the user's (`chat.memory_change`); the agent's write mode never limits it.
+/// A panel over the window on the Mac and iPad (`PitonPanel`, as the floating chat), closed with Done at its bottom
+/// (↩), Esc, ⌘W, or a click outside; a sheet on the iPhone, with Done at its top.
 struct MemoryEditorView: View {
     let store: Store
     let chat: ChatEntry
+    let presentation: PanelPresentation
     let done: () -> Void
     @State private var memory: MemoryView?
     @State private var failed: String?
@@ -27,10 +30,17 @@ struct MemoryEditorView: View {
         case failed(String)
     }
 
+    /// The panel's size in the window's `area`: narrower than the floating chat's, for a list of short entries.
+    static func size(in area: CGSize) -> CGSize {
+        CGSize(
+            width: min(560, max(area.width - 64, 320)),
+            height: min(620, max(area.height * 0.75, min(280, area.height - 32))))
+    }
+
     var body: some View {
+        let padding = theme.length("panel.padding")
         VStack(alignment: .leading, spacing: 0) {
             header
-            PitonDivider()
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.space.m) {
                     if let memory {
@@ -58,28 +68,44 @@ struct MemoryEditorView: View {
                         Text(changeFailure).font(typography.data(.caption)).foregroundStyle(theme.danger.fg)
                     }
                 }
-                .padding(theme.space.l)
+                .padding(padding)
+            }
+            switch presentation {
+            case .floating:
+                // The panel ends with its button, trailing, in its padding: Done, since every change is saved as it's
+                // made.
+                HStack {
+                    Spacer()
+                    Button("Done", action: done)
+                        .buttonStyle(PitonButton(.filled))
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding([.horizontal, .bottom], padding)
+            case .sheet:
+                EmptyView()
             }
         }
-        .frame(minWidth: 420, idealWidth: 560, minHeight: 360, idealHeight: 560)
+        // A dialog's surface (the panel draws it too; the iPhone's sheet needs its own).
         .background(theme.color("overlay.background"))
         .task { await load() }
     }
 
     private var header: some View {
-        HStack(spacing: theme.space.s) {
+        PitonPanelHeader {
             ChatSymbol(scope: chat.scope)
             Text("\(chat.name) \u{00b7} Memory")
-                .font(typography.content(.headline))
+                .font(typography.content(.callout).weight(.semibold))
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
             Spacer()
-            Button("Close", action: done)
-                .buttonStyle(PitonButton(.ghost, role: .quiet))
-                .keyboardShortcut(.cancelAction)
+            switch presentation {
+            case .floating: EmptyView()
+            case .sheet:
+                // A sheet's Done on touch: the top bar's trailing end.
+                Button("Done", action: done)
+                    .buttonStyle(PitonButton(.ghost, role: .accent))
+            }
         }
-        .padding(.horizontal, theme.space.l)
-        .padding(.vertical, theme.space.m)
     }
 
     /// The memory's size against its budget; past it, the bar takes the warning's color.

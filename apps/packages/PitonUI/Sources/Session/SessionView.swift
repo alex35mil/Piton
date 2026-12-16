@@ -2,10 +2,11 @@ import PitonKit
 import SwiftUI
 
 /// One session: a live one's conversation; otherwise its state (`SessionStateView`): its progress, a failure, or
-/// Resume. A standalone session has its title and its menu in the toolbar; a chat's session shows the chat's own
+/// Resume. A standalone session has its title and its menu: on the Mac a heading in the conversation column
+/// (`SessionHeading`, its project over its title), on iOS the navigation bar. A chat's session shows the chat's own
 /// (`ChatView`), so it leaves them out (`chrome: .none`).
 public struct SessionView: View {
-    /// What the session puts in the window's bar.
+    /// What the session shows of itself over its screen.
     enum Chrome {
         /// Its title and its menu (`SessionMenuItems`).
         case session
@@ -55,39 +56,57 @@ public struct SessionView: View {
 }
 
 extension View {
-    /// A standalone session's bar: its title, and every action on it in one menu.
+    /// A standalone session's title and every action on it in one menu: on the Mac the detail's heading, on the
+    /// conversation column; on iOS the navigation bar.
+    @ViewBuilder
     fileprivate func sessionChrome(store: Store, entry: SessionEntry?, actions: ActionHandler) -> some View {
-        self
-            .navigationTitle(entry?.displayTitle ?? "Session")
-            #if os(iOS)
-                // Inline: a large title stays over the conversation's top and never collapses, since the conversation's scroll view
-                // isn't the one the navigation bar tracks.
+        #if os(macOS)
+            self.sessionHeading(
+                id: "session:\(entry?.key ?? 0)",
+                project: entry.map { SessionHeading.projectName($0.project) },
+                title: entry?.displayTitle ?? "Session"
+            ) {
+                if let entry { HeadingMenu { SessionMenuItems(store: store, session: entry) } }
+            }
+        #else
+            self.navigationTitle(entry?.displayTitle ?? "Session")
+                // Its project under the title, as the Mac's heading has it over: on the phone the title alone doesn't say
+                // where you are.
+                .navigationSubtitle(entry.map { SessionHeading.projectName($0.project) } ?? "")
+                // Inline: a large title stays over the conversation's top and never collapses, since the conversation's
+                // scroll view isn't the one the navigation bar tracks.
                 .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                // Everything that can be done to the session, in one menu.
-                ToolbarItem(placement: .primaryAction) {
-                    if let entry {
-                        Menu {
-                            #if os(iOS)
+                .sessionToolbar(store: store, entry: entry, actions: actions)
+        #endif
+    }
+
+    #if os(iOS)
+        /// iOS's session menu in the navigation bar.
+        fileprivate func sessionToolbar(store: Store, entry: SessionEntry?, actions: ActionHandler) -> some View {
+            self
+                .toolbar {
+                    // Everything that can be done to the session, in one menu.
+                    ToolbarItem(placement: .primaryAction) {
+                        if let entry {
+                            Menu {
                                 // Here, not in `SessionMenuItems`: the list's rows show those too, for a session that
-                                // may not be on screen. Only beside a conversation: a centered screen has no panel. The Mac's
-                                // panel is always shown.
+                                // may not be on screen. Only beside a conversation: a centered screen has no panel. The
+                                // Mac's panel is always shown.
                                 if entry.live != nil {
                                     Button("Context", systemImage: "sidebar.right") {
                                         withAnimation(.easeOut(duration: 0.2)) { actions.contextShown = true }
                                     }
                                     Divider()
                                 }
-                            #endif
-                            SessionMenuItems(store: store, session: entry)
-                        } label: {
-                            Label("Session", systemImage: "ellipsis.circle")
+                                SessionMenuItems(store: store, session: entry)
+                            } label: {
+                                Label("Session", systemImage: "ellipsis.circle")
+                            }
                         }
                     }
                 }
-            }
-    }
+        }
+    #endif
 }
 
 /// A live session: the conversation, pending dialogs, and the prompt box.
@@ -176,6 +195,8 @@ struct ConversationView: View {
         conversation
             .safeAreaInset(edge: .bottom, spacing: 0) { box }
             .background(GridBackground())
+            // How far it's scrolled from its top, for the fade under the Mac's heading (`DetailHeading`).
+            .preference(key: ScrolledFromTopKey.self, value: scroll.metrics?.position ?? 0)
             // Its bindings while focus is in it.
             .keymapContext(.conversation)
             // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
@@ -618,10 +639,13 @@ private struct LiveBox: View {
                 choice: store.entry(session)?.choice ?? .defaults,
                 current: model?.state.map { ($0.model, $0.thinkingLevel) }
             ) { choice in change(choice) }
-            // A chat's session follows its chat's gates: changed here, they're the chat's.
+            // A chat's session follows its chat's gates: changed here, they're the chat's. Only a parent's chat has
+            // them (the app's and a project's drive no work of their own).
             if let chat = store.chat(running: session) {
-                GatesControl(gates: chat.gates) { gates in
-                    actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
+                if let chatGates = chat.gates {
+                    GatesControl(gates: chatGates) { gates in
+                        actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
+                    }
                 }
             } else if let gates = store.entry(session)?.gates {
                 GatesControl(gates: gates) { gates in

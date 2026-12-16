@@ -176,8 +176,8 @@ public enum ProjectHistoryEntry: Sendable, Hashable, Identifiable, Decodable {
     }
 }
 
-/// What deleting a worker does, for the confirmation: every session in it with what happens to it, and the work the
-/// worker would lose. `seen` goes back with the deletion.
+/// What deleting a worker does, for the confirmation: every session in it with what happens to it, the work the worker
+/// would lose, and, for a parent's worker, its children's workers deleted with it. `seen` goes back with the deletion.
 public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
     public struct Worker: Decodable, Sendable, Hashable {
         public let name: String
@@ -208,11 +208,25 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         public let name: String
     }
 
+    /// A child's worker, deleted with its parent's.
+    public struct Child: Decodable, Sendable, Hashable, Identifiable {
+        public let worker: Worker
+        /// Its item's reference (`#12`).
+        public let reference: String?
+        /// Its item isn't Done or Canceled: its work may not be finished.
+        public let unfinished: Bool
+        public let sessions: [Session]
+        public let chat: Chat?
+        public let leftovers: [String]
+        public var id: String { worker.path }
+    }
+
     public let worker: Worker
     public let sessions: [Session]
     public let chat: Chat?
     /// Uncommitted changes and unpushed commits.
     public let leftovers: [String]
+    public let children: [Child]
     public let seen: JSON
 }
 

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// An on/off switch drawn from the theme: its track's off and on colors, a knob. A toggle style:
-/// `Toggle("Keep Mac awake", isOn: $on).toggleStyle(PitonToggle())`.
+/// `Toggle("Keep Mac awake", isOn: $on).toggleStyle(PitonToggle())`. `.labelsHidden()` draws the switch alone; the
+/// label still names it for VoiceOver.
 struct PitonToggle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Drawn(configuration: configuration)
@@ -11,14 +12,17 @@ struct PitonToggle: ToggleStyle {
         let configuration: Configuration
         @Environment(\.theme) private var theme
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.labelsVisibility) private var labels
 
         var body: some View {
             let width = theme.length("toggle.width")
             let height = theme.length("toggle.height")
             let inset: CGFloat = 2
             HStack(spacing: theme.space.m) {
-                configuration.label
-                Spacer(minLength: 0)
+                if labels != .hidden {
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
                 Capsule()
                     .fill(
                         configuration.isOn

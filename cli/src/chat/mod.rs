@@ -1,12 +1,13 @@
 //! Chats: standing conversations the daemon keeps for a scope (the app, a project, a parent: an Epic or a parent
 //! Task). A chat is opened, not created: it exists for its scope and starts pi on its first prompt. Its pi sessions are
 //! internal, owned by the chat (`session::Owner::Chat`). App and project chats run a chain of pi files, rotated
-//! ([`rotation`]) and archived ([`archive`]); a parent chat keeps one. Each has an essential memory ([`memory`]). See
-//! "Chats" in docs/design.md.
+//! ([`rotation`]) and archived ([`archive`]); a parent chat keeps one. Each has an essential memory ([`memory`]). The
+//! user's messages carry a stamp for the agent ([`stamp`]). See "Chats" in docs/design.md.
 
 pub mod archive;
 pub mod memory;
 pub mod rotation;
+pub mod stamp;
 
 use std::{
     path::{Path, PathBuf},
@@ -60,7 +61,10 @@ impl ChatScope {
         let rotating = |chat: &crate::config::tables::chats::RotatingChat| {
             Settings::Rotating(RotatingSettings {
                 idle_gap: chat.idle_gap.map_or(DEFAULT_IDLE_GAP, |gap| gap.get()),
-                token_budget: chat.token_budget.unwrap_or(DEFAULT_TOKEN_BUDGET),
+                token_budget: match chat.token_budget {
+                    Some(crate::config::tables::chats::TokenBudget::Tokens(tokens)) => Budget::Tokens { tokens },
+                    Some(crate::config::tables::chats::TokenBudget::Window(_)) | None => Budget::Window,
+                },
                 carry_over: CarryOver {
                     exchanges: chat.carry_over.exchanges.unwrap_or(DEFAULT_CARRY_OVER_EXCHANGES),
                     max_chars: chat.carry_over.max_chars.unwrap_or(DEFAULT_CARRY_OVER_CHARS),
@@ -87,9 +91,9 @@ impl ChatScope {
     }
 }
 
-/// The research's defaults (#239): past a provider's prompt-cache lifetime, a small session, two exchanges carried.
+/// The research's defaults (#239): past a provider's prompt-cache lifetime, two exchanges carried. The context budget is
+/// the model's window unless set: a discussion shouldn't lose its conversation for its length.
 const DEFAULT_IDLE_GAP: Duration = Duration::from_secs(30 * 60);
-const DEFAULT_TOKEN_BUDGET: u64 = 30_000;
 const DEFAULT_CARRY_OVER_EXCHANGES: u32 = 2;
 const DEFAULT_CARRY_OVER_CHARS: u32 = 2_000;
 const DEFAULT_SEARCH_HITS: u32 = 5;
@@ -117,11 +121,21 @@ impl Settings {
 pub struct RotatingSettings {
     #[serde(serialize_with = "millis")]
     pub idle_gap: Duration,
-    pub token_budget: u64,
+    pub token_budget: Budget,
     pub carry_over: CarryOver,
     pub stamps: bool,
     pub history_search: HistorySearch,
     pub memory: MemorySettings,
+}
+
+/// How large a rotating chat's session grows before the chat acts on its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Budget {
+    /// Past this many tokens a long run's earlier steps are summarized, and a settled session rotates.
+    Tokens { tokens: u64 },
+    /// The model's context window: pi's own compaction, and no rotation for size.
+    Window,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -242,6 +256,9 @@ pub struct Chat {
     /// The gates the user set for it; none while it follows the configured defaults. Saved apart from the rest
     /// (`State::set_chat_gates`), so a save of the chain never undoes the user's change.
     pub gates: Option<crate::session::gates::Gates>,
+    /// The models the user chose for it, kept across its sessions (a rotation's, a restart's); none while it follows the
+    /// configured defaults. Saved apart from the rest (`State::set_chat_models`), as its gates are.
+    pub models: Option<crate::pi::models::ModelChoice>,
 }
 
 /// Where a chat is: in the apps' list, or in its project's History (a parent's chat whose worker was deleted: its work
@@ -356,6 +373,9 @@ pub enum ChatError {
     /// A parent chat keeps one session: it doesn't clear.
     #[error("a parent's chat keeps one session, with pi's own compaction: it doesn't clear")]
     NoRotation,
+    /// Gates are a parent's chat's: the app's and a project's chat drive no work of their own.
+    #[error("only an Epic's or a parent Task's chat has gates")]
+    NoGates,
     /// The chat's session is running: it rotates only between runs.
     #[error("the chat is working: clear it once it's done")]
     Busy,
@@ -390,6 +410,7 @@ mod tests {
             chain: Vec::new(),
             place: Place::Listed,
             gates: None,
+            models: None,
         }
     }
 
@@ -489,7 +510,7 @@ mod tests {
             toml::from_str("[project]\ntoken_budget = 10\n[app]\nhistory_search = { enabled = false }").unwrap();
         match (ChatScope::Project { source: "/p".into() }).settings(&table) {
             Settings::Rotating(s) => {
-                assert_eq!(s.token_budget, 10);
+                assert_eq!(s.token_budget, Budget::Tokens { tokens: 10 });
                 assert_eq!(s.idle_gap, DEFAULT_IDLE_GAP);
                 assert_eq!(
                     s.history_search,
@@ -502,7 +523,10 @@ mod tests {
             Settings::Parent(_) => panic!("a project chat rotates"),
         }
         match ChatScope::App.settings(&table) {
-            Settings::Rotating(s) => assert_eq!(s.history_search, HistorySearch::Off),
+            Settings::Rotating(s) => {
+                assert_eq!(s.history_search, HistorySearch::Off);
+                assert_eq!(s.token_budget, Budget::Window, "unset: the model's window");
+            }
             Settings::Parent(_) => panic!("the app chat rotates"),
         }
         assert!(matches!(parent("x").settings(&table), Settings::Parent(_)));

@@ -119,6 +119,12 @@ pub enum Asked {
         lines: Vec<String>,
         reply: oneshot::Sender<Approval>,
     },
+    /// The worker is a parent's: its children's workers (`children`, one line each) are deleted with it.
+    Children {
+        path: PathBuf,
+        children: Vec<String>,
+        reply: oneshot::Sender<Approval>,
+    },
 }
 
 /// An option of a worker question's dialog.
@@ -193,6 +199,11 @@ impl Asked {
                 ),
                 ("Keep the worker".into(), Choice::Approval(Approval::Denied)),
             ],
+            Asked::Children { .. } => vec![
+                ask_again,
+                ("Delete them all".into(), Choice::Approval(Approval::Approved)),
+                ("Keep the workers".into(), Choice::Approval(Approval::Denied)),
+            ],
         }
     }
 
@@ -231,6 +242,12 @@ impl Asked {
             Asked::Leftovers { path, lines, .. } => {
                 format!("{} has work that isn't pushed:\n{}", path.display(), lines.join("\n"))
             }
+            Asked::Children { path, children, .. } => format!(
+                "{} is a parent's worker. Its children's workers are deleted with it, their sessions stopped and \
+                 archived, and their uncommitted or unpushed work lost:\n{}",
+                path.display(),
+                children.join("\n")
+            ),
         }
     }
 
@@ -250,7 +267,9 @@ impl Asked {
     pub fn abandoned(&self) -> bool {
         match self {
             Asked::Operation { reply, .. } => reply.is_closed(),
-            Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } => reply.is_closed(),
+            Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } | Asked::Children { reply, .. } => {
+                reply.is_closed()
+            }
             Asked::DeleteUpdate { reply, .. } => reply.is_closed(),
         }
     }
@@ -259,7 +278,10 @@ impl Asked {
     pub fn operation(&self) -> Option<WorkerOp> {
         match self {
             Asked::Operation { op, .. } => Some(*op),
-            Asked::CreateUpdate { .. } | Asked::DeleteUpdate { .. } | Asked::Leftovers { .. } => None,
+            Asked::CreateUpdate { .. }
+            | Asked::DeleteUpdate { .. }
+            | Asked::Leftovers { .. }
+            | Asked::Children { .. } => None,
         }
     }
 
@@ -269,7 +291,10 @@ impl Asked {
             Asked::Operation { reply, .. } => {
                 let _ = reply.send(WorkerAnswer::Session(ForSession));
             }
-            Asked::CreateUpdate { .. } | Asked::DeleteUpdate { .. } | Asked::Leftovers { .. } => {}
+            Asked::CreateUpdate { .. }
+            | Asked::DeleteUpdate { .. }
+            | Asked::Leftovers { .. }
+            | Asked::Children { .. } => {}
         }
     }
 
@@ -290,7 +315,10 @@ impl Asked {
                 let _ = reply.send(answer);
                 Answered::Done { for_session: session }
             }
-            (Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. }, Some(Choice::Approval(a))) => {
+            (
+                Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } | Asked::Children { reply, .. },
+                Some(Choice::Approval(a)),
+            ) => {
                 let _ = reply.send(a);
                 Answered::Done { for_session: None }
             }
@@ -302,7 +330,7 @@ impl Asked {
                 let _ = reply.send(WorkerAnswer::Deny(()));
                 Answered::Done { for_session: None }
             }
-            (Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. }, _) => {
+            (Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } | Asked::Children { reply, .. }, _) => {
                 let _ = reply.send(Approval::Denied);
                 Answered::Done { for_session: None }
             }
@@ -583,15 +611,17 @@ async fn create(daemon: std::sync::Arc<Daemon>, session: SessionKey, mut request
     }
 }
 
-/// Deletes the worker, asking about leftovers ("Delete anyway", once) and a protected-files update.
+/// Deletes the worker, asking about a parent's children's workers, leftovers ("Delete anyway", once), and a
+/// protected-files update.
 async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: PathBuf, path: PathBuf) -> WorkerResponse {
     let mut force = false;
+    let mut with_children = false;
     let mut update = DeleteUpdate::Ask;
     loop {
         match daemon
             .delete_worker(
                 path.clone(),
-                crate::daemon::DeleteConsent::Leftovers { force },
+                crate::daemon::DeleteConsent::Leftovers { force, with_children },
                 update.clone(),
             )
             .await
@@ -603,6 +633,25 @@ async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: Pat
                     source.display()
                 );
                 return WorkerResponse::WorkerDeleted { stopped, warning };
+            }
+            Err(WorkerRefusal::HasChildren { path: at, children }) if !with_children => {
+                let (reply, answer) = oneshot::channel();
+                match ask(
+                    &daemon,
+                    session,
+                    Asked::Children {
+                        path: at,
+                        children,
+                        reply,
+                    },
+                    answer,
+                )
+                .await
+                {
+                    Ok(Approval::Approved) => with_children = true,
+                    Ok(Approval::Denied) => return not_done("the user kept the workers"),
+                    Err(response) => return response,
+                }
             }
             Err(WorkerRefusal::Leftovers { path: at, lines }) if !force => {
                 let (reply, answer) = oneshot::channel();

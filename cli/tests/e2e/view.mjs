@@ -381,7 +381,7 @@ const tests = {
         assert.match(setTitle.toolInput.content, /^# kept\n[\s\S]*stamps = false/);
         assert.equal(setTitle.current, "# kept\n[branches]\nformat = \"identifier-title\"\n");
         await c.req("session.answer", { session: key, request_id: setDialog.id, answer: { value: "Accept" } });
-        assert.deepEqual(await approvedSet, { outcome: "applied", path: realpathSync(config), modified: false });
+        assert.deepEqual(await approvedSet, { outcome: "approved", path: realpathSync(config), edited_by_user: false });
         assert.match(readFileSync(config, "utf8"), /stamps = false/);
         const rejectedSet = configSet({ "chats.project.stamps": true });
         const shownAgain = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);

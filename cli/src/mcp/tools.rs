@@ -77,7 +77,7 @@ pub fn list() -> Value {
             {
                 "name": "set",
                 "title": "Change configuration",
-                "description": "Changes keys of one configuration file, keeping its comments and layout; a value its readers would refuse is refused. Inside a Piton session the user approves the diff first, and `repository` is the session's own project only. Outside one, writes are off unless `[mcp] writes = \"allow\"` in config.host.toml, and even then only keys that don't decide what an agent may do.",
+                "description": "Changes keys of one configuration file, keeping its comments and layout; a value its readers would refuse is refused. Inside a Piton session the user approves the diff first, and `repository` is the session's own project only. Outside one, writes are off unless `[mcp] writes = \"allow\"` in config.host.toml, and even then only keys that don't decide what an agent may do. Answers `outcome`: `approved` (in a session: the user approved and the file was written; `edited_by_user` is true when the user changed the proposed text before approving, so read the file again for what it holds), `applied` (outside a session: written), `unchanged` (the file already holds these values: nothing written), `rejected` (with the user's `notes`), `refused` (with the `reason`), or `ended` (the session ended before the user answered).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

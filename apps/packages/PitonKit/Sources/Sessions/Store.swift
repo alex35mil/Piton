@@ -1051,8 +1051,10 @@ public final class Store {
         case nothing
     }
 
-    /// The chats around what's on screen, nearest first: a chat itself; for a session, its Epic's or parent Task's chat
-    /// (the group it's in), then its project's; then the app's. The others follow, as the list has them.
+    /// The chats around what's on screen, nearest first, one level up from it: for a session, its parent Task's or Epic's
+    /// chat (the nearest group it's in); for a parent Task's chat, its Epic's; then the project's, then the app's. A chat
+    /// on screen is never one of them (it's already shown): from a project's chat only the app's is around, from the
+    /// app's none. The others follow, as the list has them.
     public func floatingTargets(for focus: FloatingFocus) -> (around: [ChatEntry], others: [ChatEntry]) {
         Self.floatingTargets(for: focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
     }
@@ -1070,7 +1072,7 @@ public final class Store {
         }
         switch focus {
         case .chat(let id):
-            add(byID(id))
+            if let parent = groups.lazy.compactMap({ $0.headChat(around: id) }).first { add(byID(parent)) }
             if let project = byID(id)?.scope.project { add(projectChat(project)) }
         case .session(let key):
             if let parent = groups.lazy.compactMap({ $0.headChat(holding: key) }).first { add(byID(parent)) }
@@ -1081,13 +1083,24 @@ public final class Store {
             break
         }
         add(chats.first { $0.scope == .app })
-        let others = chats.filter { chat in !around.contains { $0.chat == chat.chat } }
+        let shown: ChatID? =
+            switch focus {
+            case .chat(let id): id
+            case .session, .project, .nothing: nil
+            }
+        around.removeAll { $0.chat == shown }
+        let others = chats.filter { chat in chat.chat != shown && !around.contains { $0.chat == chat.chat } }
         return (around, others)
     }
 
-    /// The chat the floating chat opens on: the first chat around what's on screen.
+    /// The chat the floating chat opens on: the first chat around what's on screen. Over a chat, none when nothing is
+    /// above it (the app's); elsewhere the list's first when nothing is around.
     public func floatingChat(for focus: FloatingFocus) -> ChatID? {
-        floatingTargets(for: focus).around.first?.chat ?? chats.first?.chat
+        let (around, others) = floatingTargets(for: focus)
+        switch focus {
+        case .chat: return around.first?.chat
+        case .session, .project, .nothing: return around.first?.chat ?? others.first?.chat
+        }
     }
 
     /// How a message to `session` goes: through its chat when it's a chat's session.
@@ -1109,6 +1122,11 @@ public final class Store {
     /// Sets which workflow gates wait for the user in a chat; the list brings the change. Throws when it failed.
     public func setChatGates(_ chat: ChatID, _ gates: Gates) async throws {
         try await require().setChatGates(chat, gates)
+    }
+
+    /// Sets a chat's models, kept across its sessions until changed; the list brings the change. Throws when it failed.
+    public func chooseChatModels(_ chat: ChatID, _ choice: ModelChoice) async throws {
+        try await require().chooseChatModels(chat, choice)
     }
 
     /// Sets which workflow gates wait for the user in a session; the list brings the change. Throws when it failed.
@@ -1177,11 +1195,12 @@ public final class Store {
         return list
     }
 
-    /// The project a model list is for: a new session's, or the session's.
+    /// The project a model list is for: a new session's, the session's, or the chat's (none for the app's).
     private func project(of target: ModelsFor) -> String? {
         switch target {
         case .target(.newSession(let session)): session.project
         case .target(.session(let key)), .session(let key): entry(key)?.project
+        case .chat(let id): chat(id)?.scope.project
         }
     }
 
@@ -1793,6 +1812,38 @@ public enum ProjectRow: Sendable, Hashable, Identifiable {
     }
 }
 
+/// One row of a parent's group in the session list: what it shows, and how each enclosing group's hairline passes it,
+/// outermost first (`rails.count` is its depth).
+public struct GroupLine: Sendable, Hashable, Identifiable {
+    public enum Item: Sendable, Hashable {
+        /// A group's head: its parent's chat.
+        case chat(ChatEntry, parent: SessionGroup.Parent)
+        /// A group's head before it has a chat: the parent's kind, reference, and title.
+        case header(SessionGroup.Parent)
+        case session(SessionEntry)
+    }
+
+    /// How a group's hairline passes a row: down beside it to a later sibling, turning into it (the group's last child),
+    /// beside a row inside a nested child group that isn't the last, or not at all (past its last child).
+    public enum Rail: Sendable, Hashable {
+        case through, turn, beside, none
+    }
+
+    public let item: Item
+    public var rails: [Rail]
+    /// A group's head with children below it: its own hairline starts under it.
+    public let opensGroup: Bool
+
+    public var depth: Int { rails.count }
+
+    public var id: String {
+        switch item {
+        case .chat(_, let parent), .header(let parent): "group:\(parent.id)"
+        case .session(let session): "session:\(session.key)"
+        }
+    }
+}
+
 extension SessionGroup {
     /// Its project: its chat's (the daemon groups by project), when the list has the chat.
     func project(_ chats: [ChatID: ChatEntry]) -> String? {
@@ -1848,6 +1899,36 @@ public struct GroupedSessions: Sendable, Hashable {
             case .group(let group): group.sessions
             }
         }
+    }
+
+    /// The group as the list's rows, one per item, top to bottom: its head (the chat, or a header), then each child at
+    /// one level deeper, a nested group's own rows inside it. Each row says how every enclosing group's rail passes it
+    /// (`rails`), so the rows draw the groups' hairlines between them.
+    public var lines: [GroupLine] { lines(rails: []) }
+
+    private func lines(rails: [GroupLine.Rail]) -> [GroupLine] {
+        let head: GroupLine.Item =
+            switch chat {
+            case .some(let chat): .chat(chat, parent: parent)
+            case nil: .header(parent)
+            }
+        var out = [GroupLine(item: head, rails: rails, opensGroup: !children.isEmpty)]
+        for (index, child) in children.enumerated() {
+            let last = index == children.count - 1
+            // The rail of this group past its child: it turns into the last one, and runs on past the others.
+            let own = rails + [last ? GroupLine.Rail.turn : .through]
+            switch child {
+            case .session(let session): out.append(GroupLine(item: .session(session), rails: own, opensGroup: false))
+            case .group(let nested):
+                var nestedLines = nested.lines(rails: own)
+                // Below a nested group's head this group's rail runs on beside its rows, or not at all past the last.
+                for i in nestedLines.indices.dropFirst() {
+                    nestedLines[i].rails[rails.count] = last ? .none : .beside
+                }
+                out += nestedLines
+            }
+        }
+        return out
     }
 
     /// The group with only the sessions `shown` keeps; nil when neither a session nor its chat is left.

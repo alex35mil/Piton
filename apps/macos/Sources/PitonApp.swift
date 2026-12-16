@@ -29,6 +29,9 @@ struct PitonApp: App {
             .frame(minWidth: 720, minHeight: 480)
             .pitonTheme(connection.store?.theme ?? ThemeCache().theme())
         }
+        // No title bar: each column draws its own top row (`WindowHeader`), the sidebar's with New Session and its
+        // toggle, a session's with its heading on the conversation column. The traffic lights float over the corner.
+        .windowStyle(.hiddenTitleBar)
         // The app's actions with their shortcuts; New Session replaces New Window.
         .commands { AppCommands() }
         Settings {

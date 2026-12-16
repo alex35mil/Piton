@@ -121,6 +121,8 @@ struct PromptBox<Leading: View>: View {
     @State private var library: ImageLibrary
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
+    /// The modal it's inside (the floating chat's), or none: the window's own.
+    @Environment(\.inModal) private var inModal
     @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
     #if os(macOS)
         @Environment(\.controlActiveState) private var windowState
@@ -163,7 +165,9 @@ struct PromptBox<Leading: View>: View {
             }
             text
             HStack(spacing: theme.space.xs) {
-                AttachButton(images: images, opening: actions.promptRequests.images)
+                // Only the box in front opens its picker on the key: the window's own is still there under the floating
+                // chat.
+                AttachButton(images: images, opening: actions.isFront(inModal) ? actions.promptRequests.images : 0)
                 leading()
                 Spacer(minLength: theme.space.s)
                 buttons
@@ -208,7 +212,7 @@ struct PromptBox<Leading: View>: View {
         }
         // ⇧⌘I: the first image selected; the selection takes the keys until it ends.
         .onChange(of: actions.promptRequests.focusImages) {
-            guard state == .enabled else { return }
+            guard state == .enabled, actions.isFront(inModal) else { return }
             imageSelection = ImageSelection(count: images.attached.count)
             AppLogging.shared.record(
                 "images.select count=\(images.attached.count) selected=\(imageSelection != nil)", category: "prompt",
@@ -223,12 +227,12 @@ struct PromptBox<Leading: View>: View {
             // left for something else.
             .background(
                 ImageKeyMonitor(
-                    active: imageSelection != nil && state == .enabled && actions.modals.isEmpty
+                    active: imageSelection != nil && state == .enabled && actions.isFront(inModal)
                         && actions.menu == nil && focused
                 ) { key in pressImages(key) })
         #endif
         // A menu or a modal over the box, or focus leaving it, ends the selection: its keys are someone else's then.
-        .onChange(of: actions.modals.isEmpty) { _, empty in if !empty { endImageSelection("modal") } }
+        .onChange(of: actions.isFront(inModal)) { _, front in if !front { endImageSelection("modal") } }
         .onChange(of: actions.menu?.id) { _, menu in if menu != nil { endImageSelection("menu") } }
         .onChange(of: focused) { _, now in if !now { endImageSelection("focus") } }
         // A click anywhere on the box (between its controls too) puts the caret in the text, and ends an image selection.
@@ -271,7 +275,7 @@ struct PromptBox<Leading: View>: View {
             }
             .onAppear { takeFocus() }
             .onChange(of: state) { takeFocus() }
-            .onChange(of: actions.modals.isEmpty) { takeFocus() }
+            .onChange(of: actions.isFront(inModal)) { takeFocus() }
             // The Inspector takes the window: the box gives up focus, so typing never reaches it hidden, and takes it
             // back when the Inspector closes.
             .onChange(of: actions.inspector == nil) { takeFocus() }
@@ -282,7 +286,7 @@ struct PromptBox<Leading: View>: View {
                 switch now {
                 case .key:
                     guard actions.menu == nil, !otherFieldEditing else { return }
-                    if !focused, state == .enabled, actions.modals.isEmpty {
+                    if !focused, state == .enabled, actions.isFront(inModal) {
                         let holder = NSApp.keyWindow?.firstResponder.map { "\(type(of: $0))" } ?? "none"
                         AppLogging.shared.record(
                             "focus.window_key retake from=\(holder)", category: "prompt", detail: .info)
@@ -292,8 +296,8 @@ struct PromptBox<Leading: View>: View {
                 @unknown default: break
                 }
             }
-            // The session list refuses focus on clicks (`ListRefusesFocus`); if it gets it anyway (its table not found),
-            // the box takes it back. Questions' fields and menus elsewhere keep theirs.
+            // A click in the session list takes no focus (the Mac's is a plain stack); if it gets focus anyway (iOS's native
+            // list), the box takes it back. Questions' fields and menus elsewhere keep theirs.
             .onChange(of: actions.focused) { _, context in
                 switch context {
                 case .sessionList: takeFocus()
@@ -505,11 +509,11 @@ struct PromptBox<Leading: View>: View {
             return editor.isEditable
         }
 
-        /// An enabled box takes focus while no modal or Inspector is open; a disabled one, or one under the Inspector,
-        /// gives it up.
+        /// An enabled box takes focus while its screen is in front (no modal over the one it's in) and no Inspector is
+        /// open; a disabled one, or one under the Inspector or a modal, gives it up.
         private func takeFocus() {
             switch state {
-            case .enabled where actions.modals.isEmpty && actions.inspector == nil:
+            case .enabled where actions.isFront(inModal) && actions.inspector == nil:
                 // After the modal's own focus has gone: a field that's joining the window can't take it yet.
                 let caret = kept
                 Task {
