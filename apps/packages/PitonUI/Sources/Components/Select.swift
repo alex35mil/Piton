@@ -15,8 +15,6 @@ struct SelectOption<Value: Hashable>: Identifiable {
 /// failure shows in its place).
 enum SelectOptions<Value: Hashable> {
     case given([SelectOption<Value>])
-    /// One search policy for the entire select, not one decision per page.
-    case tabs([(String, [SelectOption<Value>])], search: PitonMenuList.MenuSearch)
     case loading
     case failed(String)
 }
@@ -35,21 +33,14 @@ struct WindowMenu: Identifiable {
     var anchor: CGRect
     var side: Side = .above
     let content: AnyView
-    let tabs: PitonMenuList.Tabs?
+    /// The keys it takes before the window's, when it has its own (a dialog stepping between pages).
+    let keys: (any MenuKeys)?
 
-    init(anchor: CGRect, side: Side = .above, content: AnyView) {
+    init(anchor: CGRect, side: Side = .above, content: AnyView, keys: (any MenuKeys)? = nil) {
         self.anchor = anchor
         self.side = side
         self.content = content
-        tabs = nil
-    }
-
-    init(anchor: CGRect, pages: [(String, [MenuEntry])], search: PitonMenuList.MenuSearch, close: @escaping () -> Void)
-    {
-        self.anchor = anchor
-        let tabs = PitonMenuList.Tabs(pages.map { $0.0 })
-        self.tabs = tabs
-        content = AnyView(TabbedSelectMenu(pages: pages, tabs: tabs, search: search, close: close))
+        self.keys = keys
     }
 }
 
@@ -107,33 +98,19 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     var body: some View {
-        Button(action: show) {
-            HStack(spacing: theme.space.xs) {
-                // The symbol under its label, muted as the chevron is: the label is what's read.
-                if let icon { icon.view(size: theme.typography.points(.footnote)).opacity(0.7) }
-                switch label {
-                case .text(let text): Text(text)
-                case .loading: PitonSpinner(.inline, tone: .muted, label: "Loading")
-                }
-                if isEnabled {
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
-                        .opacity(0.7)
-                }
+        Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
+            .buttonStyle(PromptControl(role: role))
+            .help(title ?? helpText)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: {
+                frame = $0
+                // Moving the trigger (e.g. the keyboard appeared) must not reset the tab or search.
+                if isShown { actions.menu?.anchor = $0 }
             }
-        }
-        .buttonStyle(PromptControl(role: role))
-        .help(title ?? helpText)
-        .onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .global)
-        } action: {
-            frame = $0
-            // Moving the trigger (e.g. the keyboard appeared) must not reset the tab or search.
-            if isShown { actions.menu?.anchor = $0 }
-        }
-        // The menu follows the options as they load.
-        .onChange(of: optionsID) { if isShown { show() } }
-        .onChange(of: opening) { if isEnabled { show() } }
+            // The menu follows the options as they load.
+            .onChange(of: optionsID) { if isShown { show() } }
+            .onChange(of: opening) { if isEnabled { show() } }
     }
 
     @State private var shownID: UUID?
@@ -152,9 +129,6 @@ struct PitonSelect<Value: Hashable>: View {
     private var optionsID: String {
         switch options {
         case .given(let options): options.map(\.id).joined(separator: "\u{1}")
-        case .tabs(let tabs, let search):
-            "\(search):"
-                + tabs.map { name, rows in name + rows.map(\.id).joined(separator: "\u{1}") }.joined(separator: "\u{2}")
         case .loading: "loading"
         case .failed(let message): "failed:" + message
         }
@@ -185,40 +159,69 @@ struct PitonSelect<Value: Hashable>: View {
         case .given(let options):
             let list = PitonMenuList(entries: entries(options), title: title, height: .select, close: close)
             return WindowMenu(anchor: frame, content: AnyView(list))
-        case .tabs(let tabs, let search):
-            return WindowMenu(anchor: frame, pages: tabs.map { ($0.0, entries($0.1)) }, search: search, close: close)
         case .loading:
-            let loading = VStack(alignment: .leading, spacing: theme.space.s) {
-                if let title {
-                    Text(title).font(theme.typography.content(.footnote)).foregroundStyle(theme.dim)
-                }
-                PitonProgressBar(active: true)
-            }
-            .padding(theme.space.m)
-            .frame(width: 240)
-            .pitonShape(.m, fill: theme.color("menu.background"))
-            return WindowMenu(anchor: frame, content: AnyView(loading))
+            return WindowMenu(anchor: frame, content: AnyView(MenuLoading(title: title)))
         case .failed(let message):
-            let failure = Text(message)
-                .font(theme.typography.data(.caption))
-                .foregroundStyle(theme.danger.fg)
-                .padding(theme.space.m)
-                .frame(maxWidth: 320, alignment: .leading)
-                .pitonShape(.m, fill: theme.color("menu.background"))
-            return WindowMenu(anchor: frame, content: AnyView(failure))
+            return WindowMenu(anchor: frame, content: AnyView(MenuFailure(message: message)))
         }
     }
 }
 
-/// Keep the menu and its search field mounted as the active page changes.
-private struct TabbedSelectMenu: View {
-    let pages: [(String, [MenuEntry])]
-    let tabs: PitonMenuList.Tabs
-    let search: PitonMenuList.MenuSearch
-    let close: () -> Void
+/// What a prompt control shows: an optional leading symbol, its value (or a spinner while nothing names it), and the
+/// chevron saying it opens a menu. A select's control, and the model control's.
+struct SelectTriggerLabel: View {
+    let label: SelectLabel
+    var icon: PitonSymbol?
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        PitonMenuList(entries: pages[tabs.selection].1, tabs: tabs, search: search, height: .select, close: close)
+        HStack(spacing: theme.space.xs) {
+            // The symbol under its label, muted as the chevron is: the label is what's read.
+            if let icon { icon.view(size: theme.typography.points(.footnote)).opacity(0.7) }
+            switch label {
+            case .text(let text): Text(text)
+            case .loading: PitonSpinner(.inline, tone: .muted, label: "Loading")
+            }
+            if isEnabled {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
+                    .opacity(0.7)
+            }
+        }
+    }
+}
+
+/// A menu whose entries are loading: its title, and the progress line sweeping.
+struct MenuLoading: View {
+    var title: String?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.s) {
+            if let title {
+                Text(title).font(theme.typography.content(.menuRow(.title))).foregroundStyle(theme.dim)
+            }
+            PitonProgressBar(active: true)
+        }
+        .padding(theme.space.m)
+        .frame(width: 240)
+        .pitonShape(.m, fill: theme.color("menu.background"))
+    }
+}
+
+/// A menu whose entries didn't load: why.
+struct MenuFailure: View {
+    let message: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(message)
+            .font(theme.typography.data(.caption))
+            .foregroundStyle(theme.danger.fg)
+            .padding(theme.space.m)
+            .frame(maxWidth: 320, alignment: .leading)
+            .pitonShape(.m, fill: theme.color("menu.background"))
     }
 }
 

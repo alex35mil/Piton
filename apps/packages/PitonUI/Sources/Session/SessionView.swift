@@ -665,18 +665,10 @@ private struct LiveBox: View {
         }
     }
 
-    /// A model or level picked in the box: the pi uses it from its next turn, and the state shows it.
+    /// A model, level, reviewer, or profile picked in the box: the daemon applies the whole choice (pi uses it from its
+    /// next turn, and the state shows it).
     private func change(_ choice: ModelChoice) {
-        let current = model?.state
-        actions.run("Model didn't change") {
-            if choice.reviewer != store.entry(session)?.choice.reviewer {
-                try await store.setReviewer(session, choice.reviewer)
-            } else if case .exact(let ref) = choice.model, ref != current?.model?.ref {
-                try await store.setModel(session, ref)
-            } else if let level = choice.thinking, level != current?.thinkingLevel {
-                try await store.setThinking(session, level)
-            }
-        }
+        actions.run("Model didn't change") { try await store.choose(session, choice) }
     }
 
     private func send(_ mode: SendMode, _ text: String) {

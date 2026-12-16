@@ -178,7 +178,7 @@ struct PromptBox<Leading: View>: View {
         // Once it's over, the same note can show again.
         .onChange(of: note) { _, now in if now == nil { closedNote = nil } }
         .contentShape(Rectangle())
-        // Its keys (⇧⌘M, ⇧⌘T, ⇧⌘A, ⇧⌘I by default) while focus is in it.
+        // Its keys (⇧⌘M, ⇧⌘A, ⇧⌘I by default) while focus is in it.
         .keymapContext(.forPrompt(draft.target))
         // ↩ and ⌥↩ (the keymap's `steer` and `follow_up`) while focus is in it.
         .onChange(of: actions.promptRequests.send) { _, request in

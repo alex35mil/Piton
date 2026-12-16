@@ -144,7 +144,8 @@ pub enum ViewRequest {
     /// where its sessions run.
     #[serde(rename = "models.list")]
     ModelsList(ModelsFor),
-    /// A failed first run's model and thinking level: its retry launches with them.
+    /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a
+    /// failed first run saves it for its retry.
     #[serde(rename = "session.choose")]
     SessionChoose {
         session: u64,

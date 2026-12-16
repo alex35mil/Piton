@@ -98,7 +98,7 @@ private struct KeyDispatch: ViewModifier {
                         // before Esc and ⌘W close it. While an input method composes, its plain keys (↩ commits,
                         // Esc cancels, the arrows pick) are the composition's.
                         if !(composing && !chord.hasCommandModifier) {
-                            if handler.activeMenuTabs?.press(chord) == true || handler.pressInPicker(chord) {
+                            if handler.activeMenuKeys?.press(chord) == true || handler.pressInPicker(chord) {
                                 return true
                             }
                         }
@@ -159,9 +159,9 @@ private struct KeyDispatch: ViewModifier {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
                     ModalKeyButtons(modals: handler.modals)
-                    if let tabs = handler.activeMenuTabs {
-                        ForEach(tabs.chords, id: \.self) { chord in
-                            Button("") { _ = handler.activeMenuTabs?.press(chord) }
+                    if let keys = handler.activeMenuKeys {
+                        ForEach(keys.chords, id: \.self) { chord in
+                            Button("") { _ = handler.activeMenuKeys?.press(chord) }
                                 .keyboardShortcut(KeyEquivalents.shortcut(chord))
                                 .opacity(0)
                                 .accessibilityHidden(true)

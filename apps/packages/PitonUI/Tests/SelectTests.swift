@@ -16,18 +16,17 @@
             }
         }
 
-        @Test(arguments: [PitonMenuList.MenuSearch.always, .never])
-        func keyboardMenuTracksItsControlAndHonorsTabSearch(_ search: PitonMenuList.MenuSearch) async throws {
+        @Test(arguments: [1, 7])
+        func keyboardMenuTracksItsControlAndSearchesWhenLong(_ count: Int) async throws {
             let actions = ActionHandler(
                 store: Store(
                     endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .mac,
                     unsent: .memory))
-            // Deliberately cross the ordinary six-row threshold in both directions.
-            let rows = (1...(search == .always ? 1 : 7)).map { SelectOption(value: $0, title: "Choice \($0)") }
+            // Either side of the six-row threshold: a long select searches.
+            let rows = (1...count).map { SelectOption(value: $0, title: "Choice \($0)") }
             func select(opening: Int, inset: CGFloat) -> some View {
                 PitonSelect(
-                    selection: .constant(1), options: .tabs([("Main", rows), ("Reviewer", rows)], search: search),
-                    label: .text("Choice 1"), opening: opening
+                    selection: .constant(1), options: .given(rows), label: .text("Choice 1"), opening: opening
                 )
                 .padding(.leading, inset)
                 .frame(width: 600, height: 500, alignment: .bottomLeading)
@@ -50,61 +49,48 @@
             let content = NSHostingView(rootView: menu.content)
             content.frame = CGRect(x: 0, y: 0, width: 300, height: 500)
             await layout(content)
-            #expect((searchField(content) != nil) == (search == .always))
+            #expect((searchField(content) != nil) == (count > 6))
         }
 
-        @Test func onlyTheTopMenuTakesTabAndCommandWClosesIt() async throws {
+        /// A menu's own keys reach it only while it's the topmost modal; ⌘W still closes it.
+        @Test func onlyTheTopMenuTakesItsKeysAndCommandWClosesIt() async throws {
+            final class Keys: MenuKeys {
+                var pressed: [KeyChord] = []
+                var chords: [KeyChord] { [KeyChord(.left)] }
+                func press(_ chord: KeyChord) -> Bool {
+                    guard chords.contains(chord) else { return false }
+                    pressed.append(chord)
+                    return true
+                }
+            }
             let actions = ActionHandler(
                 store: Store(
                     endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .mac,
                     unsent: .memory))
+            let keys = Keys()
             let menu = WindowMenu(
-                anchor: CGRect(x: 10, y: 300, width: 80, height: 28),
-                pages: [("Main", []), ("Reviewer", [])], search: .always, close: {})
+                anchor: CGRect(x: 10, y: 300, width: 80, height: 28), content: AnyView(Color.clear), keys: keys)
             actions.menu = menu
             let host = NSHostingView(
                 rootView: Color.clear.frame(width: 500, height: 360)
                     .windowMenu(menu) { actions.menu = nil }
                     .environment(actions))
             await layout(host)
-            let tabs = try #require(actions.activeMenuTabs)
-            tabs.query = "gpt"
-            #expect(tabs.press(KeyChord(.tab)))
-            await layout(host)
-            #expect(searchField(host)?.stringValue == "gpt")
+            #expect(actions.activeMenuKeys?.press(KeyChord(.left)) == true && keys.pressed == [KeyChord(.left)])
             let over = UUID()
             actions.modals.push(over) {}
-            #expect(actions.activeMenuTabs == nil)
+            #expect(actions.activeMenuKeys == nil)
             actions.modals.remove(over)
-            #expect(actions.activeMenuTabs === tabs)
+            #expect(actions.activeMenuKeys === keys)
             #expect(ModalStack.closes(KeyChord(.w, [.command])) && actions.modals.closeTop())
             #expect(actions.menu == nil)
-        }
-
-        @Test func tabKeysKeepOneSearchAndLeaveItsCaretAlone() {
-            let tabs = PitonMenuList.Tabs(["Main", "Reviewer", "Profiles"])
-            #expect(tabs.press(KeyChord(.left)) && tabs.selection == 2)
-            #expect(tabs.press(KeyChord(.right)) && tabs.selection == 0)
-            tabs.query = "gpt"
-            #expect(!tabs.press(KeyChord(.right)) && !tabs.press(KeyChord(.left)))
-            #expect(!tabs.press(KeyChord(.tab, [.control])))
-            #expect(tabs.press(KeyChord(.tab)) && tabs.selection == 1)
-            #expect(tabs.query == "gpt")
-            tabs.query = "gpt-6"
-            #expect(tabs.press(KeyChord(.tab, [.shift])) && tabs.selection == 0)
-            #expect(tabs.query == "gpt-6")
-            #expect(tabs.press(KeyChord(.tab, [.shift])) && tabs.selection == 2)
-            #expect(tabs.press(KeyChord(.tab)) && tabs.selection == 0)
-            tabs.selection = 1
-            #expect(tabs.query == "gpt-6", "touch shares the keyboard's query")
         }
 
         @Test func longMenuFitsAboveMovingTrigger() async throws {
             let entries = (1...30).map { MenuEntry(id: String($0), title: "Model \($0)", run: {}) }
             var bounds = CGRect.zero
             let list = PitonMenuList(
-                entries: entries, tabs: .init(["Main", "Reviewer"]),
-                search: .always, height: .select, close: {}
+                entries: entries, title: "Model", search: .always, height: .select, close: {}
             )
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)

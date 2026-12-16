@@ -222,6 +222,16 @@ public struct ModelList: Sendable, Hashable, Decodable {
         }
     }
 
+    /// The listed model a title pattern names: a pi model pattern, which may end in a thinking level (`p/m:off`, the
+    /// level dropped: titles think at their model's default). Display only, as `option(for:)`.
+    public func option(forTitles pattern: String) -> ModelOption? {
+        if let model = option(for: .pattern(pattern)) { return model }
+        guard let colon = pattern.lastIndex(of: ":"),
+            ThinkingLevel(rawValue: pattern[pattern.index(after: colon)...].lowercased()) != nil
+        else { return nil }
+        return option(for: .pattern(String(pattern[..<colon])))
+    }
+
     /// What a session launches with for `choice`: the chosen model (else pi's default) and level (else pi's default),
     /// the level within what that model supports.
     public func effective(_ choice: ModelChoice) -> (model: ModelOption?, thinking: ThinkingLevel) {

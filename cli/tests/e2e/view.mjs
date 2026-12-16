@@ -961,9 +961,30 @@ const tests = {
         const unknown = await c.reqRaw("session.set_model", { session: session.key, model: { provider: "faux", id: "nope" } });
         assert.equal(unknown.ok, false);
         assert.match(unknown.error, /not found/i);
-        // A live session's model is its pi's: a first run's choice can't change it.
-        const chosen = await c.reqRaw("session.choose", { session: session.key, model: { provider: "faux", id: "faux-2" } });
-        assert.equal(chosen.ok, false);
+        // A complete choice (a profile) applies to a live session in one request: Main's model, then its level (high is
+        // kept, not clamped to faux-1's), then the reviewer. Titles don't apply once it runs.
+        const reviewer = { kind: "fixed", model: "faux/faux-1" };
+        await c.req("session.choose", {
+            session: session.key, model: "faux/faux-2", thinking: "high", reviewer, titles: "faux/faux-1",
+        });
+        await until((s) => s.model?.id === "faux-2" && s.thinking_level === "high", "profile applied");
+        assert.deepEqual((await c.req("sessions.list")).sessions.find((s) => s.key === session.key).reviewer, reviewer);
+        // A model pi doesn't have stops the change before the level or the reviewer.
+        const gone = await c.reqRaw("session.choose", {
+            session: session.key, model: { provider: "faux", id: "nope" }, thinking: "low", reviewer: { kind: "follow" },
+        });
+        assert.equal(gone.ok, false);
+        assert.match(gone.error, /not found/i);
+        assert.equal(state().thinking_level, "high");
+        assert.deepEqual((await c.req("sessions.list")).sessions.find((s) => s.key === session.key).reviewer, reviewer);
+        // A live session's list carries the project's profiles too.
+        const local = join(ctx.ws, ".piton/config.local.toml");
+        const before = readFileSync(local, "utf8");
+        writeFileSync(local, before + '[models.profiles.team]\nmain="faux/faux-2:low"\n');
+        const withProfiles = await c.req("models.list", { session: session.key });
+        assert.deepEqual(withProfiles.profiles.team, { model: "faux/faux-2", thinking: "low", reviewer: { kind: "follow" } });
+        assert.deepEqual(withProfiles.default, { model: { provider: "faux", id: "faux-2" }, thinking: "high" });
+        writeFileSync(local, before);
         assert.equal(readFileSync(settingsFile, "utf8"), settings, "pi's settings are never written");
         c.close();
     },

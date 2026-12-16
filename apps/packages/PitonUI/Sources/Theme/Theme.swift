@@ -349,6 +349,15 @@ enum TextSize: Hashable, CaseIterable {
     case message(Message)
     /// Code in the conversation.
     case conversationCode(ConversationCode)
+    /// A menu's entries.
+    case menuRow(MenuRow)
+
+    enum MenuRow: Hashable, CaseIterable {
+        /// An entry's title.
+        case title
+        /// Its second line: a model's `provider/id`, a profile's Main.
+        case detail
+    }
 
     enum Widget: Hashable, CaseIterable {
         /// Row and meter labels.
@@ -380,7 +389,7 @@ enum TextSize: Hashable, CaseIterable {
     static let allCases: [TextSize] =
         [.headline, .body, .callout, .footnote, .caption, .label, .sessionCardTitle]
         + Widget.allCases.map(TextSize.widget) + Message.allCases.map(TextSize.message)
-        + ConversationCode.allCases.map(TextSize.conversationCode)
+        + ConversationCode.allCases.map(TextSize.conversationCode) + MenuRow.allCases.map(TextSize.menuRow)
 
     /// The theme token it's sized from.
     var token: String {
@@ -395,6 +404,7 @@ enum TextSize: Hashable, CaseIterable {
         case .widget: "session.widget.text.size"
         case .message: "conversation.message.text.size"
         case .conversationCode: "conversation.code.text.size"
+        case .menuRow: "menu.row.text.size"
         }
     }
 
@@ -406,7 +416,7 @@ enum TextSize: Hashable, CaseIterable {
         let share: CGFloat
         switch self {
         case .headline, .body, .callout, .footnote, .caption, .label, .sessionCardTitle, .widget(.text),
-            .message(.text), .conversationCode(.text):
+            .message(.text), .conversationCode(.text), .menuRow(.title):
             return token
         case .widget(.value): share = 0.825
         case .widget(.figure): share = 16 / 15
@@ -414,6 +424,7 @@ enum TextSize: Hashable, CaseIterable {
         case .message(.heading): share = 17 / 16
         case .message(.subheading): share = 15 / 16
         case .conversationCode(.output): share = 12 / 13
+        case .menuRow(.detail): share = 11 / 13
         }
         return (token * share).rounded()
     }
@@ -423,8 +434,8 @@ enum TextSize: Hashable, CaseIterable {
         case .headline, .message(.heading): .headline
         case .body, .sessionCardTitle, .message(.text), .widget(.figure): .body
         case .callout, .widget(.text), .message(.subheading): .callout
-        case .footnote, .widget(.note), .conversationCode(.text): .footnote
-        case .caption, .widget(.value), .conversationCode(.output): .caption
+        case .footnote, .widget(.note), .conversationCode(.text), .menuRow(.title): .footnote
+        case .caption, .widget(.value), .conversationCode(.output), .menuRow(.detail): .caption
         case .label: .caption2
         }
     }
@@ -435,8 +446,8 @@ enum TextSize: Hashable, CaseIterable {
             case .headline, .message(.heading): .headline
             case .body, .sessionCardTitle, .message(.text), .widget(.figure): .body
             case .callout, .widget(.text), .message(.subheading): .callout
-            case .footnote, .widget(.note), .conversationCode(.text): .footnote
-            case .caption, .widget(.value), .conversationCode(.output): .caption1
+            case .footnote, .widget(.note), .conversationCode(.text), .menuRow(.title): .footnote
+            case .caption, .widget(.value), .conversationCode(.output), .menuRow(.detail): .caption1
             case .label: .caption2
             }
         }

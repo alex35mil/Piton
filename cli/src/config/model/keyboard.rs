@@ -337,8 +337,18 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Opens an empty prompt in the selected worker.",
     ),
     ("command_palette.run_command", "Runs the selected command."),
-    ("prompt.change_model", "Opens the prompt box's model menu."),
-    ("prompt.change_thinking", "Opens the prompt box's thinking-level menu."),
+    (
+        "prompt.open_models",
+        "Opens the prompt box's model control: each agent's model and thinking level, and the profiles.",
+    ),
+    (
+        "prompt.change_model",
+        "Opens the prompt box's model control straight in Main's model list.",
+    ),
+    (
+        "prompt.change_thinking",
+        "Opens the prompt box's model control straight in Main's thinking list.",
+    ),
     (
         "new_session_prompt.change_checkout",
         "Opens the new session's checkout menu.",

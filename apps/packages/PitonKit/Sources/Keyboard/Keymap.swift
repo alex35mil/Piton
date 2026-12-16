@@ -469,8 +469,8 @@ public struct Keymap: Sendable, Hashable {
         KeymapBlock(
             context: [.prompt],
             values: [
-                (KeySequence(KeyChord(.m, [.shift, .command])), .action(.changeModel)),
-                (KeySequence(KeyChord(.t, [.shift, .command])), .action(.changeThinking)),
+                // The model control's overview; its direct lists (`change_model`, `change_thinking`) have no key.
+                (KeySequence(KeyChord(.m, [.shift, .command])), .action(.openModels)),
                 (KeySequence(KeyChord(.a, [.shift, .command])), .action(.attachImages)),
                 (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.

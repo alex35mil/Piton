@@ -56,12 +56,44 @@ impl Daemon {
         }
     }
 
-    /// The models for a session that isn't live: a failed first run's project, in its workspace when its worker exists
-    /// (else the project's), with its saved choice as what it starts with when it has one.
+    /// The models for a session, with its project's profiles: a live session's are its pi's, with its current model
+    /// and level as the default; otherwise a failed first run's project's, in its workspace when its worker exists
+    /// (else the project's). Profiles that can't be read leave the list without them: the session's own models don't
+    /// depend on them.
     pub async fn session_models(&self, key: crate::session::SessionKey) -> Result<ModelList, ModelsError> {
         let record = self.records.get(key).ok_or(super::RouteError::Unknown { key })?;
-        let workspace = record.workspace().unwrap_or_else(|| record.project.clone());
-        Ok(self.list_models(&workspace, record.runtime).await?)
+        let mut list = match self.live_model_source(key) {
+            Some(handle) => Self::live_models(&handle).await?,
+            None => {
+                let workspace = record.workspace().unwrap_or_else(|| record.project.clone());
+                self.list_models(&workspace, record.runtime).await?
+            }
+        };
+        match self.session_defaults(&record.project) {
+            Ok(defaults) => list.profiles = defaults.profiles,
+            Err(e) => crate::log!("session {key}: its project's profiles can't be read: {e}"),
+        }
+        Ok(list)
+    }
+
+    /// A live session's pi's models (`get_available_models`), as the session's view lists them.
+    async fn live_models(handle: &crate::session::SessionHandle) -> Result<ModelList, ListError> {
+        let failed = |message: String| ListError::Failed { message };
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let command = crate::session::SessionCmd::View {
+            watcher: 0,
+            command: crate::session::ViewCommand::Models,
+            reply,
+        };
+        handle
+            .tx
+            .send(command)
+            .map_err(|_| failed("the session ended".into()))?;
+        let value = answer
+            .await
+            .map_err(|_| failed("the session ended before answering".into()))?
+            .map_err(failed)?;
+        serde_json::from_value(value).map_err(|e| failed(e.to_string()))
     }
 
     /// The models for a new session's target, checked as a draft's is.

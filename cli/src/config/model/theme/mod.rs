@@ -887,18 +887,19 @@ mod tests {
     /// base, and changes alone: nothing else moves when one is set.
     #[test]
     fn text_role_sizes() {
-        const ROLES: [(&str, f64); 5] = [
+        const ROLES: [(&str, f64); 6] = [
             ("font.label.size", 10.0),
             ("session-list.card.title.size", 15.0),
             ("session.widget.text.size", 14.0),
             ("conversation.message.text.size", 16.0),
             ("conversation.code.text.size", 13.0),
+            ("menu.row.text.size", 13.0),
         ];
         let theme = resolved(&Catalog::built_in(), &Selection::default());
         for (key, size) in ROLES {
             assert_eq!(number(&theme, key), size, "{key}");
         }
-        let mobile = [10.0, 16.0, 15.0, 16.0, 13.0];
+        let mobile = [10.0, 16.0, 15.0, 16.0, 13.0, 13.0];
         for device in [Device::Iphone, Device::Ipad] {
             let theme = resolve(&Catalog::built_in(), &Selection::default(), device).unwrap();
             for ((key, _), size) in ROLES.iter().zip(mobile) {

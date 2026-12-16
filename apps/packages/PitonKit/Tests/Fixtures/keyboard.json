@@ -67,6 +67,7 @@
     "tracker_picker.select_previous_tab",
     "worker_picker.open_prompt",
     "command_palette.run_command",
+    "prompt.open_models",
     "prompt.change_model",
     "prompt.change_thinking",
     "new_session_prompt.change_checkout",
@@ -265,13 +266,17 @@
       "context": "command_palette",
       "description": "Runs the selected command."
     },
+    "prompt.open_models": {
+      "context": "prompt",
+      "description": "Opens the prompt box's model control: each agent's model and thinking level, and the profiles."
+    },
     "prompt.change_model": {
       "context": "prompt",
-      "description": "Opens the prompt box's model menu."
+      "description": "Opens the prompt box's model control straight in Main's model list."
     },
     "prompt.change_thinking": {
       "context": "prompt",
-      "description": "Opens the prompt box's thinking-level menu."
+      "description": "Opens the prompt box's model control straight in Main's thinking list."
     },
     "new_session_prompt.change_checkout": {
       "context": "new_session_prompt",

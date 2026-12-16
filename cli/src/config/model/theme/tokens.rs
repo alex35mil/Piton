@@ -524,6 +524,13 @@ pub static TOKENS: &[Token] = &[
          their proportion to it.",
     ),
     token(
+        "menu.row.text.size",
+        Length,
+        "\"{font.body.size} * 0.8125\"",
+        "A menu's entries: a select's options, a picker's ⌘K actions, the prompt box's model choices. Their second \
+         lines keep their proportion to it.",
+    ),
+    token(
         "font.line-spacing",
         Length,
         "\"{font.body.size} * 0.3125\"",

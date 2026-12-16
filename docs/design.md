@@ -630,8 +630,11 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   saved (pi takes `--model` over the file's own); a stopped session's resume passes neither and keeps its file's. A
   failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
   still alive after refusing the first prompt, the retry applies model and thinking by RPC first. A live
-  session changes its pi's with `session.set_model` and `session.set_thinking` (pi's `set_model` and
-  `set_thinking_level`, which record the change in the session's file and never in pi's settings) from its next turn.
+  session takes a complete choice with `session.choose` too (the apps send every pick and profile this way): its pi
+  takes Main's model, then its level (pi's `set_model` and `set_thinking_level`, which record the change in the
+  session's file and never in pi's settings) from its next turn, resolved as the retry resolves them, and the record
+  takes the reviewer; titles don't apply once it runs. pi refusing the model stops it before the level and reviewer.
+  `session.set_model` and `session.set_thinking` change one of them.
   Main and fixed reviewer `model` values are either the configured name (string, thinking separate) or an
   exact app selection (`{provider, id}`). A configured name with several slashes needs Pi's longest registered
   provider prefix. For main, the shared provider probe runs with the launch's trust, environment and extension
@@ -646,7 +649,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   with automatic extension loading off. It verifies registration and the selected model and request destination
   (including any URL from authentication) before sending the prompt.
   A correction keeps the same launch. Multiple reviewers are future work: extend this selection, not the first-run lifecycle.
-  `models.list` lists what a session can use: a live session's from its pi (`get_available_models`); otherwise
+  `models.list` lists what a session can use, with its project's profiles (`[models.profiles]`, for a session as
+  for a new one's target): a live session's from its pi (`get_available_models`); otherwise
   the same `providers.mjs` probe loads extensions with the launch's trust and extension flags
   and answers pi's available models (providers with credentials, extension providers included) and the model and
   level pi would start with. Both lists include provider names before credential filtering so a signed-out provider
@@ -1310,7 +1314,7 @@ arrive out of request order.
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
 | `session.rename {session, title}` | `{}`; any state |
 | `models.list {session}` or `{target}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"). The first list in a project takes seconds |
-| `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a failed first run's model choices, for its retry. Refused in any other state |
+| `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
@@ -1552,19 +1556,29 @@ finger reaches the box or anything below it, the keyboard included (`KeyboardDis
 the history's own gestures; SwiftUI's tap waited out a possible double tap over selectable text, and the system's
 interactive dismissal started only where the finger met the keyboard). Only focus goes; the box keeps its text. With a
 hardware keyboard connected (`HardwareKeyboard`), neither takes focus from the box.
-On the row's left are +, then the model and the thinking level (`ModelControls`: the model select searches the list,
-each model with `provider/id` under its name; the thinking select, under the `ellipsis.bubble` that marks thinking in
-the conversation, offers the levels the model supports). The model select names the model before its list loads with
-the name an earlier list gave it, kept while the app runs (`ModelNames`), so a new session's model keeps its name
-from the new prompt through creation; with none yet, and for a live session until its state arrives, it shows a
-muted spinner (dim, without glow). Both have Main and
-Reviewer tabs. The model select offers Profiles
-for new prompts and Titles when title generation failed. ⇥ and ⇧⇥ cycle either select's tabs. All model tabs
-share one search: type on Main, then switch to Reviewer to filter its options with the same text. With an empty
-field → and ← cycle too; otherwise they move the caret. Esc and ⌘W close the menu. Neither thinking tab has search,
-even when the reviewer's extra choice takes it past six rows. New prompts also offer checkout
-and runtime. These are all
-`PitonSelect`s, each symbol muted like its chevron so the label reads first. On the right is Send, or while the agent works Abort and Steer: one solid button with two sides, the
+On the row's left are +, then one model control (`ModelControls`), labeled with Main's model and level (`Opus /
+High`). It names the model before its list loads with the name an earlier list gave it, kept while the app runs
+(`ModelNames`), so a new session's model keeps its name from the new prompt through creation; with none yet, and for
+a live session until its state arrives, it shows a muted spinner (dim, without glow). It opens the model dialog
+(`ModelDialog`, its state and keys; `ModelMenu`, what it shows), drawn as the window's menu. Its overview has two titled
+sections, Agents and Profiles. Agents has a row per agent (Main and Reviewer, plus Titles when title generation failed) with a cell per setting, the model and then the
+thinking level (Titles has no level: the title run uses its model's default), each showing its value (inherited ones,
+Follows Main, As Main, Pi Default, in italics) and opening that setting's list; adding an agent adds a row. Profiles lists
+the project's profiles (for any prompt), one line each with Main's model and level, and the highlighted
+one's breakdown under the list (Titles only before a session runs). A profile applies its whole selection; in a live
+session it's checked when the session has its model, level, and reviewer, keeps what it leaves unset, and can't be
+chosen when it names a model the session's pi doesn't list (the row says which), so it never applies in part. A
+setting's list has a back chevron and the agent and setting as its title; a model list searches (each model with
+`provider/id` under its name), a level list offers the levels the agent's model supports (Reviewer's As Main or Pi
+Default first). Keys (`ModelDialog`, handed to the menu as its `MenuKeys`): on the overview ↑↓ move between rows, ←→
+between an agent's cells, ↩ opens a cell's list or applies a profile and closes; in a list ↑↓ move, typing searches, ↩
+picks and returns to the overview where it left, ⌘↩ picks and closes, ← with nothing typed and Esc go back. Esc on the
+overview, ⌘W, and a click outside close. The pointer and touch act the same: a cell opens its list, an option picks
+it, a profile applies. `prompt.open_models` (⇧⌘M) opens the overview; `prompt.change_model` and
+`prompt.change_thinking` (no default key) open straight into Main's model or level list.
+New prompts also offer checkout and runtime, both `PitonSelect`s; every control's symbol is muted like its chevron so
+the label reads first. Menus draw their entries at `menu.row.text.size` (and their second lines in proportion), not
+the body size. On the right is Send, or while the agent works Abort and Steer: one solid button with two sides, the
 symbol steering now and a caret opening its menu (Steer now, Follow up after), a rule between them. Every control in
 the row is a `PromptControl`: one height (`prompt.control.height`), one padding and corner, neutral and muted
 (`prompt.control.background`, `.text`); only Send and Steer are filled with the accent, Abort is in the danger color,
@@ -2107,7 +2121,7 @@ from the background), `color.text.primary/secondary/tertiary`, `color.border`, a
 element; on that fill; `fill` follows `fg`). Type is `font.body.*` and `font.mono.*` plus a size per Dynamic Type
 style, shared by every screen, and a size per role: a kind of text the user sees, named for where it is
 (`session-list.card.title.size`, `session.widget.text.size`, `conversation.message.text.size`,
-`conversation.code.text.size`; small uppercase labels everywhere are `font.label.size`), derived from `font.body.size`
+`conversation.code.text.size`, `menu.row.text.size`; small uppercase labels everywhere are `font.label.size`), derived from `font.body.size`
 so it can change alone; the built-in theme sets the Mac's session names and widget text a point smaller. A role's other texts (a widget's values, a message's headings, tool output) and the
 icons beside them keep their proportion to it; spacing stays on `font.body.size`. The apps resolve every style and
 role into `Typography` once per theme (`TextSize`). Spacing `space.*`, the corner style `shape.corner` (`chamfer` or `round`) with each style's sizes
@@ -2171,9 +2185,9 @@ decision about one is an exhaustive switch, so a new action needs all of them be
 an action: the keymap binds them. The model follows Zed's (and Kiddo's planned keymap).
 
 - **Contexts follow focus.** `app` is the window; views inside it add theirs while keyboard focus is inside them:
-  `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Change Model ⇧⌘M, Change Thinking
-  Level ⇧⌘T, Attach Images ⇧⌘A open its selects and file picker as a click does; Select Images ⇧⌘I focuses its
-  images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
+  `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘A open its
+  model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
+  control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
   Change Runtime ⇧⌘R). Other contexts are `inspector` (the Inspector, active while it shows whatever focus says: Close Inspector on Esc, Toggle
   Inspector View on ⇥; ⌘W closes it, and on the Mac ⌘C copies what it shows unless text is selected (then the Edit
   menu copies the selection), both before the window and Edit menus), and `picker` (any picker) with

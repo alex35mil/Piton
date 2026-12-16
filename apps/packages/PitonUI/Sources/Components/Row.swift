@@ -8,6 +8,25 @@ enum RowAccessory: Hashable {
     case symbol(String)
 }
 
+/// How large a row's text is: a list's or picker's (the body text), or a menu's (`menu.row.text.size`).
+enum RowText {
+    case list, menu
+
+    var title: TextSize {
+        switch self {
+        case .list: .body
+        case .menu: .menuRow(.title)
+        }
+    }
+
+    var subtitle: TextSize {
+        switch self {
+        case .list: .caption
+        case .menu: .menuRow(.detail)
+        }
+    }
+}
+
 /// A list row: a leading symbol, a primary line with an optional secondary line under it, and trailing accessories.
 /// Selected and hovered states are the theme's state layers (`row.selected.*`, `row.hover.*`), drawn as a highlight
 /// inset from the list's edges (`row.inset`) in the theme's control shape; `highlight` and `subtitleHighlight` mark the
@@ -20,6 +39,7 @@ struct PitonRow<Trailing: View>: View {
     var selected: Bool
     var highlight: [String.Index]
     var subtitleHighlight: [String.Index]
+    var text: RowText = .list
     @ViewBuilder var trailing: () -> Trailing
     /// Where it sits in a tree (`tree(_:toggle:)`); nil for a flat list.
     private var tree: PickerTreePlace?
@@ -74,12 +94,12 @@ struct PitonRow<Trailing: View>: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(marked(title, highlight))
-                    .font(theme.typography.content())
+                    .font(theme.typography.content(text.title))
                     .foregroundStyle(layers.text ?? theme.text)
                     .lineLimit(1)
                 if let subtitle {
                     Text(marked(subtitle, subtitleHighlight))
-                        .font(theme.typography.data(.caption))
+                        .font(theme.typography.data(text.subtitle))
                         .foregroundStyle(theme.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -164,6 +184,13 @@ extension PitonRow {
         var row = self
         row.tree = place
         row.toggle = toggle
+        return row
+    }
+
+    /// The row at a menu's text size (`menu.row.text.size`).
+    func text(_ text: RowText) -> PitonRow {
+        var row = self
+        row.text = text
         return row
     }
 }
