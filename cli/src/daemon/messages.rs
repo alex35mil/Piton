@@ -28,13 +28,6 @@ pub struct Sent {
     pub held: bool,
 }
 
-/// The messages a recipient's pi doesn't have yet: all of them, and those about to go (not held for the user).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Waiting {
-    pub total: usize,
-    pub going: usize,
-}
-
 /// The daemon's mailbox state that lives until it restarts: the loop limit's counts and the events last sent.
 #[derive(Debug, Default)]
 pub struct Mailbox {
@@ -369,7 +362,7 @@ impl Daemon {
                 // Only an agent's message wakes it: notices wait for its next run.
                 let waits = lock(&self.state)
                     .undelivered_messages(Recipient::Chat { chat })
-                    .is_ok_and(|m| m.iter().any(|m| m.kind.wakes()));
+                    .is_ok_and(|m| m.iter().any(Message::wakes));
                 if !waits {
                     return;
                 }
@@ -428,7 +421,7 @@ impl Daemon {
                 self.message_event(message.id, DeliveryEvent::Lost);
             }
             // Notices alone wake no one: they wait for the recipient's next run.
-            if waiting.iter().any(|m| m.delivery != Delivery::Held && m.kind.wakes()) {
+            if waiting.iter().any(Message::wakes) {
                 self.messages_changed(recipient);
             }
         }
@@ -524,18 +517,8 @@ impl Daemon {
     }
 
     /// The messages `recipient`'s pi doesn't have yet, for the list.
-    pub(super) fn messages_waiting(&self, recipient: Recipient) -> Waiting {
-        let messages = lock(&self.state).undelivered_messages(recipient).unwrap_or_default();
-        Waiting {
-            total: messages.len(),
-            going: messages
-                .iter()
-                .filter(|m| match m.delivery {
-                    Delivery::Waiting | Delivery::Handed => true,
-                    Delivery::Held | Delivery::Delivered { .. } => false,
-                })
-                .count(),
-        }
+    pub(super) fn messages_waiting(&self, recipient: Recipient) -> messages::Waiting {
+        messages::Waiting::of(&lock(&self.state).undelivered_messages(recipient).unwrap_or_default())
     }
 
     fn message_event(&self, id: MessageId, event: DeliveryEvent) {
