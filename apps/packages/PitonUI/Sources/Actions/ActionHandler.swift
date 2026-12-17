@@ -467,7 +467,8 @@ public final class ActionHandler {
             ])
     }
 
-    /// Opens the worker deletion's confirmation for the worker a session runs in.
+    /// Opens the worker deletion's confirmation for the worker a session runs in (a parent's chat's session included);
+    /// none for a session outside a worker.
     func confirmDeleteWorker(of session: SessionEntry) {
         guard let workspace = session.workspace, case .worker = session.checkout else { return }
         let current = selection

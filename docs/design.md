@@ -1889,7 +1889,8 @@ the Mac's, its text gone and the Mac's thumbnails asking for images no longer th
 Mac `SessionHeading`: the project over the title, in the conversation column, with the menu at the column's trailing
 edge; on iOS the navigation bar's) and the list's context menu offer what applies to
 the session: Rename…; Stop Session…, Resume, Discard, or Cancel Resume; Delete Session…; and for a session in a
-worker, under a "Worker ‹name›" title, New Session Here and Delete Worker…. A chat has the same heading on the Mac,
+worker, under a "Worker ‹name›" title, New Session Here and Delete Worker…. A parent's chat whose session runs in a
+worker offers Delete Worker… in its own menu (its session has no row of its own). A chat has the same heading on the Mac,
 with its project only for a parent's chat (a project's and the app's chat name theirs already). The Mac's window has no
 title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row at one height (`WindowHeader`), which
 drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session

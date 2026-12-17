@@ -165,7 +165,7 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
 /// A stopped session in a worker, as the host lists it.
 private func stoppedSession() throws -> SessionEntry {
     try JSON.object([
-        "key": .integer(7), "project": .string("/p/app"), "runtime": .string("sandbox"),
+        "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
         "reviewer": .object(["kind": .string("follow")]),
         "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
         "updated_at": .integer(7), "state": .string("stopped"), "title": .string("Fix login"),
@@ -195,6 +195,27 @@ private func stoppedSession() throws -> SessionEntry {
         dialog.cancel()
         #expect(actions.dialog == nil, "its cancel closes it")
     }
+}
+
+/// A parent's chat whose session runs in a worker offers Delete Worker, which opens the worker's deletion; a project's
+/// chat at the source and a chat that never ran don't.
+@MainActor
+@Test func aParentsChatOffersDeleteWorker() throws {
+    let actions = handler()
+    let item = SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic")
+    let epic = ChatEntry(
+        chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic,
+        session: try stoppedSession())
+    let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's agent")
+    let unused = ChatEntry(chat: 4, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
+    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
+    #expect(ids(epic).contains("delete-worker"))
+    #expect(!ids(project).contains("delete-worker"))
+    #expect(!ids(unused).contains("delete-worker"))
+    let entry = try #require(
+        ChatMenu.entries(store: actions.store, chat: epic, actions: actions).first { $0.id == "delete-worker" })
+    entry.run()
+    #expect(actions.dialog != nil, "it opens the worker's deletion")
 }
 
 /// Stop Session's key asks only about the active session: with none, no dialog opens.

@@ -57,9 +57,10 @@ struct ChatContent: View {
     }
 }
 
-/// What can be done to a chat: its memory, the floating chat on it, Clear Context (an app's or project's that ran), and
-/// Stop while it runs. A chat is always there: no rename, discard, or delete; its session resumes with its next
-/// message. The chat's heading menu and a sidebar row's context menu show them (`ChatMenuItems`).
+/// What can be done to a chat: its memory, the floating chat on it, Clear Context (an app's or project's that ran), Stop
+/// while it runs, and for a parent's chat whose session runs in a worker, Delete Worker (the chat moves to History with
+/// it). A chat is always there: no rename, discard, or delete; its session resumes with its next message. The chat's
+/// heading menu and a sidebar row's context menu show them (`ChatMenuItems`).
 enum ChatMenu {
     @MainActor static func entries(store: Store, chat: ChatEntry, actions: ActionHandler) -> [MenuEntry] {
         var entries = [
@@ -82,6 +83,12 @@ enum ChatMenu {
             entries.append(
                 MenuEntry(id: "stop", title: "Stop", systemImage: "stop.fill", role: .danger) {
                     actions.run("Chat didn't stop") { try await store.stopChat(chat.chat) }
+                })
+        }
+        if let session = chat.session, case .worker = session.checkout, session.workspace != nil {
+            entries.append(
+                MenuEntry(id: "delete-worker", title: "Delete Worker…", systemImage: "trash.square", role: .danger) {
+                    actions.confirmDeleteWorker(of: session)
                 })
         }
         return entries
