@@ -2175,8 +2175,8 @@ line and the send button sends. The queue ("The queue") shows after the conversa
 "Queued · N" divider ("Paused · N" in `queued.paused.color` after an abort), then each message with a dashed outline
 (`queued.border.color`, `queued.border.dash`), no fill, its text in `queued.text.color`, and its Steer or Follow-up
 badge with a short state (next turn, after this run, paused). Its menu has Edit, Send Now (only while the agent is
-idle: the state's `sendable`), Switch, and Remove, behind its ⋯ button and, on the Mac, a right-click on the card (Piton's
-menu at the pointer, `pitonContextMenu`); the one open in the prompt box shows `bubble.and.pencil` in the menu's place,
+idle: the state's `sendable`), Switch, and Remove, behind its ⋯ button (no tooltip) and, on the Mac, a right-click on the
+card (Piton's menu at the pointer, `pitonContextMenu`), as wide as its widest entry (`MenuWidth.actions`); the one open in the prompt box shows `bubble.and.pencil` in the menu's place,
 a plain indicator. Images show as thumbnails under a count
 (`photo.on.rectangle.angled`, "N images"); pi's notes for the model about resizing or converting an image (`[Image:
 original WxH, displayed at …]`) are hidden. A clicked image opens at its natural size in points (pixels over the
@@ -2252,8 +2252,10 @@ and controls `control.<part or state>.<property>`
 
 Three type voices: small uppercase letter-spaced labels and data in the code font, content in the text font. The text
 font as default and the roomier reading line spacing apply to the session list and conversations, not to Settings.
-Liquid Glass stays on system chrome (bars, menus): iOS 27 has no opt-out. The apps draw no system alerts: every
-question is a `PitonDialog` (see "Modals close with Esc and ⌘W").
+Liquid Glass stays on system chrome (bars, menus). A bar's item can drop the glass behind it
+(`sharedBackgroundVisibility(.hidden)`): the session list's New Session and Command Palette are Piton's glyphs with no
+glass behind them. The apps draw no system alerts: every question is a `PitonDialog` (see "Modals close with Esc and
+⌘W").
 
 Fonts (Settings > Theme): a text font and a code font, each the system font or any family available to the app,
 scaled with Dynamic Type; they apply over any theme. Each is set through the host (`config.client.toml`, for every

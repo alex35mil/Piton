@@ -465,7 +465,6 @@ struct PromptBox<Leading: View>: View {
             if working {
                 Button("Abort", systemImage: "stop.fill", action: abort)
                     .buttonStyle(PromptControl(kind: .icon, role: .danger))
-                    .pitonTooltip("Abort", tap: .containerTaps)
                 SteerButton(disabled: empty) { mode in submit(mode) }
             } else {
                 Button("Send", systemImage: "arrow.up") { submit(.prompt) }
@@ -589,7 +588,6 @@ private struct SteerButton: View {
                 .labelStyle(.iconOnly)
                 .frame(width: height, height: height)
                 .contentShape(Rectangle())
-                .pitonTooltip("Steer now", tap: .containerTaps)
             Rectangle()
                 .fill(colors.foreground.opacity(0.35))
                 .frame(width: theme.borderWidth, height: height * 0.55)
@@ -598,7 +596,6 @@ private struct SteerButton: View {
                 .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
                 .frame(width: height * 0.75, height: height)
                 .contentShape(Rectangle())
-                .pitonTooltip("Steer or follow up", tap: .containerTaps)
         }
         .buttonStyle(.plain)
         .font(theme.typography.content(.footnote))
@@ -638,7 +635,6 @@ private struct EditingBar: View {
             Spacer(minLength: theme.space.s)
             Button("Cancel", action: editing.cancel)
                 .buttonStyle(PitonButton(.ghost, role: .quiet, size: .s))
-                .pitonTooltip("Leave the queued message as it was", tap: .containerTaps)
         }
     }
 }

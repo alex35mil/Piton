@@ -96,18 +96,23 @@ struct SessionListView: View {
         .modalDismissal(isPresented: history != nil) { history = nil }
         .barTitle("Sessions", phone: .large)
         #if os(iOS)
-            // On the Mac, New Session is the window's own top row (`RootView`): the window has no toolbar.
+            // On the Mac, New Session is the window's own top row (`RootView`): the window has no toolbar. On iOS the
+            // bar's buttons are Piton's glyphs, without the glass the bar would draw behind them. One item, so they sit
+            // at Piton's spacing, not the bar's between items; in the bar itself, where the glyphs show (a secondary
+            // action can go to the bar's overflow menu).
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New session", systemImage: "plus") { actions.perform(.startSession, on: Self.path) }
-                    .disabled(!actions.canRun(.startSession, on: Self.path))
-                }
-                // The palette without a keyboard.
-                ToolbarItem(placement: .secondaryAction) {
-                    Button("Command Palette", systemImage: "command") {
-                        actions.perform(.openCommandPalette, on: Self.path)
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: theme.space.xs) {
+                        // The palette without a keyboard.
+                        Button("Command Palette", systemImage: "command") {
+                            actions.perform(.openCommandPalette, on: Self.path)
+                        }
+                        Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.path) }
+                        .disabled(!actions.canRun(.startSession, on: Self.path))
                     }
+                    .buttonStyle(PitonButton(.glyph, role: .quiet))
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         #endif
     }

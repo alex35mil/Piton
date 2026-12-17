@@ -44,5 +44,13 @@
             let standard = await width(long, .standard)
             #expect(standard >= 240 && standard <= 300, "\(standard)")
         }
+
+        /// A card's actions are as narrow as their entries allow: a few short ones at the minimum, never the standard
+        /// width's room.
+        @Test func actionsFitTheirEntries() async throws {
+            let short = [try entry("Edit", nil), try entry("Switch to Follow-up", nil), try entry("Remove", nil)]
+            let actions = await width(short, .actions)
+            #expect(actions >= 200 && actions < 300, "\(actions)")
+        }
     }
 #endif
