@@ -20,11 +20,11 @@ struct UnsentTray: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, message in
-                if index > 0 { Divider().overlay(theme.hairline) }
+                if index > 0 { PitonDivider() }
                 UnsentRow(store: store, message: message, edit: edit, delete: delete)
             }
             if hidden > 0 {
-                Divider().overlay(theme.hairline)
+                PitonDivider()
                 Button("\(hidden) more") { withAnimation(.easeOut(duration: 0.15)) { expanded = true } }
                     .buttonStyle(PitonButton(.ghost, role: .quiet, size: .s))
                     .padding(.vertical, theme.space.xs)
@@ -72,7 +72,7 @@ private struct UnsentRow: View {
             status
             Button("Actions", systemImage: "ellipsis") { openMenu() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
-                .help(help)
+                .pitonTooltip(help, tap: .containerTaps)
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .global)

@@ -241,23 +241,14 @@ struct SummaryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    // Beside the `COMPACTED` label: a little smaller.
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: typography.points(.label) * 0.9))
-                    SectionLabel(title)
-                    if let tokens {
-                        Text(tokens)
-                            .font(theme.typography.data(.label))
-                            .lineLimit(1)
-                    }
+            PitonDisclosure(isExpanded: $expanded) {
+                SectionLabel(title)
+                if let tokens {
+                    Text(tokens)
+                        .font(theme.typography.data(.label))
+                        .lineLimit(1)
                 }
-                .foregroundStyle(theme.dim)
             }
-            .buttonStyle(.plain)
             if expanded {
                 Text(summary.text)
                     .font(typography.content(.callout))

@@ -102,6 +102,7 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                 }
             }
         }
+        .animation(.easeOut(duration: 0.15), value: unfolded)
         .environment(\.surfaceLevel, level.next)
         .pitonShape(.l, fill: theme.surface(level.next))
     }
@@ -126,25 +127,11 @@ struct PitonSection<Rows: View, Advanced: View>: View {
     }
 
     private func disclosure(count: Int) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.15)) { unfolded.toggle() }
-        } label: {
-            HStack(spacing: theme.space.xs) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: theme.typography.points(.settings(.caption)), weight: .semibold))
-                    .rotationEffect(.degrees(unfolded ? 90 : 0))
-                Text("Advanced")
-                Spacer(minLength: theme.space.s)
-                Text("\(count)").monospacedDigit()
-            }
-            .font(theme.typography.content(.settings(.detail)))
-            .foregroundStyle(theme.dim)
-            .padding(.horizontal, theme.space.m)
-            .padding(.vertical, theme.space.s)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(unfolded ? "Expanded" : "Collapsed")
+        PitonDisclosure(
+            isExpanded: $unfolded, size: .settings(.detail), count: count,
+            insets: EdgeInsets(
+                top: theme.space.s, leading: theme.space.m, bottom: theme.space.s, trailing: theme.space.m)
+        ) { Text("Advanced") }
     }
 }
 

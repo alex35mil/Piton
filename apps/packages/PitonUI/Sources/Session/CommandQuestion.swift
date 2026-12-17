@@ -67,7 +67,11 @@ struct CommandQuestionCard: View {
                 .font(typography.content(.callout))
                 .foregroundStyle(runtime == .host ? theme.danger.fg : theme.secondary)
             if runtime == .host && variableCount > 0 {
-                DisclosureGroup(isExpanded: $showVariables) {
+                PitonDisclosure(isExpanded: $showVariables, size: .footnote) {
+                    Text("Variables set by files the agent can write (\(variableCount))")
+                        .foregroundStyle(theme.secondary)
+                }
+                if showVariables {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(question.writableVars, id: \.self) { group in
                             Text(group.source ?? "A tool that named no file")
@@ -78,9 +82,7 @@ struct CommandQuestionCard: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Text("Variables set by files the agent can write (\(variableCount))")
-                        .font(typography.content(.footnote)).foregroundStyle(theme.secondary)
+                    .padding(.leading, theme.space.m)
                 }
             }
             HStack {

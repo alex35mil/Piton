@@ -90,15 +90,7 @@ private struct QueuedMessageView: View {
                     style: StrokeStyle(lineWidth: theme.borderWidth, dash: [dash, dash]))
         }
         .opacity(message.state == .sending ? 0.6 : 1)
-        #if os(macOS)
-            .contextMenu {
-                if message.changeable {
-                    ForEach(entries) { entry in
-                        Button(entry.title, systemImage: entry.systemImage ?? "", action: entry.run)
-                    }
-                }
-            }
-        #endif
+        .pitonContextMenu(message.changeable ? menuEntries : [])
     }
 
     /// The menu's button, or, while the message is open in the prompt box, a plain indicator in its place.
@@ -107,13 +99,16 @@ private struct QueuedMessageView: View {
         case .editing:
             Image(systemName: "bubble.and.pencil")
                 .foregroundStyle(theme.dim)
-                .help("Being edited in the prompt box")
+                .pitonTooltip("Being edited in the prompt box")
                 .accessibilityLabel("Being edited")
         case .waiting, .paused:
             // Its hit room reaches into the card's padding: the symbol sits at the padding's edge, as the badge does.
             Button("Actions", systemImage: "ellipsis") { openMenu() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
-                .help(message.sendable ? "Edit, send now, switch, or remove" : "Edit, switch, or remove")
+                .pitonTooltip(
+                    message.sendable ? "Edit, send now, switch, or remove" : "Edit, switch, or remove",
+                    tap: .containerTaps
+                )
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .global)
@@ -154,16 +149,18 @@ private struct QueuedMessageView: View {
         return entries
     }
 
+    /// The entries as the window's menu runs them: each closes the menu first.
+    private var menuEntries: [MenuEntry] {
+        entries.map { entry in
+            MenuEntry(id: entry.id, title: entry.title, systemImage: entry.systemImage, role: entry.role) {
+                actions.menu = nil
+                entry.run()
+            }
+        }
+    }
+
     private func openMenu() {
-        let list = PitonMenuList(
-            entries: entries.map { entry in
-                MenuEntry(
-                    id: entry.id, title: entry.title, systemImage: entry.systemImage, role: entry.role
-                ) {
-                    actions.menu = nil
-                    entry.run()
-                }
-            }, close: { actions.menu = nil })
+        let list = PitonMenuList(entries: menuEntries, close: { actions.menu = nil })
         actions.menu = WindowMenu(anchor: frame, side: .below, content: AnyView(list))
     }
 }

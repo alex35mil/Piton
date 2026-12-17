@@ -943,7 +943,8 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 
 - **One conversation:** scrolling up pages into the chat's earlier sessions ("One conversation across sessions"
   above). A `rotation` item is a dated divider with why the new session started: "cleared" (in the accent), "long
-  conversation", or "after a pause"; on the Mac the sentence is its tooltip (`RotationDivider`). A `carry_over` item is
+  conversation", or "after a pause"; the sentence is its tooltip, on a hover on the Mac or a tap on touch
+  (`RotationDivider`). A `carry_over` item is
   one folded line, "Carried over N exchanges", that unfolds to them (`CarryOverView`).
 - **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
@@ -2174,8 +2175,9 @@ line and the send button sends. The queue ("The queue") shows after the conversa
 "Queued · N" divider ("Paused · N" in `queued.paused.color` after an abort), then each message with a dashed outline
 (`queued.border.color`, `queued.border.dash`), no fill, its text in `queued.text.color`, and its Steer or Follow-up
 badge with a short state (next turn, after this run, paused). Its menu has Edit, Send Now (only while the agent is
-idle: the state's `sendable`), Switch, and Remove; the one open in the prompt box shows `bubble.and.pencil` in the
-menu's place, a plain indicator. Images show as thumbnails under a count
+idle: the state's `sendable`), Switch, and Remove, behind its ⋯ button and, on the Mac, a right-click on the card (Piton's
+menu at the pointer, `pitonContextMenu`); the one open in the prompt box shows `bubble.and.pencil` in the menu's place,
+a plain indicator. Images show as thumbnails under a count
 (`photo.on.rectangle.angled`, "N images"); pi's notes for the model about resizing or converting an image (`[Image:
 original WxH, displayed at …]`) are hidden. A clicked image opens at its natural size in points (pixels over the
 screen's scale), fitted to 80% of the screen's visible area on the Mac and to the whole screen on the phone. Both show

@@ -320,7 +320,7 @@ struct ImageThumbnail: View {
                 .contentShape(Rectangle())
         case .failed?:
             Label("Image unavailable", systemImage: "photo")
-                .font(.caption)
+                .font(theme.typography.content(.caption))
                 .foregroundStyle(theme.dim)
         }
     }
@@ -336,17 +336,17 @@ struct ImageViewerBar: View {
         HStack {
             if let counter {
                 Text(counter)
-                    .font(.caption.monospacedDigit())
+                    .font(theme.typography.content(.caption).monospacedDigit())
                     .foregroundStyle(theme.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, theme.space.s + 2)
+                    .padding(.vertical, theme.space.xs + 2)
                     .background(theme.base.opacity(0.7), in: Capsule())
             }
             Spacer()
             Button("Close", systemImage: "xmark", action: close)
                 .buttonStyle(PitonButton(.icon))
         }
-        .padding()
+        .padding(theme.space.l)
     }
 }
 

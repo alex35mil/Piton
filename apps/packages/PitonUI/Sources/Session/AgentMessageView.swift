@@ -83,7 +83,7 @@ private struct AgentMessageCard: View {
         if let open {
             Button(action: open) { SectionLabel(message.from.name, color: theme.accent.fg) }
                 .buttonStyle(.plain)
-                .help("Open \(message.from.name)")
+                .pitonTooltip("Open \(message.from.name)", tap: .containerTaps)
         } else {
             SectionLabel(message.from.name)
         }

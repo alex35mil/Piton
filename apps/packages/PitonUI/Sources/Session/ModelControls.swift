@@ -66,7 +66,7 @@ struct ModelControls: View {
                 icon: .robot)
         }
         .buttonStyle(PromptControl())
-        .help("Models")
+        .pitonTooltip("Models", tap: .containerTaps)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)
         } action: {

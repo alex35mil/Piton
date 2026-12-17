@@ -2,8 +2,8 @@ import PitonKit
 import SwiftUI
 
 /// Where a chat's conversation went on in a new session: a hairline either side of the new session's day and time, and
-/// why in a word ("cleared" in the accent color, "long conversation", "after 2 h"). On the Mac the tooltip says it in
-/// a sentence.
+/// why in a word ("cleared" in the accent color, "long conversation", "after 2 h"). Its tooltip (on a hover, a click, or
+/// a tap) says it in a sentence.
 struct RotationDivider: View {
     let rotation: RotationItem
     @Environment(\.theme) private var theme
@@ -24,7 +24,7 @@ struct RotationDivider: View {
             PitonDivider()
         }
         .padding(.vertical, theme.space.m)
-        .help(sentence)
+        .pitonTooltip(sentence)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(sentence)
     }
@@ -74,18 +74,7 @@ struct CarryOverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.space.s) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: typography.points(.label) * 0.9))
-                    SectionLabel(title)
-                }
-                .foregroundStyle(theme.dim)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            PitonDisclosure(isExpanded: $expanded) { SectionLabel(title) }
             if expanded {
                 ForEach(Array(carried.exchanges.enumerated()), id: \.offset) { _, exchange in
                     VStack(alignment: .leading, spacing: theme.space.xs) {
