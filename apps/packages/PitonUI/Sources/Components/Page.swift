@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// Where a settings page's title is: drawn by the page, at the top of its head (the Mac's on the traffic lights' row, the
+/// iPhone's above the lead), or in the system's navigation bar above it, where the container has one (the iPad's
+/// settings mode, beside its sidebar).
+enum PageTitlePlace {
+    case page, navigationBar
+}
+
+extension EnvironmentValues {
+    /// Where the pages below put their titles.
+    @Entry var pageTitlePlace = PageTitlePlace.page
+}
+
 /// One subsection a page can scroll to: its id (the section's `pageAnchor`) and its title, for a sidebar's rows or the
 /// page's chips.
 struct PageAnchor: Hashable, Identifiable {
@@ -25,6 +37,7 @@ struct PitonPage<Content: View>: View {
     /// The last subsection the page reported from scrolling, so reporting it doesn't scroll back to it.
     @State private var reported: String?
     @Environment(\.theme) private var theme
+    @Environment(\.pageTitlePlace) private var titlePlace
 
     init(
         _ title: String, lead: String? = nil, anchors: [PageAnchor] = [], selection: Binding<String?>? = nil,
@@ -76,7 +89,8 @@ struct PitonPage<Content: View>: View {
         }
         .background(theme.surface(.base).ignoresSafeArea())
         #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            // The page draws its own title on the phone: the bar keeps only its back button.
+            .barTitle(navigationTitle, phone: .inline)
         #else
             // The window has no title bar: the head's top row takes its place, under the traffic lights.
             .ignoresSafeArea(.container, edges: .top)
@@ -93,7 +107,10 @@ struct PitonPage<Content: View>: View {
                         Spacer(minLength: 0)
                     }
                 #else
-                    titleText
+                    switch titlePlace {
+                    case .page: titleText
+                    case .navigationBar: EmptyView()
+                    }
                 #endif
                 if let lead {
                     Text(lead)
@@ -127,6 +144,14 @@ struct PitonPage<Content: View>: View {
             PitonDivider().opacity(scrolled ? 1 : 0)
         }
         .background(theme.surface(.base))
+    }
+
+    /// The navigation bar's title: the page's where the bar carries it, else none (the page draws its own).
+    private var navigationTitle: String {
+        switch titlePlace {
+        case .page: ""
+        case .navigationBar: title
+        }
     }
 
     private var titleText: some View {

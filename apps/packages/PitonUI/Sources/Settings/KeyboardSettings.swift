@@ -76,7 +76,7 @@ public struct KeyboardSettings: View {
                 }
             }
         }
-        .navigationTitle("Keyboard")
+        .barTitle("Keyboard", phone: .inline)
         // An edit goes to the host: it needs the connection.
         .disabled(store.link != .connected)
         .onChange(of: store.link) { stopRecording() }

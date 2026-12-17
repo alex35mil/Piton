@@ -23,7 +23,7 @@ struct CredentialRefreshSheet: View {
     var body: some View {
         NavigationStack {
             PitonForm { content }
-                .navigationTitle("Refresh credentials")
+                .barTitle("Refresh Credentials", phone: .inline)
                 .toolbar { toolbar }
                 .task { await load() }
         }

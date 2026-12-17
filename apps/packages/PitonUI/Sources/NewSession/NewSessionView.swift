@@ -97,7 +97,7 @@ struct NewSessionView: View {
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
         }
-        .navigationTitle("New session")
+        .barTitle("New Session", phone: .large)
         .task { workers = (try? await store.projectWorkers(project)) ?? [] }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text
         // in the box with the error, to send again. Once only: `prompt` keeps its id across retargets.

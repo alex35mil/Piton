@@ -19,9 +19,8 @@ struct ChatView: View {
                 }
         #else
             ChatContent(store: store, chat: chat)
-                .navigationTitle(chat.name)
+                .barTitle(chat.name, phone: .inline)
                 .navigationSubtitle(project ?? "")
-                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {

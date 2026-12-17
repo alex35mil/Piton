@@ -94,7 +94,7 @@ struct SessionListView: View {
             .modalKeys()
         }
         .modalDismissal(isPresented: history != nil) { history = nil }
-        .navigationTitle("Sessions")
+        .barTitle("Sessions", phone: .large)
         #if os(iOS)
             // On the Mac, New Session is the window's own top row (`RootView`): the window has no toolbar.
             .toolbar {

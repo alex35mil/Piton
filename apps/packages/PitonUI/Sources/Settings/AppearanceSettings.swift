@@ -69,7 +69,7 @@ public struct AppearanceSettings: View {
                 }
             }
         }
-        .navigationTitle("Theme")
+        .barTitle("Theme", phone: .inline)
         .settingsProblems(store)
         .onAppear { imported = FontLibrary.importedFamilies() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.font], allowsMultipleSelection: true) { result in
@@ -249,7 +249,7 @@ struct FontList: View {
             }
         }
         .searchable(text: $query)
-        .navigationTitle(title)
+        .barTitle(title, phone: .inline)
         .onAppear { families = FontLibrary.availableFamilies() }
     }
 

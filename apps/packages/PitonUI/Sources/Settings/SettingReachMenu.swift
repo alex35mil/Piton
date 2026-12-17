@@ -5,18 +5,23 @@ import SwiftUI
 /// apply instead. Host and project settings: Shared (in the file dotfiles keep) or Local (this host only). Client
 /// settings: every device, or this device's sections; other devices' values are listed, each removable. The icon is dim
 /// while the value is the shared one, and lit when this row's differs. A setting no file sets has nothing to move, so
-/// its menu says so (`SettingReach`).
+/// its menu says so (`SettingReach`). The menu opens over the window below the icon, as a select's does (`WindowMenu`):
+/// Piton's menu, with no system chrome around it.
 struct SettingReachMenu: View {
     let store: Store
     let setting: Setting
-    @State private var open = false
     @State private var saving = false
+    /// The icon's frame in the window: the menu opens below it.
+    @State private var frame: CGRect = .zero
+    /// The menu this icon opened, while it's the window's.
+    @State private var shownID: UUID?
     @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
         let reach = SettingReach(setting, on: ClientDevice.current)
         Button {
-            open = true
+            show(reach)
         } label: {
             Group {
                 if saving {
@@ -38,10 +43,25 @@ struct SettingReachMenu: View {
         .help(Self.name(reach.current))
         .accessibilityLabel("Applies to: \(Self.name(reach.current))")
         .disabled(saving || !setting.editable)
-        .popover(isPresented: $open) {
-            menu(reach)
-                .presentationCompactAdaptation(.popover)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            frame = $0
+            if isShown { actions.menu?.anchor = $0 }
         }
+    }
+
+    private var isShown: Bool { shownID != nil && actions.menu?.id == shownID }
+
+    private func show(_ reach: SettingReach) {
+        let menu = WindowMenu(anchor: frame, side: .below, content: AnyView(menu(reach)))
+        shownID = menu.id
+        actions.menu = menu
+    }
+
+    private func close() {
+        if isShown { actions.menu = nil }
+        shownID = nil
     }
 
     private func menu(_ reach: SettingReach) -> some View {
@@ -76,14 +96,13 @@ struct SettingReachMenu: View {
             } else {
                 PitonMenuList(
                     entries: entries, title: setting.title, search: .never, width: .fitting(min: 220, max: 340),
-                    close: { open = false })
+                    close: close)
             }
         }
-        .environment(\.theme, theme)
     }
 
     private func choose(_ value: JSON, _ target: SettingTarget) {
-        open = false
+        close()
         saving = true
         Task {
             _ = await store.setSetting(setting.scope, setting.key, to: value, target: target)

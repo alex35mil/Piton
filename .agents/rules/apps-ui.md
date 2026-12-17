@@ -18,7 +18,9 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
 - **No default system chrome in a Piton surface:** no `.borderedProminent`/`.bordered` buttons, system `Menu` or
   `Picker` styles, `List`/`Form` default rows, `.toolbar` items drawn as the system's (Liquid Glass) buttons,
   `.navigationTitle` as a screen's title, or `ProgressView` spinners (`PitonSpinner` replaces them). System
-  presentation (a sheet, a popover) is fine; what's drawn in it is Piton's.
+  presentation (a sheet, a popover) is fine; what's drawn in it is Piton's. Where iOS shows a navigation bar, a
+  screen's title goes through `barTitle` (`Shared/NavigationTitle.swift`): left-aligned on the iPad, as each screen
+  chose on the iPhone. The iPad's settings pages put their title there too (`PageTitlePlace.navigationBar`).
 - **Missing a component? Build it first.** When a screen needs something the library doesn't have, add the component
   (or extend one) in `Components/`, themed by tokens, then use it. Never inline a one-off look in the screen.
 - **Touching a screen moves it on.** A change to a screen that still uses default chrome moves the part it touches onto

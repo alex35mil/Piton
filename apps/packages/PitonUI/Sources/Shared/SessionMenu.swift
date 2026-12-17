@@ -107,7 +107,7 @@ struct DeleteWorkerSheet: View {
                     Text(failed).foregroundStyle(theme.danger.fg).font(.caption)
                 }
             }
-            .navigationTitle("Delete worker")
+            .barTitle("Delete Worker", phone: .inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { done() }

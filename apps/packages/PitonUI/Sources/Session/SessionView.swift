@@ -69,13 +69,12 @@ extension View {
                 if let entry { HeadingMenu { SessionMenuItems(store: store, session: entry) } }
             }
         #else
-            self.navigationTitle(entry?.displayTitle ?? "Session")
+            // In the bar: a large title stays over the conversation's top and never collapses, since the conversation's
+            // scroll view isn't the one the navigation bar tracks.
+            self.barTitle(entry?.displayTitle ?? "Session", phone: .inline)
                 // Its project under the title, as the Mac's heading has it over: on the phone the title alone doesn't say
                 // where you are.
                 .navigationSubtitle(entry.map { SessionHeading.projectName($0.project) } ?? "")
-                // Inline: a large title stays over the conversation's top and never collapses, since the conversation's
-                // scroll view isn't the one the navigation bar tracks.
-                .navigationBarTitleDisplayMode(.inline)
                 .sessionToolbar(store: store, entry: entry, actions: actions)
         #endif
     }

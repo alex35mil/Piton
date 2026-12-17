@@ -680,7 +680,10 @@ struct HostAddressSection: View {
         var body: some View {
             SettingsPage(
                 section: section, store: store, connection: .device(host: $host, port: $port),
-                subsection: $subsection)
+                subsection: $subsection
+            )
+            // The split view's detail has a navigation bar: the section's title goes there, as in iPad Settings.
+            .environment(\.pageTitlePlace, .navigationBar)
         }
     }
 #endif

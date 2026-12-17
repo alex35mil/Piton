@@ -60,7 +60,7 @@ struct ProjectHistoryView: View {
                         .disabled(busy)
                 }
             }
-            .navigationTitle("\(name) history")
+            .barTitle("\(name) History", phone: .inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { done(nil) }
