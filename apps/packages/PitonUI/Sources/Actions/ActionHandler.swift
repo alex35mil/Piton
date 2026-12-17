@@ -867,4 +867,26 @@ extension View {
     func keymapContext(_ context: KeymapContext) -> some View {
         focusedValue(\.keymapContext, context)
     }
+
+    /// Runs `perform` with the request's new value each time a key asks for it (`request` changes), if the screen this
+    /// view is in is in front then: the window's own box is still there under the floating chat. Only the request
+    /// changing runs it: a modal opening or closing over the box doesn't.
+    func onPromptRequest<Request: Equatable>(
+        _ request: KeyPath<PromptRequests, Request>, perform: @escaping (Request) -> Void
+    ) -> some View {
+        modifier(PromptRequestHandler(request: request, perform: perform))
+    }
+}
+
+private struct PromptRequestHandler<Request: Equatable>: ViewModifier {
+    let request: KeyPath<PromptRequests, Request>
+    let perform: (Request) -> Void
+    @Environment(ActionHandler.self) private var actions
+    @Environment(\.inModal) private var inModal
+
+    func body(content: Content) -> some View {
+        content.onChange(of: actions.promptRequests[keyPath: request]) { _, now in
+            if actions.isFront(inModal) { perform(now) }
+        }
+    }
 }

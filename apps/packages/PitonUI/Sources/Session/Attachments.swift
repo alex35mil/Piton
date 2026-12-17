@@ -114,14 +114,13 @@ struct AttachmentsRow: View {
     }
 }
 
-/// The + button: the system's file picker for images, several at once. `opening` changes when a key asks for it
-/// (`attach_images`).
+/// The + button: the system's file picker for images, several at once. The key (`attach_images`) opens it too, in the
+/// box in front.
 ///
 /// On iOS + asks where from first, in a Piton menu: the photo library (the system's photo picker, which needs no access
 /// to the library: it hands over only what's picked) or Files. The Mac opens the file picker at once.
 struct AttachButton: View {
     let images: DraftImages
-    var opening = 0
     @State private var picking = false
     #if os(iOS)
         @State private var choosingPhotos = false
@@ -134,7 +133,7 @@ struct AttachButton: View {
         Button("Attach images", systemImage: "plus") { start() }
             .buttonStyle(PromptControl(kind: .icon))
             .help("Attach images")
-            .onChange(of: opening) { start() }
+            .onPromptRequest(\.images) { _ in start() }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.image], allowsMultipleSelection: true) {
                 result in
                 guard case .success(let urls) = result else { return }

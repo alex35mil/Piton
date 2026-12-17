@@ -46,7 +46,6 @@ struct ModelControls: View {
     /// The open dialog, while it's the window's menu.
     @State private var dialog: ModelDialog?
     @Environment(ActionHandler.self) private var actions
-    @Environment(\.inModal) private var inModal
 
     enum Load: Equatable {
         case idle
@@ -74,9 +73,8 @@ struct ModelControls: View {
             frame = $0
             if isShown { actions.menu?.anchor = $0 }
         }
-        .onChange(of: actions.promptRequests.models) { _, opening in
-            // Only the box in front: the window's own is still there under the floating chat.
-            guard let place = opening.place, actions.isFront(inModal) else { return }
+        .onPromptRequest(\.models) { opening in
+            guard let place = opening.place else { return }
             open(at: place)
         }
         // The open dialog follows the list as it loads, the choice as it changes, and the session's own state.
