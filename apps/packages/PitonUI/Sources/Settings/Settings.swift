@@ -123,7 +123,8 @@ struct SettingsSidebar: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(groups, id: \.title) { group in
                     SectionLabel(group.title)
-                        .padding(.horizontal, theme.space.m)
+                        // At the rows' symbols.
+                        .padding(.horizontal, theme.length("row.inset") + theme.length("row.padding.horizontal"))
                         .padding(.top, theme.space.m)
                         .padding(.bottom, theme.space.xs)
                     ForEach(group.sections) { info in
@@ -144,6 +145,8 @@ struct SettingsSidebar: View {
             }
             .padding(.bottom, theme.space.m)
         }
+        // No scroller's strip beside the rows (a mouse shows one always): the list still scrolls.
+        .scrollIndicators(.never)
         .background(theme.surface(.base).ignoresSafeArea())
         .focusable()
         .focused($focused)
@@ -163,7 +166,8 @@ struct SettingsSidebar: View {
                 .foregroundStyle(current ? theme.accent.fg : theme.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, theme.space.m + theme.typography.points(.body) * 1.25 + theme.space.m)
+                // Under its section's name, not its symbol.
+                .padding(.leading, theme.rowTitleLeading)
                 .padding(.trailing, theme.space.m)
                 .padding(.vertical, 3)
                 .contentShape(Rectangle())
@@ -197,8 +201,11 @@ struct SettingsSidebar: View {
     }
 }
 
-/// Settings as a sidebar of sections with the chosen one beside it, as in System Settings. `content` is a section's
-/// page, given the subsection to scroll to.
+/// Settings as a sidebar of sections with the chosen one beside it, as in System Settings: the Mac's Settings window. The
+/// sidebar is laid out at `sidebarWidth` beside the page, not in a split view: the window has nothing a split view adds
+/// (collapsing, resizing columns), and the split view took the column's width only as a preference, narrowing it until
+/// names were cut off. `content` is a section's page, given the subsection to scroll to; it keeps a navigation stack for
+/// the pages a section pushes (the theme's font picker).
 struct SettingsSplit<Content: View>: View {
     let sections: [SettingsSectionInfo]
     let sidebarWidth: CGFloat
@@ -208,7 +215,7 @@ struct SettingsSplit<Content: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
                 #if os(macOS)
                     // The window has no title bar: the sidebar's top row is the traffic lights' room, and drags the
@@ -217,20 +224,18 @@ struct SettingsSplit<Content: View>: View {
                 #endif
                 SettingsSidebar(sections: sections, anchors: anchors, selection: $selection)
             }
-            .background(theme.surface(.base).ignoresSafeArea())
-            #if os(macOS)
-                .ignoresSafeArea(.container, edges: .top)
-            #endif
-            .navigationSplitViewColumnWidth(sidebarWidth)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
+            .frame(width: sidebarWidth)
+            .background(theme.surface(.base))
+            PitonDivider(axis: .vertical)
             NavigationStack {
                 content(selection.section, $selection.subsection)
                     .id(selection.section)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationSplitViewStyle(.balanced)
+        .background(theme.surface(.base).ignoresSafeArea())
         #if os(macOS)
+            .ignoresSafeArea(.container, edges: .top)
             // No title and no toolbar band: the page draws its own title on the traffic lights' row.
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -574,9 +579,10 @@ struct HostAddressSection: View {
             ) { section, subsection in
                 SettingsPage(section: section, store: store, connection: connection, subsection: subsection)
             }
-            // A fixed width (taller is fine), as System Settings has; the scene sizes the window to it.
+            // A fixed width (taller is fine), as System Settings has; the scene sizes the window to it. A window sized to
+            // its content opens at its minimum height, so the minimum is the height it should open at.
             .frame(width: Self.width)
-            .frame(minHeight: 460, idealHeight: 620)
+            .frame(minHeight: Self.minHeight)
             // Esc closes the window, as in System Settings. It arrives as the responder chain's cancel, so a field
             // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first.
             .onExitCommand { dismiss() }
@@ -591,6 +597,8 @@ struct HostAddressSection: View {
         /// System Settings' window and sidebar widths (macOS 13 and later).
         private static let width: CGFloat = 715
         private static let sidebarWidth: CGFloat = 215
+        /// Tall enough for the sidebar's sections and a page's first subsections.
+        private static let minHeight: CGFloat = 640
     }
 #endif
 

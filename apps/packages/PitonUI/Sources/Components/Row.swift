@@ -90,7 +90,7 @@ struct PitonRow<Trailing: View>: View {
             if let systemImage {
                 Image(systemName: systemImage)
                     .foregroundStyle(selected ? theme.accent.fg : theme.secondary)
-                    .frame(width: theme.typography.points(.body) * 1.25)
+                    .frame(width: theme.rowSymbolWidth)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(marked(title, highlight))
@@ -175,6 +175,17 @@ enum RowHover: Equatable {
         case .resting(let entered): location == entered ? self : .moving
         case .moving: .moving
         }
+    }
+}
+
+extension Theme {
+    /// A row's symbol column (`PitonRow`'s `systemImage`).
+    var rowSymbolWidth: CGFloat { typography.points(.body) * 1.25 }
+
+    /// Where a row's title starts, from the list's edge: the row's inset and padding, its symbol column, and the gap
+    /// after it. Rows nested under one (a settings section's subsections) line up their text here.
+    var rowTitleLeading: CGFloat {
+        length("row.inset") + length("row.padding.horizontal") + rowSymbolWidth + space.m
     }
 }
 
