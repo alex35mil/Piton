@@ -98,6 +98,9 @@ struct PitonMenuList: View {
         case fitting(min: CGFloat, max: CGFloat)
         /// A given width: a page of a dialog as wide as its other pages.
         case fixed(CGFloat)
+
+        /// A few actions on one thing (a card's `…`, a right-click): as wide as its widest entry, never much wider.
+        static var actions: MenuWidth { .fitting(min: 200, max: 320) }
     }
 
     private var searchable: Bool {

@@ -43,7 +43,7 @@ extension View {
         /// Opens the menu with its corner at `point` (in the view, from its top-leading corner).
         private func open(at point: CGPoint) {
             let anchor = CGRect(x: frame.minX + point.x, y: frame.minY + point.y, width: 0, height: 0)
-            let list = PitonMenuList(entries: entries, close: { actions.menu = nil })
+            let list = PitonMenuList(entries: entries, width: .actions, close: { actions.menu = nil })
             actions.menu = WindowMenu(anchor: anchor, side: .below, content: AnyView(list))
         }
     }

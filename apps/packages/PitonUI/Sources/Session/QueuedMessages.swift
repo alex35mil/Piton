@@ -105,10 +105,6 @@ private struct QueuedMessageView: View {
             // Its hit room reaches into the card's padding: the symbol sits at the padding's edge, as the badge does.
             Button("Actions", systemImage: "ellipsis") { openMenu() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
-                .pitonTooltip(
-                    message.sendable ? "Edit, send now, switch, or remove" : "Edit, switch, or remove",
-                    tap: .containerTaps
-                )
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .global)
@@ -160,7 +156,7 @@ private struct QueuedMessageView: View {
     }
 
     private func openMenu() {
-        let list = PitonMenuList(entries: menuEntries, close: { actions.menu = nil })
+        let list = PitonMenuList(entries: menuEntries, width: .actions, close: { actions.menu = nil })
         actions.menu = WindowMenu(anchor: frame, side: .below, content: AnyView(list))
     }
 }

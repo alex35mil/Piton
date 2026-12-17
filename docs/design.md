@@ -2175,8 +2175,8 @@ line and the send button sends. The queue ("The queue") shows after the conversa
 "Queued · N" divider ("Paused · N" in `queued.paused.color` after an abort), then each message with a dashed outline
 (`queued.border.color`, `queued.border.dash`), no fill, its text in `queued.text.color`, and its Steer or Follow-up
 badge with a short state (next turn, after this run, paused). Its menu has Edit, Send Now (only while the agent is
-idle: the state's `sendable`), Switch, and Remove, behind its ⋯ button and, on the Mac, a right-click on the card (Piton's
-menu at the pointer, `pitonContextMenu`); the one open in the prompt box shows `bubble.and.pencil` in the menu's place,
+idle: the state's `sendable`), Switch, and Remove, behind its ⋯ button (no tooltip) and, on the Mac, a right-click on the
+card (Piton's menu at the pointer, `pitonContextMenu`), as wide as its widest entry (`MenuWidth.actions`); the one open in the prompt box shows `bubble.and.pencil` in the menu's place,
 a plain indicator. Images show as thumbnails under a count
 (`photo.on.rectangle.angled`, "N images"); pi's notes for the model about resizing or converting an image (`[Image:
 original WxH, displayed at …]`) are hidden. A clicked image opens at its natural size in points (pixels over the
