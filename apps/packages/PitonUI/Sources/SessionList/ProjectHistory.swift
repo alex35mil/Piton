@@ -19,8 +19,8 @@ struct ProjectHistoryView: View {
     @State private var busy = false
     /// Whether the first page came (or failed).
     @State private var loaded = false
-    /// The entry the delete confirmation asks about.
-    @State private var deleting: ProjectHistoryEntry?
+    /// The delete confirmation, over the sheet (the window's dialog would be behind it).
+    @State private var dialog: ModalDialog?
     @Environment(\.typography) private var typography
 
     var body: some View {
@@ -50,7 +50,7 @@ struct ProjectHistoryView: View {
                         case .archived:
                             EmptyView()
                         }
-                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = session }
+                        Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete(session) }
                             .labelStyle(.iconOnly)
                             .disabled(busy)
                     }
@@ -67,23 +67,30 @@ struct ProjectHistoryView: View {
                 }
             }
             .task { await load(more: false) }
-            .alert(
-                deleting?.deleteQuestion ?? "",
-                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                presenting: deleting
-            ) { session in
-                Button("Delete", role: .destructive) { Task { await delete(session) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { session in
-                Text(
-                    "\(session.title.map { "“\($0)”" } ?? "It") and its conversation are deleted for good. "
-                        + "This can't be undone.")
-            }
         }
+        .modalDialog(dialog)
         // A sheet sizes to its content on the Mac, and a List has none of its own: without a size it shows empty.
         #if os(macOS)
             .frame(minWidth: 480, idealWidth: 560, minHeight: 360, idealHeight: 520)
         #endif
+    }
+
+    /// Asks before deleting `session` for good, over the sheet.
+    private func confirmDelete(_ session: ProjectHistoryEntry) {
+        let close = { dialog = nil }
+        dialog = ModalDialog(
+            PitonDialog(
+                title: session.deleteQuestion,
+                message: "\(session.title.map { "“\($0)”" } ?? "It") and its conversation are deleted for good. "
+                    + "This can't be undone.",
+                actions: [
+                    DialogAction(title: "Delete", role: .danger, primary: true) {
+                        close()
+                        Task { await delete(session) }
+                    }
+                ],
+                content: EmptyView(), cancel: close),
+            cancel: close)
     }
 
     private func row(_ session: ProjectHistoryEntry) -> some View {

@@ -60,7 +60,7 @@ struct CommandQuestionCard: View {
                 }
             }
             PitonSegmented(
-                selection: $runtime, options: [(.sandbox, "In the sandbox"), (.host, "On the host")]
+                selection: $runtime, options: [(.sandbox, "In Sandbox"), (.host, "On Host")]
             )
             .accessibilityLabel("Where it runs")
             Text(question.wording.text(runtime))
@@ -86,15 +86,15 @@ struct CommandQuestionCard: View {
                 }
             }
             HStack {
-                Button(runtime == .host ? "Run once on the host" : "Allow once") { decide(.once(runtime)) }
+                Button(runtime == .host ? "Run Once on Host" : "Allow Once") { decide(.once(runtime)) }
                     .buttonStyle(PitonButton(.filled, role: role))
-                Button("For this session") { decide(.session(runtime)) }
+                Button("For This Session") { decide(.session(runtime)) }
                     .buttonStyle(PitonButton(.outline, role: role))
                 Button("Deny") { decide(.deny) }
                     .buttonStyle(PitonButton(.outline, role: .quiet))
             }
             DashedRule()
-            SectionLabel(runtime == .host ? "Always run on the host" : "Always allow in the sandbox")
+            SectionLabel(runtime == .host ? "Always run on host" : "Always allow in sandbox")
             HStack {
                 PitonTextField("Pattern", text: $pattern, mono: true)
                 if pattern != question.suggestedPattern {
@@ -104,9 +104,9 @@ struct CommandQuestionCard: View {
             }
             Text("`*` matches any text.").font(typography.content(.footnote)).foregroundStyle(theme.dim)
             HStack {
-                PitonSegmented(selection: $scope, options: [(.project, "This project"), (.global, "Everywhere")])
+                PitonSegmented(selection: $scope, options: [(.project, "This Project"), (.global, "Everywhere")])
                     .accessibilityLabel("Where it's saved")
-                Button("Save and run") { decide(.always(runtime, scope: scope, pattern: pattern)) }
+                Button("Save and Run") { decide(.always(runtime, scope: scope, pattern: pattern)) }
                     .buttonStyle(PitonButton(.outline, role: role))
                     .disabled(pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

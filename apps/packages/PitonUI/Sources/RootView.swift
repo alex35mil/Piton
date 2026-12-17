@@ -171,24 +171,6 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
-        .stopSessionConfirmation(store: store, actions: actions, session: $actions.stopping)
-        .modalDismissal(isPresented: actions.stopping != nil) { actions.stopping = nil }
-        .renameSessionPrompt(store: store, actions: actions, session: $actions.renaming)
-        .modalDismissal(isPresented: actions.renaming != nil) { actions.renaming = nil }
-        .deleteSessionConfirmation(store: store, actions: actions, session: $actions.deleting)
-        .modalDismissal(isPresented: actions.deleting != nil) { actions.deleting = nil }
-        .sheet(item: $actions.deletingWorker) { worker in
-            DeleteWorkerSheet(store: store, worker: worker, current: actions.selection) {
-                actions.deletingWorker = nil
-            }
-            .modalKeys()
-        }
-        .modalDismissal(isPresented: actions.deletingWorker != nil) { actions.deletingWorker = nil }
-        .sheet(isPresented: $actions.refreshingCredentials) {
-            CredentialRefreshSheet(store: store) { actions.refreshingCredentials = false }
-                .modalKeys()
-        }
-        .modalDismissal(isPresented: actions.refreshingCredentials) { actions.refreshingCredentials = false }
         // The memory editor on the iPhone: a sheet (elsewhere a panel over the window, after the floating chat's).
         .sheet(
             item: Binding(
@@ -255,7 +237,7 @@ public struct RootView: View {
         .windowTooltip(actions.tooltip)
         // A question over everything (the trust question, a new worker's protected files): over the sidebar and any
         // picker too.
-        .windowDialog(actions.dialog)
+        .modalDialog(actions.dialog)
         #if os(iOS)
             // Over the whole app, without a sheet: the conversation shows through as a swipe down fades the backdrop.
             .overlay {

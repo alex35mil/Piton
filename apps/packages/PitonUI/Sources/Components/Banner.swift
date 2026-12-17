@@ -57,7 +57,7 @@ struct PitonBanner: View {
 
     private func content(color: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
-            Image(systemName: systemImage ?? Self.symbol(role))
+            Image(systemName: systemImage ?? role.symbol)
                 .foregroundStyle(color)
             Text(text)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,15 +68,6 @@ struct PitonBanner: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
             }
-        }
-    }
-
-    private static func symbol(_ role: Role) -> String {
-        switch role {
-        case .danger: "exclamationmark.octagon"
-        case .warning: "exclamationmark.triangle"
-        case .success: "checkmark.circle"
-        case .accent, .info, .quiet: "info.circle"
         }
     }
 }

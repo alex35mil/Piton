@@ -6,25 +6,27 @@ import SwiftUI
 
 /// Piton's text field: the theme's field surface and shape, with a focus ring while it has focus. `axis: .vertical`
 /// grows with its text (`lines` bounds it), then scrolls (`scrollsOverflow`). Monospaced with `mono`, for patterns and
-/// commands.
+/// commands. With `focusOnAppear`, it takes keyboard focus when it appears (a dialog's only field).
 struct PitonTextField: View {
     let placeholder: String
     @Binding var text: String
     var axis: Axis = .horizontal
     var lines: ClosedRange<Int> = 1...1
     var mono = false
+    var focusOnAppear = false
     @FocusState private var focused: Bool
     @Environment(\.theme) private var theme
 
     init(
         _ placeholder: String, text: Binding<String>, axis: Axis = .horizontal, lines: ClosedRange<Int> = 1...1,
-        mono: Bool = false
+        mono: Bool = false, focusOnAppear: Bool = false
     ) {
         self.placeholder = placeholder
         _text = text
         self.axis = axis
         self.lines = lines
         self.mono = mono
+        self.focusOnAppear = focusOnAppear
     }
 
     var body: some View {
@@ -36,6 +38,12 @@ struct PitonTextField: View {
             .focused($focused)
             .scrollsOverflow(axis == .vertical)
             .fieldSurface(focused: focused)
+            .task {
+                guard focusOnAppear else { return }
+                // The field joins the window a moment after it appears.
+                await Task.yield()
+                focused = true
+            }
     }
 }
 

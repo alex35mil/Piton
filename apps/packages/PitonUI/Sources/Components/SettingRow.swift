@@ -8,6 +8,8 @@ enum SettingTrailing<Control: View> {
     case value(String)
     /// A row that opens something: an optional value, then a chevron; `open` runs on a click or tap anywhere on the row.
     case navigation(String?, open: () -> Void)
+    /// Nothing: a row that only names something (a worker, a session a dialog lists).
+    case none
 }
 
 /// A note under a row's label: something to fix, or a change waiting for something.
@@ -16,6 +18,8 @@ enum SettingNote: Hashable {
     case warning(String)
     /// A change that applies once the daemon restarts.
     case restartPending
+    /// A line of detail: in a role's color, or dim with none.
+    case note(String, Role?)
 }
 
 /// A settings row: a leading symbol (optional), a label with an optional description and notes under it, the trailing
@@ -52,7 +56,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
         case .navigation(_, let open):
             Button(action: open) { row }
                 .buttonStyle(.plain)
-        case .control, .value:
+        case .control, .value, .none:
             row
         }
     }
@@ -113,6 +117,11 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                     Text("Restart the daemon to apply")
                         .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.warning.fg)
+                case .note(let text, let role):
+                    Text(text)
+                        .font(theme.typography.content(.settings(.detail)))
+                        .foregroundStyle(role?.colors(theme).fg ?? theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -141,6 +150,8 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                     .font(.system(size: theme.typography.points(.settings(.detail)), weight: .semibold))
                     .foregroundStyle(theme.dim)
             }
+        case .none:
+            EmptyView()
         }
     }
 
@@ -179,5 +190,10 @@ extension PitonSettingRow where Control == EmptyView, Scope == EmptyView {
     ) {
         self.init(
             title, description: description, symbol: symbol, trailing: .navigation(value, open: open), scope: nil)
+    }
+
+    /// A row that only names something, with its notes.
+    init(_ title: String, description: String? = nil, symbol: PitonSymbol? = nil, notes: [SettingNote] = []) {
+        self.init(title, description: description, symbol: symbol, notes: notes, trailing: .none, scope: nil)
     }
 }

@@ -2,8 +2,8 @@ import PitonKit
 import SwiftUI
 
 /// Runs the window's actions (`AppAction`): menus, the command palette, buttons, and shortcuts all go through
-/// `perform`. Owns the window state those actions change (the selected session, the new-session sheet, the stop
-/// confirmation, the palette) and the key matching: the focus path and the pending sequence. `RootView` creates one and
+/// `perform`. Owns the window state those actions change (the selected session, the new-session flow, the window's
+/// dialog, the palette) and the key matching: the focus path and the pending sequence. `RootView` creates one and
 /// publishes it to the menus (`focusedSceneValue`) and its views (the environment).
 @MainActor
 @Observable
@@ -27,22 +27,12 @@ public final class ActionHandler {
     var contextShown = false
     /// The new-session flow's picker, while it's shown: the project it starts on.
     var picking: PickerStart?
-    /// The session the stop confirmation asks about.
-    var stopping: SessionEntry?
-    /// The session the rename field is for.
-    var renaming: SessionEntry?
-    /// The session the delete confirmation asks about.
-    var deleting: SessionEntry?
-    /// The worker the delete confirmation is for: its path.
-    var deletingWorker: WorkerToDelete?
-    /// The Refresh Credentials sheet is open.
-    var refreshingCredentials = false
     /// The chat whose memory editor is open.
     var editingMemory: ChatEntry?
     /// The floating chat over the window, while it's open: the chat it shows.
     var floating: ChatID?
-    /// The dialog over the whole window, while one is open (`.windowDialog` draws it).
-    var dialog: WindowDialog?
+    /// The dialog over the whole window, while one is open (`.modalDialog` draws it).
+    var dialog: ModalDialog?
     /// A select's open menu, over the whole window (`.windowMenu` draws it).
     var menu: WindowMenu?
     /// The tooltip shown, over the whole window (`.windowTooltip` draws it).
@@ -300,8 +290,8 @@ public final class ActionHandler {
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
             .runCommand:
             activePicker?.model.run(action)
-        case .renameSession: renaming = selectedStandaloneSession
-        case .stopSession: stopping = activeSession
+        case .renameSession: if let session = selectedStandaloneSession { rename(session) }
+        case .stopSession: if let session = activeSession { confirmStop(session) }
         case .clearContext: if let chat = selectedChat { confirmClear(chat) }
         case .editChatMemory: editingMemory = selectedChat
         case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
@@ -310,7 +300,7 @@ public final class ActionHandler {
         case .openParentChat: floating = store.parentChat(for: floatingFocus)
         case .switchFloatingChat: switchingFloatingChat = true
         case .openFloatingChatInWindow: openFloatingInWindow()
-        case .refreshCredentials: refreshingCredentials = true
+        case .refreshCredentials: refreshCredentials()
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
         case .selectNextSession: moveSelection(by: 1)
@@ -414,38 +404,81 @@ public final class ActionHandler {
         reportFailure(title, message: String(describing: error))
     }
 
-    /// Says in the window's dialog that a request didn't happen: the daemon's refusal.
+    /// Says in the window's dialog that a request didn't happen: the daemon's refusal. Its only button closes it.
     func reportFailure(_ title: String, message: String) {
-        showDialog(title: title, message: message, actions: [])
+        showDialog(title: title, message: message, actions: [], dismiss: "Close")
     }
 
-    /// A message in the window's dialog, with `actions` beside Cancel.
-    private func showDialog(title: String, message: String, actions: [DialogAction]) {
+    /// A message in the window's dialog, with `actions` beside its dismissing button (`dismiss`).
+    private func showDialog(title: String, message: String, actions: [DialogAction], dismiss: String = "Cancel") {
         let close: () -> Void = { [weak self] in self?.dialog = nil }
-        dialog = WindowDialog(
-            PitonDialog(title: title, message: message, actions: actions, content: EmptyView(), cancel: close),
+        dialog = ModalDialog(
+            PitonDialog(
+                title: title, message: message, actions: actions, content: EmptyView(),
+                cancel: DialogCancel(title: dismiss, run: close)),
             cancel: close)
     }
 
-    /// Asks before stopping a session other than the active one (a list row's menu): the same confirmation.
+    /// The window's dialog showing `content`, closed by its cancel, Esc, ⌘W, or a click outside.
+    private func showDialog<Content: View>(_ content: (_ close: @escaping () -> Void) -> Content) {
+        let close: () -> Void = { [weak self] in self?.dialog = nil }
+        dialog = ModalDialog(content(close), cancel: close)
+    }
+
+    /// Asks before stopping a session (the active one, or a list row's): it stops for every client attached to it,
+    /// pi.nvim included; the conversation stays in its file and can be resumed.
     func confirmStop(_ session: SessionEntry) {
-        stopping = session
+        let store = store
+        showDialog(
+            title: "Stop this session?",
+            message: "\(session.quotedTitle) stops for every client attached to it, Neovim included. "
+                + "The session stays in the list, stopped, and resumes where it left off.",
+            actions: [
+                DialogAction(title: "Stop Session", role: .danger, primary: true) { [weak self] in
+                    self?.dialog = nil
+                    self?.run("Session didn't stop") { try await store.stopSession(session.key) }
+                }
+            ])
     }
 
-    /// Renames a session other than the selected one (a list row's menu).
+    /// Asks for a session's new title. Any session the host keeps can be renamed, in any state; a live one's pi gets the
+    /// name too.
     func rename(_ session: SessionEntry) {
-        renaming = session
+        let store = store
+        showDialog { close in
+            RenameSessionDialog(session: session, close: close) { [weak self] title in
+                close()
+                self?.run("Rename didn't run") { try await store.rename(session.key, title: title) }
+            }
+        }
     }
 
-    /// Asks before deleting a session for good.
+    /// Asks before deleting a session for good: its record and pi's conversation file.
     func confirmDelete(_ session: SessionEntry) {
-        deleting = session
+        let store = store
+        showDialog(
+            title: "Delete this session?",
+            message: "\(session.quotedTitle) and its conversation are deleted for good. This can't be undone.",
+            actions: [
+                DialogAction(title: "Delete Session", role: .danger, primary: true) { [weak self] in
+                    self?.dialog = nil
+                    self?.run("Session wasn't deleted") { try await store.deleteSession(session.key) }
+                }
+            ])
     }
 
     /// Opens the worker deletion's confirmation for the worker a session runs in.
     func confirmDeleteWorker(of session: SessionEntry) {
         guard let workspace = session.workspace, case .worker = session.checkout else { return }
-        deletingWorker = WorkerToDelete(path: workspace)
+        let current = selection
+        showDialog { [store] close in
+            DeleteWorkerDialog(store: store, path: workspace, current: current, done: close)
+        }
+    }
+
+    /// Opens Refresh Credentials.
+    func refreshCredentials() {
+        showDialog { [store] close in CredentialRefreshDialog(store: store, done: close) }
     }
 
     /// Opens the new-session flow on `project`.
@@ -832,12 +865,6 @@ struct ModalKeyButtons: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-}
-
-/// A worker whose deletion is being confirmed.
-struct WorkerToDelete: Identifiable, Hashable {
-    let path: String
-    var id: String { path }
 }
 
 /// Whether Settings is recording a shortcut: the app's shortcuts are suspended meanwhile, so a bound chord reaches
