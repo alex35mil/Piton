@@ -51,7 +51,7 @@ struct SessionListView: View {
                     // The project's chat, its threads under it (a stopped one is in History).
                     ForEach(project.chatLines { !$0.isStopped }) { line in groupLine(line) }
                     ForEach(project.drafts) { draft in draftRow(draft) }
-                    let stopped = project.checkouts.flatMap(\.sessions).filter(\.isStopped)
+                    let stopped = project.sessions.filter(\.isStopped)
                     ForEach(actions.shownRows(in: project)) { projectRow in
                         switch projectRow {
                         case .session(let session): row(session)

@@ -522,7 +522,7 @@ private let decoder = JSONDecoder()
     #expect(try #require(json["none"]).decode(CredentialRefresh.self) == .none)
 }
 
-@Test func groupsSessionsByProjectWithClonesAfterTheSource() throws {
+@Test func groupsSessionsByProjectNewestFirstAcrossCheckouts() throws {
     /// A session in `project`, its checkout `checkout` (`nil`: the source checkout, else a worker's name), in `state`.
     /// Its kind is the checkout's, as the daemon decides it; `thread: false` keeps one at the source a session, as
     /// these older cases were written.
@@ -570,22 +570,35 @@ private let decoder = JSONDecoder()
         groups.map(\.name) == ["app", "new", "site.workers"],
         "by name, whatever their states; a project with only a draft is listed too")
     let app = groups[0]
-    #expect(app.checkouts.map(\.checkout) == [.source, .worker(name: "add"), .worker(name: "fix")])
-    #expect(app.checkouts[0].sessions.map(\.key) == [6, 5, 1], "newest first, whatever their states")
+    #expect(app.sessions.map(\.key) == [6, 5, 3, 2, 1], "newest first, whatever their states or checkouts")
     #expect(app.sessionCount == 5)
-    #expect(
-        app.rows.map(\.id) == app.checkouts.flatMap(\.sessions).map { "session:\($0.key)" }, "no groups: one row each")
+    #expect(app.rows.map(\.id) == app.sessions.map { "session:\($0.key)" }, "no groups: one row each")
     #expect(app.waiting == ProjectGroup.Waiting())
     #expect(groups[2].waiting == ProjectGroup.Waiting(needsInput: 1, failed: 0), "a session needing input")
     #expect(groups[1].drafts.map(\.text) == ["later"])
     #expect(groups[1].sessionCount == 1)
-    // States changing move nothing: the same sessions, every one now needing input or stopped, keep their places.
-    // A daemon group: Epic #10, headed by its chat 7, with its own earlier session 1, a Task's session 2, and parent
-    // Task #20 (no chat) holding its own session 3 and its subtask's session 4, nested. It gathers where its first
-    // session is; each session appears once.
+
     let task = SessionGroup(
         parent: .init(id: "github:me/app#20", reference: "#20", title: "API", kind: .task), chat: nil,
         children: [.session(3), .session(4)])
+    // Creating a worker moves neither the session nor a group placed by that session.
+    let pending = try session(
+        4, "/p/app", nil,
+        [
+            "checkout": .object(["kind": .string("new_worker")]),
+            "state": .string("creating"), "run": .string("first"), "step": .string("worker"),
+        ])
+    for subtask in [pending, try session(4, "/p/app", "zeta", live("idle"))] {
+        let sessions = [
+            try session(3, "/p/app", "rollout", live("idle")), subtask,
+            try session(5, "/p/app", "fix", live("working")),
+        ]
+        #expect(Store.group(sessions)[0].rows.map(\.id) == ["session:5", "session:4", "session:3"])
+        #expect(Store.group(sessions, groups: [task])[0].rows.map(\.id) == ["session:5", "group:github:me/app#20"])
+    }
+
+    // Epic #10, headed by its chat 7, with its own earlier session 1, a Task's session 2, and parent Task #20
+    // (no chat) holding its own session 3 and its subtask's session 4. Each session appears once.
     let epic = SessionGroup(
         parent: .init(id: "github:me/app#10", reference: "#10", title: "Rollout", kind: .epic), chat: 7,
         children: [.session(1), .session(2), .group(task)])
@@ -665,11 +678,11 @@ private let decoder = JSONDecoder()
     ])
     #expect(later[2].waiting == ProjectGroup.Waiting(needsInput: 1, failed: 1), "each reason counted apart")
     #expect(later.map(\.name) == ["app", "site.workers", "zed"])
-    #expect(later[0].checkouts[0].sessions.map(\.key) == [6, 5, 1])
+    #expect(later[0].sessions.map(\.key) == [6, 5, 1])
     #expect(later[0].waiting.needsInput == 1)
     #expect(later[0].waiting.failed == 0)
 
-    // Threads sit under the project's chat, newest first, apart from the checkouts' sessions: the chat's row opens their
+    // Threads sit under the project's chat, newest first, apart from the other sessions: the chat's row opens their
     // group, its rail turning into the last. A stopped one isn't shown; with none shown, the chat's row stands alone.
     let threaded = Store.group(
         [
@@ -679,7 +692,7 @@ private let decoder = JSONDecoder()
             try session(4, "/p/app", nil, live("needs_input"), thread: true),
         ], chats: [projectChat])[0]
     #expect(threaded.threads.map(\.key) == [4, 3, 1])
-    #expect(threaded.checkouts.flatMap(\.sessions).map(\.key) == [2])
+    #expect(threaded.sessions.map(\.key) == [2])
     #expect(threaded.sessionCount == 4)
     #expect(threaded.waiting.needsInput == 1, "a thread waiting counts")
     let shown = threaded.chatLines { $0.state != .stopped }
