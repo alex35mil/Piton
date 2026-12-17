@@ -764,6 +764,8 @@ CLAUDE_CODE_OAUTH_TOKEN = { provider = "op", value = "op://Agent/claude-token/cr
 [proxy]
 egress = "permissive"   # fnox's default, "strict", refuses every host without a rule: pi's model provider,
                         # web fetches, installs. Use strict with `allow_domains` if you want an allowlist.
+max_body_bytes = 128000000   # 128 MB, Anthropic's own limit. fnox's default, 10 MiB, fails sessions with
+                             # screenshots (below).
 
 [[proxy.rules]]
 secret = "GITHUB_PERSONAL_ACCESS_TOKEN"
@@ -843,6 +845,14 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
 > `pi-claude-code` preset's `login = "keychain"`; the refusal names what opened it. With the Claude token behind the
 > proxy, the sandbox doesn't need it. Git over HTTPS authenticates through the keychain, so
 > with it closed, the sandbox's Git (an agent's, and worker updates) fetches over SSH.
+
+> [!WARNING]
+> **Raise fnox's request size cap.** fnox holds every request to a host with a rule in memory and refuses one larger
+> than `max_body_bytes` under `[proxy]`: 10 MiB by default. A model request carries the whole conversation, and each
+> screenshot in it adds about 200 KB while counting as only 1-2k tokens, so a session with a few dozen images fails
+> with `413: request body is larger than the 10 MiB limit` long before pi compacts it, and every later request fails
+> the same way. Set `max_body_bytes` to your provider's own limit (`128000000`, 128 MB, for Anthropic's Messages
+> API), as in the config above. Sessions started before the change keep the old cap until they restart.
 
 Limits:
 
