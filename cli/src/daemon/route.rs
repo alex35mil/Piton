@@ -212,14 +212,14 @@ enum AfterEnd {
 
 /// Who asks, which decides where a request's checks apply: the apps' requests are held to the roots; the CLI's aren't;
 /// a chat's own session runs where the daemon placed the chat (its `chat.open` checked the project), and it's the chat's;
-/// a chat's agent starts a session the user asked for in the chat's own project (`daemon/session_starts.rs`), and it's
-/// the user's, started by that chat.
+/// an agent (a chat's or a thread's) starts a session the user asked for in its own project
+/// (`daemon/session_starts.rs`), and it's the user's, started by that agent.
 #[derive(Debug, Clone, Copy)]
 pub enum Caller {
     Apps,
     Cli,
     Chat { chat: crate::chat::ChatId },
-    Agent { chat: crate::chat::ChatId },
+    Agent { starter: session::Starter },
 }
 
 impl Caller {
@@ -235,7 +235,7 @@ impl Caller {
     fn started_by(self) -> session::StartedBy {
         match self {
             Caller::Apps | Caller::Cli | Caller::Chat { .. } => session::StartedBy::User,
-            Caller::Agent { chat } => session::StartedBy::Chat { chat },
+            Caller::Agent { starter } => starter.into(),
         }
     }
 }

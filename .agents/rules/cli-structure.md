@@ -25,11 +25,14 @@ every new file.
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
-  `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. Sessions a chat's agent starts:
-  `session/started_by.rs` (the model and the limit's slot rule), `daemon/session_starts.rs` (resolving, the limit,
-  per-chat answers, creating), `agent/session_starts.rs` (the requests and the user's question). Messages between
-  agents: `messages/` (the model; `events.rs` a child's events), `daemon/messages.rs` (resolving, storing, delivering,
-  waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs` (the table).
+  `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
+  is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.
+  Sessions an agent (a chat or a thread, `session::Starter`) starts: `session/started_by.rs` (the model and the
+  limit's slot rule), `daemon/session_starts.rs` (resolving, the limit, per-starter answers, creating),
+  `agent/session_starts.rs` (the requests and the user's question). Messages between agents: `messages/` (the model;
+  `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
+  listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
+  (the table).
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.

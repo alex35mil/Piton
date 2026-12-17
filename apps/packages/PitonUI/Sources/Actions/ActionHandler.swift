@@ -542,7 +542,8 @@ public final class ActionHandler {
         let app = store.appChat.map { [SessionListRow.chat($0.chat)] } ?? []
         return app
             + store.projects.flatMap { project in
-                let chat = project.chat.map { [SessionListRow.chat($0.chat)] } ?? []
+                // The project's chat, then its threads the list shows (a stopped one is in History).
+                let chat = project.chatLines { !$0.isStopped }.compactMap(\.listRow)
                 let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionListRow.draft) }
                 let rows = shownRows(in: project).flatMap(\.listRows)
                 return chat + drafts + rows
@@ -615,6 +616,17 @@ extension ProjectRow {
         switch self {
         case .session(let session): [.session(session.key)]
         case .group(let group): group.listRows
+        }
+    }
+}
+
+extension GroupLine {
+    /// The row it selects; none for a parent's header, which selects nothing.
+    var listRow: SessionListRow? {
+        switch item {
+        case .projectChat(let chat), .chat(let chat, _): .chat(chat.chat)
+        case .session(let session): .session(session.key)
+        case .header: nil
         }
     }
 }

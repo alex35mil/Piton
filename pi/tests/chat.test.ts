@@ -8,7 +8,7 @@ import { describe, it } from "node:test"
 
 import { createEventBus, SessionManager, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 
-import { describeChatRefusal, type ChatScope, type ChatSettings } from "../extensions/__lib/agent.ts"
+import { describeChatRefusal, type ChatAgent, type ChatSettings } from "../extensions/__lib/agent.ts"
 import { gatherContributions } from "../extensions/piton-context/index.ts"
 import chat, { registerChat } from "../extensions/chat/index.ts"
 import {
@@ -21,11 +21,16 @@ import {
 } from "../extensions/chat/carry-over.ts"
 import { hitLine, time } from "../extensions/chat/history.ts"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "../extensions/chat/memory.ts"
-import { projectAgentContribution, roleContribution, type ProjectAgentFiles } from "../extensions/chat/role.ts"
-import { type ResolvedProjectAgent } from "../extensions/__lib/settings.ts"
+import {
+    managerTitle,
+    roleContribution,
+    roleInstructionsContribution,
+    type RoleInstructionFiles,
+} from "../extensions/chat/role.ts"
+import { type RoleFiles } from "../extensions/__lib/settings.ts"
 
-/** A project agent's files as read; none by default. */
-const read = (files: Partial<ResolvedProjectAgent>) => (): ProjectAgentFiles => ({
+/** A role's files as read; none by default. */
+const read = (files: Partial<RoleFiles>) => (): RoleInstructionFiles => ({
     kind: "read",
     files: { append: [], ...files },
 })
@@ -86,8 +91,8 @@ function rotating(overrides: Partial<Extract<ChatSettings, { kind: "rotating" }>
     }
 }
 
-/** What the extension registers for a chat of `scope` with `settings`: its tools, events, and `<piton>` parts. */
-function registered(settings: ChatSettings, scope: ChatScope = { kind: "app" }) {
+/** What the extension registers for `scope` with `settings`: its tools, events, and `<piton>` parts. */
+function registered(settings: ChatSettings, scope: ChatAgent = { kind: "app" }) {
     const tools: ToolDefinition[] = []
     const events: string[] = []
     const bus = createEventBus()
@@ -372,7 +377,7 @@ describe("chat extension", () => {
         })
 
         it("tells every chat its role, one per scope", () => {
-            const parentScope: ChatScope = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } }
+            const parentScope: ChatAgent = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } }
             const parent = registered(
                 { kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } },
                 parentScope,
@@ -383,21 +388,39 @@ describe("chat extension", () => {
                 parent.parts,
             ])
                 assert.equal(parts.filter((part) => part === "chat-role").length, 1)
-            const scopes: ChatScope[] = [{ kind: "app" }, { kind: "project", source: "/p" }, parentScope]
+            const scopes: ChatAgent[] = [
+                { kind: "app" },
+                { kind: "project", source: "/p" },
+                parentScope,
+                { kind: "thread", source: "/p" },
+            ]
             const titles = new Set(scopes.map((scope) => roleContribution(scope, none).title))
-            assert.equal(titles.size, 3)
+            assert.equal(titles.size, 4)
+            // A thread takes the project's agent's role as it is, under its own title.
+            assert.equal(
+                roleContribution({ kind: "thread", source: "/p" }, none).content.text,
+                roleContribution({ kind: "project", source: "/p" }, none).content.text,
+            )
             for (const scope of scopes) assert.equal(roleContribution(scope, none).content.kind, "note")
         })
 
-        it("gives a project's agent the user's own instructions: a replacement keeps only the preamble", () => {
-            const project: ChatScope = { kind: "project", source: "/p" }
+        it("names a parent's item and kind in its manager's heading", () => {
+            const item = { id: "github:o/r#427", reference: "#427", title: "Endless chats" }
+            const title = (parent?: "epic" | "task") => managerTitle({ kind: "parent", source: "/p", item, parent })
+            assert.ok(title("epic").includes("Epic #427 Endless chats"))
+            assert.ok(title("task").includes("parent Task #427"))
+            assert.ok(!title().includes("Epic") && title().includes("#427 Endless chats"))
+        })
+
+        it("gives a project's agent and a thread the user's own instructions: a replacement keeps only the preamble", () => {
+            const project: ChatAgent = { kind: "project", source: "/p" }
             const file = (path: string, value: string) => ({ path, value })
             const defaultRole = roleContribution(project, none).content.text
-            assert.equal(projectAgentContribution(project, none), undefined, "no files, nothing of the user's")
+            assert.equal(roleInstructionsContribution(project, none), undefined, "no files, nothing of the user's")
 
             const appended = read({ append: [file("/g/APPEND_PROJECT_AGENT.md", "Add A")] })
             assert.equal(roleContribution(project, appended).content.text, defaultRole)
-            const added = projectAgentContribution(project, appended)!
+            const added = roleInstructionsContribution(project, appended)!
             assert.deepEqual(added.content, { kind: "userContent", text: "Add A" })
 
             const replaced = read({
@@ -406,21 +429,29 @@ describe("chat extension", () => {
             })
             const preamble = roleContribution(project, replaced).content.text
             assert.ok(preamble.length > 0 && preamble.length < defaultRole.length && defaultRole.startsWith(preamble))
-            const own = projectAgentContribution(project, replaced)!.content.text
+            const own = roleInstructionsContribution(project, replaced)!.content.text
             assert.ok(own.indexOf("Mine") < own.indexOf("Add A") && own.includes("/r/PROJECT_AGENT.md"))
+            // A thread's own files work the same way.
+            const thread: ChatAgent = { kind: "thread", source: "/p" }
+            const threadFiles = read({ replace: file("/r/THREAD.md", "Only discuss") })
+            assert.equal(roleContribution(thread, threadFiles).content.text, preamble)
+            assert.deepEqual(roleInstructionsContribution(thread, threadFiles)!.content, {
+                kind: "userContent",
+                text: "Only discuss",
+            })
 
-            // Only a project's agent reads them.
+            // The app's and a parent's chat read none.
             for (const scope of [
                 { kind: "app" },
                 { kind: "parent", source: "/p", item: { id: "i", title: "E" } },
-            ] as ChatScope[])
-                assert.equal(projectAgentContribution(scope, replaced), undefined)
+            ] as ChatAgent[])
+                assert.equal(roleInstructionsContribution(scope, replaced), undefined)
             // Files that can't be read keep Piton's role, which says so.
             const broken = roleContribution(project, () => ({ kind: "unreadable", error: "bad file" }))
             assert.ok(broken.content.text.startsWith(defaultRole) && broken.content.text.includes("bad file"))
         })
 
-        it("gives a project's and a parent's chat the start tools, never the app's", () => {
+        it("gives a project's and a parent's chat and a thread the start tools, never the app's", () => {
             const starts = ["request_start_permission", "start_session"]
             const has = (tools: string[]) => starts.every((name) => tools.includes(name))
             assert.ok(
@@ -433,6 +464,17 @@ describe("chat extension", () => {
                 { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
             )
             assert.ok(has(parent.tools))
+            const thread = registered(
+                { kind: "thread", memory: { budget: 1, write_mode: "autonomous" } },
+                {
+                    kind: "thread",
+                    source: "/p",
+                },
+            )
+            assert.ok(has(thread.tools))
+            // A thread is a session: memory and its role, no history, no stamps.
+            assert.ok(thread.tools.includes("remember") && !thread.tools.includes("history_search"))
+            assert.ok(thread.parts.includes("chat-role"))
         })
 
         it("sends start_session's input as the daemon's request and says what started", async () => {

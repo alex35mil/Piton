@@ -29,7 +29,8 @@ pub enum Decision {
 pub fn decide(settings: &Settings, current: Option<&ChainLink>, moment: Moment) -> Result<Decision, ChatError> {
     let settings = match settings {
         Settings::Rotating(settings) => settings,
-        Settings::Parent(_) => {
+        // A thread is no chat's session: nothing rotates it.
+        Settings::Parent(_) | Settings::Thread(_) => {
             return match moment {
                 Moment::Clear => Err(ChatError::NoRotation),
                 Moment::Settled { .. } | Moment::BeforePrompt { .. } => Ok(Decision::Keep),

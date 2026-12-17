@@ -10,8 +10,9 @@ use super::{Caller, Daemon, chats::chat_name};
 use crate::{
     chat::ChatScope,
     messages::{
-        self, Address, Admission, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
+        self, Address, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
         DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, NewMessage, ParentFound, Recipient, Sender,
+        agents::{AgentEntry, AgentKind, AgentState},
         events::{ChildEvent, Subscribable, Subscriptions},
     },
     relations::{TrackerItem, TrackerItemId, TrackerItemStatus},
@@ -59,6 +60,7 @@ impl Daemon {
         let recipient = match to {
             Address::Parent => self.parent_of(key)?,
             Address::Child { child } => self.child_of(key, &child)?,
+            Address::Agent { agent } => self.agent_of(key, agent)?,
         };
         let kind = match expects_reply {
             true => MessageKind::Question,
@@ -163,8 +165,8 @@ impl Daemon {
         }
     }
 
-    /// Session `key`'s parent's chat: its item's parent entity's (saved when it has none yet), else the chat that
-    /// started it.
+    /// Session `key`'s parent's chat: its item's parent entity's (saved when it has none yet), else the parent's chat
+    /// that started it. The project's chat and threads are no one's parent.
     fn parent_of(&self, key: SessionKey) -> Result<Recipient, MessageRefusal> {
         let record = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
         let (item, started_by) = match record.owner {
@@ -187,13 +189,23 @@ impl Daemon {
                 record.started_by,
             ),
         };
+        let starter = match started_by {
+            session::StartedBy::User => messages::StartedAs::User,
+            session::StartedBy::Thread { .. } => messages::StartedAs::Agent,
+            session::StartedBy::Chat { chat } => match self.chat(chat).map(|c| c.scope) {
+                Ok(ChatScope::Parent { .. }) => messages::StartedAs::Manager { chat },
+                Ok(ChatScope::App | ChatScope::Project { .. }) => messages::StartedAs::Agent,
+                // The chat that started it is gone: no one manages it.
+                Err(_) => messages::StartedAs::User,
+            },
+        };
         let item_parent = match &item {
             Some(item) => lock(&self.state)
                 .parent_item(&record.project, &item.id)
                 .map_err(failed)?,
             None => None,
         };
-        match messages::parent(item_parent, started_by)? {
+        match messages::parent(item_parent, starter)? {
             ParentFound::StartedBy { chat } => Ok(Recipient::Chat { chat }),
             ParentFound::Item { item } => {
                 let scope = ChatScope::Parent {
@@ -206,28 +218,28 @@ impl Daemon {
         }
     }
 
-    /// The child of chat session `key` that `child` names: a session it started or one for its child items, or a child
-    /// parent's chat.
+    /// The child of parent's chat session `key` that `child` names: a session it started or one for its child items, or
+    /// a child parent's chat. Only a manager has children.
     fn child_of(&self, key: SessionKey, child: &Child) -> Result<Recipient, MessageRefusal> {
         let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
-            return Err(MessageRefusal::NotAChat);
+            return Err(MessageRefusal::NotAParent);
         };
-        let scope = self.chat(chat).map_err(|e| failed(e.to_string()))?.scope;
-        let items = match &scope {
-            ChatScope::Parent { source, item } => lock(&self.state)
-                .child_items(source, &item.id)
-                .map_err(failed)?
-                .into_iter()
-                .map(|(item, parent)| ChildItem {
-                    item,
-                    kind: match parent {
-                        true => ChildKind::Parent,
-                        false => ChildKind::Task,
-                    },
-                })
-                .collect(),
-            ChatScope::App | ChatScope::Project { .. } => Vec::new(),
+        let (source, parent) = match self.chat(chat).map_err(|e| failed(e.to_string()))?.scope {
+            ChatScope::Parent { source, item } => (source, item),
+            ChatScope::App | ChatScope::Project { .. } => return Err(MessageRefusal::NotAParent),
         };
+        let items: Vec<ChildItem> = lock(&self.state)
+            .child_items(&source, &parent.id)
+            .map_err(failed)?
+            .into_iter()
+            .map(|(item, parent)| ChildItem {
+                item,
+                kind: match parent {
+                    true => ChildKind::Parent,
+                    false => ChildKind::Task,
+                },
+            })
+            .collect();
         let current = self.current_tracker_items();
         let sessions: Vec<ChildSession> = self
             .records
@@ -250,13 +262,111 @@ impl Daemon {
         match messages::child(child, &items, &sessions)? {
             ChildFound::Session { key } => Ok(Recipient::Session { session: key }),
             ChildFound::ParentItem { item } => {
-                let source = scope.source().ok_or(MessageRefusal::NotAChat)?.to_path_buf();
                 let chat = lock(&self.state)
                     .chat_for(&ChatScope::Parent { source, item }, session::now_ms())
                     .map_err(failed)?;
                 Ok(Recipient::Chat { chat: chat.id })
             }
         }
+    }
+
+    /// The agent `agent` names for session `key`'s agent: one of its own project's (`other_project` for anyone else's,
+    /// so messages across projects stay out until they have safeguards of their own), never itself.
+    fn agent_of(&self, key: SessionKey, agent: AgentAddress) -> Result<Recipient, MessageRefusal> {
+        let sender = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
+        let project = sender.project.clone();
+        let other = || MessageRefusal::OtherProject { agent: agent.text() };
+        let no_such = || MessageRefusal::NoSuchAgent { agent: agent.text() };
+        let recipient = match agent {
+            AgentAddress::Project => {
+                let scope = ChatScope::Project { source: project };
+                let chat = lock(&self.state).chat_for(&scope, session::now_ms()).map_err(failed)?;
+                Recipient::Chat { chat: chat.id }
+            }
+            AgentAddress::Chat { chat } => {
+                let found = self.chat(chat).map_err(|_| no_such())?;
+                match found.scope.source() {
+                    Some(source) if source == project => Recipient::Chat { chat },
+                    Some(_) | None => return Err(other()),
+                }
+            }
+            AgentAddress::Session { session } => {
+                let record = self.records.get(session).ok_or_else(no_such)?;
+                if record.project != project {
+                    return Err(other());
+                }
+                if archived(&record) {
+                    return Err(MessageRefusal::RecipientGone);
+                }
+                // A chat's session is its chat: a rotation never strands the message.
+                match record.owner {
+                    Owner::Chat { chat } => Recipient::Chat { chat },
+                    Owner::Standalone => Recipient::Session { session },
+                }
+            }
+        };
+        match self.recipient_of(key) == Some(recipient) {
+            true => Err(MessageRefusal::ToSelf),
+            false => Ok(recipient),
+        }
+    }
+
+    /// The agents session `key`'s agent can write to: its project's chat (saved when it has none), the listed parents'
+    /// chats, and every thread and session that isn't archived, itself left out.
+    pub fn project_agents(&self, key: SessionKey) -> Result<Vec<AgentEntry>, MessageRefusal> {
+        let sender = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
+        let project = sender.project.clone();
+        let me = self.recipient_of(key);
+        let state = |entry: Option<&session::SessionEntry>| match entry.map(|e| &e.state) {
+            Some(session::ListedState::Live { live }) => match live.status {
+                SessionStatus::Idle => AgentState::Idle,
+                SessionStatus::Working | SessionStatus::NeedsInput | SessionStatus::Stopping => AgentState::Working,
+            },
+            Some(session::ListedState::Creating { .. }) => AgentState::Working,
+            Some(session::ListedState::Failed { .. } | session::ListedState::Stopped) | None => AgentState::Stopped,
+        };
+        self.ensure_project_chat(&project);
+        let mut agents: Vec<AgentEntry> = self
+            .chat_entries()
+            .into_iter()
+            .filter(|entry| entry.scope.source() == Some(project.as_path()))
+            .filter(|entry| me != Some(Recipient::Chat { chat: entry.chat }))
+            .map(|entry| AgentEntry {
+                address: AgentAddress::Chat { chat: entry.chat },
+                kind: match &entry.scope {
+                    ChatScope::Parent { .. } => AgentKind::ParentChat,
+                    ChatScope::App | ChatScope::Project { .. } => AgentKind::ProjectChat,
+                },
+                item: match &entry.scope {
+                    ChatScope::Parent { item, .. } => Some(item.clone()),
+                    ChatScope::App | ChatScope::Project { .. } => None,
+                },
+                state: state(entry.session.as_ref()),
+                name: entry.name,
+            })
+            .collect();
+        let current = self.current_tracker_items();
+        for record in self.records.standalone() {
+            if record.project != project || record.key == key || archived(&record) {
+                continue;
+            }
+            let kind = match record.kind() {
+                session::SessionKind::Thread => AgentKind::Thread,
+                session::SessionKind::Session => AgentKind::Session,
+                session::SessionKind::Chat => continue,
+            };
+            let item = current.get(&record.key).cloned().or(record.item.clone());
+            let entry = self.session_entry(record.key);
+            agents.push(AgentEntry {
+                address: AgentAddress::Session { session: record.key },
+                kind,
+                name: session_name(record.title.as_deref(), item.as_ref(), record.key),
+                item,
+                state: state(entry.as_ref()),
+            });
+        }
+        messages::agents::sort(&mut agents);
+        Ok(agents)
     }
 
     /// The name a recipient shows as to its sender.

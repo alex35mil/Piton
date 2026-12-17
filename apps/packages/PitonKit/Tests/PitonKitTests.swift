@@ -524,11 +524,16 @@ private let decoder = JSONDecoder()
 
 @Test func groupsSessionsByProjectWithClonesAfterTheSource() throws {
     /// A session in `project`, its checkout `checkout` (`nil`: the source checkout, else a worker's name), in `state`.
-    func session(_ key: SessionKey, _ project: String, _ worker: String?, _ state: [String: JSON]) throws
+    /// Its kind is the checkout's, as the daemon decides it; `thread: false` keeps one at the source a session, as
+    /// these older cases were written.
+    func session(
+        _ key: SessionKey, _ project: String, _ worker: String?, _ state: [String: JSON], thread: Bool = false
+    ) throws
         -> SessionEntry
     {
         var fields: [String: JSON] = [
-            "key": .integer(Int64(key)), "project": .string(project), "runtime": .string("sandbox"),
+            "key": .integer(Int64(key)), "kind": .string(thread ? "thread" : "session"), "project": .string(project),
+            "runtime": .string("sandbox"),
             "reviewer": .object(["kind": .string("follow")]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
             "updated_at": .integer(Int64(key)),
@@ -663,6 +668,27 @@ private let decoder = JSONDecoder()
     #expect(later[0].checkouts[0].sessions.map(\.key) == [6, 5, 1])
     #expect(later[0].waiting.needsInput == 1)
     #expect(later[0].waiting.failed == 0)
+
+    // Threads sit under the project's chat, newest first, apart from the checkouts' sessions: the chat's row opens their
+    // group, its rail turning into the last. A stopped one isn't shown; with none shown, the chat's row stands alone.
+    let threaded = Store.group(
+        [
+            try session(1, "/p/app", nil, live("idle"), thread: true),
+            try session(2, "/p/app", "fix", live("idle")),
+            try session(3, "/p/app", nil, ["state": .string("stopped")], thread: true),
+            try session(4, "/p/app", nil, live("needs_input"), thread: true),
+        ], chats: [projectChat])[0]
+    #expect(threaded.threads.map(\.key) == [4, 3, 1])
+    #expect(threaded.checkouts.flatMap(\.sessions).map(\.key) == [2])
+    #expect(threaded.sessionCount == 4)
+    #expect(threaded.waiting.needsInput == 1, "a thread waiting counts")
+    let shown = threaded.chatLines { $0.state != .stopped }
+    #expect(shown.map(\.id) == ["chat:2", "session:4", "session:1"])
+    #expect(shown.map(\.rails) == [[], [.through], [.turn]])
+    #expect(shown.map(\.opensGroup) == [true, false, false])
+    let alone = threaded.chatLines { _ in false }
+    #expect(alone.map(\.id) == ["chat:2"] && alone[0].opensGroup == false)
+    #expect(later[0].chatLines { _ in true }.isEmpty, "no chat, no lines")
 
     // The session picker: needing input, drafts, working, then idle; the latest
     // activity first in each (a session's last status change, a draft's last edit, whatever their keys); stopped and

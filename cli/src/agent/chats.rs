@@ -86,14 +86,15 @@ pub fn serve(daemon: &Daemon, session: SessionKey, op: ChatOp) -> ChatResponse {
             Ok(turns) => ChatResponse::Turns { turns },
             Err(e) => refused(e),
         },
-        ChatOp::MemoryRead {} => match daemon.chat_of_session(session) {
+        // A thread reads and writes its project chat's memory.
+        ChatOp::MemoryRead {} => match daemon.memory_chat_of(session) {
             Ok(chat) => match daemon.chat_memory(chat.id) {
                 Ok(memory) => ChatResponse::Memory { memory },
                 Err(error) => ChatResponse::ChatRefused { error },
             },
             Err(e) => refused(e),
         },
-        ChatOp::MemoryWrite { change } => match daemon.chat_of_session(session) {
+        ChatOp::MemoryWrite { change } => match daemon.memory_chat_of(session) {
             Ok(chat) => {
                 let writer = memory::Writer::Agent {
                     source: daemon.chat_memory_source(session),

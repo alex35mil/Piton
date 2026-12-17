@@ -6,7 +6,7 @@ import { describe, it } from "node:test"
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
 import type {
-    ChatScope,
+    ChatAgent,
     ChildEvent,
     MessageAddress,
     MessageOutcome,
@@ -15,7 +15,9 @@ import type {
 } from "../extensions/__lib/agent.ts"
 import messages, {
     address,
+    agentText,
     describeOutcome,
+    parseAgent,
     MESSAGE_TOOLS,
     messagesNote,
     registerMessageTools,
@@ -44,6 +46,27 @@ function tools(answer: MessageOutcome) {
             reply: async (_s, question, text) => {
                 calls.push({ reply: { question, text } })
                 return answer
+            },
+            agents: async () => {
+                calls.push({ agents: true })
+                return {
+                    kind: "agents",
+                    agents: [
+                        {
+                            address: { kind: "chat", chat: 4 },
+                            kind: "project_chat",
+                            name: "kiddo's agent",
+                            state: "idle",
+                        },
+                        {
+                            address: { kind: "session", session: 87 },
+                            kind: "session",
+                            name: "Fix login",
+                            item: { id: "github:o/r#12", reference: "#12", title: "Fix login" },
+                            state: "working",
+                        },
+                    ],
+                }
             },
         },
     )
@@ -100,10 +123,38 @@ describe("messages extension", () => {
         ])
     })
 
-    it("refuses a child with no name, or a name with to=parent, without asking the daemon", async () => {
-        assert.equal(typeof address("child", undefined), "string")
-        assert.equal(typeof address("child", "  "), "string")
-        assert.equal(typeof address("parent", "#12"), "string")
+    it("sends to any agent of the project by the address list_agents gives", async () => {
+        const t = tools(sent)
+        await t.run("send_message", { to: "agent", agent: "project", text: "see thread 5" })
+        await t.run("send_message", { to: "agent", agent: "session:87", text: "x", expects_reply: true })
+        assert.deepEqual(t.calls, [
+            { send: { to: { kind: "agent", agent: { kind: "project" } }, text: "see thread 5", expectsReply: false } },
+            { send: { to: { kind: "agent", agent: { kind: "session", session: 87 } }, text: "x", expectsReply: true } },
+        ])
+        for (const named of [{ kind: "project" }, { kind: "chat", chat: 4 }, { kind: "session", session: 87 }] as const)
+            assert.deepEqual(parseAgent(agentText(named)), named)
+        for (const bad of ["", "chat:", "thread:3", "chat:x"]) assert.equal(parseAgent(bad), undefined, bad)
+    })
+
+    it("lists the project's agents, each line starting with the address to=agent takes", async () => {
+        const t = tools(sent)
+        const out = (await t.run("list_agents", {})).content[0] as { text: string }
+        assert.deepEqual(t.calls, [{ agents: true }])
+        const lines = out.text.split("\n")
+        assert.equal(lines.length, 2)
+        assert.ok(lines[0]!.startsWith("- chat:4:"))
+        assert.ok(lines[1]!.startsWith("- session:87:") && lines[1]!.includes("#12"))
+    })
+
+    it("refuses a missing or misplaced name without asking the daemon", async () => {
+        assert.equal(typeof address("child", undefined, undefined), "string")
+        assert.equal(typeof address("child", "  ", undefined), "string")
+        assert.equal(typeof address("parent", "#12", undefined), "string")
+        assert.equal(typeof address("parent", undefined, "project"), "string")
+        assert.equal(typeof address("agent", undefined, undefined), "string")
+        assert.equal(typeof address("agent", undefined, "thread:3"), "string")
+        assert.equal(typeof address("agent", "#12", "project"), "string")
+        assert.equal(typeof address("child", "#12", "project"), "string")
         const t = tools(sent)
         const result = await t.run("send_message", { to: "child", text: "x" })
         assert.deepEqual(t.calls, [])
@@ -125,7 +176,7 @@ describe("messages extension", () => {
 })
 
 describe("child event subscriptions", () => {
-    function chat(scope: ChatScope, answer: SubscriptionsOutcome) {
+    function chat(scope: ChatAgent, answer: SubscriptionsOutcome) {
         const registered: ToolDefinition[] = []
         const calls: unknown[] = []
         const subscriptions = new Subscriptions(async () => [])
@@ -147,13 +198,14 @@ describe("child event subscriptions", () => {
 
     const parent = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } } as const
 
-    it("gives an Epic's or parent Task's chat both tools, a project's and the app's none", () => {
+    it("gives an Epic's or parent Task's chat both tools, a project's, a thread, and the app's none", () => {
         assert.deepEqual(
             chat(parent, review).registered.map((t) => t.name),
             [...SUBSCRIPTION_TOOLS],
         )
         assert.deepEqual(chat({ kind: "project", source: "/p" }, review).registered, [])
         assert.deepEqual(chat({ kind: "app" }, review).registered, [])
+        assert.deepEqual(chat({ kind: "thread", source: "/p" }, review).registered, [])
     })
 
     it("subscribes and unsubscribes, and keeps what the daemon answers for the note", async () => {

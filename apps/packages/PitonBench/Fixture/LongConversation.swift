@@ -135,7 +135,7 @@ public struct LongConversation: Sendable {
         session: SessionKey, title: String, status: SessionStatus, draft: String? = nil
     ) -> JSON {
         var fields: [String: JSON] = [
-            "key": .integer(Int64(session)), "project": .string(workspace),
+            "key": .integer(Int64(session)), "kind": .string("thread"), "project": .string(workspace),
             "checkout": .object(["kind": .string("source")]), "workspace": .string(workspace),
             "runtime": .string("host"), "reviewer": .object(["kind": .string("follow")]), "title": .string(title),
             "state": .string("live"),

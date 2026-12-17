@@ -56,6 +56,13 @@ impl ChatScope {
         }
     }
 
+    /// A thread's settings from its project's resolved `[chats]`.
+    pub fn thread_settings(table: &ChatsTable) -> Settings {
+        Settings::Thread(ThreadSettings {
+            memory: MemorySettings::of(&table.project.memory),
+        })
+    }
+
     /// The chat's settings from a resolved `[chats]`.
     pub fn settings(&self, table: &ChatsTable) -> Settings {
         let rotating = |chat: &crate::config::tables::chats::RotatingChat| {
@@ -100,12 +107,14 @@ const DEFAULT_SEARCH_HITS: u32 = 5;
 const DEFAULT_SEARCH_CHARS: u32 = 400;
 const DEFAULT_MEMORY_BUDGET: u32 = 1_500;
 
-/// How a chat runs, by its kind: a rotating chat's settings, or a parent chat's.
+/// How a chat's agent runs, by its kind: a rotating chat's settings, a parent chat's, or a thread's (a session at the
+/// project's source, which keeps one session and shares its project chat's memory).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Settings {
     Rotating(RotatingSettings),
     Parent(ParentSettings),
+    Thread(ThreadSettings),
 }
 
 impl Settings {
@@ -113,8 +122,15 @@ impl Settings {
         match self {
             Settings::Rotating(settings) => &settings.memory,
             Settings::Parent(settings) => &settings.memory,
+            Settings::Thread(settings) => &settings.memory,
         }
     }
+}
+
+/// A thread's settings: its project chat's memory settings. No stamps: it's a session, not an endless chat.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ThreadSettings {
+    pub memory: MemorySettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -520,15 +536,21 @@ mod tests {
                     }
                 );
             }
-            Settings::Parent(_) => panic!("a project chat rotates"),
+            Settings::Parent(_) | Settings::Thread(_) => panic!("a project chat rotates"),
         }
         match ChatScope::App.settings(&table) {
             Settings::Rotating(s) => {
                 assert_eq!(s.history_search, HistorySearch::Off);
                 assert_eq!(s.token_budget, Budget::Window, "unset: the model's window");
             }
-            Settings::Parent(_) => panic!("the app chat rotates"),
+            Settings::Parent(_) | Settings::Thread(_) => panic!("the app chat rotates"),
         }
         assert!(matches!(parent("x").settings(&table), Settings::Parent(_)));
+        // A thread takes its project chat's memory settings, and nothing of its rotation.
+        let memory: ChatsTable = toml::from_str("[project.memory]\nbudget = 99").unwrap();
+        match ChatScope::thread_settings(&memory) {
+            Settings::Thread(s) => assert_eq!(s.memory.budget, 99),
+            Settings::Rotating(_) | Settings::Parent(_) => panic!("a thread's settings"),
+        }
     }
 }

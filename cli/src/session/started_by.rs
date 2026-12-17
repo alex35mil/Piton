@@ -1,6 +1,7 @@
-//! Who started a session: the user (the apps, the CLI), or a chat's agent that the user asked (`start_session`). A
-//! session a chat started counts toward that chat's limit while its Task is unfinished ([`holds_slot`]); the session list
-//! groups an itemless one under the chat's parent. See "Agents start sessions" in docs/design.md.
+//! Who started a session: the user (the apps, the CLI), or an agent the user asked (`start_session`): a chat's or a
+//! thread's ([`Starter`]). A session an agent started counts toward that agent's limit while its Task is unfinished
+//! ([`holds_slot`]); the session list groups an itemless one a parent's chat started under that parent. See "Agents
+//! start sessions" in docs/design.md.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,25 @@ pub enum StartedBy {
     User,
     /// A chat's agent, through `start_session`.
     Chat { chat: crate::chat::ChatId },
+    /// A thread's agent, through `start_session`.
+    Thread { session: super::SessionKey },
+}
+
+/// An agent that starts sessions: a chat (a project's or a parent's) or a thread. Its limit and the user's "for this
+/// chat" answer are its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Starter {
+    Chat { chat: crate::chat::ChatId },
+    Thread { session: super::SessionKey },
+}
+
+impl From<Starter> for StartedBy {
+    fn from(starter: Starter) -> Self {
+        match starter {
+            Starter::Chat { chat } => StartedBy::Chat { chat },
+            Starter::Thread { session } => StartedBy::Thread { session },
+        }
+    }
 }
 
 /// What the relations know about the work a started session's item is for, apart from its Status.
@@ -85,6 +105,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(StartedBy::Chat { chat: 3 }).unwrap(),
             serde_json::json!({"kind": "chat", "chat": 3})
+        );
+        assert_eq!(
+            serde_json::to_value(StartedBy::from(Starter::Thread { session: 9 })).unwrap(),
+            serde_json::json!({"kind": "thread", "session": 9})
         );
     }
 }

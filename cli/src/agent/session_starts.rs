@@ -155,15 +155,11 @@ pub struct PermissionRequest {
 /// Answers `ask` from `session`. Dropping the future before the user's answer (the agent stopped waiting) withdraws
 /// the question; once approved, the start runs to the end on its own.
 pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: StartAsk) -> StartResponse {
-    let chat = match daemon.starting_chat(session) {
-        Ok(chat) => chat,
+    let agent = match daemon.starter_of(session) {
+        Ok(agent) => agent,
         Err(refusal) => return StartResponse::StartRefused { refusal },
     };
-    let Some(project) = chat.scope.source().map(Path::to_path_buf) else {
-        return StartResponse::StartRefused {
-            refusal: StartRefusal::NotAProjectChat,
-        };
-    };
+    let (starter, project) = (agent.starter, agent.project.clone());
     let mode = match daemon.start_permission(&project) {
         Ok(mode) => mode,
         Err(refusal) => return StartResponse::StartRefused { refusal },
@@ -172,7 +168,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
         StartAsk::Permission { reason } => {
             let allowed = match mode {
                 PermissionMode::Allow => true,
-                PermissionMode::Ask => daemon.start_grants().allowed(chat.id),
+                PermissionMode::Ask => daemon.start_grants().allowed(starter),
                 PermissionMode::Deny => return denied_by_setting(),
             };
             if allowed {
@@ -180,7 +176,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
             }
             match ask_user(&daemon, session, Asking::Permission { reason }).await {
                 Ok(StartAnswer::Once) | Ok(StartAnswer::Chat) => {
-                    daemon.start_grants().allow(chat.id);
+                    daemon.start_grants().allow(starter);
                     StartResponse::StartAllowed
                 }
                 Ok(StartAnswer::Always(scope)) => {
@@ -193,19 +189,19 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
         }
         StartAsk::Start(request) => {
             // Checked before asking: a start that can't be made never asks.
-            let planned = match daemon.plan_start(&chat, request).await {
+            let planned = match daemon.plan_start(&agent, request).await {
                 Ok(planned) => planned,
                 Err(refusal) => return StartResponse::StartRefused { refusal },
             };
             let allowed = match mode {
                 PermissionMode::Allow => true,
-                PermissionMode::Ask => daemon.start_grants().allowed(chat.id),
+                PermissionMode::Ask => daemon.start_grants().allowed(starter),
                 PermissionMode::Deny => return denied_by_setting(),
             };
             if !allowed {
                 match ask_user(&daemon, session, Asking::Start(Box::new(planned.clone()))).await {
                     Ok(StartAnswer::Once) => {}
-                    Ok(StartAnswer::Chat) => daemon.start_grants().allow(chat.id),
+                    Ok(StartAnswer::Chat) => daemon.start_grants().allow(starter),
                     Ok(StartAnswer::Always(scope)) => save_allow(&daemon, session, &project, scope),
                     Ok(StartAnswer::Deny) => return denied(),
                     Err(response) => return response,
@@ -218,7 +214,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
             };
             match start.await {
                 Ok(Ok(started)) => {
-                    crate::log!("session {session}: chat {} started {}", chat.id, describe(&started));
+                    crate::log!("session {session}: {starter:?} started {}", describe(&started));
                     StartResponse::SessionStarted { started }
                 }
                 Ok(Err(refusal)) => StartResponse::StartRefused { refusal },

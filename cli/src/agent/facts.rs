@@ -32,19 +32,57 @@ pub struct Facts {
     pub global: PathBuf,
     /// The session's workspace and what its checkout is.
     pub workspace: FactWorkspace,
-    /// Whose session it is: the user's own, or a chat's internal one (the chat extension runs only there).
+    /// Whose session it is: the user's own session, a thread, or a chat's internal one (the chat extension runs in a
+    /// chat's and a thread's).
     pub owner: FactOwner,
 }
 
-/// Whose session it is, as `facts` names it: a chat's carries the chat and its scope.
+/// Whose session it is, as `facts` names it: a chat's carries the chat and its scope; a thread carries its project's
+/// chat, whose memory it shares.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FactOwner {
+    /// The user's session in a worker.
     Standalone,
+    /// The user's session at the project's source: a focused project chat.
+    Thread {
+        /// The project's chat.
+        chat: crate::chat::ChatId,
+        source: PathBuf,
+    },
     Chat {
         chat: crate::chat::ChatId,
-        scope: crate::chat::ChatScope,
+        scope: FactScope,
     },
+}
+
+/// A chat's scope as `facts` names it: the stored scope, with a parent's kind from the relations, which the stored
+/// scope leaves out (its key must not change with what the relations learn).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FactScope {
+    App,
+    Project {
+        source: PathBuf,
+    },
+    Parent {
+        source: PathBuf,
+        item: crate::relations::TrackerItem,
+        /// An Epic or a parent Task; none before the relations record it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<crate::relations::ParentKind>,
+    },
+}
+
+impl FactScope {
+    /// `scope`, with a parent's kind when it's a parent's.
+    pub fn of(scope: crate::chat::ChatScope, parent: Option<crate::relations::ParentKind>) -> Self {
+        match scope {
+            crate::chat::ChatScope::App => FactScope::App,
+            crate::chat::ChatScope::Project { source } => FactScope::Project { source },
+            crate::chat::ChatScope::Parent { source, item } => FactScope::Parent { source, item, parent },
+        }
+    }
 }
 
 /// A session's workspace: the folder pi runs in, its checkout, and the checkout's relation.
@@ -293,7 +331,7 @@ mod tests {
             },
             owner: FactOwner::Chat {
                 chat: 4,
-                scope: crate::chat::ChatScope::Project { source: "/r".into() },
+                scope: FactScope::Project { source: "/r".into() },
             },
         }
     }
@@ -319,6 +357,37 @@ mod tests {
         );
         let back: FactsAnswer = serde_json::from_value(json).unwrap();
         assert_eq!(back, FactsAnswer::Facts(Box::new(facts(Path::new("/g")))));
+    }
+
+    /// A thread names its project's chat; a parent's chat names its kind next to its item.
+    #[test]
+    fn thread_and_parent_owners_on_the_wire() {
+        let thread = FactOwner::Thread {
+            chat: 4,
+            source: "/r".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&thread).unwrap(),
+            serde_json::json!({"kind": "thread", "chat": 4, "source": "/r"})
+        );
+        let item = crate::relations::TrackerItem {
+            id: "github:o/r#427".parse().unwrap(),
+            reference: Some("#427".into()),
+            title: "Endless chats".into(),
+            url: None,
+        };
+        let scope = FactScope::of(
+            crate::chat::ChatScope::Parent {
+                source: "/r".into(),
+                item,
+            },
+            Some(crate::relations::ParentKind::Epic),
+        );
+        let json = serde_json::to_value(&scope).unwrap();
+        assert_eq!(json["kind"], "parent");
+        assert_eq!(json["parent"], "epic");
+        assert_eq!(json["item"]["reference"], "#427");
+        assert_eq!(serde_json::from_value::<FactScope>(json).unwrap(), scope);
     }
 
     /// A session's view decides the global tier and runtime unless the caller names its own; outside one, this

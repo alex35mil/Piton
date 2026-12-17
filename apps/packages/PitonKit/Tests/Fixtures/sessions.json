@@ -3,6 +3,7 @@
   "sessions": [
     {
       "key": 7,
+      "kind": "session",
       "project": "/Users/me/Projects/app",
       "checkout": {
         "kind": "worker",
@@ -40,6 +41,7 @@
     },
     {
       "key": 8,
+      "kind": "session",
       "project": "/Users/me/Projects/app",
       "checkout": {
         "kind": "new_worker"
@@ -73,6 +75,7 @@
     },
     {
       "key": 9,
+      "kind": "thread",
       "project": "/Users/me/Projects/app",
       "checkout": {
         "kind": "source"
@@ -113,6 +116,7 @@
     },
     {
       "key": 10,
+      "kind": "session",
       "project": "/Users/me/Projects/app",
       "checkout": {
         "kind": "new_worker"
@@ -159,6 +163,7 @@
     },
     {
       "key": 11,
+      "kind": "session",
       "project": "/Users/me/Projects/app",
       "checkout": {
         "kind": "worker",
@@ -183,6 +188,7 @@
     },
     {
       "key": 12,
+      "kind": "thread",
       "project": "/Users/me/Projects/app",
       "checkout": {
         "kind": "source"
@@ -310,6 +316,7 @@
       "name": "app's agent",
       "session": {
         "key": 13,
+        "kind": "chat",
         "project": "/Users/me/Projects/app",
         "checkout": {
           "kind": "source"

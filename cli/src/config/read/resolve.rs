@@ -98,9 +98,9 @@ pub struct Resolved {
     /// Every `POLICIES[.local].md`, farthest first, a level's shared file before its local one.
     #[serde(serialize_with = "section")]
     pub policies: Section<Vec<FileValue<String>>>,
-    /// The project's agent's own instructions ([`ProjectAgent`]).
+    /// Each chat role's own instructions from the user ([`RoleInstructions`]).
     #[serde(serialize_with = "section")]
-    pub project_agent: Section<ProjectAgent>,
+    pub role_instructions: Section<RoleInstructions>,
     /// Rule and skill folders from the `.agents/` chain.
     #[serde(serialize_with = "section")]
     pub instructions: Section<Instructions>,
@@ -154,7 +154,7 @@ impl Resolved {
         "mcp",
         "mcp_global",
         "policies",
-        "project_agent",
+        "role_instructions",
         "instructions",
         "rules",
         "workflows",
@@ -177,7 +177,7 @@ impl Resolved {
             mcp,
             mcp_global,
             policies,
-            project_agent,
+            role_instructions,
             instructions,
             rules,
             workflows,
@@ -206,7 +206,7 @@ impl Resolved {
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
-            ("project_agent", project_agent.as_ref().err()),
+            ("role_instructions", role_instructions.as_ref().err()),
             ("instructions", instructions.as_ref().err()),
             ("rules", rules.as_ref().err()),
             ("workflows", workflows.as_ref().err()),
@@ -709,7 +709,7 @@ fn read_chain(
     let mcp = read_mcp(&mut files, &piton);
     let mcp_global = read_mcp(&mut Vec::new(), &global_levels);
     let policies = read_policies(&mut files, &piton);
-    let project_agent = read_project_agent(&mut files, &piton);
+    let role_instructions = read_role_instructions(&mut files, &piton);
     // Every candidate folder, existing or not: clients watch them, and a missing one simply has no files.
     let instructions = Ok(Instructions {
         rules: chain.agents.iter().map(|level| level.dir.join("rules")).collect(),
@@ -756,7 +756,7 @@ fn read_chain(
         mcp,
         mcp_global,
         policies,
-        project_agent,
+        role_instructions,
         instructions,
         rules: docs.merged(Table::Rules),
         workflows: docs.workflows(),
@@ -774,20 +774,58 @@ fn read_chain(
 /// A level's instruction files of one kind: the shared one, then its local one. Names are exact, as pi's own prompt
 /// files are (`SYSTEM.md`, `APPEND_SYSTEM.md`).
 const POLICIES: [&str; 2] = ["POLICIES.md", "POLICIES.local.md"];
-const PROJECT_AGENT: [&str; 2] = ["PROJECT_AGENT.md", "PROJECT_AGENT.local.md"];
-const APPEND_PROJECT_AGENT: [&str; 2] = ["APPEND_PROJECT_AGENT.md", "APPEND_PROJECT_AGENT.local.md"];
 
 /// Every instruction file name a level may hold, for the watched paths.
-const INSTRUCTION_FILES: [[&str; 2]; 3] = [POLICIES, PROJECT_AGENT, APPEND_PROJECT_AGENT];
+const INSTRUCTION_FILES: [[&str; 2]; 5] = [
+    POLICIES,
+    ChatRole::ProjectAgent.replacing(),
+    ChatRole::ProjectAgent.appended(),
+    ChatRole::Thread.replacing(),
+    ChatRole::Thread.appended(),
+];
 
-/// A project's agent's own instructions (its chat's role): a file that replaces Piton's default role, and files added
-/// after the role.
+/// A chat role the user can give instructions of their own: a project's agent (the project's chat), or a thread (a
+/// session at the project's source). An Epic's chat has none: its workflow and the Project Policies instruct it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRole {
+    ProjectAgent,
+    Thread,
+}
+
+impl ChatRole {
+    /// The role's replacing file, shared then local.
+    pub const fn replacing(self) -> [&'static str; 2] {
+        match self {
+            ChatRole::ProjectAgent => ["PROJECT_AGENT.md", "PROJECT_AGENT.local.md"],
+            ChatRole::Thread => ["THREAD.md", "THREAD.local.md"],
+        }
+    }
+
+    /// The role's added files, shared then local.
+    pub const fn appended(self) -> [&'static str; 2] {
+        match self {
+            ChatRole::ProjectAgent => ["APPEND_PROJECT_AGENT.md", "APPEND_PROJECT_AGENT.local.md"],
+            ChatRole::Thread => ["APPEND_THREAD.md", "APPEND_THREAD.local.md"],
+        }
+    }
+}
+
+/// Each chat role's own instructions from the user.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct ProjectAgent {
-    /// The nearest `PROJECT_AGENT[.local].md`, a level's local file before its shared one. Never combined.
+pub struct RoleInstructions {
+    pub project_agent: RoleFiles,
+    pub thread: RoleFiles,
+}
+
+/// One role's own instructions: a file that replaces Piton's default role text, and files added after the role.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RoleFiles {
+    /// The nearest replacing file (`PROJECT_AGENT[.local].md`, `THREAD[.local].md`), a level's local file before its
+    /// shared one. Never combined.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replace: Option<FileValue<String>>,
-    /// Every `APPEND_PROJECT_AGENT[.local].md`, farthest first, a level's shared file before its local one.
+    /// Every added file (`APPEND_PROJECT_AGENT[.local].md`, `APPEND_THREAD[.local].md`), farthest first, a level's shared
+    /// file before its local one.
     pub append: Vec<FileValue<String>>,
 }
 
@@ -817,13 +855,20 @@ fn read_policies(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<Vec<F
     read_appended(files, levels, POLICIES)
 }
 
-fn read_project_agent(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<ProjectAgent> {
-    let mut replacing = read_appended(files, levels, PROJECT_AGENT)?;
+fn read_role_instructions(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<RoleInstructions> {
+    Ok(RoleInstructions {
+        project_agent: read_role_files(files, levels, ChatRole::ProjectAgent)?,
+        thread: read_role_files(files, levels, ChatRole::Thread)?,
+    })
+}
+
+fn read_role_files(files: &mut Vec<FileOrigin>, levels: &[Level], role: ChatRole) -> Section<RoleFiles> {
+    let mut replacing = read_appended(files, levels, role.replacing())?;
     // Farthest first with the local file last in a level: the last is the nearest, and a level's local one.
     let replace = replacing.pop();
-    Ok(ProjectAgent {
+    Ok(RoleFiles {
         replace,
-        append: read_appended(files, levels, APPEND_PROJECT_AGENT)?,
+        append: read_appended(files, levels, role.appended())?,
     })
 }
 
@@ -1204,6 +1249,8 @@ canceled = "Canceled"
         write(&repo.join(".piton/PROJECT_AGENT.md"), "repo role\n");
         write(&repo.join(".piton/PROJECT_AGENT.local.md"), "my repo role\n");
         write(&repo.join(".piton/APPEND_PROJECT_AGENT.md"), "repo addition\n");
+        write(&repo.join(".piton/THREAD.md"), "thread role\n");
+        write(&repo.join(".piton/APPEND_THREAD.local.md"), "my thread addition\n");
 
         let r = run(&t, &source(repo.clone()), SessionRuntime::Sandbox).unwrap();
         assert!(r.errors().is_empty(), "{:?}", r.errors());
@@ -1311,7 +1358,8 @@ canceled = "Canceled"
         assert_eq!(policies, ["global policy\n", "repo policy\n", "my repo policy\n"]);
         // The project agent's role: the nearest level's, its local file first, never combined; additions from every
         // level, farthest first.
-        let agent = r.project_agent.as_ref().unwrap();
+        let roles = r.role_instructions.as_ref().unwrap();
+        let agent = &roles.project_agent;
         let replace = agent.replace.as_ref().unwrap();
         assert_eq!(
             (replace.path.clone(), replace.value.as_str()),
@@ -1320,6 +1368,12 @@ canceled = "Canceled"
         let append: Vec<_> = agent.append.iter().map(|a| a.value.as_str()).collect();
         assert_eq!(append, ["global addition\n", "repo addition\n"]);
         assert!(r.watch.contains(&repo.join(".piton/APPEND_PROJECT_AGENT.local.md")));
+        // A thread's files, by the same rule, apart from the project agent's.
+        let thread = &roles.thread;
+        assert_eq!(thread.replace.as_ref().map(|f| f.value.as_str()), Some("thread role\n"));
+        let added: Vec<_> = thread.append.iter().map(|a| a.value.as_str()).collect();
+        assert_eq!(added, ["my thread addition\n"]);
+        assert!(r.watch.contains(&repo.join(".piton/THREAD.local.md")));
         let instructions = r.instructions.as_ref().unwrap();
         assert_eq!(instructions.rules.first().unwrap(), &t.global.join("agents/rules"));
         assert_eq!(instructions.rules.last().unwrap(), &repo.join(".agents/rules"));

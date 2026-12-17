@@ -49,7 +49,7 @@ struct SessionPicker: View {
             let reference = session.item?.reference
             return PickerItem(
                 id: row.id, title: session.displayTitle, subtitle: subtitle(project ?? "", reference),
-                accessories: [.badge("Session", .quiet), .badge(live.status.label, tone(live.status))],
+                accessories: [.badge(kind(session), .quiet), .badge(live.status.label, tone(live.status))],
                 keywords: [project, session.checkout.label, reference].compactMap { $0 },
                 actions: [
                     PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
@@ -70,6 +70,14 @@ struct SessionPicker: View {
                         if let prompt { handler?.selected = .newSession(prompt) }
                     }
                 ])
+        }
+    }
+
+    /// A session's kind tag: Thread at the project's source, else Session.
+    private static func kind(_ session: SessionEntry) -> String {
+        switch session.kind {
+        case .thread: "Thread"
+        case .session, .chat: "Session"
         }
     }
 

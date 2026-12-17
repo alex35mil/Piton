@@ -229,8 +229,14 @@ const tests = {
         assert.equal(running.sessions.length, 0, "not among the sessions");
         assert.ok(running.chats.find((chat) => chat.chat === projectChat).message_at, "its last message");
         assert.equal((await c.req("project.open", { project: ctx.source })).project.first_open, false, "its chat was used");
-        // A parent's chat: the Epic's own earlier session is a child of its group, headed by the chat.
-        const epic = await liveSession(c, ctx.source, { prompt: "env", title: "epic", item: { id: "github:o/r#10", reference: "#10", title: "Epic 10" } });
+        // A parent's chat: the Epic's own earlier session (in a worker: at the source it would be a thread, which no group
+        // holds) is a child of its group, headed by the chat.
+        const epic = await liveSession(c, ctx.source, {
+            prompt: "env",
+            title: "epic",
+            checkout: "new_worker",
+            item: { id: "github:o/r#10", reference: "#10", title: "Epic 10" },
+        });
         await c.req("session.watch", { session: epic.key });
         const tools = () =>
             c.lines
