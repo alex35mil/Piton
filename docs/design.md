@@ -961,7 +961,8 @@ chat extension registers there:
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
   creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
-  (it's in the project's History). ⌘T tags it `Thread`.
+  (it's in the project's History). Each is one line, as a chat's row, whatever `[layout] session_cards` says: its
+  title, the draft and host marks, its status dot, and when it last moved (`SessionCard`). ⌘T tags it `Thread`.
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the app's chat; each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:

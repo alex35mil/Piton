@@ -3,8 +3,9 @@ import SwiftUI
 
 /// A session in the session list, as a tile: in its normal form where it runs and its state, its title, then its item,
 /// runtime, and clients, with the draft mark and last activity on the right; in its compact form one line
-/// (`[layout] session_cards`). Where it runs is an uppercase label, like its state across from it. Selection is the
-/// tile's leading accent bar, nothing else.
+/// (`[layout] session_cards`). Where it runs is an uppercase label, like its state across from it. A thread is always
+/// one line, as the chat's row it sits under: its title, then the draft and host marks, its status dot, and when it
+/// last moved. Selection is the tile's leading accent bar, nothing else.
 struct SessionCard: View {
     let session: SessionEntry
     let selected: Bool
@@ -12,11 +13,25 @@ struct SessionCard: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
+    /// How it's drawn: a thread as a chat's row, any other session by the device's card setting.
+    private enum Form {
+        case normal, compact, thread
+    }
+
+    private var form: Form {
+        switch (session.kind, cards) {
+        case (.thread, _): .thread
+        case (.session, .normal), (.chat, .normal): .normal
+        case (.session, .compact), (.chat, .compact): .compact
+        }
+    }
+
     var body: some View {
         Group {
-            switch cards {
+            switch form {
             case .normal: normal
             case .compact: compact
+            case .thread: thread
             }
         }
         .padding(.vertical, padding.vertical)
@@ -72,10 +87,36 @@ struct SessionCard: View {
         .marksKeepLineHeight()
     }
 
+    /// A chat's row's layout (`ChatRow`): the title gives way first; the dot only while there's something to show
+    /// (running, waiting, failed, starting), not once stopped.
+    private var thread: some View {
+        HStack(spacing: theme.space.s + 2) {
+            Text(session.displayTitle)
+                .font(typography.content(.sessionCardTitle))
+                .foregroundStyle(session.isStopped ? theme.secondary : theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+            Spacer(minLength: theme.space.s)
+            HStack(spacing: theme.space.s + 2) {
+                if session.draft != nil { DraftMark() }
+                RuntimeMark(runtime: session.runtime)
+                if !session.isStopped { StatusDot(state: session.state) }
+                if let at = session.messageAt { LastMessage(at: at).lineLimit(1) }
+            }
+            .fixedSize()
+            .foregroundStyle(theme.dim)
+            .font(typography.data(.caption))
+        }
+        .marksKeepLineHeight()
+    }
+
     private var padding: (vertical: CGFloat, leading: CGFloat, trailing: CGFloat) {
-        switch cards {
+        switch form {
         case .normal: (theme.space.s + 2, theme.space.m + 2, theme.space.m)
         case .compact: (theme.space.s - 1, theme.space.m, theme.space.s + 2)
+        // A project chat's row's.
+        case .thread: (theme.space.s, theme.space.m + 2, theme.space.m)
         }
     }
 }
