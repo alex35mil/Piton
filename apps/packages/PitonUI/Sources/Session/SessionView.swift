@@ -535,7 +535,7 @@ struct ConversationView: View {
                         let pad = theme.length("prompt.padding")
                         Button("Scroll to Bottom", systemImage: "arrow.down") { handle(.follow) }
                             .buttonStyle(PromptControl(kind: .floatingIcon))
-                            .help("Scroll to the bottom")
+                            .pitonTooltip("Scroll to the bottom", tap: .containerTaps)
                             .offset(x: bottomButton.inset(pad), y: -(theme.length("prompt.control.height") + pad))
                             .transition(.opacity)
                     }

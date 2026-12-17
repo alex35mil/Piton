@@ -132,7 +132,7 @@ struct AttachButton: View {
     var body: some View {
         Button("Attach images", systemImage: "plus") { start() }
             .buttonStyle(PromptControl(kind: .icon))
-            .help("Attach images")
+            .pitonTooltip("Attach images", tap: .containerTaps)
             .onPromptRequest(\.images) { _ in start() }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.image], allowsMultipleSelection: true) {
                 result in

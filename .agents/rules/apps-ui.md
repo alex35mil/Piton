@@ -9,7 +9,8 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
 (`apps/packages/PitonUI/Sources/Components/`, the theme's tokens), never assembled from SwiftUI's default chrome.
 
 - **Use the components.** Buttons are `PitonButton` styles, fields `PitonTextField`/`PitonSearchField`, lists
-  `PitonRow`, menus `PitonMenuList`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls, badges, keycaps,
+  `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
+  tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls, badges, keycaps,
   settings pages (`PitonPage`), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,
@@ -17,7 +18,8 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   (`SurfaceLevel`: base, raised, overlay): a view draws one step above the `surfaceLevel` it sits on.
 - **No default system chrome in a Piton surface:** no `.borderedProminent`/`.bordered` buttons, system `Menu` or
   `Picker` styles, `List`/`Form` default rows, `.toolbar` items drawn as the system's (Liquid Glass) buttons,
-  `.navigationTitle` as a screen's title, or `ProgressView` spinners (`PitonSpinner` replaces them). System
+  `.navigationTitle` as a screen's title, `ProgressView` spinners (`PitonSpinner` replaces them), `.contextMenu`,
+  `DisclosureGroup`, `Divider` (`PitonDivider`), or `.help` tooltips. System
   presentation (a sheet, a popover) is fine; what's drawn in it is Piton's. Where iOS shows a navigation bar, a
   screen's title goes through `barTitle` (`Shared/NavigationTitle.swift`): left-aligned on the iPad, as each screen
   chose on the iPhone. The iPad's settings pages put their title there too (`PageTitlePlace.navigationBar`).
