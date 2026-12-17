@@ -1333,8 +1333,17 @@ impl Daemon {
         }
         drop(exits);
         match after {
-            // A child that stopped tells its parent. (A daemon shutdown or a restart isn't an end.)
-            AfterEnd::Stop => self.child_event(key, crate::messages::events::ChildEvent::Ended),
+            // A child whose pi exited by itself during a run failed. (A daemon shutdown or a restart isn't an end.)
+            AfterEnd::Stop => {
+                let exited = match (end, record.placement.lifecycle()) {
+                    (PiEnd::Exited, Some(Lifecycle::Live { .. })) => true,
+                    // A failed launch tells its parent through its failure.
+                    (PiEnd::Exited, Some(Lifecycle::Creating { .. } | Lifecycle::Failed { .. }))
+                    | (PiEnd::Exited, Some(Lifecycle::Stopped { .. }) | None)
+                    | (PiEnd::Stopped(_), _) => false,
+                };
+                self.child_stopped(key, exited)
+            }
             AfterEnd::Resume => {
                 crate::log!("session {key}: resuming after its restart");
                 let daemon = self.clone();

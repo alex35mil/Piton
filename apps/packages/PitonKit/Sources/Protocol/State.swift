@@ -164,14 +164,32 @@ public struct ViewState: Codable, Sendable, Hashable {
     }
 }
 
-/// A message from another agent (or Piton's notice) waiting for the agent: who sent it, what it is, and its first line.
+/// A message from another agent (or a notice about a child) waiting for the agent: the message as it shows once
+/// delivered, and where it is.
 public struct WaitingMessage: Codable, Sendable, Hashable, Identifiable {
-    public let id: UInt64
-    public let from: String
-    public let kind: String
-    /// Its text's first line, shortened.
-    public let preview: String
+    public let message: AgentMessage
     public let state: WaitingMessageState
+
+    public var id: UInt64 { message.id }
+
+    enum CodingKeys: String, CodingKey { case state }
+
+    public init(message: AgentMessage, state: WaitingMessageState) {
+        self.message = message
+        self.state = state
+    }
+
+    /// The message's fields and `state`, side by side.
+    public init(from decoder: Decoder) throws {
+        message = try AgentMessage(from: decoder)
+        state = try decoder.container(keyedBy: CodingKeys.self).decode(WaitingMessageState.self, forKey: .state)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try message.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(state, forKey: .state)
+    }
 }
 
 /// Where a waiting message is.

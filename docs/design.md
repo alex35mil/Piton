@@ -949,17 +949,23 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
   is working) shows in the same dialog.
 - **Memory** (`app.edit_chat_memory`, the chat's menu): a panel over the window like the floating chat's (a sheet on
-  the iPhone), closed with Done at its bottom (↩), Esc, ⌘W, or a click outside (`MemoryEditorView`), with the size against the budget
-  (the bar in the warning's color past it, and the daemon's warning), a line saying the chat also follows the project's
-  policies and `AGENTS.md`, each entry with its source ("You", or "From conversation" with a source link that
-  unfolds the exchange through `chat.memory_source`), edit and remove, an add field, and when the agent writes (the
-  write mode). Every change is the user's (`chat.memory_change`).
+  the iPhone, with Done), closed with its close button, Esc, ⌘W, or a click outside (`MemoryEditorView`). Titled
+  "Memory" with the chat's name under it. The entries fill the body, each with its source ("You", or "From
+  conversation" with a source link that unfolds the exchange through `chat.memory_source`) and edit and remove (on
+  hover on the Mac), then a line saying rules for every agent go in the project's policies or `AGENTS.md`; with none, an
+  empty state says what memory is for. Docked at the bottom: the size against the budget (the bar in the warning's
+  color past it, the daemon's warning above the list), the add field (↩ adds), and one read-only sentence on the write
+  mode. Every change is the user's (`chat.memory_change`), saved as it's made.
 - **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_app_chat`, ⇧⌘J, for the app's): a
   panel centered over the window, which dims, the sidebar too. It opens on the chat one level up from what's on screen:
   for a session, the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the
   chat above it (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none
   over the app's chat (`Store.floatingTargets`). Its header's menu lists those first, then every other chat but the one
-  on screen, and a chat's menu has no Open Floating for the chat on screen. ⌘↩ opens it in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
+  on screen, and a chat's menu has no Open Floating for the chat on screen; Switch Chat (⌘T inside it) opens the same
+  list as a picker (`FloatingChatPicker`). Project's Chat (`app.open_project_chat`, ⇧⌘P) opens it on the project chat
+  of what's on screen (an Epic's worker included; saved first when new), and Parent's Chat (`app.open_parent_chat`, no
+  key) on the chat of the Epic or parent Task holding it (`Store.projectChatSource`, `Store.parentChat`). Open in
+  Window (`floating_chat.open_in_window`, ⇧⌘↩) shows its chat in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
   session beside the selection's. It shows `ChatContent`, the chat's screen without the window's heading. On the
   iPhone the same content is a half-height sheet (`PanelPresentation`).
 - **Panels** (`PitonPanel`, the floating chat's and the memory editor's): one surface over the window, with the theme's
@@ -998,29 +1004,36 @@ itself (`messages/`, `daemon/messages.rs`, `agent/messages.rs`, `state/messages.
   An idle pi is woken by the session task sending `prompt` with `/piton-messages`, the queue extension's command, which
   runs its settled boundary (an extension command over RPC adds no user message, `docs/pi-findings.md`). A stopped
   recipient is resumed first (a chat through its session); a chat with no session yet keeps them until it first runs.
-  Only an agent's message wakes (`MessageKind::wakes`): the daemon's notices wait for the recipient's next run, the
-  user's or a message's, and go with its batch at that run's end.
+  Every message that isn't held wakes its recipient (`Message::wakes`), the daemon's notices too: only events a manager
+  acts on are sent. A working recipient takes them at its run's end, in one batch with anything else waiting.
   The session task marks a batch delivered at its custom message's `message_end`.
 - **What the agent reads:** each message framed as `<piton-message id kind from session|chat>…</piton-message>`, a
   question ending with how to answer it; `details` carries `{messages: [{id, kind, to?, from: {name, session?, chat?},
-  text}]}`. The `messages` extension's `<piton>` note says a message is never the user, approves and decides nothing,
-  and how to answer.
-- **The daemon's notices** (`messages/events.rs`, sender `Piton`): a child's item's Status changed (a workflow tool's
-  report or a live read), its session failed at a step (with the error), or ended (stopped; a shutdown or a restart
-  isn't an end). Each change is sent once; a repeat sends nothing. A notice never wakes its parent: an agent driving
-  the work sees it on its next run, and while the user drives it costs no run. A child waiting for the user isn't
-  one: no parent can answer it, and the user sees the question in the child.
+  text, sent_at?}]}` (`sent_at`, Unix ms, is absent in batches kept from before it). The `messages` extension's
+  `<piton>` note says a message is never the user, approves and decides nothing, and how to answer; in a parent's chat
+  it also names the child events the chat hears.
+- **The daemon's notices** (`messages/events.rs`): a child's event, sent from that child (sender `daemon {about}`, the
+  child's name and session), to an Epic's or a parent Task's chat only. A project's chat and a standalone session get
+  none: they hear from a child only through its messages. A manager hears what it acts on: Done, Canceled, and a
+  failure (a step's, or a pi that exited by itself while the child worked: "pi exited") always; In Progress and In
+  Review only once its agent subscribed (`subscribe_to_child_events`, `unsubscribe_from_child_events`, over
+  `message_send` `{kind: "subscribe" | "unsubscribe", events}`; refused `not_a_parent` elsewhere). Subscriptions are
+  per chat, for all its children (`chats.child_events`, migration 17), and `chat_state` returns them; a parent driving
+  its Tasks subscribes to In Review, which frees a slot. Backlog, Todo, unmapped Statuses, a session's end, and a child
+  waiting for the user are never sent. Each change is sent once; a repeat sends nothing. The text names only the event
+  ("Done.", "Failed: …"): the sender is the child.
 - **Loop limit:** messages between two agents are counted per pair, both ways, since the user last sent either of them
   something (`Pairs`, until the daemon restarts). Past 10 a new one is held, listed but not delivered, and released by
   the user's next message to the recipient (any client's send, pi.nvim's included). The daemon's notices are never
   counted or held, so a manager driving an Epic unattended always hears its Tasks finish.
 - **The list:** a session's entry (a chat's, its session's) carries `messages_waiting` (its pi doesn't have them yet);
   a live idle one with messages about to wake it is listed `working`, so it doesn't look done before their run starts
-  (`messages::Waiting`, by `Message::wakes`); waiting notices count in `messages_waiting` but leave it idle. The
-  view state lists them, read-only (`messages: [{id, from, kind, preview, state}]`).
+  (`messages::Waiting`, by `Message::wakes`); held ones count in `messages_waiting` but leave it idle. The view state
+  lists them, read-only, each as it will show once delivered (`messages: [{id, kind, to?, from, text, sent_at, state}]`).
 - **In the apps** (`Session/AgentMessageView.swift`): an `agent_message` item shows each message as a card with its
-  sender, which opens the sending session or chat, and what it is (message, question, answer, notice); the waiting
-  ones are listed under the queue ("From agents · N"), a held one marked as waiting for the user.
+  sender, which opens the sending session or chat (a notice's: the child's), what it is (message, question, answer,
+  notice, with a bell for a notice), and when it was sent. Waiting ones are the same cards after the queue, where the
+  batch lands, marked "arriving" (or "waits for you" while held); the delivered item replaces them in place.
 
 ### Gates
 
@@ -2261,7 +2274,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Inspector View on ⇥; ⌘W closes it, and on the Mac ⌘C copies what it shows unless text is selected (then the Edit
   menu copies the selection), both before the window and Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
+  `tracker_picker`, `worker_picker`, `command_palette`; and `floating_chat`, while the floating chat is the screen in
+  front, which the window puts under what has focus inside it (`[app, floating_chat, conversation, prompt]`), so its
+  keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
   context or any context inside it (Stop Session on `x` in the list).
 - **Action names** say where an action runs and what it does: `<context>.<verb>_<object>` (`app.start_session`,
@@ -2286,8 +2301,10 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Stop Session ⇧⌘⌫ (the active session: the
-  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J, in the
-  window (Clear Context and Edit Chat Memory have no key: the chat's menu and the palette run them); Change Project ⌘O in the
+  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
+  Piton's Chat ⇧⌘J, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Parent's Chat have no key:
+  the chat's menu and the palette run them, and the app's chat binds Parent's Chat when the user asks); in
+  `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and

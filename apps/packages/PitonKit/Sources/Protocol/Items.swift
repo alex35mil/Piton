@@ -443,8 +443,9 @@ public struct CarryOverItem: Codable, Sendable, Hashable {
     public let ended: UInt64?
 }
 
-/// What an agent message is: a notice ("all done"), a question asking for an answer, an answer to question `to`, or
-/// Piton's own notice about a child (its Status changed, it waits for the user, failed, or ended).
+/// What an agent message is: a message ("all done"), a question asking for an answer, an answer to question `to`, or
+/// the daemon's notice about the child that's its sender (Done, Canceled, a failure, or a Status its parent subscribed
+/// to).
 public enum AgentMessageKind: Sendable, Hashable {
     case message
     case question
@@ -452,29 +453,43 @@ public enum AgentMessageKind: Sendable, Hashable {
     case notice
 }
 
-/// Who sent an agent message: its name, and the session or chat it links to (none for Piton's own notices).
+/// Who sent an agent message: its name, and the session or chat it links to (a notice's: the child's session).
 public struct AgentMessageSender: Codable, Sendable, Hashable {
     public let name: String
     public let session: SessionKey?
     public let chat: ChatID?
 }
 
-/// One message from another agent, or Piton's notice about a child.
+/// One message from another agent, or the daemon's notice about a child.
 public struct AgentMessage: Sendable, Hashable, Identifiable {
     public let id: UInt64
     public let kind: AgentMessageKind
     public let from: AgentMessageSender
     public let text: String
+    /// When it was sent, Unix milliseconds. Nil in a batch kept from before it was written: its item's time stands in.
+    public let sentAt: UInt64?
+
+    public init(id: UInt64, kind: AgentMessageKind, from: AgentMessageSender, text: String, sentAt: UInt64?) {
+        self.id = id
+        self.kind = kind
+        self.from = from
+        self.text = text
+        self.sentAt = sentAt
+    }
 }
 
 extension AgentMessage: Codable {
-    enum CodingKeys: String, CodingKey { case id, kind, to, from, text }
+    enum CodingKeys: String, CodingKey {
+        case id, kind, to, from, text
+        case sentAt = "sent_at"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UInt64.self, forKey: .id)
         from = try c.decode(AgentMessageSender.self, forKey: .from)
         text = try c.decode(String.self, forKey: .text)
+        sentAt = try c.decodeIfPresent(UInt64.self, forKey: .sentAt)
         let kind = try c.decode(String.self, forKey: .kind)
         switch kind {
         case "message": self.kind = .message
@@ -490,6 +505,7 @@ extension AgentMessage: Codable {
         try c.encode(id, forKey: .id)
         try c.encode(from, forKey: .from)
         try c.encode(text, forKey: .text)
+        try c.encodeIfPresent(sentAt, forKey: .sentAt)
         switch kind {
         case .message: try c.encode("message", forKey: .kind)
         case .question: try c.encode("question", forKey: .kind)
@@ -501,7 +517,7 @@ extension AgentMessage: Codable {
     }
 }
 
-/// Messages from other agents, or Piton's notices, delivered together: never the user's.
+/// Messages from other agents, or the daemon's notices about children, delivered together: never the user's.
 public struct AgentMessageItem: Codable, Sendable, Hashable {
     public let id: ItemID
     public let messages: [AgentMessage]

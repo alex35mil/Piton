@@ -570,15 +570,12 @@ pub enum MessagesHook {
     UserSent,
 }
 
-/// A message waiting for the session's pi, as its view state lists it.
+/// A message waiting for the session's pi, as its view state lists it: the message as it will show once delivered, and
+/// where it is.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct WaitingMessage {
-    pub id: crate::messages::MessageId,
-    pub from: String,
     #[serde(flatten)]
-    pub kind: crate::messages::ShownKind,
-    /// Its text's first line, shortened.
-    pub preview: String,
+    pub message: crate::messages::ShownMessage,
     pub state: WaitingState,
 }
 

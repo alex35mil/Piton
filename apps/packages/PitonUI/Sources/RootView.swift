@@ -243,6 +243,12 @@ public struct RootView: View {
                 SessionPicker(handler: actions)
             }
         }
+        .overlay {
+            // The floating chat's chat picker (⌘T inside it), over the floating chat.
+            if actions.switchingFloatingChat, actions.floating != nil {
+                FloatingChatPicker(handler: actions)
+            }
+        }
         // A select's menu (the prompt box's model, thinking, where it runs), over everything.
         .windowMenu(actions.menu) { actions.menu = nil }
         // A tooltip, over everything but never in the way of a click.

@@ -9,6 +9,7 @@ use rusqlite::{OptionalExtension, params};
 use super::{StateError, db::State, sqlite};
 use crate::{
     chat::{ChainLink, Chat, ChatId, ChatScope, Place, Rotation, archive::Turn},
+    messages::events::Subscriptions,
     session::SessionKey,
 };
 
@@ -160,6 +161,36 @@ impl State {
             .execute(
                 "UPDATE chats SET started_by = ?2 WHERE id = ?1 AND started_by IS NULL",
                 params![chat as i64, by as i64],
+            )
+            .map_err(|source| sqlite(self.path(), source))?;
+        Ok(())
+    }
+
+    /// The child events chat `chat` subscribed to; none until its agent subscribes.
+    pub fn chat_subscriptions(&self, chat: ChatId) -> Result<Subscriptions, StateError> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT child_events FROM chats WHERE id = ?1",
+                params![chat as i64],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|source| sqlite(self.path(), source))?
+            .flatten();
+        json.map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map(Option::unwrap_or_default)
+            .map_err(|e| self.chat_encoding(format!("chat child events: {e}")))
+    }
+
+    /// Sets the child events chat `chat` subscribed to, leaving the rest alone.
+    pub fn set_chat_subscriptions(&self, chat: ChatId, subscriptions: &Subscriptions) -> Result<(), StateError> {
+        let json = serde_json::to_string(subscriptions).map_err(|e| self.chat_encoding(e.to_string()))?;
+        self.conn()
+            .execute(
+                "UPDATE chats SET child_events = ?2 WHERE id = ?1",
+                params![chat as i64, json],
             )
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())
@@ -457,6 +488,24 @@ mod tests {
         assert_eq!(read.gates, Some(unattended));
         assert_eq!(read.models, Some(models));
         assert_eq!(read.session, Some(3));
+    }
+
+    #[test]
+    fn a_chat_keeps_its_subscriptions() {
+        use crate::messages::events::Subscribable;
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let chat = state.chat_for(&ChatScope::App, 1).unwrap();
+        assert_eq!(state.chat_subscriptions(chat.id).unwrap(), Subscriptions::default());
+        let mut review = Subscriptions::default();
+        review.subscribe(&[Subscribable::InReview]);
+        state.set_chat_subscriptions(chat.id, &review).unwrap();
+        state.put_chat(&chat).unwrap();
+        assert_eq!(
+            state.chat_subscriptions(chat.id).unwrap(),
+            review,
+            "a save of the chain keeps them"
+        );
     }
 
     #[test]

@@ -302,7 +302,7 @@ struct PromptBox<Leading: View>: View {
                 switch context {
                 case .sessionList: takeFocus()
                 case .app, .conversation, .prompt, .newSessionPrompt, .picker, .inspector, .sessionPicker,
-                    .projectPicker, .trackerPicker, .workerPicker, .commandPalette:
+                    .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .floatingChat:
                     break
                 }
             }

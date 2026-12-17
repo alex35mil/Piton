@@ -3592,7 +3592,7 @@ mod tests {
                             ended: Some(1_793_340_000_500),
                         },
                         // Other agents' messages, delivered together: a question, an answer naming its question, and
-                        // Piton's notice.
+                        // the daemon's notice about a child, from that child.
                         Item::AgentMessage {
                             id: chat_base(2) + 1,
                             timestamp: Some(1_793_360_000_100),
@@ -3608,6 +3608,7 @@ mod tests {
                                             chat: None,
                                         },
                                         text: "auth.rs or session.rs?".into(),
+                                        sent_at: Some(1_793_350_000_000),
                                     },
                                     ShownMessage {
                                         id: 43,
@@ -3618,16 +3619,18 @@ mod tests {
                                             chat: Some(2),
                                         },
                                         text: "auth.rs".into(),
+                                        sent_at: Some(1_793_355_000_000),
                                     },
                                     ShownMessage {
                                         id: 44,
                                         kind: ShownKind::Notice,
                                         from: From {
-                                            name: "Piton".into(),
-                                            session: None,
+                                            name: "#12 Fix login".into(),
+                                            session: Some(87),
                                             chat: None,
                                         },
-                                        text: "#12 Fix login: Status is now In Review.".into(),
+                                        text: "Done.".into(),
+                                        sent_at: None,
                                     },
                                 ]
                             },

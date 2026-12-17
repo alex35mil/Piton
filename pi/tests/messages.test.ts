@@ -5,13 +5,27 @@ import { describe, it } from "node:test"
 
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
-import type { MessageAddress, MessageOutcome, SessionChannel } from "../extensions/__lib/agent.ts"
+import type {
+    ChatScope,
+    ChildEvent,
+    MessageAddress,
+    MessageOutcome,
+    SessionChannel,
+    SubscriptionsOutcome,
+} from "../extensions/__lib/agent.ts"
 import messages, {
     address,
     describeOutcome,
     MESSAGE_TOOLS,
+    messagesNote,
     registerMessageTools,
 } from "../extensions/messages/index.ts"
+import {
+    registerSubscriptionTools,
+    SUBSCRIPTION_TOOLS,
+    Subscriptions,
+    subscriptionsLine,
+} from "../extensions/messages/subscriptions.ts"
 
 // The daemon's side: cli/src/daemon/messages.rs and cli/tests/e2e/chats.mjs.
 const session: SessionChannel = { kind: "session", socket: "/nowhere", token: "t" }
@@ -107,5 +121,64 @@ describe("messages extension", () => {
         assert.match(say(sent), /Epic: Chats/)
         assert.match(say({ ...sent, held: true }), /held/)
         assert.match(say({ kind: "refused", refusal: { kind: "no_parent" }, message: "no parent" }), /no_parent/)
+    })
+})
+
+describe("child event subscriptions", () => {
+    function chat(scope: ChatScope, answer: SubscriptionsOutcome) {
+        const registered: ToolDefinition[] = []
+        const calls: unknown[] = []
+        const subscriptions = new Subscriptions(async () => [])
+        registerSubscriptionTools(
+            { registerTool: (t: ToolDefinition) => void registered.push(t) } as unknown as ExtensionAPI,
+            session,
+            scope,
+            subscriptions,
+            async (_s, change, events: ChildEvent[]) => {
+                calls.push({ [change]: events })
+                return answer
+            },
+        )
+        const run = (name: string, params: unknown) =>
+            registered.find((t) => t.name === name)!.execute("call", params as never, undefined, undefined, {} as never)
+        return { registered, calls, run, subscriptions }
+    }
+    const review: SubscriptionsOutcome = { kind: "subscriptions", events: ["in_review"] }
+
+    const parent = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } } as const
+
+    it("gives an Epic's or parent Task's chat both tools, a project's and the app's none", () => {
+        assert.deepEqual(
+            chat(parent, review).registered.map((t) => t.name),
+            [...SUBSCRIPTION_TOOLS],
+        )
+        assert.deepEqual(chat({ kind: "project", source: "/p" }, review).registered, [])
+        assert.deepEqual(chat({ kind: "app" }, review).registered, [])
+    })
+
+    it("subscribes and unsubscribes, and keeps what the daemon answers for the note", async () => {
+        const c = chat(parent, review)
+        const result = await c.run("subscribe_to_child_events", { events: ["in_review"] })
+        await c.run("unsubscribe_from_child_events", { events: ["in_progress"] })
+        assert.deepEqual(c.calls, [{ subscribe: ["in_review"] }, { unsubscribe: ["in_progress"] }])
+        assert.match((result.content[0] as { text: string }).text, /In Review/)
+        assert.deepEqual(c.subscriptions.events, ["in_review"])
+        const refused = chat(parent, {
+            kind: "refused",
+            refusal: { kind: "not_a_parent" },
+            message: "no children",
+        })
+        const said = await refused.run("subscribe_to_child_events", { events: ["in_review"] })
+        assert.match((said.content[0] as { text: string }).text, /not_a_parent/)
+        assert.equal(refused.subscriptions.events, undefined, "a refusal changes nothing")
+    })
+
+    it("names a chat's subscriptions in its note once known", () => {
+        assert.equal(subscriptionsLine(undefined), undefined)
+        assert.match(subscriptionsLine(["in_review"])!, /In Review/)
+        assert.doesNotMatch(subscriptionsLine([])!, /In Review,/)
+        const note = (c: ReturnType<typeof messagesNote>) => (c.content as { text: string }).text
+        assert.ok(note(messagesNote("X-line")).endsWith("X-line"))
+        assert.ok(!note(messagesNote()).includes("X-line"))
     })
 })

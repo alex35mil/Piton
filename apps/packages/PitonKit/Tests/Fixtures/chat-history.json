@@ -41,7 +41,8 @@
             "name": "#12 Fix login",
             "session": 87
           },
-          "text": "auth.rs or session.rs?"
+          "text": "auth.rs or session.rs?",
+          "sent_at": 1793350000000
         },
         {
           "id": 43,
@@ -52,15 +53,17 @@
             "session": 5,
             "chat": 2
           },
-          "text": "auth.rs"
+          "text": "auth.rs",
+          "sent_at": 1793355000000
         },
         {
           "id": 44,
           "kind": "notice",
           "from": {
-            "name": "Piton"
+            "name": "#12 Fix login",
+            "session": 87
           },
-          "text": "#12 Fix login: Status is now In Review."
+          "text": "Done."
         }
       ],
       "timestamp": 1793360000100

@@ -161,21 +161,21 @@ fn names(item: &TrackerItem, reference: &str) -> bool {
 }
 
 /// Who sent a message: an agent in a session (a chat's session carries its chat, which a reply goes to), or the
-/// daemon's own notice.
+/// daemon, reporting an event of the child session `about`: the notice shows as from that child.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Sender {
     Agent { session: SessionKey, chat: Option<ChatId> },
-    Piton,
+    Daemon { about: SessionKey },
 }
 
 impl Sender {
-    /// Where an answer to this sender goes; none for the daemon.
+    /// Where an answer to this sender goes; none for the daemon's notice, which no one wrote.
     pub fn recipient(&self) -> Option<Recipient> {
         match self {
             Sender::Agent { chat: Some(chat), .. } => Some(Recipient::Chat { chat: *chat }),
             Sender::Agent { session, chat: None } => Some(Recipient::Session { session: *session }),
-            Sender::Piton => None,
+            Sender::Daemon { .. } => None,
         }
     }
 }
@@ -192,27 +192,6 @@ pub enum MessageKind {
     Reply { to: MessageId },
     /// The daemon's report of a child's event.
     Notice { event: events::ChildEvent },
-}
-
-impl MessageKind {
-    /// Whether it wakes its recipient: an agent's message starts a run (a stopped recipient resumes for it); the
-    /// daemon's notice waits for the recipient's next run, whatever starts it.
-    pub fn wakes(&self) -> bool {
-        match self {
-            MessageKind::Message | MessageKind::Question | MessageKind::Reply { .. } => true,
-            MessageKind::Notice { .. } => false,
-        }
-    }
-}
-
-impl ShownKind {
-    /// As `MessageKind::wakes`.
-    pub fn wakes(&self) -> bool {
-        match self {
-            ShownKind::Message | ShownKind::Question | ShownKind::Reply { .. } => true,
-            ShownKind::Notice => false,
-        }
-    }
 }
 
 /// Where a message is in its delivery. Changes only through [`Delivery::after`].
@@ -278,7 +257,8 @@ pub struct Message {
     pub id: MessageId,
     pub recipient: Recipient,
     pub sender: Sender,
-    /// The sender's name as the recipient sees it: a chat's name, a session's title with its item's reference, "Piton".
+    /// The sender's name as the recipient sees it: a chat's name, a session's title with its item's reference (a
+    /// notice's: the child's).
     pub from: String,
     pub kind: MessageKind,
     pub text: String,
@@ -288,14 +268,13 @@ pub struct Message {
 }
 
 impl Message {
-    /// Whether it's about to wake its recipient: an agent's message (`MessageKind::wakes`) pi doesn't have yet and that
-    /// isn't held for the user.
+    /// Whether it's about to wake its recipient: pi doesn't have it yet and it isn't held for the user. Every message
+    /// wakes, the daemon's notices too: only events a parent acts on are sent (`events::ChildEvent::sent`).
     pub fn wakes(&self) -> bool {
-        self.kind.wakes()
-            && match self.delivery {
-                Delivery::Waiting | Delivery::Handed => true,
-                Delivery::Held | Delivery::Delivered { .. } => false,
-            }
+        match self.delivery {
+            Delivery::Waiting | Delivery::Handed => true,
+            Delivery::Held | Delivery::Delivered { .. } => false,
+        }
     }
 }
 
@@ -316,7 +295,7 @@ impl Waiting {
     }
 
     /// The status the list shows for a live recipient whose pi reports `status`: an idle one with messages about to
-    /// wake it isn't done (the gap before their run starts). Notices alone never wake it, so they leave it idle.
+    /// wake it isn't done (the gap before their run starts). Held ones wait for the user, so they leave it idle.
     pub fn listed_status(&self, status: SessionStatus) -> SessionStatus {
         match status {
             SessionStatus::Idle if self.waking > 0 => SessionStatus::Working,
@@ -347,6 +326,8 @@ pub enum MessageRefusal {
     NoSuchChild { child: String },
     #[error("only a chat's agent messages its children")]
     NotAChat,
+    #[error("only an Epic's or a parent Task's chat hears its children's events")]
+    NotAParent,
     #[error("message {id} isn't a question sent to this session")]
     NotAQuestion { id: MessageId },
     #[error("question {id} is answered already")]
@@ -382,7 +363,7 @@ impl BatchDetails {
     }
 }
 
-/// One message of a batch, as the recipient sees it.
+/// One message of a batch, as the recipient sees it, and as the view shows it while it waits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownMessage {
     pub id: MessageId,
@@ -390,6 +371,38 @@ pub struct ShownMessage {
     pub kind: ShownKind,
     pub from: From,
     pub text: String,
+    /// When it was sent, Unix milliseconds. Absent in a batch pi's file kept from before it was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
+}
+
+impl ShownMessage {
+    /// `message` as its recipient sees it: a notice is from the child it's about, linked to its session.
+    pub fn of(message: &Message) -> ShownMessage {
+        ShownMessage {
+            id: message.id,
+            kind: match &message.kind {
+                MessageKind::Message => ShownKind::Message,
+                MessageKind::Question => ShownKind::Question,
+                MessageKind::Reply { to } => ShownKind::Reply { to: *to },
+                MessageKind::Notice { .. } => ShownKind::Notice,
+            },
+            from: match &message.sender {
+                Sender::Agent { session, chat } => From {
+                    name: message.from.clone(),
+                    session: Some(*session),
+                    chat: *chat,
+                },
+                Sender::Daemon { about } => From {
+                    name: message.from.clone(),
+                    session: Some(*about),
+                    chat: None,
+                },
+            },
+            text: message.text.clone(),
+            sent_at: Some(message.sent_at),
+        }
+    }
 }
 
 /// A shown message's kind: what the view and the model are told.
@@ -418,31 +431,7 @@ impl Batch {
         if messages.is_empty() {
             return None;
         }
-        let shown: Vec<ShownMessage> = messages
-            .iter()
-            .map(|m| ShownMessage {
-                id: m.id,
-                kind: match &m.kind {
-                    MessageKind::Message => ShownKind::Message,
-                    MessageKind::Question => ShownKind::Question,
-                    MessageKind::Reply { to } => ShownKind::Reply { to: *to },
-                    MessageKind::Notice { .. } => ShownKind::Notice,
-                },
-                from: match &m.sender {
-                    Sender::Agent { session, chat } => From {
-                        name: m.from.clone(),
-                        session: Some(*session),
-                        chat: *chat,
-                    },
-                    Sender::Piton => From {
-                        name: m.from.clone(),
-                        session: None,
-                        chat: None,
-                    },
-                },
-                text: m.text.clone(),
-            })
-            .collect();
+        let shown: Vec<ShownMessage> = messages.iter().map(ShownMessage::of).collect();
         let text = shown.iter().map(frame).collect::<Vec<_>>().join("\n\n");
         Some(Batch {
             ids: shown.iter().map(|m| m.id).collect(),
@@ -657,20 +646,21 @@ mod tests {
         }
     }
 
+    fn done() -> MessageKind {
+        MessageKind::Notice {
+            event: events::ChildEvent::Status {
+                status: crate::relations::TrackerItemStatus::Lifecycle {
+                    lifecycle: crate::relations::Lifecycle::Done,
+                },
+            },
+        }
+    }
+
     #[test]
-    fn only_an_agents_message_about_to_go_turns_an_idle_recipient_working() {
+    fn a_message_about_to_go_turns_an_idle_recipient_working() {
         let agent = Sender::Agent {
             session: 87,
             chat: None,
-        };
-        let notice = |id| {
-            message(
-                id,
-                MessageKind::Notice {
-                    event: events::ChildEvent::Ended,
-                },
-                Sender::Piton,
-            )
         };
         let held = Message {
             delivery: Delivery::Held,
@@ -680,19 +670,23 @@ mod tests {
             delivery: Delivery::Handed,
             ..message(4, MessageKind::Question, agent.clone())
         };
+        let delivered = Message {
+            delivery: Delivery::Delivered { at: 1 },
+            ..message(6, MessageKind::Message, agent.clone())
+        };
 
-        // Notices wait for the recipient's next run: an idle chat with only notices stays idle.
-        let notices = Waiting::of(&[notice(1), notice(2)]);
-        assert_eq!(notices, Waiting { total: 2, waking: 0 });
-        assert_eq!(notices.listed_status(SessionStatus::Idle), SessionStatus::Idle);
         // A held message waits for the user.
-        let held_only = Waiting::of(&[notice(1), held.clone()]);
+        let held_only = Waiting::of(&[held.clone(), delivered]);
         assert_eq!(held_only, Waiting { total: 2, waking: 0 });
         assert_eq!(held_only.listed_status(SessionStatus::Idle), SessionStatus::Idle);
-        // An agent's message waiting, or handed to pi, wakes it.
-        for waking in [message(5, MessageKind::Message, agent.clone()), handed] {
-            let waiting = Waiting::of(&[notice(1), held.clone(), waking]);
-            assert_eq!(waiting, Waiting { total: 3, waking: 1 });
+        // An agent's message or a notice waiting, or one handed to pi, wakes it.
+        for waking in [
+            message(5, MessageKind::Message, agent.clone()),
+            message(7, done(), Sender::Daemon { about: 87 }),
+            handed,
+        ] {
+            let waiting = Waiting::of(&[held.clone(), waking]);
+            assert_eq!(waiting, Waiting { total: 2, waking: 1 });
             assert_eq!(waiting.listed_status(SessionStatus::Idle), SessionStatus::Working);
             assert_eq!(
                 waiting.listed_status(SessionStatus::NeedsInput),
@@ -724,13 +718,10 @@ mod tests {
         };
         let batch = Batch::of(&[
             message(41, MessageKind::Question, agent.clone()),
-            message(
-                42,
-                MessageKind::Notice {
-                    event: events::ChildEvent::Ended,
-                },
-                Sender::Piton,
-            ),
+            Message {
+                sent_at: 1_700_000_000_000,
+                ..message(42, done(), Sender::Daemon { about: 87 })
+            },
         ])
         .unwrap();
         assert_eq!(batch.ids, vec![41, 42]);
@@ -740,15 +731,24 @@ mod tests {
         assert!(
             batch
                 .text
-                .contains("<piton-message id=\"42\" kind=\"notice\" from=\"Task #12 Fix 'login'\">")
+                .contains("<piton-message id=\"42\" kind=\"notice\" from=\"Task #12 Fix 'login'\" session=\"87\">"),
+            "a notice is from the child it's about"
         );
         assert_eq!(batch.details.ids(), vec![41, 42]);
         assert!(Batch::of(&[]).is_none());
         let json = serde_json::to_value(&batch.details).unwrap();
         assert_eq!(json["messages"][0]["kind"], "question");
         assert_eq!(json["messages"][0]["from"]["session"], 87);
+        assert_eq!(json["messages"][1]["from"]["session"], 87);
+        assert_eq!(json["messages"][1]["sent_at"], 1_700_000_000_000u64);
         let back: BatchDetails = serde_json::from_value(json).unwrap();
         assert_eq!(back, batch.details);
+        // A batch kept from before `sent_at` still reads.
+        let old: BatchDetails = serde_json::from_value(serde_json::json!({"messages": [
+            {"id": 1, "kind": "notice", "from": {"name": "Piton"}, "text": "x"}
+        ]}))
+        .unwrap();
+        assert_eq!(old.messages[0].sent_at, None);
     }
 
     #[test]
@@ -780,7 +780,7 @@ mod tests {
             Sender::Agent { session: 3, chat: None }.recipient(),
             Some(Recipient::Session { session: 3 })
         );
-        assert_eq!(Sender::Piton.recipient(), None);
+        assert_eq!(Sender::Daemon { about: 3 }.recipient(), None, "no one wrote a notice");
     }
 
     #[test]

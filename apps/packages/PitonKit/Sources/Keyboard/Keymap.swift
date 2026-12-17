@@ -453,10 +453,19 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
             (KeySequence(KeyChord(.j, [.shift, .command])), .action(.openAppChat)),
+            // Parent's Chat has no key: the app's chat binds one for the user when asked.
+            (KeySequence(KeyChord(.p, [.shift, .command])), .action(.openProjectChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
             (KeySequence(KeyChord(.down, [.option])), .action(.selectNextSession)),
             (KeySequence(KeyChord(.up, [.option])), .action(.selectPreviousSession)),
         ]),
+        // The floating chat's, over the window's: ⌘T switches the chat it shows rather than the window's session.
+        KeymapBlock(
+            context: [.floatingChat],
+            values: [
+                (KeySequence(KeyChord(.t, [.command])), .action(.switchFloatingChat)),
+                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingChatInWindow)),
+            ]),
         // The conversation's, so they work from its prompt box too. ⌥⌘ and the arrows: ⌘↑ and ⌘↓ are the box's own
         // (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
         KeymapBlock(

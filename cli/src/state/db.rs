@@ -105,6 +105,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // delivered or not, since a row whose kind no longer decodes would make its recipient's messages unreadable.
     "DELETE FROM messages WHERE json_extract(kind, '$.kind') = 'notice' \
      AND json_extract(kind, '$.event.event') = 'waiting_for_user';",
+    // 17: the child events a chat subscribed to beyond the ones always sent (JSON `messages::events::Subscriptions`;
+    // NULL: none). A notice is now from the child it's about, and a session's end is no longer an event: notices from
+    // the old sender, and ended ones, go, delivered or not, since a row that no longer decodes would make its
+    // recipient's messages unreadable.
+    "ALTER TABLE chats ADD COLUMN child_events TEXT;
+     DELETE FROM messages WHERE json_extract(sender, '$.kind') = 'piton' \
+     OR json_extract(kind, '$.event.event') = 'ended';",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -491,7 +498,8 @@ mod tests {
         let insert = |kind: &str, text: &str| {
             format!(
                 "INSERT INTO messages (recipient_key, recipient, sender, sender_name, kind, text, sent_at, delivery) \
-                 VALUES ('chat:4', '{{\"kind\":\"chat\",\"chat\":4}}', '{{\"kind\":\"piton\"}}', 'Piton', '{kind}', \
+                 VALUES ('chat:4', '{{\"kind\":\"chat\",\"chat\":4}}', \
+                 '{{\"kind\":\"agent\",\"session\":7,\"chat\":null}}', '#7', '{kind}', \
                  '{text}', 1, '{{\"state\":\"waiting\"}}');"
             )
         };
@@ -513,6 +521,56 @@ mod tests {
             .undelivered_messages(crate::messages::Recipient::Chat { chat: 4 })
             .unwrap();
         assert_eq!(waiting.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["done"]);
+    }
+
+    /// A database at version 16 with notices from the old sender, and an ended one: they go, the chat's other messages
+    /// read, and its chats subscribe to nothing.
+    #[test]
+    fn migrates_version_16_notices_to_their_child_sender() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..16] {
+            conn.execute_batch(migration).unwrap();
+        }
+        let insert = |sender: &str, kind: &str, text: &str| {
+            format!(
+                "INSERT INTO messages (recipient_key, recipient, sender, sender_name, kind, text, sent_at, delivery) \
+                 VALUES ('chat:4', '{{\"kind\":\"chat\",\"chat\":4}}', '{sender}', 'x', '{kind}', '{text}', 1, \
+                 '{{\"state\":\"delivered\",\"at\":2}}');"
+            )
+        };
+        let piton = "{\"kind\":\"piton\"}";
+        let agent = "{\"kind\":\"agent\",\"session\":7,\"chat\":null}";
+        conn.execute_batch(&format!(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO chats (id, scope_key, scope, created_at) VALUES (4, 'app', '{{\"kind\":\"app\"}}', 1); {} {} {}",
+            insert(
+                piton,
+                "{\"kind\":\"notice\",\"event\":{\"event\":\"status\",\"status\":{\"kind\":\"lifecycle\",\"lifecycle\":\"done\"}}}",
+                "done notice"
+            ),
+            insert(piton, "{\"kind\":\"notice\",\"event\":{\"event\":\"ended\"}}", "ended"),
+            insert(agent, "{\"kind\":\"message\"}", "done"),
+        ))
+        .unwrap();
+        conn.pragma_update(None, "user_version", 16).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let left: Vec<String> = state
+            .conn()
+            .prepare("SELECT text FROM messages ORDER BY id")
+            .and_then(|mut s| s.query_map([], |row| row.get(0)).and_then(Iterator::collect))
+            .unwrap();
+        assert_eq!(left, ["done"]);
+        assert_eq!(state.message(3).unwrap().unwrap().text, "done");
+        assert_eq!(
+            state.chat_subscriptions(4).unwrap(),
+            crate::messages::events::Subscriptions::default()
+        );
     }
 
     /// A database at version 14 with a chat: the chat keeps its gates and follows the configured models.

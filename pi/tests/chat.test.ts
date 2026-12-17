@@ -217,6 +217,7 @@ describe("chat extension", () => {
                             scope: { kind: "app" },
                             settings: rotating(),
                             previous: { file: "/p.jsonl", ended_at: 5 },
+                            child_events: [],
                         }
                     },
                     read: (file) => ({ exchanges: [{ user: file, assistant: "a" }], last: 5 }),
