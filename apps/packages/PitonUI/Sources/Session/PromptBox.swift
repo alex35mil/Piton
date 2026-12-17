@@ -165,9 +165,7 @@ struct PromptBox<Leading: View>: View {
             }
             text
             HStack(spacing: theme.space.xs) {
-                // Only the box in front opens its picker on the key: the window's own is still there under the floating
-                // chat.
-                AttachButton(images: images, opening: actions.isFront(inModal) ? actions.promptRequests.images : 0)
+                AttachButton(images: images)
                 leading()
                 Spacer(minLength: theme.space.s)
                 buttons
@@ -211,8 +209,8 @@ struct PromptBox<Leading: View>: View {
             if focused, case .live(_, _, _, let editing?, _) = send { editing.cancel() }
         }
         // ⇧⌘I: the first image selected; the selection takes the keys until it ends.
-        .onChange(of: actions.promptRequests.focusImages) {
-            guard state == .enabled, actions.isFront(inModal) else { return }
+        .onPromptRequest(\.focusImages) { _ in
+            guard state == .enabled else { return }
             imageSelection = ImageSelection(count: images.attached.count)
             AppLogging.shared.record(
                 "images.select count=\(images.attached.count) selected=\(imageSelection != nil)", category: "prompt",

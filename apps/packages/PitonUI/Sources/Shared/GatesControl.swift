@@ -13,7 +13,6 @@ struct GatesControl: View {
     @State private var frame: CGRect = .zero
     @State private var dialog: GatesDialog?
     @Environment(ActionHandler.self) private var actions
-    @Environment(\.inModal) private var inModal
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -33,8 +32,7 @@ struct GatesControl: View {
         }
         // The open dialog follows the gates as they change (its own flips come back through the caller).
         .onChange(of: gates) { _, now in dialog?.gates = now }
-        // Only the box in front: the window's own is still there under the floating chat.
-        .onChange(of: actions.promptRequests.gates) { if actions.isFront(inModal) { open() } }
+        .onPromptRequest(\.gates) { _ in open() }
     }
 
     static let symbol = "figure.teen.shield.fill"
