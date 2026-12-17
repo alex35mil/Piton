@@ -3,7 +3,7 @@ import Testing
 
 @testable import PitonKit
 
-private func setting(_ key: String, _ value: JSON, kind: String) -> JSON {
+private func setting(_ key: String, _ value: JSON, type: JSON) -> JSON {
     .object([
         "key": .string(key),
         "scope": .string("client"),
@@ -11,9 +11,11 @@ private func setting(_ key: String, _ value: JSON, kind: String) -> JSON {
         "location": .object([
             "kind": .string("devices"), "sections": .object(["mac": value]), "section": .string("mac"),
         ]),
-        "value_type": .object(["kind": .string(kind)]),
+        "value_type": type,
         "applies": .object(["kind": .string("live")]),
         "editable": .bool(true),
+        "place": .object(["section": .string("workspace"), "subsection": .string("Layout"), "advanced": .bool(false)]),
+        "title": .string(key),
     ])
 }
 
@@ -28,10 +30,16 @@ private func state(width: JSON, cards: JSON = .null) throws -> DaemonState {
         "settings_error": .null,
         "credential_refresh": .object(["state": .string("none")]),
         "keyboard_shortcuts": .array([]),
+        "settings_sections": .array([]),
         "theme": .object(["error": .string("no theme"), "contrast": .array([]), "themes": .array([])]),
         "settings": .array([
-            setting(LayoutPreferences.columnMaxWidthKey, width, kind: "integer"),
-            setting(LayoutPreferences.sessionCardsKey, cards, kind: "text"),
+            setting(
+                LayoutPreferences.columnMaxWidthKey, width,
+                type: .object([
+                    "kind": .string("integer"), "min": .integer(480), "max": .integer(2400), "step": .integer(20),
+                    "unit": .string("pt"),
+                ])),
+            setting(LayoutPreferences.sessionCardsKey, cards, type: .object(["kind": .string("text")])),
         ]),
     ])
     return try json.decode(DaemonState.self)

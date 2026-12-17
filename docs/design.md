@@ -1333,7 +1333,7 @@ arrive out of request order.
 | --- | --- |
 | `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
-| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; or, for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null), `value_type` (`bool`, `text`, `text_list`, `integer`, `duration` with `never`, `choice` and `choice_list` with `options`, `map` with `values`), `applies` (`live`, or `restart` with `pending`), `editable`), `settings_error` |
+| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; or, for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` and `choice_list` with `options`, `map` with `values`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
 | `workspaces.tree` | `{roots, truncated}`; see "Workspace roots" |
@@ -1399,7 +1399,7 @@ continues the header's line. The list leaves room after its last row and shows n
 doesn't (below). A card's symbols (draft,
 host, clients) take no height of their own and each line keeps its text's height, so a mark appearing never changes a
 card's height (some symbols are taller than the text in some fonts). Their density is `[layout] session_cards` (per
-device; Settings > Appearance > Layout):
+device; Settings > Workspace > Session List):
 
 - **Normal:** `SOURCE` or the worker's name, uppercase, at top left and the state at top right; the title; then the
   current item's reference (the latest item it took up; no other marks), a shield in the warning color when it runs on the host (sandbox, the default, shows nothing), and
@@ -1641,7 +1641,7 @@ scroll over a prompt that fits goes on to the conversation.
 
 Window layout (`SessionLayout`): the session list is the split view's sidebar at the window's left edge. Beside it,
 the conversation and the prompt box keep to one conversation column, at most `[layout] column_max_width` wide (the host's
-`config.client.toml`, per device; unset 860 pt; Settings > Appearance > Layout), so a wide window leaves room around
+`config.client.toml`, per device; unset 860 pt; Settings > Workspace > Conversation), so a wide window leaves room around
 it instead of stretching lines. The column is centered on the window, not on the area beside the sidebar, so the
 sidebar never pushes it off center (`ConversationLayout` in PitonKit places it from the window's width and the
 detail's, never the detail's position: a navigation transition slides the detail, and a column read from its moving
@@ -1673,7 +1673,7 @@ conversation's area starts under the toolbar:
 What's around a live session, in widgets (`SessionWidgetsView`, `Widgets.swift`; `PitonWidget` tiles in the session
 cards' style): the ones `[session] widgets` lists for the device, in that order (unset: all five), each Default or
 Extended as its entry says (`{ name = "diff", extended = true }`; a name alone: Default). The list is one setting per
-device section (`SessionWidgetList` in PitonKit); Settings > Appearance > Session Widgets (`WidgetChoice`) shows, hides,
+device section (`SessionWidgetList` in PitonKit); Settings > Workspace > Session Widgets (`WidgetChoice`) shows, hides,
 moves, and extends widgets by writing the whole list of the section in effect, a widget with no option set by its
 name, so switching one back leaves the file as it was. A widget's header button switches its mode in that session
 alone, kept in the app's memory until it quits (`SessionWidgetModes`); the setting is never written from there. A
@@ -2054,18 +2054,38 @@ to the phone, and works offline. No logging control changes pi's settings, uses 
 
 Settings ownership: each setting lives in exactly one place; see "Configuration and state" below.
 
-Settings UI: one view per section, shared by both apps; only the container differs. The Mac has a Settings window (⌘,,
-also in the menu bar item) with a sidebar: General (keep-awake, daemon version), Appearance, Keyboard, Logging (host
-level). It
-follows System Settings' geometry: a fixed width (715 pt, sidebar 215 pt) and resizable height, and Esc closes it, after
-anything inside that uses Esc first (a search field, an open select). The phone has a Settings tab next to Sessions:
-General, Connection (the Mac's address), Appearance, Keyboard, Logging (the phone's capture). Before an address is set, the phone
-opens on Connection. The tab bar shows only at the top level, not inside a conversation. The iPad, when its window is
-wide enough for two columns, has no tab bar: one split view whose sidebar switches between the sessions and the
-settings sections (the phone's) with a Sessions | Settings switcher at its bottom, and whose content is the selected
-session or section. Each keeps its selection while the other is shown, and the session stays watched. A narrow iPad
-window (Slide Over, a narrow Split View) gets the phone's tabs. Settings use the system's
-type, and each row carries its description under its title, as System Settings does, instead of section footers.
+Settings UI: the daemon decides how Settings is organized. Its settings catalog (`cli/src/apps/settings.rs`) places
+every setting in a section and a subsection (a table of its file, named for people), marks it basic or advanced, and
+gives it a title and an optional description, and a whole number its range, step, and unit; `daemon.state` sends those
+with each setting, and the ordered section list with each section's group and its subsections, each captioned with
+where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
+a phone with no host yet). The groups
+and sections are **App:** General, Connection, Theme, Workspace, Keyboard; **Agents:** Sessions, Chats, Sandbox,
+Workers; **System:** Integrations, Pi, Logging. Every section shows on every device, and any client can change the
+host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a
+device's host address), and a section without its own design yet shows its settings as generic rows by subsection.
+
+Each section is one page (`PitonPage`) on the base surface: its title and a line under it, drawn by Piton (no
+`.navigationTitle`), over a column of subsections (`PitonSection`), each a raised panel of rows with its table as a
+faint caption and its advanced settings folded at the bottom of the same panel. A row (`PitonSettingRow`) has a label
+with an optional description, the setting's warning and a pending restart under it, a control, a value, or an arrow at
+the trailing edge (a whole number's stepper keeps to its range), and the setting's scope in a fixed last column: one icon that opens a menu of where the value
+applies (`SettingReach`). A host or project setting is Shared (globe, the file dotfiles keep) or Local (house, the
+`.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
+values other devices set, each removable. A setting no file sets offers no move. Keyboard edits its whole keymap for
+all devices or this one.
+
+Only the container differs. The Mac has a Settings window (⌘,, also in the menu bar item) that follows System
+Settings' geometry: a fixed width (715 pt, sidebar 215 pt) and resizable height, and Esc closes it, after anything
+inside that uses Esc first (a search field, an open select). Its sidebar lists the sections under their groups, the
+selected one with its subsections under it: a click scrolls the page there, scrolling moves the highlight, and ↑ ↓
+move between sections. The phone has a Settings tab next to Sessions: the sections as rows under their groups, each
+pushing its page, whose subsections show as chips under the title. Before an address is set, the phone opens on
+Connection. The tab bar shows only at the top level, not inside a conversation. The iPad, when its window is wide
+enough for two columns, has no tab bar: one split view whose sidebar switches between the sessions and the settings
+sections (as the Mac's) with a Sessions | Settings switcher at its bottom, and whose content is the selected session or
+section. Each keeps its selection while the other is shown, and the session stays watched. A narrow iPad window (Slide
+Over, a narrow Split View) gets the phone's tabs.
 
 Conversation: an assistant message shows its text, never its thinking. Its text renders as Markdown (`PitonMarkdown`)
 in one native text view per message (TextKit 2: `NSTextView` on the Mac, `UITextView` on iOS), so the system's drag,
@@ -2194,7 +2214,7 @@ and controls `control.<part or state>.<property>`
   them for both, so a dark-only theme stays dark.
 - **Overrides** in the same file: `[appearance.tokens]` for every theme (no colors), `[appearance.overrides.<theme>]`
   `tokens` and `palettes.<palette>` for one theme. The text and code fonts are the every-theme overrides of the two
-  font family tokens, and Settings > Appearance's Shape section (corners chamfered or rounded, and each size: controls,
+  font family tokens, and Settings > Theme's Shape section (corners chamfered or rounded, and each size: controls,
   overlays, panels) the every-theme overrides of `shape.corner` and the sizes of the style in effect
   (`corner.chamfer.*` or `corner.round.*`); switching style shows that style's sizes. Unset, the theme's apply.
 - **Resolution** is the daemon's: per token, the user's override for the theme (or palette), the every-theme override,
@@ -2206,7 +2226,7 @@ and controls `control.<part or state>.<property>`
 - **Contrast:** every built-in palette keeps WCAG's ratios (a test over `theme/contrast.rs`'s pairs: text 4.5:1 on
   every surface; the accent 3:1; status colors 3:1, accepted below 4.5 since one color serves text, icons, and borders;
   text on fills 4.5:1; a field's resting outline 1.75:1 and focus ring 3:1; each code color 4.5:1 on the base, raised,
-  and overlay surfaces). A user's theme that falls short is used, with a warning in Settings > Appearance.
+  and overlay surfaces). A user's theme that falls short is used, with a warning in Settings > Theme.
 - **Code colors:** one `color.syntax.<meaning>` token per meaning code is tagged with (see "Code highlighting"), in
   every palette. The colors are Draftist's code theme: the dark palettes share its dark set, Light uses its light
   set; variables are a warm beige and modules a teal, deepened in Light. Plain code is the primary text color.
@@ -2219,10 +2239,10 @@ Three type voices: small uppercase letter-spaced labels and data in the code fon
 font as default and the roomier reading line spacing apply to the session list and conversations, not to Settings.
 Liquid Glass stays on system chrome (bars, alerts, menus): iOS 27 has no opt-out.
 
-Fonts (Settings > Appearance): a text font and a code font, each the system font or any family available to the app,
+Fonts (Settings > Theme): a text font and a code font, each the system font or any family available to the app,
 scaled with Dynamic Type; they apply over any theme. Each is set through the host (`config.client.toml`, for every
 device or per device section, the value for this device cached for offline start) or kept on this device only; a theme
-names families in order of preference, and a family a device lacks falls through to the next, then the system font. Settings > Host shows every host setting with where it comes from. The Mac lists its installed fonts. On the phone, fonts the user owns
+names families in order of preference, and a family a device lacks falls through to the next, then the system font. The Mac lists its installed fonts. On the phone, fonts the user owns
 (a paid one like Berkeley Mono can't be bundled) are imported from .otf/.ttf files: copied into the app's Application
 Support and registered for the process at launch. Fonts installed system-wide through configuration-profile apps need
 the "Use Installed Fonts" entitlement, which the app doesn't have.

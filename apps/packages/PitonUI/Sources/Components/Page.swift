@@ -1,0 +1,169 @@
+import SwiftUI
+
+/// One subsection a page can scroll to: its id (the section's `pageAnchor`) and its title, for a sidebar's rows or the
+/// page's chips.
+struct PageAnchor: Hashable, Identifiable {
+    let id: String
+    let title: String
+}
+
+/// A settings page: a head Piton draws (its title, an optional lead, and optionally the subsections as chips that jump
+/// to each), over a scrolling column of sections on the base surface. The head gains a hairline once content scrolls
+/// under it. `selection` names a subsection to scroll to; as the reader scrolls, the page sets it to the subsection at
+/// the top, so a sidebar highlights where the reader is. On iOS the navigation bar keeps only its back button: the page
+/// draws its own title.
+struct PitonPage<Content: View>: View {
+    let title: String
+    var lead: String?
+    var anchors: [PageAnchor]
+    var selection: Binding<String?>?
+    var chips: Bool
+    @ViewBuilder var content: () -> Content
+    @State private var scrolled = false
+    /// A scroll the page was asked for, while it runs: the subsections it passes aren't the reader's.
+    @State private var requested: String?
+    /// The last subsection the page reported from scrolling, so reporting it doesn't scroll back to it.
+    @State private var reported: String?
+    @Environment(\.theme) private var theme
+
+    init(
+        _ title: String, lead: String? = nil, anchors: [PageAnchor] = [], selection: Binding<String?>? = nil,
+        chips: Bool = false, @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.lead = lead
+        self.anchors = anchors
+        self.selection = selection
+        self.chips = chips
+        self.content = content
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                head(proxy)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: theme.space.xl) {
+                        content()
+                    }
+                    .frame(maxWidth: Self.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, theme.space.xl)
+                    .padding(.top, theme.space.s)
+                    .padding(.bottom, theme.space.xxl)
+                    .environment(\.surfaceLevel, .base)
+                }
+                .coordinateSpace(.named(PageSpace.name))
+                .onScrollGeometryChange(for: Bool.self) {
+                    $0.contentOffset.y + $0.contentInsets.top > 1
+                } action: {
+                    scrolled = $1
+                }
+                .onPreferenceChange(AnchorOffsets.self) { offsets in
+                    guard requested == nil, let selection else { return }
+                    // The last subsection whose top has reached the page's top (a little slack), else the first.
+                    let top =
+                        anchors.last { (offsets[$0.id] ?? .infinity) <= Self.slack }?.id ?? anchors.first?.id
+                    guard let top, top != selection.wrappedValue else { return }
+                    reported = top
+                    selection.wrappedValue = top
+                }
+            }
+            .onChange(of: selection?.wrappedValue) { _, target in
+                guard let target, target != reported else { return }
+                scroll(to: target, proxy)
+            }
+        }
+        .background(theme.surface(.base).ignoresSafeArea())
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func head(_ proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: theme.space.xs) {
+                Text(title)
+                    .font(theme.typography.content(.headline).weight(.semibold))
+                    .foregroundStyle(theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                if let lead {
+                    Text(lead)
+                        .font(theme.typography.content(.footnote))
+                        .foregroundStyle(theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if chips, anchors.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: theme.space.xs) {
+                            ForEach(anchors) { anchor in
+                                Button(anchor.title) {
+                                    reported = nil
+                                    selection?.wrappedValue = anchor.id
+                                    scroll(to: anchor.id, proxy)
+                                }
+                                .buttonStyle(PitonButton(.outline, role: .quiet, size: .s))
+                            }
+                        }
+                    }
+                    .padding(.top, theme.space.xs)
+                }
+            }
+            .frame(maxWidth: Self.maxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, theme.space.xl)
+            .padding(.top, theme.space.l)
+            .padding(.bottom, theme.space.m)
+            PitonDivider().opacity(scrolled ? 1 : 0)
+        }
+        .background(theme.surface(.base))
+    }
+
+    private func scroll(to id: String, _ proxy: ScrollViewProxy) {
+        requested = id
+        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .top) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            requested = nil
+            reported = id
+        }
+    }
+
+    /// Wide enough for a label and its control side by side, never a line too long to read.
+    private static var maxWidth: CGFloat { 720 }
+    /// How far below the page's top a subsection still counts as reached: its header's padding.
+    private static var slack: CGFloat { 24 }
+}
+
+/// The page's scroll space: anchored sections report their top in it.
+enum PageSpace {
+    static let name = "piton.page"
+}
+
+/// Each anchored section's top in the page's scroll space.
+struct AnchorOffsets: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+extension View {
+    /// This view is the page's subsection `id`: the page scrolls to it, and reports it once its top reaches the page's
+    /// top.
+    @ViewBuilder func pageAnchor(_ id: String?) -> some View {
+        if let id {
+            self
+                .id(id)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: AnchorOffsets.self, value: [id: geometry.frame(in: .named(PageSpace.name)).minY])
+                    }
+                }
+        } else {
+            self
+        }
+    }
+}

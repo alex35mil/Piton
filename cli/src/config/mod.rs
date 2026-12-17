@@ -26,7 +26,6 @@ use std::path::PathBuf;
 #[cfg(test)]
 pub use self::model::{
     client as model_client_file_for_tests,
-    client::ColumnWidth,
     keyboard::{
         ACTIONS as KEYBOARD_ACTIONS, ActionName, CONTEXTS as KEYBOARD_CONTEXTS, KEYS as KEY_NAMES, Modifier,
         ROW_KINDS as KEYBOARD_ROW_KINDS,
@@ -40,7 +39,9 @@ pub use self::read::resolve::{McpOrigin, McpServer};
 pub use self::{
     check::report::check,
     model::{
-        client::{AppearanceGroup, Device, DeviceSection, PerDevice, SessionCards, SessionWidget, SessionWidgets},
+        client::{
+            AppearanceGroup, ColumnWidth, Device, DeviceSection, PerDevice, SessionCards, SessionWidget, SessionWidgets,
+        },
         daemon::{
             Build, DaemonConfig, IntegrationChoice, IntegrationConfig, TailnetConfig, Zones, ZonesConfig,
             default_socket,

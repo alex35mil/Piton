@@ -1,7 +1,7 @@
 //! The settings list the apps show and change: keys of the global tier's files (configuration). One catalog says, for
 //! each key, which file it lives in (its scope), its type, whether a change applies to the next launch or needs a
-//! restart, and whether the apps may change it. Reads and writes go through [`crate::config`]; this module only
-//! describes the list.
+//! restart, whether the apps may change it, and where Settings shows it: its section, subsection, and title. Reads and
+//! writes go through [`crate::config`]; this module only describes the list.
 
 use std::collections::BTreeMap;
 
@@ -30,7 +30,14 @@ pub enum ValueType {
     Bool,
     Text,
     TextList,
-    Integer,
+    /// A whole number from `min` to `max`, changed `step` at a time; `unit` after it (`pt`, `%`).
+    Integer {
+        min: i64,
+        max: i64,
+        step: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unit: Option<&'static str>,
+    },
     /// A length of time as text (`"10s"`); `"never"` too when `never`.
     Duration {
         never: bool,
@@ -53,6 +60,212 @@ pub enum ValueType {
     },
 }
 
+/// The sections of Settings, in the order it lists them. Each setting belongs to one; the apps draw each section's
+/// settings and add the device's own rows (the connection, the version) to the sections that have them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    General,
+    Connection,
+    Theme,
+    Workspace,
+    Keyboard,
+    Sessions,
+    Chats,
+    Sandbox,
+    Workers,
+    Integrations,
+    Pi,
+    Logging,
+}
+
+/// The groups Settings lists its sections under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// The apps themselves: this host's state, the connection, how they look and behave.
+    App,
+    /// How agents run: sessions, chats, the sandbox, workers.
+    Agents,
+    /// How the daemon runs on this host.
+    System,
+}
+
+impl Section {
+    pub const ALL: [Section; 12] = [
+        Section::General,
+        Section::Connection,
+        Section::Theme,
+        Section::Workspace,
+        Section::Keyboard,
+        Section::Sessions,
+        Section::Chats,
+        Section::Sandbox,
+        Section::Workers,
+        Section::Integrations,
+        Section::Pi,
+        Section::Logging,
+    ];
+
+    pub fn group(self) -> Group {
+        match self {
+            Section::General | Section::Connection | Section::Theme | Section::Workspace | Section::Keyboard => {
+                Group::App
+            }
+            Section::Sessions | Section::Chats | Section::Sandbox | Section::Workers => Group::Agents,
+            Section::Integrations | Section::Pi | Section::Logging => Group::System,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Connection => "Connection",
+            Section::Theme => "Theme",
+            Section::Workspace => "Workspace",
+            Section::Keyboard => "Keyboard",
+            Section::Sessions => "Sessions",
+            Section::Chats => "Chats",
+            Section::Sandbox => "Sandbox",
+            Section::Workers => "Workers",
+            Section::Integrations => "Integrations",
+            Section::Pi => "Pi",
+            Section::Logging => "Logging",
+        }
+    }
+}
+
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::App => "App",
+            Group::Agents => "Agents",
+            Group::System => "System",
+        }
+    }
+}
+
+/// A section as the apps list it: its group and title, and its subsections, in [`Section::ALL`]'s order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SectionInfo {
+    pub section: Section,
+    pub group: Group,
+    pub group_title: &'static str,
+    pub title: &'static str,
+    /// The subsections its settings are placed in, in the catalog's order.
+    pub subsections: Vec<SubsectionInfo>,
+}
+
+/// A subsection: its title, and where its settings live in the files, shown faintly beside the title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubsectionInfo {
+    pub title: &'static str,
+    /// The file and the table its keys share: `config.host.toml › [integrations.tailscale]`; the keys themselves when
+    /// they share none (`config.host.toml › roots, favorites`).
+    pub caption: String,
+}
+
+/// Every section, in order.
+pub fn sections() -> Vec<SectionInfo> {
+    Section::ALL
+        .iter()
+        .map(|&section| SectionInfo {
+            section,
+            group: section.group(),
+            group_title: section.group().title(),
+            title: section.title(),
+            subsections: subsections(section),
+        })
+        .collect()
+}
+
+/// `section`'s subsections, each with its caption.
+fn subsections(section: Section) -> Vec<SubsectionInfo> {
+    let mut titles: Vec<&'static str> = Vec::new();
+    for entry in CATALOG.iter().filter(|entry| entry.place.section == section) {
+        if !titles.contains(&entry.place.subsection) {
+            titles.push(entry.place.subsection);
+        }
+    }
+    titles
+        .into_iter()
+        .map(|title| {
+            let entries: Vec<&Entry> = CATALOG
+                .iter()
+                .filter(|entry| entry.place.section == section && entry.place.subsection == title)
+                .collect();
+            SubsectionInfo {
+                title,
+                caption: caption(&entries),
+            }
+        })
+        .collect()
+}
+
+/// Where `entries` live: their file, then the table they share, else their keys.
+fn caption(entries: &[&Entry]) -> String {
+    let mut files: Vec<&str> = entries.iter().map(|entry| entry.scope.shared_name()).collect();
+    files.dedup();
+    let keys: Vec<crate::config::KeyPath> = entries.iter().map(|entry| catalog_key(entry.key)).collect();
+    // The parts every key's table shares. A map is a table of its own (`[sandbox.filesystem]`); any other key's name
+    // (its last part) never counts.
+    let shared = entries
+        .iter()
+        .zip(&keys)
+        .fold(None::<Vec<String>>, |shared, (entry, key)| {
+            let table = match entry.value_type {
+                ValueType::Map { .. } => key.parts(),
+                Bool
+                | Text
+                | TextList
+                | ValueType::Integer { .. }
+                | ValueType::Duration { .. }
+                | ValueType::Choice { .. }
+                | ValueType::ChoiceList { .. }
+                | ValueType::SessionWidgets { .. } => &key.parts()[..key.parts().len() - 1],
+            };
+            Some(match shared {
+                None => table.to_vec(),
+                Some(shared) => shared
+                    .iter()
+                    .zip(table)
+                    .take_while(|(a, b)| a == b)
+                    .map(|(a, _)| a.clone())
+                    .collect(),
+            })
+        });
+    let place = match shared.filter(|table| !table.is_empty()) {
+        Some(table) => format!("[{}]", crate::config::KeyPath::new(table)),
+        None => keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "),
+    };
+    format!("{} › {place}", files.join(", "))
+}
+
+/// Where Settings shows a setting: its section, the subsection in it (a table of the file, named for people), and
+/// whether it waits under the subsection's Advanced fold. A section's subsections are listed in the catalog's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub section: Section,
+    pub subsection: &'static str,
+    pub advanced: bool,
+}
+
+/// A setting shown in `subsection` of `section`.
+const fn at(section: Section, subsection: &'static str) -> Place {
+    Place {
+        section,
+        subsection,
+        advanced: false,
+    }
+}
+
+impl Place {
+    /// The same place, under the subsection's Advanced fold.
+    const fn advanced(self) -> Place {
+        Place { advanced: true, ..self }
+    }
+}
+
 #[derive(Debug)]
 pub struct Entry {
     /// The key as written in its file (`stop.kill_after` is `[stop] kill_after`).
@@ -63,6 +276,12 @@ pub struct Entry {
     pub applies: Applies,
     /// `socket` is a test and development override the apps don't change.
     pub editable: bool,
+    /// Where Settings shows it.
+    pub place: Place,
+    /// Its name in Settings, in words: "Keep Mac Awake", not `keep_awake`.
+    pub title: &'static str,
+    /// One line under the title, when the title alone doesn't say what it does.
+    pub description: Option<&'static str>,
     /// The value when no file sets it, from the daemon's defaults.
     default: fn(&DaemonConfig) -> Value,
 }
@@ -70,6 +289,8 @@ pub struct Entry {
 const fn entry_of(
     scope: Scope,
     key: &'static str,
+    place: Place,
+    title: &'static str,
     value_type: ValueType,
     applies: Applies,
     default: fn(&DaemonConfig) -> Value,
@@ -80,21 +301,46 @@ const fn entry_of(
         value_type,
         applies,
         editable: true,
+        place,
+        title,
+        description: None,
         default,
     }
 }
 
 const fn host(
     key: &'static str,
+    place: Place,
+    title: &'static str,
     value_type: ValueType,
     applies: Applies,
     default: fn(&DaemonConfig) -> Value,
 ) -> Entry {
-    entry_of(Scope::Host, key, value_type, applies, default)
+    entry_of(Scope::Host, key, place, title, value_type, applies, default)
 }
 
-const fn project(key: &'static str, value_type: ValueType, default: fn(&DaemonConfig) -> Value) -> Entry {
-    entry_of(Scope::Project, key, value_type, Applies::Live, default)
+const fn client(key: &'static str, place: Place, title: &'static str, value_type: ValueType) -> Entry {
+    entry_of(Scope::Client, key, place, title, value_type, Applies::Live, null)
+}
+
+const fn project(
+    key: &'static str,
+    place: Place,
+    title: &'static str,
+    value_type: ValueType,
+    default: fn(&DaemonConfig) -> Value,
+) -> Entry {
+    entry_of(Scope::Project, key, place, title, value_type, Applies::Live, default)
+}
+
+impl Entry {
+    /// The same entry with a line under its title.
+    const fn described(self, description: &'static str) -> Entry {
+        Entry {
+            description: Some(description),
+            ..self
+        }
+    }
 }
 
 fn empty(_: &DaemonConfig) -> Value {
@@ -106,7 +352,36 @@ fn null(_: &DaemonConfig) -> Value {
 }
 
 use Applies::{Live, Restart};
-use ValueType::{Bool, Integer, Text, TextList};
+use ValueType::{Bool, Text, TextList};
+
+/// A port.
+const PORT: ValueType = ValueType::Integer {
+    min: 1,
+    max: 65535,
+    step: 1,
+    unit: None,
+};
+/// A widget zone's edge, in percent; the file's check keeps warning below danger.
+const PERCENT: ValueType = ValueType::Integer {
+    min: 1,
+    max: 100,
+    step: 1,
+    unit: Some("%"),
+};
+/// A corner size, in points.
+const CORNER: ValueType = ValueType::Integer {
+    min: 0,
+    max: 24,
+    step: 1,
+    unit: Some("pt"),
+};
+/// The conversation column's width: the file's check (`ColumnWidth::RANGE`).
+const COLUMN_WIDTH: ValueType = ValueType::Integer {
+    min: *crate::config::ColumnWidth::RANGE.start() as i64,
+    max: *crate::config::ColumnWidth::RANGE.end() as i64,
+    step: 20,
+    unit: Some("pt"),
+};
 
 const DURATION: ValueType = ValueType::Duration { never: false };
 
@@ -121,165 +396,423 @@ fn empty_map(_: &DaemonConfig) -> Value {
 
 const TITLES: &str = "sessions.defaults.models.titles";
 
+use Section::{Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Theme, Workers, Workspace};
+
+/// Every setting the apps show, in the order Settings lists them: by section, then by subsection in the order each
+/// first appears, then as listed.
 pub static CATALOG: &[Entry] = &[
-    host("keep_awake", Bool, Live, |c| json!(c.keep_awake)),
-    host("roots", TextList, Live, empty),
-    host("favorites", TextList, Live, empty),
-    host("approval_timeout", ValueType::Duration { never: true }, Live, |c| {
-        json!(c.approval_timeout)
-    }),
-    Entry {
-        key: "socket",
-        scope: Scope::Host,
-        value_type: Text,
-        applies: Restart,
-        editable: false,
-        default: |c| json!(c.socket),
-    },
-    host("log", Text, Restart, |c| json!(c.log)),
-    host("pi.command", TextList, Live, |c| json!(c.pi.command)),
-    host("pi.args", TextList, Live, |c| json!(c.pi.args)),
-    host("env.login_shell", Bool, Restart, |c| json!(c.env.login_shell)),
-    host("stop.terminate_after", DURATION, Live, |c| {
-        json!(c.stop.terminate_after)
-    }),
-    host("stop.kill_after", DURATION, Live, |c| json!(c.stop.kill_after)),
-    // The widgets' bars, in percent; the file's check keeps each in 1...100 and warning below danger.
-    host("zones.window.warning", Integer, Live, |c| json!(c.zones.window.warning)),
-    host("zones.window.danger", Integer, Live, |c| json!(c.zones.window.danger)),
-    host("zones.limits.warning", Integer, Live, |c| json!(c.zones.limits.warning)),
-    host("zones.limits.danger", Integer, Live, |c| json!(c.zones.limits.danger)),
+    // General
+    host("keep_awake", at(General, "Power"), "Keep Mac Awake", Bool, Live, |c| {
+        json!(c.keep_awake)
+    })
+    .described("Hold the Mac awake while sessions are live, so the phone can reach them"),
+    // Connection
     // Unset (`null`): used when installed. See `crate::integrations`.
-    host("integrations.mise.enabled", Bool, Restart, null),
-    host("integrations.mise.command", TextList, Restart, |c| {
-        json!(c.integrations.mise.command)
-    }),
-    host("integrations.fnox.enabled", Bool, Restart, null),
-    host("integrations.fnox.command", TextList, Restart, |c| {
-        json!(c.integrations.fnox.command)
-    }),
-    host("integrations.tailscale.enabled", Bool, Restart, null),
-    host("integrations.tailscale.command", TextList, Restart, |c| {
-        json!(c.integrations.tailscale.command)
-    }),
-    host("integrations.tailscale.port", Integer, Restart, |c| {
-        json!(c.integrations.tailnet.port)
-    }),
-    host("integrations.tailscale.heartbeat", DURATION, Restart, |c| {
-        json!(c.integrations.tailnet.heartbeat)
-    }),
-    host("integrations.tailscale.retry", DURATION, Restart, |c| {
-        json!(c.integrations.tailnet.retry)
-    }),
     host(
-        "debugging.log_level",
-        ValueType::Choice {
-            options: &["info", "debug"],
-        },
-        Live,
-        |c| json!(c.logging.mode),
+        "integrations.tailscale.enabled",
+        at(Connection, "Remote Access"),
+        "Tailscale",
+        Bool,
+        Restart,
+        null,
+    )
+    .described("Serve the apps on this Mac's tailnet addresses"),
+    host(
+        "integrations.tailscale.port",
+        at(Connection, "Remote Access").advanced(),
+        "Port",
+        PORT,
+        Restart,
+        |c| json!(c.integrations.tailnet.port),
     ),
+    host(
+        "integrations.tailscale.heartbeat",
+        at(Connection, "Remote Access").advanced(),
+        "Heartbeat",
+        DURATION,
+        Restart,
+        |c| json!(c.integrations.tailnet.heartbeat),
+    )
+    .described("Ping each app this often; drop it after three unanswered pings"),
+    host(
+        "integrations.tailscale.retry",
+        at(Connection, "Remote Access").advanced(),
+        "Retry",
+        DURATION,
+        Restart,
+        |c| json!(c.integrations.tailnet.retry),
+    )
+    .described("While Tailscale isn't up, try again this often"),
+    host(
+        "integrations.tailscale.command",
+        at(Connection, "Remote Access").advanced(),
+        "Command",
+        TextList,
+        Restart,
+        |c| json!(c.integrations.tailscale.command),
+    ),
+    // Theme
     // Unset (`null`): the built-in theme, the system's appearance, the theme's palettes and fonts.
-    entry_of(Scope::Client, "appearance.theme", Text, Live, null),
+    client("appearance.theme", at(Theme, "Colors"), "Theme", Text),
     entry_of(
         Scope::Client,
         "appearance.mode",
+        at(Theme, "Colors"),
+        "Mode",
         ValueType::Choice {
             options: &["system", "light", "dark"],
         },
         Live,
         |_| json!("system"),
     ),
-    entry_of(Scope::Client, "appearance.light_palette", Text, Live, null),
-    entry_of(Scope::Client, "appearance.dark_palette", Text, Live, null),
+    client("appearance.dark_palette", at(Theme, "Colors"), "Dark Palette", Text),
+    client("appearance.light_palette", at(Theme, "Colors"), "Light Palette", Text),
     // The user's fonts: overrides of the font tokens for every theme.
-    entry_of(Scope::Client, TEXT_FONT, Text, Live, null),
-    entry_of(Scope::Client, CODE_FONT, Text, Live, null),
+    client(TEXT_FONT, at(Theme, "Fonts"), "Text Font", Text),
+    client(CODE_FONT, at(Theme, "Fonts"), "Code Font", Text),
     // The corner style and each style's sizes: overrides of the shape tokens for every theme. Unset: the theme's.
-    entry_of(
-        Scope::Client,
+    client(
         CORNER_STYLE,
+        at(Theme, "Shape"),
+        "Corners",
         ValueType::Choice {
             options: &crate::config::CornerStyle::NAMES,
         },
-        Live,
-        null,
     ),
-    entry_of(Scope::Client, CORNER_ROUND_S, Integer, Live, null),
-    entry_of(Scope::Client, CORNER_ROUND_M, Integer, Live, null),
-    entry_of(Scope::Client, CORNER_ROUND_L, Integer, Live, null),
-    entry_of(Scope::Client, CORNER_CHAMFER_S, Integer, Live, null),
-    entry_of(Scope::Client, CORNER_CHAMFER_M, Integer, Live, null),
-    entry_of(Scope::Client, CORNER_CHAMFER_L, Integer, Live, null),
-    // Unset (`null`): the apps' default width. The range is the file's check (`ColumnWidth::RANGE`).
-    entry_of(Scope::Client, COLUMN_MAX_WIDTH, Integer, Live, null),
-    entry_of(
-        Scope::Client,
+    client(CORNER_ROUND_S, at(Theme, "Shape").advanced(), "Round Controls", CORNER),
+    client(CORNER_ROUND_M, at(Theme, "Shape").advanced(), "Round Overlays", CORNER),
+    client(CORNER_ROUND_L, at(Theme, "Shape").advanced(), "Round Panels", CORNER),
+    client(
+        CORNER_CHAMFER_S,
+        at(Theme, "Shape").advanced(),
+        "Chamfered Controls",
+        CORNER,
+    ),
+    client(
+        CORNER_CHAMFER_M,
+        at(Theme, "Shape").advanced(),
+        "Chamfered Overlays",
+        CORNER,
+    ),
+    client(
+        CORNER_CHAMFER_L,
+        at(Theme, "Shape").advanced(),
+        "Chamfered Panels",
+        CORNER,
+    ),
+    // Workspace
+    // Unset (`null`): the apps' normal cards.
+    client(
         SESSION_CARDS,
+        at(Workspace, "Session List"),
+        "Cards",
         ValueType::Choice {
             options: &crate::config::SessionCards::NAMES,
         },
-        Live,
-        // Unset (`null`): the apps' normal cards.
-        null,
-    ),
+    )
+    .described("How much a session list card shows"),
+    // Unset (`null`): the apps' default width. The range is the file's check (`ColumnWidth::RANGE`).
+    client(
+        COLUMN_MAX_WIDTH,
+        at(Workspace, "Conversation"),
+        "Column Width",
+        COLUMN_WIDTH,
+    )
+    .described("The widest the conversation and prompt box get, in points"),
     // Unset (`null`): every widget, in the apps' order; none extended.
-    entry_of(
-        Scope::Client,
+    client(
         SESSION_WIDGETS,
+        at(Workspace, "Session Widgets"),
+        "Widgets",
         ValueType::SessionWidgets {
             names: &crate::config::SessionWidget::NAMES,
         },
+    ),
+    // The widgets' bars, in percent; the file's check keeps each in 1...100 and warning below danger.
+    host(
+        "zones.window.warning",
+        at(Workspace, "Widget Zones"),
+        "Context Warning",
+        PERCENT,
         Live,
-        null,
+        |c| json!(c.zones.window.warning),
+    )
+    .described("The Context widget's bar turns yellow from this percent"),
+    host(
+        "zones.window.danger",
+        at(Workspace, "Widget Zones"),
+        "Context Danger",
+        PERCENT,
+        Live,
+        |c| json!(c.zones.window.danger),
+    )
+    .described("And red from this one"),
+    host(
+        "zones.limits.warning",
+        at(Workspace, "Widget Zones"),
+        "Limits Warning",
+        PERCENT,
+        Live,
+        |c| json!(c.zones.limits.warning),
+    )
+    .described("The 5-hour and weekly limits bars turn yellow from this percent"),
+    host(
+        "zones.limits.danger",
+        at(Workspace, "Widget Zones"),
+        "Limits Danger",
+        PERCENT,
+        Live,
+        |c| json!(c.zones.limits.danger),
+    )
+    .described("And red from this one"),
+    // Sessions
+    project(
+        "sessions.defaults.gates.plan",
+        at(Sessions, "Gates"),
+        "Wait for Plan Approval",
+        Bool,
+        no_wait,
     ),
     project(
-        "sandbox.presets",
-        ValueType::ChoiceList {
-            options: &crate::config::Preset::NAMES,
-        },
+        "sessions.defaults.gates.submit",
+        at(Sessions, "Gates"),
+        "Wait to Submit",
+        Bool,
+        waits,
+    )
+    .described("Commit, push, and open the pull request"),
+    project(
+        "sessions.defaults.gates.ship",
+        at(Sessions, "Gates"),
+        "Wait to Ship",
+        Bool,
+        waits,
+    )
+    .described("Merge, Done, and cleanup"),
+    host("roots", at(Sessions, "Projects"), "Folders", TextList, Live, empty)
+        .described("Where the apps browse and start sessions"),
+    host(
+        "favorites",
+        at(Sessions, "Projects"),
+        "Favorites",
+        TextList,
+        Live,
         empty,
-    ),
+    )
+    .described("Projects the new-session picker offers first"),
+    host(
+        "approval_timeout",
+        at(Sessions, "Approvals"),
+        "Wait for Answer",
+        ValueType::Duration { never: true },
+        Live,
+        |c| json!(c.approval_timeout),
+    )
+    .described("How long an approval waits for you; then the action doesn't happen"),
+    // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
+    Entry {
+        editable: false,
+        ..project(TITLES, at(Sessions, "Models"), "Title Model", Text, null)
+    },
+    // Sandbox
     project(
         "sandbox.profile",
+        at(Sandbox, "Profile"),
+        "Profile",
         ValueType::Choice {
             options: &["strict", "standard", "yolo"],
         },
         |_| json!("standard"),
     ),
+    project(
+        "sandbox.presets",
+        at(Sandbox, "Profile"),
+        "Presets",
+        ValueType::ChoiceList {
+            options: &crate::config::Preset::NAMES,
+        },
+        empty,
+    ),
     // Unset (`null`): the profile's value.
-    project("sandbox.allow_tcp_listening", Bool, null),
-    project("sandbox.allow_git_control_files", Bool, null),
-    project("sandbox.allow_launching_apps", Bool, null),
-    project("sandbox.filesystem", ValueType::Map { values: FILE_ACCESS }, empty_map),
+    project(
+        "sandbox.allow_tcp_listening",
+        at(Sandbox, "Profile").advanced(),
+        "TCP Listening",
+        Bool,
+        null,
+    ),
+    project(
+        "sandbox.allow_git_control_files",
+        at(Sandbox, "Profile").advanced(),
+        "Git Control Files",
+        Bool,
+        null,
+    ),
+    project(
+        "sandbox.allow_launching_apps",
+        at(Sandbox, "Profile").advanced(),
+        "Launching Apps",
+        Bool,
+        null,
+    ),
+    project(
+        "sandbox.filesystem",
+        at(Sandbox, "Filesystem"),
+        "Paths",
+        ValueType::Map { values: FILE_ACCESS },
+        empty_map,
+    ),
     project(
         "sandbox.network.connections",
+        at(Sandbox, "Network"),
+        "Connections",
         ValueType::Map { values: EFFECTS },
         empty_map,
     ),
     project(
         "sandbox.network.unix_socket_connections",
+        at(Sandbox, "Network").advanced(),
+        "Unix Sockets",
         ValueType::Map { values: EFFECTS },
         empty_map,
     ),
     project(
         "sandbox.network.unix_socket_bindings",
+        at(Sandbox, "Network").advanced(),
+        "Socket Bindings",
         ValueType::Map { values: EFFECTS },
         empty_map,
     ),
-    project("sandbox.macos.services", ValueType::Map { values: EFFECTS }, empty_map),
+    project(
+        "sandbox.macos.services",
+        at(Sandbox, "macOS Services"),
+        "Services",
+        ValueType::Map { values: EFFECTS },
+        empty_map,
+    ),
     // Not `sandbox.silence`: its entries are tables (`{ target, process }`), edited in the file; a notice names each.
-    project("workers.skip", TextList, empty),
-    project("workers.permissions.create_by_agent", WORKER_PERMISSION, ask),
-    project("workers.permissions.delete_by_agent", WORKER_PERMISSION, ask),
-    project("workers.permissions.protected_files_update", WORKER_PERMISSION, ask),
-    project("sessions.defaults.gates.plan", Bool, no_wait),
-    project("sessions.defaults.gates.submit", Bool, waits),
-    project("sessions.defaults.gates.ship", Bool, waits),
-    // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
+    // Workers
+    project(
+        "workers.permissions.create_by_agent",
+        at(Workers, "Agent Requests"),
+        "Create Worker",
+        WORKER_PERMISSION,
+        ask,
+    )
+    .described("An agent asks for a new worker"),
+    project(
+        "workers.permissions.delete_by_agent",
+        at(Workers, "Agent Requests"),
+        "Delete Worker",
+        WORKER_PERMISSION,
+        ask,
+    )
+    .described("An agent asks to delete its worker"),
+    project(
+        "workers.permissions.protected_files_update",
+        at(Workers, "Agent Requests"),
+        "Protected Files",
+        WORKER_PERMISSION,
+        ask,
+    )
+    .described("A worker's .pi/ or .piton/ would change"),
+    project("workers.skip", at(Workers, "Copying"), "Skip", TextList, empty)
+        .described("Paths not copied into a new worker"),
+    // Integrations
+    host(
+        "integrations.mise.enabled",
+        at(Integrations, "mise"),
+        "mise",
+        Bool,
+        Restart,
+        null,
+    )
+    .described("Environment and trust for every launch"),
+    host(
+        "integrations.mise.command",
+        at(Integrations, "mise").advanced(),
+        "Command",
+        TextList,
+        Restart,
+        |c| json!(c.integrations.mise.command),
+    ),
+    host(
+        "integrations.fnox.enabled",
+        at(Integrations, "fnox"),
+        "Credential Proxy",
+        Bool,
+        Restart,
+        null,
+    )
+    .described("Every launch behind fnox's credential proxy (experimental)"),
+    host(
+        "integrations.fnox.command",
+        at(Integrations, "fnox").advanced(),
+        "Command",
+        TextList,
+        Restart,
+        |c| json!(c.integrations.fnox.command),
+    ),
+    // Pi
+    host("pi.command", at(Pi, "Command"), "Command", TextList, Live, |c| {
+        json!(c.pi.command)
+    }),
+    host("pi.args", at(Pi, "Command"), "Arguments", TextList, Live, |c| {
+        json!(c.pi.args)
+    })
+    .described("Added after --mode rpc"),
+    host(
+        "env.login_shell",
+        at(Pi, "Environment"),
+        "Login Shell",
+        Bool,
+        Restart,
+        |c| json!(c.env.login_shell),
+    )
+    .described("Base environment from $SHELL -l"),
+    host(
+        "stop.terminate_after",
+        at(Pi, "Stopping"),
+        "Terminate After",
+        DURATION,
+        Live,
+        |c| json!(c.stop.terminate_after),
+    )
+    .described("After closing stdin, before SIGTERM"),
+    host(
+        "stop.kill_after",
+        at(Pi, "Stopping"),
+        "Kill After",
+        DURATION,
+        Live,
+        |c| json!(c.stop.kill_after),
+    )
+    .described("After SIGTERM, before SIGKILL"),
+    // Logging
+    host(
+        "debugging.log_level",
+        at(Logging, "Host"),
+        "Default Level",
+        ValueType::Choice {
+            options: &["info", "debug"],
+        },
+        Live,
+        |c| json!(c.logging.mode),
+    )
+    .described("The level after a temporary one expires or the daemon restarts"),
+    host(
+        "log",
+        at(Logging, "Host").advanced(),
+        "Daemon Log",
+        Text,
+        Restart,
+        |c| json!(c.log),
+    ),
     Entry {
         editable: false,
-        ..project(TITLES, Text, null)
+        ..host("socket", at(Logging, "Host").advanced(), "Socket", Text, Restart, |c| {
+            json!(c.socket)
+        })
     },
 ];
 
@@ -339,6 +872,12 @@ pub struct SettingInfo {
     pub value_type: ValueType,
     pub applies: AppliesInfo,
     pub editable: bool,
+    /// Where Settings shows it.
+    pub place: Place,
+    /// Its name in Settings.
+    pub title: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'static str>,
     /// Something the user should fix, shown with the setting: an integration enabled but not installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
@@ -547,6 +1086,9 @@ impl Snapshot {
                     value_type: entry.value_type,
                     applies,
                     editable: entry.editable && !has_options(entry.value_type, &value),
+                    place: entry.place,
+                    title: entry.title,
+                    description: entry.description,
                     warning: self.warnings.get(&id).cloned(),
                     value,
                 }
@@ -771,7 +1313,7 @@ fn has_options(value_type: ValueType, value: &Value) -> bool {
         Bool
         | Text
         | TextList
-        | Integer
+        | ValueType::Integer { .. }
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
         | ValueType::Map { .. }
@@ -782,7 +1324,6 @@ fn has_options(value_type: ValueType, value: &Value) -> bool {
 /// The value has the entry's type, so the apps' controls and the file agree; it's returned in the file's form (the
 /// session's widgets as the file writes them: a widget with no option set by its name).
 fn check_type(entry: &Entry, value: &Value) -> Result<Value, SetError> {
-    let integer = |value: &Value| value.as_i64().is_some_and(|n| n >= 0);
     let (ok, expected) = match entry.value_type {
         Bool => (value.is_boolean(), "true or false"),
         Text => (value.is_string(), "a string"),
@@ -790,7 +1331,12 @@ fn check_type(entry: &Entry, value: &Value) -> Result<Value, SetError> {
             value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "a list of strings",
         ),
-        Integer => (integer(value), "a whole number"),
+        // The range the apps' stepper keeps to; the file's own check may be narrower (a zone's warning below its
+        // danger).
+        ValueType::Integer { min, max, .. } => (
+            value.as_i64().is_some_and(|n| (min..=max).contains(&n)),
+            "a whole number in its range",
+        ),
         ValueType::Duration { never: false } => (
             value
                 .as_str()
@@ -935,6 +1481,45 @@ mod tests {
         assert_eq!(list.iter().filter(|s| s.warning.is_some()).count(), 1);
     }
 
+    /// The catalog is listed as Settings shows it: sections in order, and each section's subsections together, so a
+    /// subsection never comes back after another one started. Every title is set, and keys are unique.
+    #[test]
+    fn the_catalog_is_in_settings_order() {
+        let mut seen: Vec<(Section, &str)> = Vec::new();
+        for entry in CATALOG {
+            assert!(!entry.title.is_empty(), "{} has no title", entry.key);
+            let place = (entry.place.section, entry.place.subsection);
+            match seen.last() {
+                Some(last) if *last == place => {}
+                Some(last) => {
+                    assert!(
+                        last.0 <= place.0,
+                        "{} is in {:?} after {:?}",
+                        entry.key,
+                        place.0,
+                        last.0
+                    );
+                    assert!(
+                        !seen.contains(&place),
+                        "{}: {:?} comes back after {:?}",
+                        entry.key,
+                        place,
+                        last
+                    );
+                    seen.push(place);
+                }
+                None => seen.push(place),
+            }
+        }
+        let mut keys: Vec<_> = CATALOG.iter().map(|entry| (entry.scope, entry.key)).collect();
+        keys.sort();
+        let count = keys.len();
+        keys.dedup();
+        assert_eq!(keys.len(), count, "a key is listed twice");
+        let listed: Vec<_> = sections().iter().map(|info| info.section).collect();
+        assert_eq!(listed, Section::ALL);
+    }
+
     #[test]
     fn every_catalog_key_is_a_key_of_its_file() {
         // Writing each key to an empty file of its scope must parse: the catalog can't name a key the schema lacks.
@@ -962,8 +1547,9 @@ mod tests {
                 }
                 ValueType::Map { values } => json!({ "~/x": values[0] }),
                 // In its range: the file's check refuses the others.
-                Integer if entry.key == COLUMN_MAX_WIDTH => json!(crate::config::ColumnWidth::RANGE.start() + 1),
-                Integer => json!(default.as_u64().unwrap_or(0) + 1),
+                // In its range, not the default: one past the default (a zone's danger stays above its warning), or
+                // the range's start when there's no default.
+                ValueType::Integer { min, max, .. } => json!(default.as_i64().map_or(min, |d| (d + 1).min(max))),
                 // Not the default of any duration key.
                 ValueType::Duration { .. } => json!("42s"),
                 ValueType::Choice { options } => {
@@ -1165,13 +1751,11 @@ mod tests {
                 && before.contains("approval_timeout = \"10m\""),
             "{before}"
         );
-        assert!(
-            write(
-                &paths,
-                &validate(Scope::Host, "integrations.tailscale.port", &json!(70000), file(None)).unwrap()
-            )
-            .is_err()
-        );
+        // A port outside its range is refused before the file is touched.
+        assert!(matches!(
+            validate(Scope::Host, "integrations.tailscale.port", &json!(70000), file(None)),
+            Err(SetError::WrongType { .. })
+        ));
         assert_eq!(
             std::fs::read_to_string(paths.global.join("config.host.toml")).unwrap(),
             before
@@ -1458,16 +2042,14 @@ mod tests {
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
         let set = |value: Value| {
-            write(
-                &paths,
-                &validate(
-                    Scope::Client,
-                    COLUMN_MAX_WIDTH,
-                    &value,
-                    section(DeviceSection::Mac, Device::Mac),
-                )
-                .unwrap(),
+            let change = validate(
+                Scope::Client,
+                COLUMN_MAX_WIDTH,
+                &value,
+                section(DeviceSection::Mac, Device::Mac),
             )
+            .map_err(|e| e.to_string())?;
+            write(&paths, &change).map_err(|e| e.to_string())
         };
         set(json!(960)).unwrap();
         let text = std::fs::read_to_string(paths.global.join("config.client.toml")).unwrap();

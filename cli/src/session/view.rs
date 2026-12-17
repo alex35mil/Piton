@@ -4099,7 +4099,7 @@ mod tests {
                         default: crate::logging::Mode::Info,
                     },
                     settings: {
-                        use crate::apps::{AppliesInfo, SettingInfo, SettingLocation, ValueType};
+                        use crate::apps::{AppliesInfo, SettingInfo, SettingLocation, SettingPlace, SettingsSection, ValueType};
                         use crate::config::{DeviceSection, Scope, Sharing};
                         let setting = |scope, key, value, placement, value_type, applies, editable| SettingInfo {
                             key,
@@ -4109,6 +4109,9 @@ mod tests {
                             value_type,
                             applies,
                             editable,
+                            place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false },
+                            title: "Folders",
+                            description: None,
                             warning: None,
                         };
                         vec![
@@ -4123,7 +4126,6 @@ mod tests {
                                 AppliesInfo::Live,
                                 true,
                             ),
-                            setting(Scope::Host, "integrations.tailscale.port", json!(9000), Some(Sharing::Shared), ValueType::Integer, AppliesInfo::Restart { pending: true }, true),
                             setting(Scope::Host, "approval_timeout", json!("never"), Some(Sharing::Shared), ValueType::Duration { never: true }, AppliesInfo::Live, true),
                             setting(Scope::Host, "stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live, true),
                             setting(
@@ -4156,10 +4158,19 @@ mod tests {
                             setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList, AppliesInfo::Live, true),
                             SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
+                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Remote Access", advanced: false },
+                                title: "Tailscale",
+                                description: Some("Serve the apps on this Mac's tailnet addresses"),
                                 ..setting(Scope::Host, "integrations.tailscale.enabled", json!(true), Some(Sharing::Shared), ValueType::Bool, AppliesInfo::Restart { pending: false }, true)
+                            },
+                            SettingInfo {
+                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Remote Access", advanced: true },
+                                title: "Port",
+                                ..setting(Scope::Host, "integrations.tailscale.port", json!(9000), Some(Sharing::Shared), ValueType::Integer { min: 1, max: 65535, step: 1, unit: None }, AppliesInfo::Restart { pending: true }, true)
                             },
                         ]
                     },
+                    settings_sections: crate::apps::settings_sections(),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
@@ -4319,25 +4330,33 @@ mod tests {
                 stale.push(name);
             }
         }
-        // The built-in theme, bundled with PitonKit: what the apps draw with before a host has ever sent a theme. Written
-        // the same way, so the apps' offline look is the daemon's by construction.
-        let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../apps/packages/PitonKit/Sources/Resources/built-in-theme.json");
-        let theme = serde_json::to_string_pretty(
-            &crate::config::resolve_theme(
-                &crate::config::ThemeCatalog::built_in(),
-                &crate::config::AppearanceGroup::default().selection(crate::config::Device::Mac),
-                crate::config::Device::Mac,
-            )
-            .unwrap(),
+        // Bundled with PitonKit, written the same way so the apps' offline state is the daemon's by construction: the
+        // built-in theme (what the apps draw with before a host has ever sent one), and Settings' sections (what the
+        // phone lists before it has an address).
+        let resources =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/packages/PitonKit/Sources/Resources");
+        let theme = crate::config::resolve_theme(
+            &crate::config::ThemeCatalog::built_in(),
+            &crate::config::AppearanceGroup::default().selection(crate::config::Device::Mac),
+            crate::config::Device::Mac,
         )
-        .unwrap()
-            + "\n";
-        if write {
-            std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
-            std::fs::write(&bundled, &theme).unwrap();
-        } else if std::fs::read_to_string(&bundled).ok().as_deref() != Some(theme.as_str()) {
-            stale.push("built-in-theme.json");
+        .unwrap();
+        let bundled = [
+            ("built-in-theme.json", serde_json::to_string_pretty(&theme).unwrap()),
+            (
+                "settings-sections.json",
+                serde_json::to_string_pretty(&crate::apps::settings_sections()).unwrap(),
+            ),
+        ];
+        for (name, content) in bundled {
+            let content = content + "\n";
+            let path = resources.join(name);
+            if write {
+                std::fs::create_dir_all(&resources).unwrap();
+                std::fs::write(&path, &content).unwrap();
+            } else if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
+                stale.push(name);
+            }
         }
         assert!(
             stale.is_empty(),

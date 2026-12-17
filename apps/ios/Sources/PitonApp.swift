@@ -25,7 +25,6 @@ struct PitonApp: App {
                     // cached theme. `RemoteRoot` applies its store's, the only theme above the session UI.
                     NavigationStack {
                         ConnectionSettings(host: $macHost, port: $macPort)
-                            .navigationTitle("Piton")
                     }
                     .pitonTheme(ThemeCache().theme())
                 }
@@ -110,9 +109,7 @@ struct RemoteRoot: View {
                 RootView(store: store)
             }
             Tab("Settings", systemImage: "gearshape") {
-                NavigationStack {
-                    PhoneSettings(store: store, host: $host, port: $port)
-                }
+                PhoneSettings(store: store, host: $host, port: $port)
             }
         }
     }
