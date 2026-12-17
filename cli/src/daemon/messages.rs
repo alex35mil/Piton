@@ -12,7 +12,7 @@ use crate::{
     messages::{
         self, Address, Admission, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
         DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, NewMessage, ParentFound, Recipient, Sender,
-        events::ChildEvent,
+        events::{ChildEvent, Subscribable, Subscriptions},
     },
     relations::{TrackerItem, TrackerItemId, TrackerItemStatus},
     session::{self, Lifecycle, Owner, SessionCmd, SessionKey, SessionStatus, lock},
@@ -28,11 +28,13 @@ pub struct Sent {
     pub held: bool,
 }
 
-/// The daemon's mailbox state that lives until it restarts: the loop limit's counts and the events last sent.
+/// The daemon's mailbox state that lives until it restarts: the loop limit's counts, the failures last sent, and the
+/// child sessions working now (a pi that exits during a run failed).
 #[derive(Debug, Default)]
 pub struct Mailbox {
     pairs: messages::Pairs,
     last_sent: messages::events::LastSent,
+    working: std::collections::HashSet<SessionKey>,
 }
 
 /// Where a session's messages go and come from: the recipient a session is, and the name it shows as.
@@ -359,7 +361,7 @@ impl Daemon {
         match self.recipient_of(key) {
             Some(recipient @ Recipient::Session { .. }) => self.tell_waiting(key, recipient),
             Some(Recipient::Chat { chat }) => {
-                // Only an agent's message wakes it: notices wait for its next run.
+                // Held messages wait for the user.
                 let waits = lock(&self.state)
                     .undelivered_messages(Recipient::Chat { chat })
                     .is_ok_and(|m| m.iter().any(Message::wakes));
@@ -386,15 +388,7 @@ impl Daemon {
             .unwrap_or_default()
             .into_iter()
             .map(|m| session::WaitingMessage {
-                id: m.id,
-                from: m.from,
-                kind: match m.kind {
-                    MessageKind::Message => messages::ShownKind::Message,
-                    MessageKind::Question => messages::ShownKind::Question,
-                    MessageKind::Reply { to } => messages::ShownKind::Reply { to },
-                    MessageKind::Notice { .. } => messages::ShownKind::Notice,
-                },
-                preview: preview(&m.text),
+                message: messages::ShownMessage::of(&m),
                 state: match m.delivery {
                     Delivery::Waiting => session::WaitingState::Waiting,
                     Delivery::Held => session::WaitingState::Held,
@@ -420,7 +414,7 @@ impl Daemon {
             for message in waiting.iter().filter(|m| m.delivery == Delivery::Handed) {
                 self.message_event(message.id, DeliveryEvent::Lost);
             }
-            // Notices alone wake no one: they wait for the recipient's next run.
+            // Held ones wait for the user.
             if waiting.iter().any(Message::wakes) {
                 self.messages_changed(recipient);
             }
@@ -541,9 +535,18 @@ impl Daemon {
         self.notify_parent(key, event);
     }
 
-    /// Session `key` works again: its next wait, failure, or end is news.
-    pub(super) fn child_moved(&self, key: SessionKey) {
-        lock(&self.mailbox).last_sent.session_moved(key);
+    /// Session `key`'s pi ended and the session stopped (`exited`: by itself, not asked to): a child whose pi exited
+    /// while it worked failed; any other end is nothing its parent acts on.
+    pub(super) fn child_stopped(self: &Arc<Self>, key: SessionKey, exited: bool) {
+        let was_working = lock(&self.mailbox).working.remove(&key);
+        if exited && was_working {
+            self.child_event(
+                key,
+                ChildEvent::Failed {
+                    error: "pi exited".into(),
+                },
+            );
+        }
     }
 
     /// `item`'s Status in `source` changed to `status` (the relations' kept value did, so a restart or a read that
@@ -564,40 +567,83 @@ impl Daemon {
         }
     }
 
-    /// The daemon tells session `key`'s parent about `event`. A session with no parent tells no one.
+    /// The daemon tells session `key`'s parent about `event`, when the parent is an Epic's or a parent Task's chat (a
+    /// manager) and hears it: what it acts on, or what it subscribed to. It's from the child and wakes the parent, as the
+    /// child's own message would. A project's chat gets no notices: it hears from a child only when the user has the
+    /// child write to it. A session with no parent tells no one.
     fn notify_parent(self: &Arc<Self>, key: SessionKey, event: ChildEvent) {
         let Ok(parent) = self.parent_of(key) else { return };
+        let Recipient::Chat { chat } = parent else { return };
+        match self.chat(chat).map(|c| c.scope) {
+            Ok(ChatScope::Parent { .. }) => {}
+            Ok(ChatScope::App | ChatScope::Project { .. }) => return,
+            Err(e) => {
+                crate::log!("chat {chat}: can't tell what it is for a notice: {e}");
+                return;
+            }
+        }
+        let subscriptions = lock(&self.state).chat_subscriptions(chat).unwrap_or_else(|e| {
+            crate::log!("chat {chat}: can't read its subscriptions: {e}");
+            Default::default()
+        });
+        if !event.sent(&subscriptions) {
+            crate::debug!("session {key}: {event:?} isn't news for {parent:?}");
+            return;
+        }
         let Ok(child) = self.party(key) else { return };
         let message = NewMessage {
             recipient: parent,
-            sender: Sender::Piton,
-            from: "Piton".into(),
-            text: event.text(&child.name),
+            sender: Sender::Daemon { about: key },
+            from: child.name,
+            text: event.text(),
             kind: MessageKind::Notice { event },
         };
         match lock(&self.state).put_message(&message, Delivery::Waiting, session::now_ms()) {
-            Ok(id) => crate::log!("message {id}: notice about session {key} to {parent:?}, for its next run"),
+            Ok(id) => crate::log!("message {id}: notice about session {key} to {parent:?}"),
             Err(e) => {
                 crate::log!("session {key}: can't keep the notice for its parent: {e}");
                 return;
             }
         }
-        // Never woken for it: it goes with the parent's next run (a message, the user's prompt), where its pi takes the
-        // waiting messages at the run's end. The list shows it waiting meanwhile.
-        let _ = self.list_changed.send(());
-        if let Some(key) = self.recipient_session(parent)
-            && self.session(key).is_some()
-        {
-            self.tell_waiting(key, parent);
-        }
+        self.messages_changed(parent);
     }
 
-    /// A session's status changed: one working again has its next failure or end as news. A child waiting for the user
-    /// tells no parent: no parent can answer it, and the user sees the question in the child.
+    /// The child events chat session `key`'s chat subscribes to, after adding `add` and removing `remove`.
+    pub fn child_subscriptions(
+        &self,
+        key: SessionKey,
+        add: &[Subscribable],
+        remove: &[Subscribable],
+    ) -> Result<Subscriptions, MessageRefusal> {
+        let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
+            return Err(MessageRefusal::NotAParent);
+        };
+        match self.chat(chat).map_err(|e| failed(e.to_string()))?.scope {
+            ChatScope::Parent { .. } => {}
+            ChatScope::App | ChatScope::Project { .. } => return Err(MessageRefusal::NotAParent),
+        }
+        let state = lock(&self.state);
+        let mut subscriptions = state.chat_subscriptions(chat).map_err(failed)?;
+        subscriptions.subscribe(add);
+        subscriptions.unsubscribe(remove);
+        state.set_chat_subscriptions(chat, &subscriptions).map_err(failed)?;
+        crate::log!("chat {chat}: subscribes to {:?}", subscriptions.events());
+        Ok(subscriptions)
+    }
+
+    /// A session's status changed: one working again has its next failure as news, and a pi that exits while it works
+    /// failed. A child waiting for the user tells no parent: no parent can answer it, and the user sees the question in
+    /// the child.
     pub(super) fn messages_status(self: &Arc<Self>, key: SessionKey, status: SessionStatus) {
+        let mut mailbox = lock(&self.mailbox);
         match status {
-            SessionStatus::Working => self.child_moved(key),
-            SessionStatus::NeedsInput | SessionStatus::Idle | SessionStatus::Stopping => {}
+            SessionStatus::Working => {
+                mailbox.last_sent.session_moved(key);
+                mailbox.working.insert(key);
+            }
+            SessionStatus::NeedsInput | SessionStatus::Idle | SessionStatus::Stopping => {
+                mailbox.working.remove(&key);
+            }
         }
     }
 }
@@ -611,15 +657,6 @@ fn session_name(title: Option<&str>, item: Option<&TrackerItem>, key: SessionKey
         },
         (None, Some(title)) => title.to_string(),
         (None, None) => format!("session {key}"),
-    }
-}
-
-/// A message's first line, shortened, for the waiting list.
-fn preview(text: &str) -> String {
-    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
-    match line.chars().count() > 120 {
-        true => format!("{}…", line.chars().take(119).collect::<String>()),
-        false => line.to_string(),
     }
 }
 

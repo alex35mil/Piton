@@ -307,8 +307,9 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 `[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (absent: the window), an
 optional `device`, an optional `override`, and `bindings` from a key sequence to an action, or `false` to turn the
 sequence off there. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `inspector`, and `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
-`tracker_picker`, `worker_picker`, and `command_palette`. A `context` may name the path (`["picker",
+inside that, `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+`tracker_picker`, `worker_picker`, and `command_palette`, and `floating_chat` (while the floating chat is in front;
+its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
 On the Mac you may bind any key but the ones the system takes before the app (⌘Tab, ⌘Space, the screenshot keys, ⌃ +
@@ -324,8 +325,11 @@ defaults:
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
   `rename_session`, `stop_session`, `clear_context` (an app's or project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating), `refresh_credentials`,
-  `open_command_palette` (⌘P), `switch_session` (⌘T), `select_next_session`, and `select_previous_session`.
+  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating),
+  `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_parent_chat` (no key: the chat of
+  the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
+  `switch_session` (⌘T), `select_next_session`, and `select_previous_session`.
+- **`floating_chat.`:** `switch_chat` (⌘T: a picker of the chats, nearest first) and `open_in_window` (⇧⌘↩).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
 - **`session_picker.`:** `show_session` (↩).

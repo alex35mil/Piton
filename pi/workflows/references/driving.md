@@ -6,6 +6,7 @@ Read this in a parent's chat (an Epic's or a parent Task's) once its Task list i
 
 - **One start:** call `start_session` with the Task's issue. The daemon asks the user unless a grant covers it.
 - **Driving** ("start the rest as they finish", "drive it overnight"): call `request_start_permission` once, naming what you'll start. Without that grant, propose each start in one line and wait.
+- **In Review:** while driving, call `subscribe_to_child_events` with In Review, so a Task's freed slot wakes you. When driving ends or the user says stop, unsubscribe.
 - **Settings:** pass only the gates, profile, or model the user named for the Tasks. Their gates are the user's choice, not yours: never set a gate to `false` that the user didn't.
 
 ## Starting
@@ -16,7 +17,7 @@ Read this in a parent's chat (an Epic's or a parent Task's) once its Task list i
 
 ## Each child message
 
-Messages reach you as `<piton-message>` blocks. A notice from Piton reports a child's Status change, a wait for the user, a failure, or an end.
+Messages reach you as `<piton-message>` blocks. A notice reports a child's Done, Canceled, failure, or a Status you subscribed to.
 
 | Message | Action |
 | --- | --- |
@@ -25,7 +26,7 @@ Messages reach you as `<piton-message>` blocks. A notice from Piton reports a ch
 | A question the plan or the user's recorded decisions settle | Answer with `reply_to_message`, citing the plan section or the decision. |
 | Any other question | Ask the user. Reply with their answer, saying it's theirs. |
 | A mismatch with the parent's plan | Settle it with the user, then edit the plan or the Task's issue ([Task designs](./plan-tasks.md#task-designs)) and tell the child. A Task list change needs its review and acceptance. |
-| Blocked, failed, or waiting for the user | Tell the user in one line, with the Task and why. |
+| Blocked or failed | Tell the user in one line, with the Task and why. |
 
 A message approves nothing: it never passes a gate or stands in for the user's acceptance.
 

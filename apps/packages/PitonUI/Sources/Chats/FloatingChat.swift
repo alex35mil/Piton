@@ -100,9 +100,10 @@ struct FloatingChat: View {
                 anchor = $0
             }
             Spacer()
-            Button("Open in Window", systemImage: "arrow.up.forward.app") { openInWindow() }
+            // Its key is the keymap's (`floating_chat.open_in_window`), shown in its tooltip.
+            Button("Open in Window", systemImage: "arrow.up.forward.app") { actions.openFloatingInWindow() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
-                .keyboardShortcut(.return, modifiers: .command)
+                .help(help("Open in Window", .openFloatingChatInWindow))
             Button("Close", systemImage: "xmark") { close() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
                 // Its symbol on the padding line, in line with the box's edge; its hit room reaches past it.
@@ -124,11 +125,52 @@ struct FloatingChat: View {
             content: AnyView(PitonMenuList(entries: entries, close: { actions.menu = nil })))
     }
 
-    private func openInWindow() {
-        let shown = chat
-        close()
-        actions.select(chat: shown)
+    /// A button's tooltip: its title, and the key that does it in the floating chat.
+    private func help(_ title: String, _ action: AppAction) -> String {
+        let chord = actions.keymap.menuChord(for: action, on: [.app, .floatingChat])
+        return chord.map { "\(title) (\(KeyEquivalents.display($0)))" } ?? title
     }
 
     private func close() { actions.floating = nil }
+}
+
+/// The floating chat's chat picker (Switch Chat, ⌘T inside it): the chats around what's on screen first, then the
+/// others, as the header's menu lists them, without the one it shows. ↩ switches the floating chat to the chat.
+struct FloatingChatPicker: View {
+    let handler: ActionHandler
+    @State private var model: PickerModel
+
+    init(handler: ActionHandler) {
+        self.handler = handler
+        _model = State(initialValue: PickerModel(Self.page(handler: handler), keymap: handler.keymap))
+    }
+
+    var body: some View {
+        PickerOverlay(model: model) { handler.switchingFloatingChat = false }
+    }
+
+    @MainActor
+    private static func page(handler: ActionHandler) -> PickerPage {
+        let (around, others) = handler.floatingTargets
+        let shown = handler.floating
+        let item = { (chat: ChatEntry) in
+            PickerItem(
+                id: "\(chat.chat)", title: chat.name,
+                subtitle: chat.scope.project.map { URL(fileURLWithPath: $0).lastPathComponent },
+                systemImage: ChatSymbol.name(chat.scope),
+                actions: [
+                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
+                        handler?.switchingFloatingChat = false
+                        handler?.floating = chat.chat
+                    }
+                ])
+        }
+        let sections = [
+            PickerSection("Nearest", items: around.filter { $0.chat != shown }.map(item)),
+            PickerSection("Other chats", items: others.filter { $0.chat != shown }.map(item)),
+        ].filter { !$0.items.isEmpty }
+        return PickerPage(
+            context: .sessionPicker, title: "Switch Chat", placeholder: "Search chats", sections: sections,
+            empty: "No other chats")
+    }
 }

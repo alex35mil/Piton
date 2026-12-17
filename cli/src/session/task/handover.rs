@@ -60,14 +60,11 @@ impl SessionTask {
     /// The daemon's list of messages waiting for this pi: the view state shows it, and an idle pi is asked to take what
     /// can go now. Its queue extension's `/piton-messages` command runs the settled boundary, which asks for them.
     pub(super) fn messages_waiting(&mut self, waiting: Vec<crate::session::WaitingMessage>) {
-        // An agent's waiting message starts a run of an idle pi; the daemon's notices only go with a run that happens
-        // anyway (they never wake it).
-        let goes = waiting.iter().any(|m| {
-            m.kind.wakes()
-                && match m.state {
-                    crate::session::WaitingState::Waiting => true,
-                    crate::session::WaitingState::Held | crate::session::WaitingState::Sending => false,
-                }
+        // A waiting message starts a run of an idle pi, an agent's or the daemon's notice alike; a held one waits for the
+        // user.
+        let goes = waiting.iter().any(|m| match m.state {
+            crate::session::WaitingState::Waiting => true,
+            crate::session::WaitingState::Held | crate::session::WaitingState::Sending => false,
         });
         self.view.set_waiting_messages(waiting);
         self.publish_view_state();

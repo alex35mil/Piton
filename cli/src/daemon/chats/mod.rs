@@ -58,7 +58,8 @@ pub struct MemorySize {
     pub warning: Option<String>,
 }
 
-/// What a chat session's extension asks first: its chat, scope, settings, and the session before its current one.
+/// What a chat session's extension asks: its chat, scope, settings, the session before its current one, and the child
+/// events it subscribed to beyond the ones always sent.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatState {
     pub chat: ChatId,
@@ -66,6 +67,7 @@ pub struct ChatState {
     pub settings: Settings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<Previous>,
+    pub child_events: Vec<crate::messages::events::Subscribable>,
 }
 
 /// The session before the current one: its pi file and when it ended.
@@ -922,11 +924,16 @@ impl Daemon {
             file: link.file.clone(),
             ended_at: link.ended_at.unwrap_or_default(),
         });
+        let child_events = lock(&self.state)
+            .chat_subscriptions(chat.id)
+            .map_err(|e| ChatError::Failed { message: e.to_string() })?
+            .events();
         Ok(ChatState {
             chat: chat.id,
             scope: chat.scope,
             settings,
             previous,
+            child_events,
         })
     }
 

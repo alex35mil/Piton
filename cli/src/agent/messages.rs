@@ -1,12 +1,13 @@
 //! A session's agent sends a message to another agent (`message_send`): to its parent or a child (`send`), or the answer
 //! to a question it got (`reply`). The daemon resolves the recipient and delivers it (`daemon/messages.rs`); nothing is
-//! asked of the user, and nothing waits for an answer: a reply arrives as a message.
+//! asked of the user, and nothing waits for an answer: a reply arrives as a message. A chat's agent also chooses which of
+//! its children's events it hears beyond the ones always sent (`subscribe`, `unsubscribe`).
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     daemon::{Daemon, MessageSent},
-    messages::{Address, MessageId, MessageRefusal},
+    messages::{Address, MessageId, MessageRefusal, events::Subscribable},
     session::SessionKey,
 };
 
@@ -23,6 +24,10 @@ pub enum MessageSend {
     },
     /// The answer to question `question`, sent to this session.
     Reply { question: MessageId, text: String },
+    /// The chat hears these child events too, from now on.
+    Subscribe { events: Vec<Subscribable> },
+    /// The chat no longer hears these child events.
+    Unsubscribe { events: Vec<Subscribable> },
 }
 
 /// What the agent gets back, one line.
@@ -38,27 +43,36 @@ pub enum MessageResponse {
         /// The refusal in words, for the agent.
         message: String,
     },
+    /// The events the chat subscribes to now; Done, Canceled, and failures are always sent besides.
+    Subscriptions { events: Vec<Subscribable> },
 }
 
 pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: MessageSend) -> MessageResponse {
-    let sent = match request {
+    let answer = match request {
         MessageSend::Send {
             to,
             text,
             expects_reply,
-        } => daemon.send_message(session, to, text, expects_reply),
-        MessageSend::Reply { question, text } => daemon.reply_to_message(session, question, text),
+        } => daemon
+            .send_message(session, to, text, expects_reply)
+            .map(|sent| MessageResponse::MessageSent { sent }),
+        MessageSend::Reply { question, text } => daemon
+            .reply_to_message(session, question, text)
+            .map(|sent| MessageResponse::MessageSent { sent }),
+        MessageSend::Subscribe { events } => daemon
+            .child_subscriptions(session, &events, &[])
+            .map(|s| MessageResponse::Subscriptions { events: s.events() }),
+        MessageSend::Unsubscribe { events } => daemon
+            .child_subscriptions(session, &[], &events)
+            .map(|s| MessageResponse::Subscriptions { events: s.events() }),
     };
-    match sent {
-        Ok(sent) => MessageResponse::MessageSent { sent },
-        Err(refusal) => {
-            crate::log!("session {session}: message refused: {refusal}");
-            MessageResponse::MessageRefused {
-                message: refusal.to_string(),
-                refusal,
-            }
+    answer.unwrap_or_else(|refusal| {
+        crate::log!("session {session}: message refused: {refusal}");
+        MessageResponse::MessageRefused {
+            message: refusal.to_string(),
+            refusal,
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -110,6 +124,26 @@ mod tests {
             )
             .is_err(),
             "a reply names no recipient"
+        );
+        let subscribe: MessageSend =
+            serde_json::from_value(serde_json::json!({"kind": "subscribe", "events": ["in_review"]})).unwrap();
+        assert_eq!(
+            subscribe,
+            MessageSend::Subscribe {
+                events: vec![Subscribable::InReview]
+            }
+        );
+        assert!(
+            serde_json::from_value::<MessageSend>(serde_json::json!({"kind": "subscribe", "events": ["done"]}))
+                .is_err(),
+            "Done is always sent"
+        );
+        let answer = MessageResponse::Subscriptions {
+            events: vec![Subscribable::InReview],
+        };
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            serde_json::json!({"type": "subscriptions", "events": ["in_review"]})
         );
     }
 

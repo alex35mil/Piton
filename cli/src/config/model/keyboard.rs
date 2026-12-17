@@ -166,6 +166,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("tracker_picker", Some("picker")),
     ("worker_picker", Some("picker")),
     ("command_palette", Some("picker")),
+    ("floating_chat", None),
 ];
 
 /// The contexts' names, in order.
@@ -181,6 +182,7 @@ pub const CONTEXTS: &[&str] = &[
     "tracker_picker",
     "worker_picker",
     "command_palette",
+    "floating_chat",
 ];
 
 /// The window: what an action's context is when it runs anywhere, and an action's name prefix.
@@ -233,6 +235,14 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     (
         "app.open_app_chat",
         "Opens the app's chat (Piton's helper) over the window, from anywhere.",
+    ),
+    (
+        "app.open_project_chat",
+        "Opens the chat of the project on screen over the window, from anywhere in it.",
+    ),
+    (
+        "app.open_parent_chat",
+        "Opens the chat of the Epic or parent Task holding what's on screen over the window. No default key.",
     ),
     (
         "app.refresh_credentials",
@@ -414,6 +424,14 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Switches the Inspector between its views (a diagram's drawing and source).",
     ),
     ("inspector.copy", "Copies what the Inspector shows."),
+    (
+        "floating_chat.switch_chat",
+        "In the floating chat: picks another chat to show, nearest first.",
+    ),
+    (
+        "floating_chat.open_in_window",
+        "In the floating chat: shows its chat in the window instead.",
+    ),
 ];
 
 /// The actions' names, in order.

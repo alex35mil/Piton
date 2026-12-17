@@ -1093,6 +1093,42 @@ public final class Store {
         return (around, others)
     }
 
+    /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
+    /// project), or a new session's. None over the app's chat or the project's own chat, or with nothing on screen.
+    public func projectChatSource(for focus: FloatingFocus) -> String? {
+        Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
+    }
+
+    nonisolated static func projectChatSource(
+        for focus: FloatingFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
+    ) -> String? {
+        switch focus {
+        case .chat(let id):
+            guard let scope = chats.first(where: { $0.chat == id })?.scope else { return nil }
+            switch scope {
+            case .app, .project: return nil
+            case .parent(let source, _): return source
+            }
+        case .session(let key): return projectOf(key)
+        case .project(let project): return project
+        case .nothing: return nil
+        }
+    }
+
+    /// The chat of the Epic or parent Task holding what's on screen: a session's nearest group's, or, for a parent Task's
+    /// chat, its Epic's. None when nothing holds it.
+    public func parentChat(for focus: FloatingFocus) -> ChatID? {
+        Self.parentChat(for: focus, groups: sessionGroups)
+    }
+
+    nonisolated static func parentChat(for focus: FloatingFocus, groups: [SessionGroup]) -> ChatID? {
+        switch focus {
+        case .chat(let id): groups.lazy.compactMap { $0.headChat(around: id) }.first
+        case .session(let key): groups.lazy.compactMap { $0.headChat(holding: key) }.first
+        case .project, .nothing: nil
+        }
+    }
+
     /// The chat the floating chat opens on: the first chat around what's on screen. Over a chat, none when nothing is
     /// above it (the app's); elsewhere the list's first when nothing is around.
     public func floatingChat(for focus: FloatingFocus) -> ChatID? {

@@ -1,11 +1,14 @@
 import PitonKit
 import SwiftUI
 
-/// A chat's essential memory, to read and edit: its size against its budget (with the daemon's warning past it), one
-/// line on what memory is, each entry with where it came from (you, or the conversation: "source" unfolds the exchange
-/// the agent saved it from), edit and remove per entry, an add field, and when the agent writes to it. Every change is the user's (`chat.memory_change`); the agent's write mode never limits it.
-/// A panel over the window on the Mac and iPad (`PitonPanel`, as the floating chat), closed with Done at its bottom
-/// (↩), Esc, ⌘W, or a click outside; a sheet on the iPhone, with Done at its top.
+/// A chat's essential memory, to read and edit (designs: the Task's `designs/chat-polish.html`). Titled "Memory" with the
+/// chat's name under it; the entries fill the body, each with where it came from (you, or the conversation: "source"
+/// unfolds the exchange the agent saved it from) and edit and remove (shown on hover on the Mac); with none, an empty
+/// state says what memory is for. Docked at the bottom, like a prompt box: the size against its budget (the warning's
+/// color past it, with the daemon's warning above the list), the add field (↩ adds), and one sentence on when the agent
+/// writes to it. Every change is the user's (`chat.memory_change`) and saved as it's made; the agent's write mode never
+/// limits it. A panel over the window on the Mac and iPad (`PitonPanel`, as the floating chat), closed with its close
+/// button, Esc, ⌘W, or a click outside; a sheet on the iPhone, with Done at its top.
 struct MemoryEditorView: View {
     let store: Store
     let chat: ChatEntry
@@ -21,6 +24,8 @@ struct MemoryEditorView: View {
     @State private var busy = false
     /// Why the last change failed: cleared when the next one starts.
     @State private var changeFailure: String?
+    /// The entry under the pointer (the Mac): its edit and remove show.
+    @State private var hovered: UInt32?
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
@@ -37,52 +42,44 @@ struct MemoryEditorView: View {
             height: min(620, max(area.height * 0.75, min(280, area.height - 32))))
     }
 
+    /// Where rules for every agent go instead: said in the empty state, and under the list.
+    private static let projectRules =
+        "Rules for every agent in the project go in its policies or AGENTS.md: ask the chat to propose a change there."
+
     var body: some View {
         let padding = theme.length("panel.padding")
         VStack(alignment: .leading, spacing: 0) {
             header
-            ScrollView {
-                VStack(alignment: .leading, spacing: theme.space.m) {
-                    if let memory {
-                        meter(memory)
-                        if let warning = memory.warning {
-                            PitonBanner(warning, role: .warning, style: .row)
+            if let memory {
+                if memory.entries.isEmpty {
+                    VStack(spacing: theme.space.m) {
+                        warning(memory)
+                        PitonEmptyState(
+                            "Nothing remembered yet", systemImage: "books.vertical",
+                            hint: "This chat keeps its own notes about working with you here. Add one below, or ask "
+                                + "the chat to remember something.\n\n" + Self.projectRules)
+                    }
+                    .padding(.horizontal, padding)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: theme.space.s) {
+                            warning(memory)
+                            entries(memory)
+                            Text(Self.projectRules)
+                                .font(typography.content(.footnote))
+                                .foregroundStyle(theme.dim)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Text(
-                            "This chat's own notes about working with you. The chat also loads the project's policies "
-                                + "and AGENTS.md, which every agent in the project follows: for a project rule, ask the "
-                                + "chat to propose a change there."
-                        )
-                        .font(typography.content(.footnote))
-                        .foregroundStyle(theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        entries(memory)
-                        addField
-                        writeMode(memory)
-                    } else if let failed {
-                        PitonBanner(failed, role: .danger, style: .row)
-                    } else {
-                        PitonSpinner(.standalone, tone: .muted, label: "Loading memory")
-                    }
-                    if let changeFailure, memory != nil {
-                        Text(changeFailure).font(typography.data(.caption)).foregroundStyle(theme.danger.fg)
+                        .padding(padding)
                     }
                 }
-                .padding(padding)
-            }
-            switch presentation {
-            case .floating:
-                // The panel ends with its button, trailing, in its padding: Done, since every change is saved as it's
-                // made.
-                HStack {
-                    Spacer()
-                    Button("Done", action: done)
-                        .buttonStyle(PitonButton(.filled))
-                        .keyboardShortcut(.defaultAction)
-                }
-                .padding([.horizontal, .bottom], padding)
-            case .sheet:
-                EmptyView()
+                footer(memory)
+            } else if let failed {
+                PitonBanner(failed, role: .danger, style: .row).padding(padding)
+                Spacer(minLength: 0)
+            } else {
+                PitonSpinner(.standalone, tone: .muted, label: "Loading memory")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         // A dialog's surface (the panel draws it too; the iPhone's sheet needs its own).
@@ -90,16 +87,26 @@ struct MemoryEditorView: View {
         .task { await load() }
     }
 
+    /// "Memory", the chat's name under it, and how to close it: the close button over the window, Done on the iPhone's
+    /// sheet.
     private var header: some View {
         PitonPanelHeader {
-            ChatSymbol(scope: chat.scope)
-            Text("\(chat.name) \u{00b7} Memory")
-                .font(typography.content(.callout).weight(.semibold))
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Memory")
+                    .font(typography.content(.headline).weight(.semibold))
+                    .foregroundStyle(theme.text)
+                Text(chat.name)
+                    .font(typography.content(.footnote))
+                    .foregroundStyle(theme.dim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer()
             switch presentation {
-            case .floating: EmptyView()
+            case .floating:
+                Button("Close", systemImage: "xmark", action: done)
+                    .buttonStyle(PitonButton(.glyph, role: .quiet))
+                    .glyphEdge()
             case .sheet:
                 // A sheet's Done on touch: the top bar's trailing end.
                 Button("Done", action: done)
@@ -108,22 +115,40 @@ struct MemoryEditorView: View {
         }
     }
 
-    /// The memory's size against its budget; past it, the bar takes the warning's color.
-    private func meter(_ memory: MemoryView) -> some View {
-        PitonMeter(
-            label: "Size", value: "\(memory.size) / \(memory.budget) tokens",
-            fraction: Double(memory.size) / Double(max(memory.budget, 1)),
-            zone: memory.size > memory.budget ? .warning : .normal
-        )
-        .pitonCard()
+    @ViewBuilder private func warning(_ memory: MemoryView) -> some View {
+        if let warning = memory.warning {
+            PitonBanner(warning, role: .warning, style: .row)
+        }
     }
 
-    @ViewBuilder private func entries(_ memory: MemoryView) -> some View {
-        if memory.entries.isEmpty {
-            Text("Nothing remembered yet.")
-                .font(typography.content(.callout))
-                .foregroundStyle(theme.secondary)
+    /// Docked under the list: the size, the add field, and the write mode, with the last change's failure.
+    private func footer(_ memory: MemoryView) -> some View {
+        let padding = theme.length("panel.padding")
+        return VStack(alignment: .leading, spacing: 0) {
+            PitonDivider()
+            VStack(alignment: .leading, spacing: theme.space.s) {
+                PitonMeter(
+                    label: "Size", value: "\(memory.size) / \(memory.budget) tokens",
+                    fraction: Double(memory.size) / Double(max(memory.budget, 1)),
+                    zone: memory.size > memory.budget ? .warning : .normal
+                )
+                .padding(.horizontal, -theme.space.m)
+                addField
+                if let changeFailure {
+                    Text(changeFailure).font(typography.data(.caption)).foregroundStyle(theme.danger.fg)
+                }
+                Text(memory.writeMode.sentence)
+                    .font(typography.content(.footnote))
+                    .foregroundStyle(theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, padding)
+            .padding(.top, theme.space.s)
+            .padding(.bottom, padding)
         }
+    }
+
+    private func entries(_ memory: MemoryView) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(memory.entries.enumerated()), id: \.element.id) { index, entry in
                 if index > 0 { PitonDivider() }
@@ -159,15 +184,29 @@ struct MemoryEditorView: View {
                 Button("Cancel") { self.editing = nil }
                     .buttonStyle(PitonButton(.ghost, role: .quiet))
             } else {
-                Button("Edit", systemImage: "pencil") { editing = (entry.id, entry.text) }
-                    .buttonStyle(PitonButton(.glyph, role: .quiet))
-                    .disabled(busy)
-                Button("Remove", systemImage: "trash") { Task { await change(.remove(id: entry.id)) } }
-                    .buttonStyle(PitonButton(.glyph, role: .quiet))
-                    .disabled(busy)
+                Group {
+                    Button("Edit", systemImage: "pencil") { editing = (entry.id, entry.text) }
+                        .buttonStyle(PitonButton(.glyph, role: .quiet))
+                        .disabled(busy)
+                    Button("Remove", systemImage: "trash") { Task { await change(.remove(id: entry.id)) } }
+                        .buttonStyle(PitonButton(.glyph, role: .quiet))
+                        .disabled(busy)
+                }
+                .opacity(actionsShown(entry) ? 1 : 0)
             }
         }
         .padding(.vertical, theme.space.s)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 ? entry.id : (hovered == entry.id ? nil : hovered) }
+    }
+
+    /// An entry's edit and remove: on the Mac while the pointer is over it, always on touch.
+    private func actionsShown(_ entry: MemoryEntry) -> Bool {
+        #if os(macOS)
+            hovered == entry.id
+        #else
+            true
+        #endif
     }
 
     /// Where an entry came from: you, or the conversation with its date and a toggle that unfolds the exchange.
@@ -216,27 +255,25 @@ struct MemoryEditorView: View {
         }
     }
 
+    /// The add field: ↩ or Add saves the entry.
     private var addField: some View {
         HStack(spacing: theme.space.s) {
-            PitonTextField("Add an entry\u{2026}", text: $adding, axis: .vertical, lines: 1...4)
-            Button("Add") {
-                let text = adding
-                Task {
-                    if await change(.add(text: text)) { adding = "" }
-                }
-            }
-            .buttonStyle(PitonButton(.outline))
-            .disabled(busy || adding.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            PitonTextField("Remember something\u{2026}", text: $adding)
+                .onSubmit(add)
+            Button("Add", action: add)
+                .buttonStyle(PitonButton(.filled))
+                .disabled(!canAdd)
         }
     }
 
-    /// When the agent writes to it. The chat's configuration sets it; the user's own changes here never depend on it.
-    private func writeMode(_ memory: MemoryView) -> some View {
-        HStack(spacing: theme.space.xs) {
-            Text("Agent writes:").foregroundStyle(theme.secondary)
-            Text(memory.writeMode.label).foregroundStyle(theme.text)
+    private var canAdd: Bool { !busy && !adding.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func add() {
+        guard canAdd else { return }
+        let text = adding
+        Task {
+            if await change(.add(text: text)) { adding = "" }
         }
-        .font(typography.content(.footnote))
     }
 
     private func load() async {
@@ -284,13 +321,14 @@ struct MemoryEditorView: View {
 }
 
 extension MemoryWriteMode {
-    /// How the editor names it.
-    var label: String {
+    /// What it means for this chat, in one sentence under the add field. The chat's configuration sets it
+    /// (`[chats.<kind>] memory.write_mode`); the user's own changes here never depend on it.
+    var sentence: String {
         switch self {
-        case .autonomous: "On its own"
-        case .saveExplicit: "When asked"
-        case .alwaysAsk: "After asking you"
-        case .manual: "Never (you edit it)"
+        case .autonomous: "The chat saves what it finds worth keeping on its own."
+        case .saveExplicit: "The chat saves what you tell it to remember, and asks before saving a guess."
+        case .alwaysAsk: "The chat asks you before it saves anything."
+        case .manual: "The chat never saves here: only you edit its memory."
         }
     }
 }

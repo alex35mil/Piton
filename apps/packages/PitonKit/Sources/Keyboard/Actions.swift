@@ -27,6 +27,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case workerPicker = "worker_picker"
     /// The command palette.
     case commandPalette = "command_palette"
+    /// The floating chat, while it's the screen in front: inside it, the conversation and the box take their own keys
+    /// too (the window puts it under them on the focus path).
+    case floatingChat = "floating_chat"
 
     public static func forPrompt(_ target: DraftTarget) -> KeymapContext {
         switch target {
@@ -38,7 +41,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .inspector: .app
+        case .sessionList, .conversation, .picker, .inspector, .floatingChat: .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
@@ -71,6 +74,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .prompt, .newSessionPrompt: true
         // A diagram: nothing to type in.
         case .inspector: false
+        // Its prompt box.
+        case .floatingChat: true
         }
     }
 
@@ -105,6 +110,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .trackerPicker: "Tracker picker"
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
+        case .floatingChat: "Floating chat"
         }
     }
 }
@@ -191,6 +197,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case openFloatingChat = "app.open_floating_chat"
     /// The app's chat over the window: Piton's own helper, from anywhere.
     case openAppChat = "app.open_app_chat"
+    /// The chat of the project on screen over the window, from anywhere in it (an Epic's worker included).
+    case openProjectChat = "app.open_project_chat"
+    /// The chat of the Epic or parent Task holding what's on screen, over the window. No default key.
+    case openParentChat = "app.open_parent_chat"
     /// Picks up rotated credentials: the host clears the chosen secrets from its credential proxy's cache and restarts
     /// the sessions that use them, once they're idle.
     case refreshCredentials = "app.refresh_credentials"
@@ -298,6 +308,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case toggleInspectorView = "inspector.toggle_view"
     /// Copies what the Inspector shows (a diagram's source).
     case copyInspected = "inspector.copy"
+    /// Inside the floating chat: a picker of the chats, nearest first, to switch it to another.
+    case switchFloatingChat = "floating_chat.switch_chat"
+    /// Inside the floating chat: the chat it shows, in the window instead.
+    case openFloatingChatInWindow = "floating_chat.open_in_window"
 
     /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll.
     public static let scrollStep = 15
@@ -317,6 +331,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .editChatMemory: "Chat Memory…"
         case .openFloatingChat: "Floating Chat"
         case .openAppChat: "Piton's Chat"
+        case .openProjectChat: "Project's Chat"
+        case .openParentChat: "Parent's Chat"
+        case .switchFloatingChat: "Switch Chat…"
+        case .openFloatingChatInWindow: "Open in Window"
         case .refreshCredentials: "Refresh Credentials…"
         case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
@@ -395,6 +413,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
             .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
+            .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
@@ -432,6 +451,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
             .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
+            .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .openTrackerPromptInNewWorker,
@@ -468,7 +488,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .renameSession,
-            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat, .refreshCredentials,
+            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat, .openProjectChat,
+            .openParentChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
             .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
@@ -493,6 +514,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
             .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
+            .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,

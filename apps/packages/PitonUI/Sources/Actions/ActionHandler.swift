@@ -90,6 +90,10 @@ public final class ActionHandler {
     /// says (a diagram has nothing to focus, and the hidden session's views mustn't take its keys); a later context
     /// inside it (a code browser's) is kept when focus is there.
     var path: [KeymapContext] {
+        // The floating chat in front: its context under whatever has focus inside it (its conversation, its box).
+        if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
+            return [.app, .floatingChat] + focused.path.filter { $0 != .app }
+        }
         guard inspector != nil else { return focused.path }
         return focused.isWithin(.inspector) ? focused.path : KeymapContext.inspector.path
     }
@@ -170,6 +174,29 @@ public final class ActionHandler {
         store.floatingTargets(for: floatingFocus)
     }
 
+    /// The floating chat's chat picker is open.
+    var switchingFloatingChat = false
+
+    /// Opens the floating chat on the chat of the project on screen, saved first when it's the project's first.
+    private func openProjectChat() {
+        guard let source = store.projectChatSource(for: floatingFocus) else { return }
+        if let chat = store.chats.first(where: { $0.scope == .project(source: source) }) {
+            floating = chat.chat
+            return
+        }
+        run("Chat didn't open") { [weak self] in
+            guard let self else { return }
+            floating = try await store.openChat(.project(source: source))
+        }
+    }
+
+    /// The floating chat's chat, shown in the window instead.
+    func openFloatingInWindow() {
+        guard let shown = floating else { return }
+        floating = nil
+        select(chat: shown)
+    }
+
     /// Opens the chat of `scope` (found, or saved now) and shows it; a failure shows in the window's dialog.
     func openChat(_ scope: ChatScope) async {
         do {
@@ -201,6 +228,17 @@ public final class ActionHandler {
         case .openAppChat: return store.link == .connected && store.appChat != nil && floating != store.appChat?.chat
         case .openFloatingChat:
             return store.link == .connected && floating == nil && store.floatingChat(for: floatingFocus) != nil
+        case .openProjectChat:
+            guard store.link == .connected, let source = store.projectChatSource(for: floatingFocus) else {
+                return false
+            }
+            return floating.flatMap { store.chat($0)?.scope } != .project(source: source)
+        case .openParentChat:
+            guard store.link == .connected, let parent = store.parentChat(for: floatingFocus) else { return false }
+            return floating != parent
+        // The floating chat's, while it's in front.
+        case .switchFloatingChat: return floating != nil && screenUncovered && !switchingFloatingChat
+        case .openFloatingChatInWindow: return floating != nil && screenUncovered
         case .refreshCredentials: return store.link == .connected
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
@@ -268,6 +306,10 @@ public final class ActionHandler {
         case .editChatMemory: editingMemory = selectedChat
         case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
         case .openAppChat: floating = store.appChat?.chat
+        case .openProjectChat: openProjectChat()
+        case .openParentChat: floating = store.parentChat(for: floatingFocus)
+        case .switchFloatingChat: switchingFloatingChat = true
+        case .openFloatingChatInWindow: openFloatingInWindow()
         case .refreshCredentials: refreshingCredentials = true
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true

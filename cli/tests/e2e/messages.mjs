@@ -366,7 +366,7 @@ const tests = {
         }
         assert.deepEqual(results.map((r) => r.held), [...Array(10).fill(false), true]);
         // A Status change from the Task's workflow tool: a notice, never held.
-        const status = await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        const status = await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
         assert.equal(status.type, "tracker_item", JSON.stringify(status));
         const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
         const chat = (await c.req("chat.open", { scope })).chat;
@@ -376,23 +376,25 @@ const tests = {
         await c.req("session.watch", { session: opened.session.key });
         const texts = await until(
             () => agentMessages(c, opened.session.key).flatMap((i) => i.messages.map((m) => m.text)),
-            (found) => found.includes("m11") && found.some((t) => t.includes("In Review")),
+            (found) => found.includes("m11") && found.includes("Done."),
             "the held message and the notice didn't arrive",
             60000,
         );
         assert.ok(texts.includes("m1"));
         const notice = agentMessages(c, opened.session.key).flatMap((i) => i.messages).find((m) => m.kind === "notice");
-        assert.equal(notice.from.name, "Piton");
-        assert.match(notice.text, /#11 Task 11: Status is now In Review/);
+        assert.equal(notice.from.name, "#11 Task 11", "from the child");
+        assert.equal(notice.from.session, task.key);
+        assert.equal(notice.text, "Done.");
+        assert.ok(notice.sent_at > 0);
         // The same Status again sends nothing.
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
         await sleep(1500);
         const notices = agentMessages(c, opened.session.key).flatMap((i) => i.messages).filter((m) => m.kind === "notice");
         assert.equal(notices.length, 1, "one notice per change");
         c.close();
     },
 
-    async "a child's notice never wakes its parent: it waits for the parent's next run"(ctx) {
+    async "a parent hears what it acts on, and In Review once it subscribed: each wakes it"(ctx) {
         const c = viewClient(ctx);
         const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
         const pi = await channelOf(c, task.key);
@@ -403,16 +405,35 @@ const tests = {
         const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
         const key = opened.session.key;
         await c.req("session.watch", { session: key });
-        // A Status change: a notice, listed as waiting; the idle chat runs nothing for it.
+        // In Progress and In Review aren't news to a chat that didn't subscribe: nothing is kept for them.
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_progress" });
         await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
-        await until(() => c.req("chat.open", { scope }), (o) => o.session?.messages_waiting === 1, "the notice isn't listed as waiting");
-        await sleep(2000);
-        assert.equal((await c.req("chat.open", { scope })).session.status, "idle", "no run for a notice");
-        assert.equal(agentMessages(c, key).length, 0, "not delivered yet");
-        // The user's next message runs the chat: the notice goes at that run's end.
-        await c.req("chat.send", { chat, message_id: "b", text: "again" });
-        const delivered = await until(() => agentMessages(c, key), (found) => found.length > 0, "the notice never arrived", 60000);
-        assert.match(delivered[0].messages[0].text, /Status is now In Review/);
+        await sleep(1500);
+        assert.equal((await c.req("chat.open", { scope })).session.messages_waiting ?? 0, 0, "nothing kept");
+        assert.equal(agentMessages(c, key).length, 0);
+        // The chat subscribes to In Review: the next one wakes it, from the child.
+        const chatPi = await channelOf(c, key);
+        const subscribed = await agentRequest(chatPi.relay, chatPi.token, { type: "message_send", kind: "subscribe", events: ["in_review"] });
+        assert.deepEqual(subscribed, { type: "subscriptions", events: ["in_review"] });
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_progress" });
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        const delivered = await until(() => agentMessages(c, key), (found) => found.length > 0, "In Review didn't wake the chat", 60000);
+        assert.deepEqual(delivered.flatMap((i) => i.messages.map((m) => m.text)), ["In Review."]);
+        // Unsubscribed, In Review is quiet again; Done is always sent, and wakes it.
+        const unsubscribed = await agentRequest(chatPi.relay, chatPi.token, { type: "message_send", kind: "unsubscribe", events: ["in_review"] });
+        assert.deepEqual(unsubscribed, { type: "subscriptions", events: [] });
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.status === "idle", "the chat didn't settle", 60000);
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
+        const done = await until(
+            () => agentMessages(c, key).flatMap((i) => i.messages.map((m) => m.text)),
+            (texts) => texts.includes("Done."),
+            "Done didn't wake the chat",
+            60000,
+        );
+        assert.deepEqual(done, ["In Review.", "Done."]);
+        // A standalone session's agent can't subscribe.
+        const refused = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "subscribe", events: ["in_review"] });
+        assert.equal(refused.refusal?.kind, "not_a_parent");
         c.close();
     },
 
@@ -438,6 +459,9 @@ const tests = {
             60000,
         );
         const child = await channelOf(c, childKey);
+        // A project's chat hears nothing of its children's events, and can't subscribe to them: only their messages.
+        const refused = await agentRequest(chatPi.relay, chatPi.token, { type: "message_send", kind: "subscribe", events: ["in_review"] });
+        assert.equal(refused.refusal?.kind, "not_a_parent");
         const links = () => {
             const out = execFileSync("sqlite3", [join(ctx.dir, "state/piton.db"), `SELECT COUNT(*) FROM chat_links WHERE chat = ${chat}`]);
             return Number(out.toString().trim());
@@ -458,6 +482,11 @@ const tests = {
             (m) => m !== undefined,
             "the message didn't reach the new session",
             60000,
+        );
+        assert.equal(
+            agentMessages(c, running.session.key).flatMap((i) => i.messages).filter((m) => m.kind === "notice").length,
+            0,
+            "no notices in a project's chat",
         );
         c.close();
     },

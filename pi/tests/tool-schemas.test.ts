@@ -12,6 +12,7 @@ import { START_TOOLS } from "../extensions/chat/starts.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
+import { registerSubscriptionTools, SUBSCRIPTION_TOOLS, Subscriptions } from "../extensions/messages/subscriptions.ts"
 import { registerWorkerTools } from "../extensions/workers/index.ts"
 import { claudeCodeSchema } from "./claude-code-schema-fixture.ts"
 import { codingFactories, workflowFactories } from "./workflow-tools-fixture.ts"
@@ -39,6 +40,12 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerWorkerTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerSubscriptionTools(
+        pi,
+        { kind: "session", socket: "/nowhere", token: "t" },
+        { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } },
+        new Subscriptions(async () => []),
+    )
     registerChat(
         pi,
         { kind: "session", socket: "/nowhere", token: "t" },
@@ -88,6 +95,7 @@ describe("every registered tool's schema", () => {
             ...HISTORY_TOOLS,
             ...START_TOOLS,
             ...MESSAGE_TOOLS,
+            ...SUBSCRIPTION_TOOLS,
         ])
             assert.ok(names.includes(name), name)
     })

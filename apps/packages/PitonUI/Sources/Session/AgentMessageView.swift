@@ -1,55 +1,48 @@
 import PitonKit
 import SwiftUI
 
-/// Messages from other agents, or Piton's notices about a child, delivered together: each one a card with its sender and
-/// what it is (a question, an answer, a notice), never drawn as the user's. The sender's name opens its session or chat.
+/// Messages from other agents, and the daemon's notices about a child, delivered together: each one a card with its
+/// sender, what it is (a message, a question, an answer, a notice), and when it was sent, never drawn as the user's.
+/// The sender's name opens its session or chat; a notice's sender is the child it's about.
 struct AgentMessageView: View {
     let item: AgentMessageItem
+
+    var body: some View {
+        AgentMessageCards(messages: item.messages.map { ($0, nil) }, fallback: item.timestamp)
+    }
+}
+
+/// The messages waiting for the agent, at the end of the conversation: each one the card it will be once delivered,
+/// where the batch lands, with where it is (arriving, or waiting for the user past the loop limit). On delivery the
+/// delivered item takes its place, in the same look.
+struct WaitingMessagesView: View {
+    let messages: [WaitingMessage]
+
+    var body: some View {
+        AgentMessageCards(messages: messages.map { ($0.message, $0.state) }, fallback: nil)
+    }
+}
+
+/// Agent message cards, stacked; each with its delivery state while it waits.
+private struct AgentMessageCards: View {
+    let messages: [(AgentMessage, WaitingMessageState?)]
+    /// The time for a message that doesn't carry its own: its batch's.
+    let fallback: Int64?
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.space.s) {
-            ForEach(item.messages) { message in
-                AgentMessageCard(message: message)
+            ForEach(messages, id: \.0.id) { message, state in
+                AgentMessageCard(message: message, state: state, fallback: fallback)
             }
-        }
-    }
-}
-
-/// Other agents' messages waiting for the agent, at the end of the conversation, read-only: "From agents · N", then
-/// each one's sender and first line. A held one (the loop limit) says it waits for the user.
-struct WaitingMessagesView: View {
-    let messages: [WaitingMessage]
-    @Environment(\.theme) private var theme
-    @Environment(\.typography) private var typography
-
-    var body: some View {
-        HStack(spacing: theme.space.s) {
-            SectionLabel("From agents · \(messages.count)", color: theme.dim)
-            Rectangle().fill(theme.hairline).frame(height: theme.borderWidth)
-        }
-        ForEach(messages) { message in
-            HStack(spacing: theme.space.s) {
-                SectionLabel(message.from)
-                Text(message.preview)
-                    .font(typography.content(.callout))
-                    .foregroundStyle(theme.dim)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: theme.space.s)
-                switch message.state {
-                case .held: PitonBadge("waits for you", role: .warning)
-                case .sending: PitonBadge("arriving")
-                case .waiting: EmptyView()
-                }
-            }
-            .accessibilityElement(children: .combine)
         }
     }
 }
 
 private struct AgentMessageCard: View {
     let message: AgentMessage
+    let state: WaitingMessageState?
+    let fallback: Int64?
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @Environment(ActionHandler.self) private var actions
@@ -62,6 +55,18 @@ private struct AgentMessageCard: View {
                     .foregroundStyle(theme.dim)
                 sender
                 PitonBadge(kind, role: role)
+                switch state {
+                case .held?: PitonBadge("waits for you", role: .warning)
+                case .waiting?, .sending?: PitonBadge("arriving")
+                case nil: EmptyView()
+                }
+                Spacer(minLength: theme.space.s)
+                if let time {
+                    Text(time)
+                        .font(typography.data(.caption))
+                        .foregroundStyle(theme.dim)
+                        .lineLimit(1)
+                }
             }
             Text(message.text)
                 .font(typography.content(.callout))
@@ -90,6 +95,15 @@ private struct AgentMessageCard: View {
         return nil
     }
 
+    /// When it was sent: a time today, with the day otherwise.
+    private var time: String? {
+        guard let ms = message.sentAt.map(Int64.init) ?? fallback else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        return Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
     private var kind: String {
         switch message.kind {
         case .message: "message"
@@ -102,8 +116,7 @@ private struct AgentMessageCard: View {
     private var role: Role {
         switch message.kind {
         case .question: .accent
-        case .message, .reply: .quiet
-        case .notice: .info
+        case .message, .reply, .notice: .quiet
         }
     }
 

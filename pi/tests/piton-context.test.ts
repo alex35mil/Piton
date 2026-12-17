@@ -15,7 +15,8 @@ import pitonContext, {
 } from "../extensions/piton-context/index.ts"
 import { type ChatScope } from "../extensions/__lib/agent.ts"
 import { roleContribution } from "../extensions/chat/role.ts"
-import { MESSAGES_NOTE } from "../extensions/messages/index.ts"
+import { messagesNote } from "../extensions/messages/index.ts"
+import { subscriptionsLine } from "../extensions/messages/subscriptions.ts"
 import registerIntegrations from "../workflows/extensions/integrations/index.ts"
 
 type Handler = (event: unknown, ctx: unknown) => unknown
@@ -112,7 +113,10 @@ describe("Piton context section", () => {
             // A chat adds its role, and every session the messages note, to the workflows'.
             // The default role is the longest: no file of the user's replaces it.
             contributeToPitonContext(pi, () => roleContribution(scope, () => ({ kind: "read", files: { append: [] } })))
-            contributeToPitonContext(pi, () => MESSAGES_NOTE)
+            // A parent's chat also hears which events it subscribed to: its longest note.
+            contributeToPitonContext(pi, () =>
+                messagesNote(scope.kind === "parent" ? subscriptionsLine(["in_progress", "in_review"]) : undefined),
+            )
             // The workflows contribute in a workspace that uses them; the test runtime's settings have them on.
             const contributions = gatherContributions(pi, process.cwd())
             assert.ok(contributions.some((contribution) => contribution.id === "workflows"))

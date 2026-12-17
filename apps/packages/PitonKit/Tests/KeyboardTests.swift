@@ -171,11 +171,11 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // Copy Inspected's default is ⌘C, the Edit menu's: the window answers it while the Inspector is open, not a binding. A picker
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
-    // reached through its overview (⇧⌘M).
+    // reached through its overview (⇧⌘M). Parent's Chat has no key: the app's chat binds one when asked.
     #expect(
         bound
             == Set(AppAction.allCases).subtracting([
-                .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite,
+                .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite, .openParentChat,
                 .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
@@ -497,6 +497,19 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(!stack.closeTop())
 }
 
+/// Inside the floating chat, ⌘T switches its chat instead of the window's session, and ⇧⌘↩ opens it in the window;
+/// ⇧⌘P opens the project's chat from anywhere.
+@Test func theFloatingChatsKeys() throws {
+    for device in ClientDevice.allCases {
+        let keymap = Keymap(file: [], device: device)
+        let floating: [KeymapContext] = [.app, .floatingChat, .conversation, .prompt]
+        #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchFloatingChat))
+        #expect(keymap.resolve(try seq("command+t"), on: window) == .action(.switchSession))
+        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.openFloatingChatInWindow))
+        #expect(keymap.resolve(try seq("shift+command+p"), on: window) == .action(.openProjectChat))
+    }
+}
+
 /// The four new-session triggers: ⌘ an empty prompt, ⌃ the tracker, ⇧ in the project on screen.
 @Test func theNewSessionTriggersKeys() throws {
     for device in ClientDevice.allCases {
@@ -514,8 +527,12 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         AppAction.available(on: window, device: .mac) == [
             .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
             .startSessionFromTrackerInCurrentProject, .renameSession, .stopSession, .clearContext, .editChatMemory,
-            .openFloatingChat, .openAppChat, .refreshCredentials, .openCommandPalette, .switchSession,
-            .selectNextSession, .selectPreviousSession,
+            .openFloatingChat, .openAppChat, .openProjectChat, .openParentChat, .refreshCredentials,
+            .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession,
+        ])
+    #expect(
+        AppAction.available(on: [.app, .floatingChat], device: .mac).filter { $0.context == .floatingChat } == [
+            .switchFloatingChat, .openFloatingChatInWindow,
         ])
     #expect(AppAction.available(on: [.app, .conversation, .prompt], device: .mac).contains(.changeModel))
     #expect(!AppAction.available(on: list, device: .mac).contains(.changeModel))

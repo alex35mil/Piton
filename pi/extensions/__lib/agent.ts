@@ -1115,6 +1115,8 @@ export interface AgentMessageBatch {
         to?: number
         from: { name: string; session?: number; chat?: number }
         text: string
+        /** When it was sent, Unix ms. Absent in a batch kept from before it was written. */
+        sent_at?: number
     }>
 }
 
@@ -1216,6 +1218,41 @@ export function replyToMessage(
     return messageRequest(session, { kind: "reply", question, text }, signal)
 }
 
+/** A child's event a chat may subscribe to (`messages::events::Subscribable`); Done, Canceled, and failures always go. */
+export type ChildEvent = "in_progress" | "in_review"
+
+export const CHILD_EVENTS: readonly ChildEvent[] = ["in_progress", "in_review"]
+
+export type SubscriptionsOutcome =
+    | { kind: "subscriptions"; events: ChildEvent[] }
+    | { kind: "refused"; refusal: MessageRefusal; message: string }
+
+type SubscriptionsLine =
+    | { type: "subscriptions"; events: ChildEvent[] }
+    | { type: "message_refused"; refusal: MessageRefusal; message: string }
+
+/** Adds (`subscribe`) or removes (`unsubscribe`) child events the chat hears; the answer is what it hears now. */
+export function changeChildSubscriptions(
+    session: SessionChannel,
+    change: "subscribe" | "unsubscribe",
+    events: ChildEvent[],
+    signal?: AbortSignal,
+): Promise<SubscriptionsOutcome> {
+    return send<SubscriptionsLine, SubscriptionsOutcome>(
+        session,
+        { type: "message_send", kind: change, events },
+        (line) => {
+            switch (line.type) {
+                case "subscriptions":
+                    return { done: { kind: "subscriptions", events: line.events } }
+                case "message_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
 // Chats (`cli/src/agent/chats.rs`): what a chat session's pi asks about its chat. Only pi's own process of a chat's
 // session may ask; the daemon refuses everyone else (`not_a_chat`).
 
@@ -1254,6 +1291,8 @@ export interface ChatState {
     scope: ChatScope
     settings: ChatSettings
     previous?: { file: string; ended_at: number }
+    /** The child events the chat subscribed to, beyond Done, Canceled, and failures. */
+    child_events: ChildEvent[]
 }
 
 /** A history search's hit: a turn of an earlier session's pi file. `at` is Unix ms. */

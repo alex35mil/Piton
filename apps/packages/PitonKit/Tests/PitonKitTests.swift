@@ -302,6 +302,22 @@ private let decoder = JSONDecoder()
     #expect(!targets(.chat(5)).others.map(\.chat).contains(5))
     #expect(targets(.project("/p/app")).around.map(\.chat) == [2, 1])
     #expect(targets(.nothing).around.map(\.chat) == [1])
+
+    // Project's Chat: the project of what's on screen, an Epic's chat's included; none over a project's or the app's.
+    let source = { (focus: Store.FloatingFocus) in
+        Store.projectChatSource(for: focus, chats: chats, project: { _ in "/p/app" })
+    }
+    #expect(source(.session(7)) == "/p/app")
+    #expect(source(.chat(3)) == "/p/app", "an Epic's chat runs in its project")
+    #expect(source(.chat(2)) == nil && source(.chat(1)) == nil)
+    #expect(source(.project("/p/site")) == "/p/site")
+    #expect(source(.nothing) == nil)
+    // Parent's Chat: the nearest Epic or parent Task holding it.
+    let parent = { (focus: Store.FloatingFocus) in Store.parentChat(for: focus, groups: groups) }
+    #expect(parent(.session(8)) == 4)
+    #expect(parent(.session(7)) == 3)
+    #expect(parent(.chat(4)) == 3, "a parent Task's chat: its Epic's")
+    #expect(parent(.chat(3)) == nil && parent(.session(9)) == nil && parent(.project("/p/app")) == nil)
     #expect(targets(.session(8)).others.map(\.chat) == [3, 5], "the rest, as the list has them")
 }
 
@@ -374,7 +390,9 @@ private let decoder = JSONDecoder()
     #expect(batch.messages.map(\.kind) == [.question, .reply(to: 40), .notice])
     #expect(batch.messages[0].from == AgentMessageSender(name: "#12 Fix login", session: 87, chat: nil))
     #expect(batch.messages[1].from.chat == 2, "a chat's answer links to the chat")
-    #expect(batch.messages[2].from.session == nil, "Piton's notice links nowhere")
+    #expect(batch.messages[2].from.session == 87, "a notice is from the child it's about")
+    #expect(batch.messages[0].sentAt == 1_793_350_000_000)
+    #expect(batch.messages[2].sentAt == nil, "a batch kept from before the time was written")
     #expect(batch.timestamp == 1_793_360_000_100)
     let again = try decoder.decode(Item.self, from: JSONEncoder().encode(Item.agentMessage(batch)))
     #expect(again == .agentMessage(batch), "it round-trips")

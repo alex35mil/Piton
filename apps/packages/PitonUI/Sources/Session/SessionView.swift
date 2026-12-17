@@ -245,7 +245,8 @@ struct ConversationView: View {
                         queue: queue, markdown: model?.queuedMarkdown ?? [:], session: session, images: images,
                         highlighter: CodeHighlighter(store), change: { change($0) }, edit: { open($0) })
                 }
-                // Other agents' messages, until the agent takes them: read-only.
+                // Other agents' messages and children's notices, until the agent takes them: the cards they'll be, where
+                // they land (after the user's queued messages, which go first).
                 if let waiting = model?.state?.messages, !waiting.isEmpty {
                     WaitingMessagesView(messages: waiting)
                 }
