@@ -18,6 +18,16 @@ enum Role: Equatable {
         }
     }
 
+    /// The symbol that marks something in this role: a banner's, a section header's.
+    var symbol: String {
+        switch self {
+        case .danger: "exclamationmark.octagon"
+        case .warning: "exclamationmark.triangle"
+        case .success: "checkmark.circle"
+        case .accent, .info, .quiet: "info.circle"
+        }
+    }
+
     /// A light wash of the role's color, behind a badge or a banner.
     func tint(_ theme: Theme) -> Color {
         colors(theme).fg.opacity(theme.number("tint.opacity"))

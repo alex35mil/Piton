@@ -4,8 +4,10 @@ import SwiftUI
 /// header with a faint caption after it (a subsection's table, `[integrations.tailscale]`) and a description line;
 /// below it, an optional footer. `advanced` rows wait behind a disclosure at the bottom of the same panel, folded, with
 /// their count; with no `rows`, they show unfolded, without it. The panel is one surface step above where the section
-/// sits (`surfaceLevel`), and its rows sit on that step, so a panel inside a row draws one more step up. `anchor` makes it
-/// a subsection a page scrolls to.
+/// sits (`surfaceLevel`), and its rows sit on that step, so a panel inside a row draws one more step up. On the top step
+/// (a dialog's surface), where there's no step left, the panel stays on it, outlined with the hairline. `anchor` makes it
+/// a subsection a page scrolls to. With `headerRole(_:)`, the header takes a role's color and symbol: a warning above
+/// what's at stake.
 ///
 /// The hairlines between rows are inset on both sides by the rows' margin; with `dividers: .underTitle(leading)`, they
 /// start at `leading` instead, where rows with a symbol start their title (the phone's section list).
@@ -24,6 +26,7 @@ struct PitonSection<Rows: View, Advanced: View>: View {
     var footer: String?
     var anchor: String?
     var dividers = Dividers.margin
+    var role: Role?
     @ViewBuilder var rows: () -> Rows
     @ViewBuilder var advanced: () -> Advanced
     @State private var unfolded = false
@@ -49,9 +52,15 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if let header {
                         HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
-                            Text(header)
-                                .font(theme.typography.content(.settings(.header)).weight(.semibold))
-                                .foregroundStyle(theme.secondary)
+                            HStack(alignment: .firstTextBaseline, spacing: theme.space.xs) {
+                                if let role {
+                                    Image(systemName: role.symbol)
+                                }
+                                Text(header)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .font(theme.typography.content(.settings(.header)).weight(.semibold))
+                            .foregroundStyle(role?.colors(theme).fg ?? theme.secondary)
                             if let caption {
                                 Text(caption)
                                     .font(theme.typography.data(.settings(.caption)))
@@ -104,7 +113,15 @@ struct PitonSection<Rows: View, Advanced: View>: View {
         }
         .animation(.easeOut(duration: 0.15), value: unfolded)
         .environment(\.surfaceLevel, level.next)
-        .pitonShape(.l, fill: theme.surface(level.next))
+        .pitonShape(.l, fill: theme.surface(level.next), border: outline)
+    }
+
+    /// The panel's outline: none where it steps up from what it sits on; the hairline on the top step, where it can't.
+    private var outline: Color? {
+        switch level {
+        case .base, .raised: nil
+        case .overlay: theme.hairline
+        }
     }
 
     private func separated(_ subviews: SubviewsCollection) -> some View {
@@ -151,6 +168,13 @@ extension PitonSection {
     func dividers(_ dividers: Dividers) -> PitonSection {
         var section = self
         section.dividers = dividers
+        return section
+    }
+
+    /// The same section, its header in `role`'s color after the role's symbol.
+    func headerRole(_ role: Role) -> PitonSection {
+        var section = self
+        section.role = role
         return section
     }
 }

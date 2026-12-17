@@ -67,10 +67,10 @@ struct TrustQuestion: View {
     }
 }
 
-extension WindowDialog {
+extension ModalDialog {
     /// The trust question as the window's dialog: `answer` gets the decision, or nil when it's canceled (the button,
     /// Esc, ⌘W, a click outside).
-    static func trust(_ needed: TrustNeeded, answer: @escaping (TrustDecision?) -> Void) -> WindowDialog {
-        WindowDialog(TrustQuestion(needed: needed, answer: answer)) { answer(nil) }
+    static func trust(_ needed: TrustNeeded, answer: @escaping (TrustDecision?) -> Void) -> ModalDialog {
+        ModalDialog(TrustQuestion(needed: needed, answer: answer)) { answer(nil) }
     }
 }

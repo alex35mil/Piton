@@ -1306,7 +1306,9 @@ command there without failing or asking until the session ends, saving nothing; 
 that runtime and runs it. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
 rerun's output and exit are the agent's result; after a denial, it gets the failed run's.
 
-The apps show a switch (left and right arrows with a keyboard) and the pattern inline. pi.nvim shows pi's dialog: its
+The apps show a switch, **In Sandbox** or **On Host** (left and right arrows with a keyboard), the buttons **Allow
+Once** (**Run Once on Host**), **For This Session**, and **Deny**, and the pattern inline with **This Project** or
+**Everywhere** and **Save and Run**. pi.nvim shows pi's dialog: its
 first option, **Choose an answer below**, decides nothing and shows the question again, so Enter alone never answers;
 its last option switches to the other runtime and asks again.
 

@@ -1,23 +1,61 @@
 import SwiftUI
 
+/// Where a dialog's keyboard focus starts.
+enum DialogFocus {
+    /// On the primary action, so ↩ runs it.
+    case primaryAction
+    /// In the content, which takes it itself (a field, where ↩ submits).
+    case content
+}
+
+/// A dialog's dismissing button: its title (Cancel, Hide, Close) and what it, Esc, ⌘W, and a click outside do.
+struct DialogCancel {
+    var title = "Cancel"
+    let run: () -> Void
+}
+
 /// A question over everything, centered on the theme's scrim: a title, a message, optional content (a list of grants,
-/// of files), and its buttons: Cancel, then the actions, the primary one filled and holding keyboard focus, so ↩ runs it.
-/// Esc and ⌘W cancel through the window's modal stack, as every modal does: present it with `.pitonDialog`, which joins
-/// the stack. A click on the scrim cancels.
+/// of files, sections of rows), and its buttons: the dismissing one, then the actions, the primary one filled and
+/// answering ↩. Focus starts on the primary action, or in the content (`focus`). The content sits on the overlay
+/// surface (`surfaceLevel`), so a section in it outlines its panel. Present it with `.modalDialog`, which joins the
+/// window's modal stack, so Esc and ⌘W cancel, as every modal does. A click on the scrim cancels.
 struct PitonDialog<Content: View>: View {
     let title: String
     var message: String?
     let actions: [DialogAction]
+    var focus: DialogFocus
     let content: Content
-    let cancel: () -> Void
+    let cancel: DialogCancel
     @FocusState private var focused: String?
     @Environment(\.theme) private var theme
+
+    init(
+        title: String, message: String? = nil, actions: [DialogAction], focus: DialogFocus = .primaryAction,
+        content: Content, cancel: DialogCancel
+    ) {
+        self.title = title
+        self.message = message
+        self.actions = actions
+        self.focus = focus
+        self.content = content
+        self.cancel = cancel
+    }
+
+    /// A dialog whose dismissing button reads Cancel.
+    init(
+        title: String, message: String? = nil, actions: [DialogAction], focus: DialogFocus = .primaryAction,
+        content: Content, cancel: @escaping () -> Void
+    ) {
+        self.init(
+            title: title, message: message, actions: actions, focus: focus, content: content,
+            cancel: DialogCancel(run: cancel))
+    }
 
     var body: some View {
         ZStack {
             theme.scrim
                 .ignoresSafeArea()
-                .onTapGesture(perform: cancel)
+                .onTapGesture(perform: cancel.run)
             VStack(alignment: .leading, spacing: theme.space.m) {
                 Text(title)
                     .font(theme.typography.content(.headline))
@@ -30,15 +68,17 @@ struct PitonDialog<Content: View>: View {
                 }
                 FittedScroll(min: 0, max: theme.length("overlay.width") * 0.6) {
                     content
+                        .environment(\.surfaceLevel, .overlay)
                 }
                 HStack(spacing: theme.space.s) {
                     Spacer()
-                    Button("Cancel", action: cancel)
+                    Button(cancel.title, action: cancel.run)
                         .buttonStyle(PitonButton(.ghost, role: .quiet))
                         .keyboardShortcut(.cancelAction)
                     ForEach(actions) { action in
                         Button(action.title, action: action.run)
                             .buttonStyle(PitonButton(action.primary ? .filled : .outline, role: action.role))
+                            .disabled(action.disabled)
                             .focused($focused, equals: action.id)
                             .modifier(DialogDefaultAction(primary: action.primary))
                     }
@@ -51,9 +91,14 @@ struct PitonDialog<Content: View>: View {
             .padding(theme.space.l)
         }
         .task {
-            // The primary button joins the window a moment after the dialog appears.
-            await Task.yield()
-            focused = actions.first(where: \.primary)?.id
+            switch focus {
+            case .primaryAction:
+                // The primary button joins the window a moment after the dialog appears.
+                await Task.yield()
+                focused = actions.first(where: \.primary)?.id
+            case .content:
+                break
+            }
         }
     }
 }
@@ -67,20 +112,23 @@ private struct DialogDefaultAction: ViewModifier {
     }
 }
 
-/// One of a dialog's buttons: the primary one is filled and answers ↩.
+/// One of a dialog's buttons: the primary one is filled and answers ↩. A disabled one can't run yet (nothing chosen,
+/// a request running).
 struct DialogAction: Identifiable {
     let title: String
     var role: Role = .accent
     var primary = false
+    var disabled = false
     let run: () -> Void
 
     var id: String { title }
 }
 
-/// The dialog over the whole window: what any screen asks there (`ActionHandler.dialog`), drawn once by the window, over
-/// the sidebar too. `content` is the dialog; `cancel` is what Esc, ⌘W, and a click outside do.
+/// A dialog to draw over a view (`.modalDialog`): the window's (`ActionHandler.dialog`, drawn once by the window, over the
+/// sidebar too), or a sheet's own, over its content. `content` is the dialog; `cancel` is what Esc, ⌘W, and a click
+/// outside do.
 @MainActor
-struct WindowDialog: Identifiable {
+struct ModalDialog: Identifiable {
     let id = UUID()
     let content: AnyView
     let cancel: () -> Void
@@ -92,8 +140,8 @@ struct WindowDialog: Identifiable {
 }
 
 extension View {
-    /// Draws the window's dialog over this view (the window's root) while one is open, on the modal stack.
-    func windowDialog(_ dialog: WindowDialog?) -> some View {
+    /// Draws `dialog` over this view (the window's root, a sheet's content) while one is open, on the modal stack.
+    func modalDialog(_ dialog: ModalDialog?) -> some View {
         overlay {
             if let dialog {
                 dialog.content

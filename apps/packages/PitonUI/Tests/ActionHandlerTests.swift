@@ -162,6 +162,50 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(actions.shownProject == nil)
 }
 
+/// A stopped session in a worker, as the host lists it.
+private func stoppedSession() throws -> SessionEntry {
+    try JSON.object([
+        "key": .integer(7), "project": .string("/p/app"), "runtime": .string("sandbox"),
+        "reviewer": .object(["kind": .string("follow")]),
+        "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
+        "updated_at": .integer(7), "state": .string("stopped"), "title": .string("Fix login"),
+        "workspace": .string("/p/app.workers/fix"),
+        "checkout": .object(["kind": .string("worker"), "name": .string("fix")]),
+    ]).decode(SessionEntry.self)
+}
+
+/// Each question about a session opens in the window's dialog, and closing it leaves none: stop, rename, delete, the
+/// worker's deletion, and Refresh Credentials.
+@MainActor
+@Test func sessionQuestionsOpenTheWindowsDialog() throws {
+    let actions = handler()
+    let session = try stoppedSession()
+    let opens: [() -> Void] = [
+        { actions.confirmStop(session) },
+        { actions.rename(session) },
+        { actions.confirmDelete(session) },
+        { actions.confirmDeleteWorker(of: session) },
+        // The action runs only while connected: what it opens.
+        { actions.refreshCredentials() },
+    ]
+    for open in opens {
+        #expect(actions.dialog == nil)
+        open()
+        let dialog = try #require(actions.dialog)
+        dialog.cancel()
+        #expect(actions.dialog == nil, "its cancel closes it")
+    }
+}
+
+/// Stop Session's key asks only about the active session: with none, no dialog opens.
+@MainActor
+@Test func stopSessionNeedsAnActiveSession() {
+    let actions = handler()
+    #expect(!actions.canRun(.stopSession))
+    actions.perform(.stopSession, on: actions.path)
+    #expect(actions.dialog == nil)
+}
+
 /// Showing another session closes the Inspector; showing the same one keeps it.
 @MainActor
 @Test func anotherSessionClosesTheInspector() {

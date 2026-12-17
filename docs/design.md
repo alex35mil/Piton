@@ -893,7 +893,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
 - **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
   means its work is done: the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
   `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
-  archived with the worker's, even with "Delete all worker sessions" (the conversation is the chat's), and
+  archived with the worker's, even with "Delete All Worker Sessions" (the conversation is the chat's), and
   `worker.delete_check` names the chat (`chat: {chat, name}`). From History, `chat.restore` lists it again (its next
   message makes a new worker for the item and carries the conversation on there), and `chat.delete` deletes it for
   good: its pi files, memory, archive, its sessions' records, and its rows. A listed chat isn't deleted, nor one
@@ -1847,7 +1847,7 @@ and the sidebar's toggle; the detail's is a session's or chat's heading (another
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row. That opens a confirmation from
 `worker.delete_check`: plain when only the asking session is affected, otherwise naming the running sessions that will
 stop, the ones that move to History, the parent's chat that moves there with them, and the work that will be lost,
-with a "Delete all worker sessions" toggle. A parent's worker lists each child's worker deleted with it (its item, "not
+with a "Delete All Worker Sessions" switch. A parent's worker lists each child's worker deleted with it (its item, "not
 done" when it isn't, the sessions that stop, its chat, and its leftovers) under a warning. The project's History resumes and deletes its entries; archived ones show
 as `archived · <worker>`, and a parent's chat as `<kind> chat · worker deleted`, with Restore.
 
@@ -2252,7 +2252,8 @@ and controls `control.<part or state>.<property>`
 
 Three type voices: small uppercase letter-spaced labels and data in the code font, content in the text font. The text
 font as default and the roomier reading line spacing apply to the session list and conversations, not to Settings.
-Liquid Glass stays on system chrome (bars, alerts, menus): iOS 27 has no opt-out.
+Liquid Glass stays on system chrome (bars, menus): iOS 27 has no opt-out. The apps draw no system alerts: every
+question is a `PitonDialog` (see "Modals close with Esc and ⌘W").
 
 Fonts (Settings > Theme): a text font and a code font, each the system font or any family available to the app,
 scaled with Dynamic Type; they apply over any theme. Each is set through the host (`config.client.toml`, for every
@@ -2367,8 +2368,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   with the window's `ActionHandler`, which gives it keys before the modal stack, while it's the topmost modal; on iOS
   its chords are hidden shortcuts, a key whose action gives it back only while that action can run.
 - **Modals close with Esc and ⌘W,** every one: the palette, pickers (new session), sheets, the window's dialog
-  (`ActionHandler.dialog`: the trust question, a new worker's protected files), the stop confirmation, the image
-  viewer. Each joins the window's modal stack where it's presented (`.modalDismissal`), and
+  (`ActionHandler.dialog`: the trust question, a new worker's protected files, Clear Context, Stop Session, Rename,
+  Delete Session, Delete Worker, Refresh Credentials, a failure), a sheet's own dialog (the project History's delete
+  question, `.modalDialog`), the image viewer. Each joins the window's modal stack where it's presented (`.modalDismissal`), and
   the keys close the topmost, before the keymap sees them; ⌘W closes the window only when none is open. A new modal
   joins the same way.
 - **Menus** show each action's first single-chord shortcut on the focused path, recomputed as focus moves; on iPadOS

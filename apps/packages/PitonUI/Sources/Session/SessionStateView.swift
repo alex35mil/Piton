@@ -126,7 +126,7 @@ struct SessionStateView: View {
             guard approved else { return }
             request { try await store.retry(key, approve: files.target) }
         }
-        actions.dialog = WindowDialog(question) { actions.dialog = nil }
+        actions.dialog = ModalDialog(question) { actions.dialog = nil }
     }
 }
 
