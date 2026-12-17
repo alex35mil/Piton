@@ -6,12 +6,24 @@ import SwiftUI
 /// their count; with no `rows`, they show unfolded, without it. The panel is one surface step above where the section
 /// sits (`surfaceLevel`), and its rows sit on that step, so a panel inside a row draws one more step up. `anchor` makes it
 /// a subsection a page scrolls to.
+///
+/// The hairlines between rows are inset on both sides by the rows' margin; with `dividers: .underTitle(leading)`, they
+/// start at `leading` instead, where rows with a symbol start their title (the phone's section list).
 struct PitonSection<Rows: View, Advanced: View>: View {
+    /// Where the hairlines between rows start.
+    enum Dividers {
+        /// At the rows' margin.
+        case margin
+        /// At a title after a symbol: this far from the panel's edge.
+        case underTitle(CGFloat)
+    }
+
     var header: String?
     var caption: String?
     var description: String?
     var footer: String?
     var anchor: String?
+    var dividers = Dividers.margin
     @ViewBuilder var rows: () -> Rows
     @ViewBuilder var advanced: () -> Advanced
     @State private var unfolded = false
@@ -38,11 +50,11 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                     if let header {
                         HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
                             Text(header)
-                                .font(theme.typography.content(.footnote).weight(.semibold))
+                                .font(theme.typography.content(.settings(.header)).weight(.semibold))
                                 .foregroundStyle(theme.secondary)
                             if let caption {
                                 Text(caption)
-                                    .font(theme.typography.data(.caption))
+                                    .font(theme.typography.data(.settings(.caption)))
                                     .foregroundStyle(theme.dim)
                                     .opacity(0.75)
                                     .lineLimit(1)
@@ -52,7 +64,7 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                     }
                     if let description {
                         Text(description)
-                            .font(theme.typography.content(.footnote))
+                            .font(theme.typography.content(.settings(.detail)))
                             .foregroundStyle(theme.dim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -62,7 +74,7 @@ struct PitonSection<Rows: View, Advanced: View>: View {
             panel
             if let footer {
                 Text(footer)
-                    .font(theme.typography.content(.footnote))
+                    .font(theme.typography.content(.settings(.detail)))
                     .foregroundStyle(theme.dim)
                     .padding(.horizontal, theme.space.xs)
                     .fixedSize(horizontal: false, vertical: true)
@@ -80,10 +92,10 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                     case (_, true): EmptyView()
                     case (true, false): separated(more)
                     case (false, false):
-                        PitonDivider()
+                        divider
                         disclosure(count: more.count)
                         if unfolded {
-                            PitonDivider()
+                            divider
                             separated(more)
                         }
                     }
@@ -96,9 +108,21 @@ struct PitonSection<Rows: View, Advanced: View>: View {
 
     private func separated(_ subviews: SubviewsCollection) -> some View {
         ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
-            if index > 0 { PitonDivider().padding(.leading, theme.space.m) }
+            if index > 0 { divider }
             subview
         }
+    }
+
+    /// A hairline between rows, short of both edges.
+    private var divider: some View {
+        let leading =
+            switch dividers {
+            case .margin: theme.space.m
+            case .underTitle(let leading): leading
+            }
+        return PitonDivider()
+            .padding(.leading, leading)
+            .padding(.trailing, theme.space.m)
     }
 
     private func disclosure(count: Int) -> some View {
@@ -107,13 +131,13 @@ struct PitonSection<Rows: View, Advanced: View>: View {
         } label: {
             HStack(spacing: theme.space.xs) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: theme.typography.points(.caption), weight: .semibold))
+                    .font(.system(size: theme.typography.points(.settings(.caption)), weight: .semibold))
                     .rotationEffect(.degrees(unfolded ? 90 : 0))
                 Text("Advanced")
                 Spacer(minLength: theme.space.s)
                 Text("\(count)").monospacedDigit()
             }
-            .font(theme.typography.content(.footnote))
+            .font(theme.typography.content(.settings(.detail)))
             .foregroundStyle(theme.dim)
             .padding(.horizontal, theme.space.m)
             .padding(.vertical, theme.space.s)
@@ -132,5 +156,14 @@ extension PitonSection where Advanced == EmptyView {
         self.init(
             header, caption: caption, description: description, footer: footer, anchor: anchor, rows: rows,
             advanced: { EmptyView() })
+    }
+}
+
+extension PitonSection {
+    /// The same section, its hairlines starting where `dividers` says.
+    func dividers(_ dividers: Dividers) -> PitonSection {
+        var section = self
+        section.dividers = dividers
+        return section
     }
 }

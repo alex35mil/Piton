@@ -97,7 +97,7 @@ struct PitonPage<Content: View>: View {
                 #endif
                 if let lead {
                     Text(lead)
-                        .font(theme.typography.content(.footnote))
+                        .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -131,7 +131,7 @@ struct PitonPage<Content: View>: View {
 
     private var titleText: some View {
         Text(title)
-            .font(theme.typography.content(.headline).weight(.semibold))
+            .font(theme.typography.content(.settings(.title)).weight(.semibold))
             .foregroundStyle(theme.text)
             .accessibilityAddTraits(.isHeader)
     }

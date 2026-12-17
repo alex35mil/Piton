@@ -22,7 +22,7 @@ struct SettingReachMenu: View {
                 if saving {
                     PitonSpinner(.inline, tone: .muted, label: "Saving")
                 } else {
-                    Self.symbol(reach.current).view(size: theme.typography.points(.footnote))
+                    Self.symbol(reach.current).view(size: theme.typography.points(.settings(.text)))
                 }
             }
             .foregroundStyle(color(reach.current))
@@ -67,7 +67,7 @@ struct SettingReachMenu: View {
         return Group {
             if entries.isEmpty {
                 Text("Set a value first: there's nothing to move while the default applies.")
-                    .font(theme.typography.content(.footnote))
+                    .font(theme.typography.content(.settings(.detail)))
                     .foregroundStyle(theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(theme.space.m)

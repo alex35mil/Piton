@@ -60,9 +60,9 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
     private var row: some View {
         HStack(alignment: .center, spacing: theme.space.m) {
             if let symbol {
-                symbol.view(size: theme.typography.points(.body))
+                symbol.view(size: theme.typography.points(.settings(.text)))
                     .foregroundStyle(theme.secondary)
-                    .frame(width: theme.typography.points(.body) * 1.25)
+                    .frame(width: theme.settingSymbolWidth)
             }
             label
             Spacer(minLength: theme.space.s)
@@ -75,18 +75,18 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
         .padding(.leading, theme.space.m)
         .padding(.trailing, scope == nil ? theme.space.m : theme.space.xs)
         .padding(.vertical, theme.space.s)
-        .frame(minHeight: theme.typography.points(.body) * 2.5)
+        .frame(minHeight: theme.typography.points(.settings(.text)) * 2.75)
         .contentShape(Rectangle())
     }
 
     private var label: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(theme.typography.content())
+                .font(theme.typography.content(.settings(.text)))
                 .foregroundStyle(theme.text)
             if let description {
                 Text(description)
-                    .font(theme.typography.content(.footnote))
+                    .font(theme.typography.content(.settings(.detail)))
                     .foregroundStyle(theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -94,24 +94,24 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                 HStack(spacing: theme.space.s) {
                     ForEach(Array(elsewhere.enumerated()), id: \.offset) { _, other in
                         HStack(spacing: 3) {
-                            other.symbol.view(size: theme.typography.points(.caption))
+                            other.symbol.view(size: theme.typography.points(.settings(.detail)))
                             Text(other.value).lineLimit(1)
                         }
                     }
                 }
-                .font(theme.typography.content(.caption))
+                .font(theme.typography.content(.settings(.detail)))
                 .foregroundStyle(theme.dim)
             }
             ForEach(notes, id: \.self) { note in
                 switch note {
                 case .warning(let text):
                     Label(text, systemImage: "exclamationmark.triangle")
-                        .font(theme.typography.content(.footnote))
+                        .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.danger.fg)
                         .fixedSize(horizontal: false, vertical: true)
                 case .restartPending:
                     Text("Restart the daemon to apply")
-                        .font(theme.typography.content(.footnote))
+                        .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.warning.fg)
                 }
             }
@@ -124,7 +124,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
             control
         case .value(let value):
             Text(value)
-                .font(theme.typography.data(.footnote))
+                .font(theme.typography.data(.settings(.detail)))
                 .foregroundStyle(theme.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -133,12 +133,12 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
             HStack(spacing: theme.space.xs) {
                 if let value {
                     Text(value)
-                        .font(theme.typography.content(.footnote))
+                        .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.secondary)
                         .lineLimit(1)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: theme.typography.points(.caption), weight: .semibold))
+                    .font(.system(size: theme.typography.points(.settings(.detail)), weight: .semibold))
                     .foregroundStyle(theme.dim)
             }
         }
@@ -146,6 +146,15 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
 
     /// The scope column: an icon button's square.
     static var scopeWidth: CGFloat { 28 }
+}
+
+extension Theme {
+    /// A settings row's symbol column.
+    var settingSymbolWidth: CGFloat { typography.points(.settings(.text)) * 1.25 }
+
+    /// Where a settings row with a symbol starts its title, from the panel's edge: the hairlines between such rows start
+    /// here (`PitonSection.dividers(.underTitle(_:))`).
+    var settingTitleLeading: CGFloat { space.m + settingSymbolWidth + space.m }
 }
 
 extension PitonSettingRow where Scope == EmptyView {

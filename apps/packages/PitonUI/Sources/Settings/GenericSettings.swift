@@ -22,7 +22,7 @@ struct GenericSettings<Content: View>: View {
             if let error = store.daemon?.settingsError {
                 PitonBanner(error, role: .danger, systemImage: "exclamationmark.triangle")
                 Text("The host keeps its last good values until the file is fixed.")
-                    .font(theme.typography.content(.footnote))
+                    .font(theme.typography.content(.settings(.detail)))
                     .foregroundStyle(theme.dim)
             }
             content()

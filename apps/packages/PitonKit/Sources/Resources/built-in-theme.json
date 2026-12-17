@@ -72,6 +72,7 @@
     "row.selected.indicator.width": 0.0,
     "session-list.card.title.size": 15.0,
     "session.widget.text.size": 14.0,
+    "settings.text.size": 16.0,
     "shape.corner": "round",
     "space.base": 4.0,
     "space.l": 16.0,

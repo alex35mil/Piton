@@ -133,6 +133,7 @@ struct SettingsSidebar: View {
                             selection = SettingsSelection(section: info.section)
                         } label: {
                             PitonRow(info.title, systemImage: info.section.systemImage, selected: selected)
+                                .text(.settings)
                         }
                         .buttonStyle(.plain)
                         if selected {
@@ -162,12 +163,12 @@ struct SettingsSidebar: View {
             selection.subsection = anchor.id
         } label: {
             Text(anchor.title)
-                .font(theme.typography.content(.footnote))
+                .font(theme.typography.content(.settings(.detail)))
                 .foregroundStyle(current ? theme.accent.fg : theme.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Under its section's name, not its symbol.
-                .padding(.leading, theme.rowTitleLeading)
+                .padding(.leading, theme.rowTitleLeading(.settings))
                 .padding(.trailing, theme.space.m)
                 .padding(.vertical, 3)
                 .contentShape(Rectangle())
@@ -609,6 +610,9 @@ struct HostAddressSection: View {
         let store: Store
         @Binding var host: String
         @Binding var port: Int
+        /// The pages pushed: a tap on a section's row pushes it.
+        @State private var path: [SettingsSection] = []
+        @Environment(\.theme) private var theme
 
         public init(store: Store, host: Binding<String>, port: Binding<Int>) {
             self.store = store
@@ -617,7 +621,7 @@ struct HostAddressSection: View {
         }
 
         public var body: some View {
-            NavigationStack { list }
+            NavigationStack(path: $path) { list }
                 .settingsMenus(store)
         }
 
@@ -626,15 +630,14 @@ struct HostAddressSection: View {
                 ForEach(groups, id: \.0) { title, sections in
                     PitonSection(title) {
                         ForEach(sections) { info in
-                            NavigationLink(value: info.section) {
-                                PitonSettingRow(
-                                    info.title, symbol: .system(info.section.systemImage), navigation: nil, open: {}
-                                )
-                                .allowsHitTesting(false)
+                            // The row's own tap pushes the page: a navigation link around it took no taps once the
+                            // row stopped taking them for itself.
+                            PitonSettingRow(info.title, symbol: .system(info.section.systemImage), navigation: nil) {
+                                path.append(info.section)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
+                    .dividers(.underTitle(theme.settingTitleLeading))
                 }
             }
             .navigationDestination(for: SettingsSection.self) { section in

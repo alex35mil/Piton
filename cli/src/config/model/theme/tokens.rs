@@ -531,6 +531,13 @@ pub static TOKENS: &[Token] = &[
          lines keep their proportion to it.",
     ),
     token(
+        "settings.text.size",
+        Length,
+        "\"{font.body.size}\"",
+        "Settings' rows and section list: a setting's title and its control's text. Its descriptions, values, \
+         section headers, and the page's title keep their proportion to it.",
+    ),
+    token(
         "font.line-spacing",
         Length,
         "\"{font.body.size} * 0.3125\"",

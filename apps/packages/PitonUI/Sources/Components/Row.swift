@@ -8,14 +8,16 @@ enum RowAccessory: Hashable {
     case symbol(String)
 }
 
-/// How large a row's text is: a list's or picker's (the body text), or a menu's (`menu.row.text.size`).
+/// How large a row's text is: a list's or picker's (the body text), a menu's (`menu.row.text.size`), or Settings' section
+/// list (`settings.text.size`).
 enum RowText {
-    case list, menu
+    case list, menu, settings
 
     var title: TextSize {
         switch self {
         case .list: .body
         case .menu: .menuRow(.title)
+        case .settings: .settings(.text)
         }
     }
 
@@ -23,6 +25,7 @@ enum RowText {
         switch self {
         case .list: .caption
         case .menu: .menuRow(.detail)
+        case .settings: .settings(.detail)
         }
     }
 }
@@ -89,8 +92,9 @@ struct PitonRow<Trailing: View>: View {
             }
             if let systemImage {
                 Image(systemName: systemImage)
+                    .modifier(RowSymbolSize(text: text))
                     .foregroundStyle(selected ? theme.accent.fg : theme.secondary)
-                    .frame(width: theme.rowSymbolWidth)
+                    .frame(width: theme.rowSymbolWidth(text))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(marked(title, highlight))
@@ -178,14 +182,27 @@ enum RowHover: Equatable {
     }
 }
 
+/// A row's symbol at its text's size in Settings' section list; elsewhere at the size it has always had.
+private struct RowSymbolSize: ViewModifier {
+    let text: RowText
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        switch text {
+        case .settings: content.font(.system(size: theme.typography.points(text.title)))
+        case .list, .menu: content
+        }
+    }
+}
+
 extension Theme {
-    /// A row's symbol column (`PitonRow`'s `systemImage`).
-    var rowSymbolWidth: CGFloat { typography.points(.body) * 1.25 }
+    /// A row's symbol column (`PitonRow`'s `systemImage`), at its text's size.
+    func rowSymbolWidth(_ text: RowText) -> CGFloat { typography.points(text.title) * 1.25 }
 
     /// Where a row's title starts, from the list's edge: the row's inset and padding, its symbol column, and the gap
     /// after it. Rows nested under one (a settings section's subsections) line up their text here.
-    var rowTitleLeading: CGFloat {
-        length("row.inset") + length("row.padding.horizontal") + rowSymbolWidth + space.m
+    func rowTitleLeading(_ text: RowText) -> CGFloat {
+        length("row.inset") + length("row.padding.horizontal") + rowSymbolWidth(text) + space.m
     }
 }
 
@@ -198,7 +215,7 @@ extension PitonRow {
         return row
     }
 
-    /// The row at a menu's text size (`menu.row.text.size`).
+    /// The row at a menu's or Settings' text size.
     func text(_ text: RowText) -> PitonRow {
         var row = self
         row.text = text

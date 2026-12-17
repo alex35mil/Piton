@@ -429,7 +429,9 @@ differs, the built-in theme sets it a point smaller, in its `mac` section):
 - `conversation.code.text.size` (13): code blocks in messages and a tool call's diff; a tool's input and output keep their
   proportion to it;
 - `menu.row.text.size` (13): a menu's entries (a select's options, a picker's ⌘K actions, the model control's
-  choices); their second lines keep their proportion to it.
+  choices); their second lines keep their proportion to it;
+- `settings.text.size` (16): Settings' rows and section list; descriptions, values, section headers, and a page's
+  title keep their proportion to it.
 
 The icons beside each follow it. Spacing stays on `font.body.size`. Set one as a number, or as an expression on the
 base (`"{font.body.size} * 1.1"`) to keep following it.
