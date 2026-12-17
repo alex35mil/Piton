@@ -2252,8 +2252,10 @@ and controls `control.<part or state>.<property>`
 
 Three type voices: small uppercase letter-spaced labels and data in the code font, content in the text font. The text
 font as default and the roomier reading line spacing apply to the session list and conversations, not to Settings.
-Liquid Glass stays on system chrome (bars, menus): iOS 27 has no opt-out. The apps draw no system alerts: every
-question is a `PitonDialog` (see "Modals close with Esc and ⌘W").
+Liquid Glass stays on system chrome (bars, menus). A bar's item can drop the glass behind it
+(`sharedBackgroundVisibility(.hidden)`): the session list's New Session and Command Palette are Piton's glyphs with no
+glass behind them. The apps draw no system alerts: every question is a `PitonDialog` (see "Modals close with Esc and
+⌘W").
 
 Fonts (Settings > Theme): a text font and a code font, each the system font or any family available to the app,
 scaled with Dynamic Type; they apply over any theme. Each is set through the host (`config.client.toml`, for every
