@@ -153,7 +153,8 @@ struct FloatingChatPicker: View {
     private static func page(handler: ActionHandler) -> PickerPage {
         let (around, others) = handler.floatingTargets
         let shown = handler.floating
-        let item = { (chat: ChatEntry) in
+        // Weak from here, as in each action: an item never keeps the handler.
+        let item = { [weak handler] (chat: ChatEntry) in
             PickerItem(
                 id: "\(chat.chat)", title: chat.name,
                 subtitle: chat.scope.project.map { URL(fileURLWithPath: $0).lastPathComponent },
