@@ -691,45 +691,53 @@ the chat extension's to apply.
 - **The app's chat** helps with Piton: how it works and how to configure it, from Piton's MCP server (below) and its
   docs. It loads no workflows and touches no repository; it explains the workflows when you ask.
 - **A project's chat** is the project's agent: it discusses what to build and whether it's worth it, files the work,
-  and starts sessions for it. The sessions implement, not the agent. By default it writes nothing in the repository
-  outside `.piton/.local/`; ask it for a small change and it commits that directly. This is an instruction to the
-  agent, not a sandbox rule.
+  and starts sessions for it, fire and forget: it doesn't follow or manage them. The sessions implement, not the
+  agent. By default it writes nothing in the repository outside `.piton/.local/`; ask it for a small change and it
+  commits that directly. This is an instruction to the agent, not a sandbox rule.
+- **A thread** is any session at the project's source (Source in New Session): a focused project chat, many at once,
+  for discussions with no work done. It's an ordinary session (named from its first message, renamable, one pi
+  session with pi's compaction, the runtime you choose), with the project chat's role, the project chat's memory
+  (one memory, shared), and the same power to start sessions, fire and forget. A session in a worker is a session.
+  Threads sit under the project's chat in the sidebar, newest first; a stopped one is in the project's History.
 - **An Epic's or parent Task's chat** runs its workflow: it shapes the plan with you and, once you accept the Task
   list and ask, drives it: starts the Tasks, answers their questions or brings them to you, starts what each
   finished Task unblocks, and finishes the parent.
 
-The project's agent takes your own instructions, from any `.piton/` level (the global folder, parent folders, the
-repository), each with a `.local.md` file that isn't committed:
+The project's agent and threads take your own instructions, each its own files, from any `.piton/` level (the global
+folder, parent folders, the repository), each with a `.local.md` file that isn't committed:
 
 ```text
 PROJECT_AGENT.md          # replaces Piton's role text; the nearest level's wins (its .local.md first), never combined
 APPEND_PROJECT_AGENT.md   # added after the role; every level's, farthest first
+THREAD.md                 # the same, for threads
+APPEND_THREAD.md
 ```
 
-With `PROJECT_AGENT.md`, one line of Piton's stays: the agent starts sessions, and they implement. Edits apply on the
-chat's next message. Names are exact, as pi's own `SYSTEM.md` and `APPEND_SYSTEM.md` are. An Epic's chat has no such
+With `PROJECT_AGENT.md` or `THREAD.md`, one line of Piton's stays: the agent starts sessions, and they implement. A
+project that works only at the source can replace the thread's role with its own. Edits apply on the next message. Names are exact, as pi's own `SYSTEM.md` and `APPEND_SYSTEM.md` are. An Epic's chat has no such
 file: its workflow and your Project Policies (`POLICIES.md`, with a personal `POLICIES.local.md`) instruct it.
 
 #### Chats start sessions
 
-A project's chat and an Epic's or parent Task's chat start sessions you ask them for: "file this bug and start a
+A project's chat, a thread, and an Epic's or parent Task's chat start sessions you ask them for: "file this bug and start a
 worker for it", "start #427", "start the first two Tasks, the second with a plan gate". The agent names the work (a
 tracker item, or a prompt) and the settings you mentioned (a model profile or model, thinking, gates); the rest is
 the project's default, and Piton decides the worker (the item's own when it has one), the first prompt, and the base
 branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
 under their Epic, in the project's default runtime: the agent can't choose the host. The app's chat has no project
-and starts nothing.
+and starts nothing. The project's chat and threads start work and forget it: what they start has no parent to report
+to (it can still write to them, below).
 
 ```toml
 [sessions.permissions]
 start_by_agent = "ask"   # ask (the default), allow, or deny; the nearest file wins
 
-[chats.project]          # and [chats.parent], each on its own
-max_running = 3          # unfinished Tasks one chat may have started at once
+[chats.project]          # and [chats.parent], each on its own; [chats.project]'s for threads too
+max_running = 3          # unfinished Tasks one chat or thread may have started at once
 ```
 
-On `"ask"`, the chat asks you, showing the work, where it runs, and its settings: once, for this chat (until the
-daemon restarts), always in this project (`.piton/config.local.toml`), everywhere (the global `config.toml`), or
+On `"ask"`, the chat asks you, showing the work, where it runs, and its settings: once, for this chat or thread (until
+the daemon restarts), always in this project (`.piton/config.local.toml`), everywhere (the global `config.toml`), or
 deny. Telling a chat to drive an Epic, it can ask for that permission up front, so you answer once and leave. A
 repository's committed `"allow"` counts only once you trust the repository.
 
@@ -737,6 +745,18 @@ A started Task holds one of the chat's places until it's In Review or done, as i
 Status (an issue off the Project board), until it has a pull request; with neither, it isn't counted, since nothing
 tells a finished session from one blocked on your answer. Past `max_running`, a start is refused and the chat starts
 more as earlier ones finish. Prompts and Epics don't count.
+
+#### Agents message each other
+
+Agents talk in three ways, each only through Piton's daemon:
+
+- **Parent and child:** an Epic's or parent Task's chat is its Tasks' manager. A Task writes to it (`send_message
+  to=parent`) and hears from it; the daemon reports the Tasks' events to it. Only a manager is a parent: a session
+  the project's chat or a thread started has none.
+- **Any agent of the same project:** when you ask, an agent writes to any other agent of its project (`send_message
+  to=agent`): the project's chat, a thread, a session, or an Epic's chat. `list_agents` names them with their
+  addresses (`project`, `chat:4`, `session:87`). A thread and the project's chat talk this way.
+- **Across projects:** not yet; the addresses are already global, so it can come later with its own safeguards.
 
 ### Credential proxy (fnox, experimental)
 

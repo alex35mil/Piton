@@ -580,13 +580,17 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
 `session/lifecycle.rs`, `daemon/route.rs`).
 
 - **The record:** piton's session `key` (the identity everywhere: the list, watch, send, stop), its owner
-  (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), who started it (`started_by`: `user`, or
-  `chat {chat}` for a session a chat's agent started, "Chats start sessions" below), the project (its
+  (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), who started it (`started_by`: `user`,
+  `chat {chat}` for a session a chat's agent started, or `thread {session}` for one a thread started, "Chats start
+  sessions" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
   and last changed, and its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart). Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
   largest saved one. A project has any number of sessions, in its source checkout and in each of its workers, at once.
   A session exists from its submit on: until then its prompt is a draft (below).
+- **The kind** (`SessionKind`, `Record::kind`, the list entry's `kind`) is derived, never stored: a chat's session is
+  `chat`; a standalone one at the source is a `thread` ("Threads" below); one in a worker is a `session`. A source
+  session from before threads is a thread at once.
 - **The placement** says where the session runs, and so which states it can have, as one sum type changed only by
   `Placement::next(event)`, each result saved before anything else happens:
   - `source {lifecycle}`: the project's source checkout. It's never deleted, so these sessions are never archived.
@@ -715,6 +719,8 @@ and the session view (below).
 
 A chat is a standing conversation the daemon keeps for a scope (`cli/src/chat/`, `daemon/chats.rs`). It's opened, not
 created: it exists for its scope, and its pi starts on its first prompt, through the creation route ("Sessions").
+The project's chat discusses, files work, and starts sessions, fire and forget: it doesn't follow or manage them;
+threads ("Threads" below) are its focused siblings at the source. Only a parent's chat manages.
 
 - **Scope**, a sum type: `app` (Piton itself); `project {source}`; `parent {source, item}`, an Epic or parent Task the
   project's relations record (anything else is refused, `not_a_parent`). One chat per scope (the state database's
@@ -856,7 +862,9 @@ with the settings `state` answers:
   default it writes nothing in the repository outside `.piton/.local/` (an instruction, not a sandbox rule), unless
   the user asks for a small change committed directly. Its role is the user's to change: `PROJECT_AGENT[.local].md`
   at any `.piton/` level replaces Piton's text (one line stays: it starts sessions, which implement), and
-  `APPEND_PROJECT_AGENT[.local].md` adds to it; both render as the user's own content, read at each run. A parent's chat manages its Epic or parent Task: it runs the
+  `APPEND_PROJECT_AGENT[.local].md` adds to it; both render as the user's own content, read at each run. A thread
+  takes the same text under its own heading, with `THREAD[.local].md` and `APPEND_THREAD[.local].md`. A parent's
+  chat, headed "Your role: manager of Epic #427 ‹title›" (or of a parent Task, from the facts' `scope.parent`), manages its Epic or parent Task: it runs the
   parent's workflow and, once the user asks, drives it (the workflows' `references/driving.md`: starting Tasks within
   the grant and the limit, answering children's questions, starting what each Done unblocks, finishing the parent).
   The project's and the parent's roles say the project's earlier work is in its tracker and forge.
@@ -902,11 +910,12 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   workers too (see `piton worker delete`): a child parent Task's chat moves to History with its own.
 
 **Chats start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a project's
-or a parent's chat starts work the user asked for. The chat extension's `start_session {work, instructions?,
+or a parent's chat, or a thread (`session::Starter`), starts work the user asked for. The chat extension's `start_session {work, instructions?,
 settings?}` sends `session_start` on the chat session's channel: `work` is `{kind: "item", item}` (a reference or
 link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is `{profile?,
 model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default: no agent
-request chooses it. The app's chat has no project and gets no tool (`not_a_project_chat`).
+request chooses it. The app's chat has no project and gets no tool, and a session in a worker none either
+(`not_a_starter`).
 
 - **Resolved and checked first:** the item by the relations' record (the first prompt from its recorded kind), else
   the tracker's search (`item_not_found` otherwise); the profile or model (`settings`); where it runs (the item's
@@ -915,22 +924,47 @@ request chooses it. The app's chat has no project and gets no tool (`not_a_proje
 - **Permission:** `[sessions.permissions] start_by_agent` (`ask` unset, `allow`, `deny`; nearest level wins; a
   repository's committed `allow` only under trust). On `ask`, the chat's session asks (`Question::SessionStart`):
   once, for this chat (kept by the daemon per chat until it restarts, so it outlives rotation), always in this project
-  or everywhere (saves `allow`), or deny. `session_start_permission {reason}` asks the same question with no start
+  or everywhere (saves `allow`), or deny. "For this chat" is per starter: a thread's is its own. `session_start_permission {reason}` asks the same question with no start
   (no "once"), so the user grants driving up front. Only the wait for the answer is tied to the agent's connection.
 - **Created** through the route as `Caller::Agent {chat}`: the project is the chat's source (no roots check), the
   session is standalone and listed, `started_by: chat {chat}`, and its gates are the starter's, not bounded by the
   chat's own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
   session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
   the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports in its chat.
-- **The limit:** a chat has at most its kind's `max_running` (`[chats.project]` or `[chats.parent]`, 3) started Task
-  sessions holding a slot; past it,
+- **The limit:** a starter has at most its kind's `max_running` (`[chats.project]` for the project's chat and each
+  thread, `[chats.parent]`, 3) started Task sessions holding a slot; past it,
   `limit_reached {max_running, running}`. A session for an item holds one while it isn't archived and its item's
   kept Status is before In Review (an unmapped one included); with no Status, while its entity has no pull request;
   with no entity, never (`holds_slot`). Prompts and parents don't count.
 - **The list:** a started session with no item is grouped under the parent whose chat started it.
 
+### Threads
+
+A thread is the user's session at the project's source: a focused project chat, many at once, for discussions with
+no work done. Talking happens at the source (the project's chat or its threads); work happens in workers. The
+checkout decides (`SessionKind::Thread`): no setting and no question at creation, so Source in New Session starts
+one. Nothing else changes about its session: a standalone record, named and renamed as any session is (the `title`
+step, `session.rename`, pi's `/name`), one pi session with pi's compaction and no rotation, in the runtime the user
+chose. Its facts carry `owner: thread {chat, source}`, `chat` its project's chat (saved when it has none), and the
+chat extension registers there:
+
+- **Role:** the project's chat's text, under "Your role: a thread of the project's agent". `THREAD[.local].md`
+  replaces it (the preamble stays) and `APPEND_THREAD[.local].md` adds to it, through the same code as the project
+  agent's files (`role_instructions`, keyed by `ChatRole`).
+- **Memory:** the project's chat's (`memory_chat_of`): one memory, read and written by both. An entry a thread wrote
+  cites the thread's file and turn; `chat.memory_source` finds it among the project's threads. `chat_state` answers
+  the project's chat with `settings: {kind: "thread", memory}`: no stamps, carry-over, history, or safety net.
+- **Starts:** `start_session` as the project's chat: its own limit under `[chats.project] max_running` and its own
+  "for this chat" answer (`session::Starter::Thread`), recorded as `started_by: thread {session}`. What it starts has
+  no parent.
+- **Messages:** no parent, no children; it reaches the project's chat and any other agent of the project with
+  `to=agent` when the user asks ("Messages between agents").
+- **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
+  creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
+  (it's in the project's History). ⌘T tags it `Thread`.
+
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the app's chat; each project's first
-row is its chat; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
+row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
 its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
 reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu: Edit
 Memory, Open Floating, Clear Context for an app's or project's chat that has a session, and Stop through `chat.stop`
@@ -977,19 +1011,34 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 
 ### Messages between agents
 
-A session's agent writes to its parent's chat or to a child, and the daemon reports a child's events to its parent
-itself (`messages/`, `daemon/messages.rs`, `agent/messages.rs`, `state/messages.rs`, the pi package's `messages` and
-`queue` extensions). Agents never name sockets, keys, or projects: the daemon resolves the recipient.
+A session's agent writes to its parent's chat, to a child, or to any other agent of its project, and the daemon
+reports a child's events to its parent itself (`messages/`, `daemon/messages.rs`, `agent/messages.rs`,
+`state/messages.rs`, the pi package's `messages` and `queue` extensions). Agents never name sockets: the daemon
+resolves the recipient. Three kinds of communication: parent and child (a manager, an Epic's or parent Task's chat,
+and its Tasks); agent to agent in the same project, when the user asks; agent to agent across projects, not yet (its
+addresses are global, so it can come later with safeguards of its own). Parent means manager: the project's chat and
+threads are no one's parent.
 
 - **Addressing:** the recipient is a sum type (`Recipient`): a chat (by its id, so a rotation never strands a message)
   or a standalone session. `parent` is the chat of the sender's item's parent entity (an Epic or parent Task the
-  relations record), saved when it was never opened, else the chat in the session's `started_by`; a parent's chat that
-  another chat's agent started (`start_session`) has that chat as its parent when its item has none (`chats.started_by`,
-  migration 14). `child {item}` (a chat only) is a child item of the chat's parent item, or the item of a session the
-  chat started: its newest standalone session that isn't archived, or, for an Epic or parent Task, its chat. `child
-  {session}` is such a session by key. Refusals are typed: `no_parent`, `no_such_child`, `not_a_chat`,
+  relations record), saved when it was never opened, else the chat in the session's `started_by` when that chat is a
+  parent's (`messages::StartedAs::Manager`); a parent's chat that another chat's agent started (`start_session`) has
+  that chat as its parent when its item has none and the starter is a manager (`chats.started_by`, migration 14). What
+  the project's chat or a thread started has no parent. `child {item}` (a parent's chat only, `not_a_parent`
+  otherwise) is a child item of the chat's parent item, or the item of a session the chat started: its newest
+  standalone session that isn't archived, or, for an Epic or parent Task, its chat. `child {session}` is such a
+  session by key. `agent {agent}` is any agent of the sender's project by its global address (`AgentAddress`:
+  `project`, the sender's project's chat, saved when it has none; `chat {chat}`; `session {session}`, a chat's
+  session meaning its chat): refused `other_project`, `to_self`, `no_such_agent`, or `recipient_gone` (archived).
+  Refusals are typed: `no_parent`, `no_such_child`, `not_a_parent`, `other_project`, `to_self`, `no_such_agent`,
   `not_a_question`, `already_answered`, `recipient_gone`, `too_long` (64 KiB), `empty`.
-- **The tools:** `send_message {to: parent | child, child?, text, expects_reply?}` and `reply_to_message {id, text}`,
+- **Listing agents** (`messages/agents.rs`, `Daemon::project_agents`): `{kind: "list_agents"}` on `message_send`
+  answers `{type: "agents", agents: [{address, kind, name, item?, state}]}`: the sender's project's chat, its listed
+  parents' chats, and its threads and sessions that aren't archived, the sender left out, in that order then by name.
+  `kind` is `project_chat`, `parent_chat`, `thread`, or `session`; `state` is `working`, `idle`, or `stopped`. The
+  same list can serve the apps when the user references an agent in a prompt.
+- **The tools:** `send_message {to: parent | child | agent, child?, agent?, text, expects_reply?}` (`agent` written as
+  `project`, `chat:<id>`, or `session:<key>`, as `list_agents {}` prints them) and `reply_to_message {id, text}`,
   both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
   answered `{type: "message_sent", id, recipient, held}` or `{type: "message_refused", refusal, message}`. Nothing
   waits for an answer: it arrives as a message. A reply goes to the question's sender, only from its recipient, once.
@@ -2426,13 +2475,14 @@ $XDG_CONFIG_HOME/piton/          # global tier (default ~/.config/piton/)
   mcp[.local].json               # MCP servers, in the format other harnesses read
   POLICIES[.local].md            # workflow policies every project gets
   [APPEND_]PROJECT_AGENT[.local].md # every project agent's own instructions
+  [APPEND_]THREAD[.local].md     # every thread's own instructions
   agents/rules/, agents/skills/  # global agent instructions
 <ancestor>/.piton/, .agents/     # shared by every repository below
 <repo>/
   .piton/
     config.toml                  # committed: [sandbox] [workers] [tools] [branches] [tracker] [forge] [rules]; grants gated by trust
     config.local.toml            # not committed: the same tables, plus [branches] username, [web_search] api_key, [trust]
-    mcp[.local].json, POLICIES[.local].md, [APPEND_]PROJECT_AGENT[.local].md
+    mcp[.local].json, POLICIES[.local].md, [APPEND_]PROJECT_AGENT[.local].md, [APPEND_]THREAD[.local].md
     .local/                      # workflow artifacts (gitignored); a worker links its source's
   .agents/rules/, skills/
   AGENTS.md
@@ -2545,8 +2595,10 @@ file or placement rules involved.
   - `POLICIES.md` and rules: combined, farthest first (a level's `POLICIES.local.md` after its `POLICIES.md`). The pi
     package's base rules come before every level, and a file at the top of a level's rules folder with a base rule's
     name replaces it.
-  - The project agent's instructions: the nearest `PROJECT_AGENT[.local].md` (a level's local file first), never
-    combined; every `APPEND_PROJECT_AGENT[.local].md`, farthest first ("Chats").
+  - A chat role's own instructions (`role_instructions`, keyed by role: `project_agent`, `thread`;
+    `config::ChatRole`): the nearest replacing file (`PROJECT_AGENT[.local].md`, `THREAD[.local].md`, a level's local
+    file first), never combined; every added file (`APPEND_PROJECT_AGENT[.local].md`, `APPEND_THREAD[.local].md`),
+    farthest first ("Chats", "Threads").
   - File names are exact, as pi's own `SYSTEM.md` and `AGENTS.md`.
 - **Writes.** The apps and `piton config set` change keys with `toml_edit`, keeping comments and layout
   (`--global` for the global `config.toml`, `--scope host|client` for the host and client files). The pi package

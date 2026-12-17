@@ -213,7 +213,10 @@ const tests = {
         assert.equal(facts.global, ctx.config);
         assert.equal(facts.workspace.path, realpathSync(ctx.ws));
         assert.deepEqual(facts.workspace.relation, { kind: "source" });
-        assert.deepEqual(facts.owner, { kind: "standalone" });
+        // A session at the source is a thread: its facts name its project's chat, whose memory it shares.
+        assert.equal(facts.owner.kind, "thread");
+        assert.equal(facts.owner.source, realpathSync(ctx.ws));
+        assert.equal(typeof facts.owner.chat, "number");
         assert.deepEqual(await agentRequest(childRelay, token, { type: "facts" }), facts);
         assert.deepEqual(facts.reviewer, { kind: "follow" });
         const reviewer = { kind: "fixed", model: { provider: "faux", id: "faux-2" }, thinking: "low" };

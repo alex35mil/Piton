@@ -1,9 +1,11 @@
-//! Messages between agents: a session's agent writes to its parent's chat or to a child, and the daemon reports a
-//! child's events to its parent itself. The daemon resolves who receives a message ([`Recipient`]), keeps it in the
+//! Messages between agents: a session's agent writes to its parent's chat, to a child, or to any other agent of its
+//! project ([`AgentAddress`], listed by [`agents`]), and the daemon reports a child's events to its parent itself. Parent
+//! means manager: only an Epic's or a parent Task's chat is one. The daemon resolves who receives a message ([`Recipient`]), keeps it in the
 //! state database until pi takes it ([`Delivery`]), and hands a recipient everything waiting at once, as one custom
 //! message ([`Batch`]). Two agents can't keep each other running: past [`LOOP_LIMIT`] messages between them with no
 //! message from the user, new ones are held ([`Pairs`]). See "Messages between agents" in docs/design.md.
 
+pub mod agents;
 pub mod events;
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     chat::ChatId,
     relations::{TrackerItem, TrackerItemId},
-    session::{SessionKey, SessionStatus, StartedBy},
+    session::{SessionKey, SessionStatus},
 };
 
 /// A message's identity in the state database.
@@ -35,15 +37,43 @@ pub enum Recipient {
     Session { session: SessionKey },
 }
 
-/// Who a message is for, as the agent names it. The daemon resolves it ([`parent`], [`child`]); agents never name
-/// sockets, keys of other projects, or chats.
+/// Who a message is for, as the agent names it. The daemon resolves it ([`parent`], [`child`], [`AgentAddress`]);
+/// agents never name sockets.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Address {
-    /// The sender's parent: its item's parent entity's chat, else the chat that started it.
+    /// The sender's manager: its item's parent entity's chat, else the parent's chat that started it.
     Parent,
-    /// One of a chat's children.
+    /// One of a parent's chat's children.
     Child { child: Child },
+    /// Any other agent, by what [`agents`] lists. Only the sender's project's today.
+    Agent { agent: AgentAddress },
+}
+
+/// An agent by its global identity, as [`agents`] lists it: a chat by its id, a thread or a session by its key, or the
+/// sender's project's chat. Global, so another project's agent can be named once messages across projects are allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentAddress {
+    /// The sender's project's chat.
+    Project,
+    Chat {
+        chat: ChatId,
+    },
+    Session {
+        session: SessionKey,
+    },
+}
+
+impl AgentAddress {
+    /// How the tools write it (`project`, `chat:<id>`, `session:<key>`; the messages extension parses it), for refusals.
+    pub fn text(self) -> String {
+        match self {
+            AgentAddress::Project => "project".into(),
+            AgentAddress::Chat { chat } => format!("chat:{chat}"),
+            AgentAddress::Session { session } => format!("session:{session}"),
+        }
+    }
 }
 
 /// A chat's child, as its agent names it.
@@ -61,17 +91,26 @@ pub enum Child {
 pub enum ParentFound {
     /// The chat of this Epic or parent Task: the sender's item's parent entity.
     Item { item: TrackerItem },
-    /// The chat that started the sender.
+    /// The parent's chat that started the sender.
     StartedBy { chat: ChatId },
 }
 
-/// A session's parent: its item's parent entity (`item_parent`, from the relations) first, else the chat that started
-/// it.
-pub fn parent(item_parent: Option<TrackerItem>, started_by: StartedBy) -> Result<ParentFound, MessageRefusal> {
-    match (item_parent, started_by) {
+/// Who started a session, as its parent rule sees it: the user, a manager (a parent's chat), or an agent that starts
+/// work and forgets it (the project's chat, a thread).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartedAs {
+    User,
+    Manager { chat: ChatId },
+    Agent,
+}
+
+/// A session's parent: its item's parent entity (`item_parent`, from the relations) first, else the manager that
+/// started it. The project's chat and threads are no one's parent.
+pub fn parent(item_parent: Option<TrackerItem>, started: StartedAs) -> Result<ParentFound, MessageRefusal> {
+    match (item_parent, started) {
         (Some(item), _) => Ok(ParentFound::Item { item }),
-        (None, StartedBy::Chat { chat }) => Ok(ParentFound::StartedBy { chat }),
-        (None, StartedBy::User) => Err(MessageRefusal::NoParent),
+        (None, StartedAs::Manager { chat }) => Ok(ParentFound::StartedBy { chat }),
+        (None, StartedAs::User | StartedAs::Agent) => Err(MessageRefusal::NoParent),
     }
 }
 
@@ -320,14 +359,22 @@ pub struct NewMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MessageRefusal {
-    #[error("this session has no parent: its item has no Epic or parent Task, and no chat started it")]
+    #[error(
+        "this session has no parent: its item has no Epic or parent Task, and no Epic's chat started it; to write to another agent of the project, use to=agent"
+    )]
     NoParent,
     #[error("{child} isn't one of this chat's children")]
     NoSuchChild { child: String },
-    #[error("only a chat's agent messages its children")]
-    NotAChat,
-    #[error("only an Epic's or a parent Task's chat hears its children's events")]
+    #[error(
+        "only an Epic's or a parent Task's chat has children; to write to another agent of the project, use to=agent"
+    )]
     NotAParent,
+    #[error("{agent} isn't an agent of this project")]
+    OtherProject { agent: String },
+    #[error("that's this agent itself")]
+    ToSelf,
+    #[error("no agent {agent}")]
+    NoSuchAgent { agent: String },
     #[error("message {id} isn't a question sent to this session")]
     NotAQuestion { id: MessageId },
     #[error("question {id} is answered already")]
@@ -531,17 +578,40 @@ mod tests {
     }
 
     #[test]
-    fn a_parent_is_the_item_s_parent_entity_else_the_starting_chat() {
+    fn a_parent_is_the_item_s_parent_entity_else_the_starting_manager() {
         assert_eq!(
-            parent(Some(item(1)), StartedBy::Chat { chat: 9 }),
+            parent(Some(item(1)), StartedAs::Manager { chat: 9 }),
             Ok(ParentFound::Item { item: item(1) }),
             "the work's parent wins over who started it"
         );
         assert_eq!(
-            parent(None, StartedBy::Chat { chat: 9 }),
+            parent(Some(item(1)), StartedAs::Agent),
+            Ok(ParentFound::Item { item: item(1) })
+        );
+        assert_eq!(
+            parent(None, StartedAs::Manager { chat: 9 }),
             Ok(ParentFound::StartedBy { chat: 9 })
         );
-        assert_eq!(parent(None, StartedBy::User), Err(MessageRefusal::NoParent));
+        assert_eq!(
+            parent(None, StartedAs::Agent),
+            Err(MessageRefusal::NoParent),
+            "the project's chat and threads start work and forget it"
+        );
+        assert_eq!(parent(None, StartedAs::User), Err(MessageRefusal::NoParent));
+    }
+
+    #[test]
+    fn agent_addresses_on_the_wire() {
+        assert_eq!(AgentAddress::Chat { chat: 4 }.text(), "chat:4");
+        assert_eq!(AgentAddress::Session { session: 87 }.text(), "session:87");
+        let wire: Address =
+            serde_json::from_value(serde_json::json!({"kind": "agent", "agent": {"kind": "chat", "chat": 4}})).unwrap();
+        assert_eq!(
+            wire,
+            Address::Agent {
+                agent: AgentAddress::Chat { chat: 4 }
+            }
+        );
     }
 
     #[test]

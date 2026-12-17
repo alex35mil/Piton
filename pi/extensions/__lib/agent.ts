@@ -147,7 +147,7 @@ export interface Facts {
     protected: unknown
     global: string
     workspace: { path: string; checkout: string; relation: FactRelation }
-    /** Whose session it is: the user's own, or a chat's internal one (`extensions/chat` runs only there). */
+    /** Whose session it is: the user's session, a thread, or a chat's internal one (`extensions/chat` runs in a chat's and a thread's). */
     owner: FactOwner
 }
 
@@ -157,8 +157,38 @@ export type ChatScope =
     | { kind: "project"; source: string }
     | { kind: "parent"; source: string; item: TrackerItem }
 
-/** Whose session it is. */
-export type FactOwner = { kind: "standalone" } | { kind: "chat"; chat: number; scope: ChatScope }
+/** An Epic or a parent Task (`relations::ParentKind`). */
+export type ParentKind = "epic" | "task"
+
+/** A chat's scope as the facts name it: a parent's with its kind, absent before the relations record it. */
+export type FactScope =
+    | { kind: "app" }
+    | { kind: "project"; source: string }
+    | { kind: "parent"; source: string; item: TrackerItem; parent?: ParentKind }
+
+/**
+ * Whose session it is: the user's session in a worker, a thread (the user's session at the project's source, sharing
+ * its project chat's memory), or a chat's.
+ */
+export type FactOwner =
+    | { kind: "standalone" }
+    | { kind: "thread"; chat: number; source: string }
+    | { kind: "chat"; chat: number; scope: FactScope }
+
+/** What the chat extension runs in: a chat, by its scope, or a thread of a project. */
+export type ChatAgent = FactScope | { kind: "thread"; source: string }
+
+/** The chat agent a session's owner is; none for the user's session in a worker. */
+export function chatAgentOf(owner: FactOwner): ChatAgent | undefined {
+    switch (owner.kind) {
+        case "standalone":
+            return undefined
+        case "thread":
+            return { kind: "thread", source: owner.source }
+        case "chat":
+            return owner.scope
+    }
+}
 
 type FactsLine = ({ type: "facts" } & Facts) | { type: "ended" }
 
@@ -1161,10 +1191,48 @@ export function queueNext(
 // Messages between agents (`cli/src/agent/messages.rs`): a session's agent writes to its parent or a child, or answers
 // a question it got. The daemon resolves the recipient and delivers it; nothing waits for an answer.
 
-/** Who a message is for: the session's parent, or (from a chat) one of its children by item or session. */
+/** Who a message is for: the session's parent, (from a parent's chat) one of its children, or any agent of the project. */
 export type MessageAddress =
     | { kind: "parent" }
     | { kind: "child"; child: { kind: "item"; item: string } | { kind: "session"; session: number } }
+    | { kind: "agent"; agent: AgentAddress }
+
+/** An agent by its global identity (`messages::AgentAddress`): the project's chat, a chat, or a thread or session. */
+export type AgentAddress = { kind: "project" } | { kind: "chat"; chat: number } | { kind: "session"; session: number }
+
+/** One agent of the project, as `list_agents` answers (`messages::agents::AgentEntry`). */
+export interface AgentEntry {
+    address: AgentAddress
+    kind: "project_chat" | "parent_chat" | "thread" | "session"
+    name: string
+    item?: TrackerItem
+    state: "working" | "idle" | "stopped"
+}
+
+export type AgentsOutcome =
+    | { kind: "agents"; agents: AgentEntry[] }
+    | { kind: "refused"; refusal: MessageRefusal; message: string }
+
+type AgentsLine =
+    | { type: "agents"; agents: AgentEntry[] }
+    | { type: "message_refused"; refusal: MessageRefusal; message: string }
+
+/** The agents of this session's project it can write to, itself left out. */
+export function listAgents(session: SessionChannel, signal?: AbortSignal): Promise<AgentsOutcome> {
+    return send<AgentsLine, AgentsOutcome>(
+        session,
+        { type: "message_send", kind: "list_agents" },
+        (line) => {
+            switch (line.type) {
+                case "agents":
+                    return { done: { kind: "agents", agents: line.agents } }
+                case "message_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
 
 /** Why the daemon didn't send it: its `kind`, and what it carries. */
 export type MessageRefusal = { kind: string } & Record<string, unknown>
@@ -1271,7 +1339,10 @@ export interface ChatMemorySettings {
  */
 export type ChatTokenBudget = { kind: "tokens"; tokens: number } | { kind: "window" }
 
-/** A chat's settings, by its kind: a rotating chat (the app's, a project's) or a parent's, which keeps one session. */
+/**
+ * A chat's settings, by its kind: a rotating chat (the app's, a project's), a parent's, which keeps one session, or a
+ * thread's: its project chat's memory settings, and nothing else of a chat.
+ */
 export type ChatSettings =
     | {
           kind: "rotating"
@@ -1284,8 +1355,9 @@ export type ChatSettings =
           memory: ChatMemorySettings
       }
     | { kind: "parent"; stamps: boolean; memory: ChatMemorySettings }
+    | { kind: "thread"; memory: ChatMemorySettings }
 
-/** The chat a session runs, as `state` answers. `previous` is the session before this one, by its pi file. */
+/** The chat a session runs, as `state` answers (a thread's: its project's chat). `previous` is the session before this one, by its pi file. */
 export interface ChatState {
     chat: number
     scope: ChatScope

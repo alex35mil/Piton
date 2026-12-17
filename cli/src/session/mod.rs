@@ -58,8 +58,11 @@ pub use self::{
         first as first_step, following as following_step,
     },
     live::{LiveInfo, LiveState, SessionStatus},
-    record::{CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, SessionEntry, checkout_of, now_ms},
-    started_by::StartedBy,
+    record::{
+        CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, SessionEntry, SessionKind, checkout_of,
+        now_ms,
+    },
+    started_by::{StartedBy, Starter},
     task::spawn,
     view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Item, ItemId, ViewId, chat_base},
 };

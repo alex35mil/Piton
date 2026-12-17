@@ -62,10 +62,19 @@ public enum SessionStatus: String, Codable, Sendable {
     case stopping
 }
 
+/// What a session is to the user, decided by the daemon from its checkout: a session (in a worker, for work), a thread
+/// (at the project's source: a focused project chat, for discussion), or a chat's own. See "Threads" in docs/design.md.
+public enum SessionKind: String, Decodable, Sendable, Hashable {
+    case session
+    case thread
+    case chat
+}
+
 /// One entry of the session list: a Piton session in any state but archived. See "Sessions" in docs/design.md.
 public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Piton's session key: the session's identity from its draft on, kept across restarts.
     public let key: SessionKey
+    public let kind: SessionKind
     /// The project: its source checkout.
     public let project: String
     public let checkout: Checkout
@@ -101,7 +110,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates
+        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates
         case updatedAt = "updated_at"
         case messageAt = "message_at"
         case messagesWaiting = "messages_waiting"
@@ -113,6 +122,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         launch.reviewer = try c.decode(Reviewer.self, forKey: .reviewer)
         choice = launch
         key = try c.decode(SessionKey.self, forKey: .key)
+        kind = try c.decode(SessionKind.self, forKey: .kind)
         project = try c.decode(String.self, forKey: .project)
         checkout = try c.decode(Checkout.self, forKey: .checkout)
         workspace = try c.decodeIfPresent(String.self, forKey: .workspace)

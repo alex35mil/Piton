@@ -1,7 +1,8 @@
-//! Sessions a chat's agent starts for the user (`start_session`): the daemon resolves the work (a tracker item, or a
-//! prompt) and the session's settings, checks the chat's limit, and creates the session through the creation route as
-//! the chat's start (`Caller::Agent`). Asking the user is the agent channel's (`agent/session_starts.rs`); the per-chat
-//! answers it keeps live here, until the daemon restarts. See "Agents start sessions" in docs/design.md.
+//! Sessions an agent starts for the user (`start_session`): a project's or a parent's chat, or a thread. The daemon
+//! resolves the work (a tracker item, or a prompt) and the session's settings, checks the starter's limit, and creates
+//! the session through the creation route as the starter's (`Caller::Agent`). Asking the user is the agent channel's
+//! (`agent/session_starts.rs`); the per-starter answers it keeps live here, until the daemon restarts. See "Agents start
+//! sessions" in docs/design.md.
 
 use std::{
     collections::BTreeSet,
@@ -17,12 +18,12 @@ use super::{
     route::{Caller, CreateRequest, Created},
 };
 use crate::{
-    chat::{Chat, ChatId, ChatScope},
+    chat::{ChatId, ChatScope},
     config::PermissionMode,
     pi::models::{ModelChoice, ThinkingLevel},
     relations::TrackerItem,
     session::{
-        self, NewCheckout, SessionKey, lock,
+        self, NewCheckout, SessionKey, Starter, lock,
         started_by::{Work, holds_slot},
     },
     tracker::Listing,
@@ -85,10 +86,27 @@ pub struct StartRequest {
     pub settings: StartSettings,
 }
 
+/// An agent that may start sessions, with what its starts need: its project, and which limit it counts against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartingAgent {
+    pub starter: Starter,
+    /// Its project's source checkout: where everything it starts runs.
+    pub project: PathBuf,
+    pub limit: LimitKind,
+}
+
+/// Which `[chats]` table's `max_running` an agent's starts count against: a project's chat and its threads share the
+/// project's setting (each with its own count), a parent's chat has its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitKind {
+    Project,
+    Parent,
+}
+
 /// A start resolved and checked, ready for the user's answer: what the question shows, and what's created.
 #[derive(Debug, Clone)]
 pub struct PlannedStart {
-    pub chat: ChatId,
+    pub starter: Starter,
     pub project: PathBuf,
     pub what: Planned,
     /// The first prompt.
@@ -164,9 +182,9 @@ impl PlannedStart {
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartRefusal {
-    /// Only a project's or a parent's chat starts sessions.
-    #[error("only a project's or an Epic's chat starts sessions")]
-    NotAProjectChat,
+    /// Only a project's or a parent's chat, or a thread, starts sessions.
+    #[error("only a project's chat, a thread, or an Epic's chat starts sessions")]
+    NotAStarter,
     #[error("the chat's limit is reached: {} of {max_running} started Tasks are unfinished; start more as they finish", running.len())]
     LimitReached { max_running: u32, running: Vec<SessionKey> },
     #[error("{reference} isn't in the tracker: {message}")]
@@ -237,40 +255,53 @@ fn resolve_settings(
     Ok((choice, gates))
 }
 
-/// A chat kind's limit: `[chats.project] max_running` or `[chats.parent] max_running`, else the default. The app's chat
-/// starts nothing.
-fn max_running(scope: &ChatScope, table: &crate::config::tables::chats::ChatsTable) -> u32 {
-    match scope {
-        ChatScope::Project { .. } => table.project.max_running,
-        ChatScope::Parent { .. } => table.parent.max_running,
-        ChatScope::App => Some(0),
+/// A starter's limit: `[chats.project] max_running` or `[chats.parent] max_running`, else the default.
+fn max_running(limit: LimitKind, table: &crate::config::tables::chats::ChatsTable) -> u32 {
+    match limit {
+        LimitKind::Project => table.project.max_running,
+        LimitKind::Parent => table.parent.max_running,
     }
     .unwrap_or(DEFAULT_MAX_RUNNING)
 }
 
-/// The chats the user allowed to start sessions until the daemon restarts ("Allow for this chat").
+/// The starters the user allowed to start sessions until the daemon restarts ("Allow for this chat").
 #[derive(Debug, Default)]
-pub struct Grants(std::sync::Mutex<BTreeSet<ChatId>>);
+pub struct Grants(std::sync::Mutex<BTreeSet<Starter>>);
 
 impl Grants {
-    pub fn allow(&self, chat: ChatId) {
-        lock(&self.0).insert(chat);
+    pub fn allow(&self, starter: Starter) {
+        lock(&self.0).insert(starter);
     }
 
-    pub fn allowed(&self, chat: ChatId) -> bool {
-        lock(&self.0).contains(&chat)
+    pub fn allowed(&self, starter: Starter) -> bool {
+        lock(&self.0).contains(&starter)
     }
 }
 
 impl Daemon {
-    /// The chat a session belongs to, when it's a project's or a parent's chat: the only chats that start sessions.
-    pub fn starting_chat(&self, session: SessionKey) -> Result<Chat, StartRefusal> {
-        let chat = self
-            .chat_of_session(session)
-            .map_err(|_| StartRefusal::NotAProjectChat)?;
-        match chat.scope {
-            ChatScope::Project { .. } | ChatScope::Parent { .. } => Ok(chat),
-            ChatScope::App => Err(StartRefusal::NotAProjectChat),
+    /// The agent session `session` is, when it may start sessions: a project's or a parent's chat, or a thread.
+    pub fn starter_of(&self, session: SessionKey) -> Result<StartingAgent, StartRefusal> {
+        let record = self.records.get(session).ok_or(StartRefusal::NotAStarter)?;
+        match record.kind() {
+            session::SessionKind::Thread => Ok(StartingAgent {
+                starter: Starter::Thread { session },
+                project: record.project,
+                limit: LimitKind::Project,
+            }),
+            session::SessionKind::Session => Err(StartRefusal::NotAStarter),
+            session::SessionKind::Chat => {
+                let chat = self.chat_of_session(session).map_err(|_| StartRefusal::NotAStarter)?;
+                let (project, limit) = match chat.scope {
+                    ChatScope::Project { source } => (source, LimitKind::Project),
+                    ChatScope::Parent { source, .. } => (source, LimitKind::Parent),
+                    ChatScope::App => return Err(StartRefusal::NotAStarter),
+                };
+                Ok(StartingAgent {
+                    starter: Starter::Chat { chat: chat.id },
+                    project,
+                    limit,
+                })
+            }
         }
     }
 
@@ -290,13 +321,13 @@ impl Daemon {
         &self.session_starts
     }
 
-    /// Resolves and checks a start: the work, the settings, the placement, and the chat's limit. Nothing is created.
+    /// Resolves and checks a start: the work, the settings, the placement, and the starter's limit. Nothing is created.
     pub async fn plan_start(
         self: &Arc<Self>,
-        chat: &Chat,
+        agent: &StartingAgent,
         request: StartRequest,
     ) -> Result<PlannedStart, StartRefusal> {
-        let project = chat.scope.source().ok_or(StartRefusal::NotAProjectChat)?.to_path_buf();
+        let project = agent.project.clone();
         let defaults = self.session_defaults(&project)?;
         let (choice, gates) = resolve_settings(&request.settings, &defaults)?;
         let (what, text, title, checkout) = match request.work.clone() {
@@ -332,7 +363,7 @@ impl Daemon {
             }
         };
         let planned = PlannedStart {
-            chat: chat.id,
+            starter: agent.starter,
             project,
             what,
             text,
@@ -342,12 +373,12 @@ impl Daemon {
             gates,
             settings: request.settings,
         };
-        self.check_limit(&chat.scope, &planned)?;
+        self.check_limit(agent.limit, &planned)?;
         Ok(planned)
     }
 
-    /// The chat's started Tasks that are still unfinished, when a new Task would pass its kind's `max_running`.
-    fn check_limit(&self, scope: &ChatScope, planned: &PlannedStart) -> Result<(), StartRefusal> {
+    /// The starter's started Tasks that are still unfinished, when a new Task would pass its kind's `max_running`.
+    fn check_limit(&self, limit: LimitKind, planned: &PlannedStart) -> Result<(), StartRefusal> {
         match planned.what {
             Planned::Task { .. } => {}
             Planned::Parent { .. } | Planned::Prompt => return Ok(()),
@@ -357,20 +388,21 @@ impl Daemon {
             .ok()
             .and_then(|config| config.chats.ok())
             .unwrap_or_default();
-        let max_running = max_running(scope, &table);
-        let running = self.running_starts(planned.chat);
+        let max_running = max_running(limit, &table);
+        let running = self.running_starts(planned.starter);
         match running.len() >= max_running as usize {
             true => Err(StartRefusal::LimitReached { max_running, running }),
             false => Ok(()),
         }
     }
 
-    /// The sessions `chat` started for an item whose Task is unfinished (`holds_slot`).
-    pub fn running_starts(&self, chat: ChatId) -> Vec<SessionKey> {
+    /// The sessions `starter` started for an item whose Task is unfinished (`holds_slot`).
+    pub fn running_starts(&self, starter: Starter) -> Vec<SessionKey> {
+        let started_by = session::StartedBy::from(starter);
         self.records
             .standalone()
             .into_iter()
-            .filter(|record| record.started_by == session::StartedBy::Chat { chat })
+            .filter(|record| record.started_by == started_by)
             // An archived session's worker is gone: its work isn't the chat's to wait on.
             .filter(|record| match &record.placement {
                 session::Placement::Source { .. }
@@ -448,17 +480,25 @@ impl Daemon {
         }
     }
 
-    /// Creates a planned start through the creation route, as the chat's.
+    /// Creates a planned start through the creation route, as the starter's.
     pub async fn make_start(self: &Arc<Self>, planned: PlannedStart) -> Result<Started, StartRefusal> {
-        let caller = Caller::Agent { chat: planned.chat };
+        let caller = Caller::Agent {
+            starter: planned.starter,
+        };
         match planned.what {
             Planned::Parent { item } => {
                 let chat = self
                     .start_parent(&planned.project, item, planned.text, planned.choice, planned.gates)
                     .await?;
-                // Its messages to its parent come back here when its item has no parent of its own.
-                if let Err(e) = lock(&self.state).set_chat_started_by(chat, planned.chat) {
-                    crate::log!("chat {chat}: can't record that chat {} started it: {e}", planned.chat);
+                // A chat that started it is its parent when it's a manager and its item has no parent of its own
+                // (`messages_parent_of`). A thread is no chat: it keeps nothing.
+                match planned.starter {
+                    Starter::Chat { chat: by } => {
+                        if let Err(e) = lock(&self.state).set_chat_started_by(chat, by) {
+                            crate::log!("chat {chat}: can't record that chat {by} started it: {e}");
+                        }
+                    }
+                    Starter::Thread { .. } => {}
                 }
                 Ok(Started::Chat { chat })
             }
@@ -699,30 +739,23 @@ mod tests {
         assert!(matches!(resolve(malformed), Err(StartRefusal::Settings { .. })));
     }
 
-    /// Each chat kind reads its own limit; unset is the default.
+    /// Each limit kind reads its own setting; unset is the default.
     #[test]
-    fn each_chat_kind_has_its_own_limit() {
+    fn each_limit_kind_has_its_own_setting() {
         let table: crate::config::tables::chats::ChatsTable =
             toml::from_str("[project]\nmax_running = 1\n[parent]\nmax_running = 3").unwrap();
-        let project = ChatScope::Project { source: "/p".into() };
-        let parent = ChatScope::Parent {
-            source: "/p".into(),
-            item: TrackerItem {
-                id: "github:o/r#1".parse().unwrap(),
-                reference: None,
-                title: "E".into(),
-                url: None,
-            },
-        };
-        assert_eq!(max_running(&project, &table), 1);
-        assert_eq!(max_running(&parent, &table), 3);
-        assert_eq!(max_running(&project, &Default::default()), DEFAULT_MAX_RUNNING);
+        assert_eq!(max_running(LimitKind::Project, &table), 1);
+        assert_eq!(max_running(LimitKind::Parent, &table), 3);
+        assert_eq!(
+            max_running(LimitKind::Project, &Default::default()),
+            DEFAULT_MAX_RUNNING
+        );
     }
 
     #[test]
     fn the_question_names_the_work_its_place_and_settings() {
         let planned = PlannedStart {
-            chat: 1,
+            starter: Starter::Chat { chat: 1 },
             project: "/p/app".into(),
             what: Planned::Task {
                 item: TrackerItem {
@@ -755,12 +788,15 @@ mod tests {
         assert!(lines.contains(&"Gates: plan asks you, submit asks you, ship on its own".to_string()));
     }
 
+    /// A grant is its starter's: a chat's doesn't cover a thread with the same number, nor another chat.
     #[test]
-    fn grants_last_for_their_chat() {
+    fn grants_last_for_their_starter() {
         let grants = Grants::default();
-        assert!(!grants.allowed(3));
-        grants.allow(3);
-        assert!(grants.allowed(3));
-        assert!(!grants.allowed(4));
+        let chat = Starter::Chat { chat: 3 };
+        assert!(!grants.allowed(chat));
+        grants.allow(chat);
+        assert!(grants.allowed(chat));
+        assert!(!grants.allowed(Starter::Chat { chat: 4 }));
+        assert!(!grants.allowed(Starter::Thread { session: 3 }));
     }
 }

@@ -48,9 +48,8 @@ struct SessionListView: View {
                     ProjectHeader(project: project) { anchor in projectMenu(project, anchor) }
                         .listRowStyle()
                         .selectionDisabled()
-                    if let chat = project.chat {
-                        chatRow(chat).listRowStyle()
-                    }
+                    // The project's chat, its threads under it (a stopped one is in History).
+                    ForEach(project.chatLines { !$0.isStopped }) { line in groupLine(line) }
                     ForEach(project.drafts) { draft in draftRow(draft) }
                     let stopped = project.checkouts.flatMap(\.sessions).filter(\.isStopped)
                     ForEach(actions.shownRows(in: project)) { projectRow in
@@ -234,6 +233,15 @@ struct SessionListView: View {
             chatRow(chat)
                 .groupRails(line)
                 .listRowStyle(tight: true)
+        case .projectChat(let chat):
+            // Alone, it keeps the spacing it has as the project's first row.
+            if line.opensGroup {
+                chatRow(chat)
+                    .groupRails(line)
+                    .listRowStyle(tight: true)
+            } else {
+                chatRow(chat).listRowStyle()
+            }
         case .header(let parent):
             ParentHeader(parent: parent)
                 .groupRails(line)

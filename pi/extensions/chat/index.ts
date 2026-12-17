@@ -1,21 +1,24 @@
 /**
  * Chat Extension
  *
- * A chat's side in pi (#727): active only in a chat's internal session, whose facts name the chat. It stamps each user
- * message with the date, time, and gap; tells the agent its role (Piton's helper, the project's manager, or the
- * parent's); brings a rotated session the previous one's last exchanges; loads the chat's
- * essential memory with `remember` and `forget`; gives rotating chats `history_search` and `history_read`; gives
- * project and parent chats `start_session` and `request_start_permission`; and cuts a long tool run at `turn_end`. Settings come from the daemon (`chat_state`, `[chats]`); in any other session nothing is
- * registered. See the README and "Chats" in docs/design.md.
+ * A chat's side in pi (#727): active in a chat's internal session and in a thread (the user's session at the project's
+ * source), whose facts name them. It stamps each chat's user message with the date, time, and gap; tells the agent its
+ * role (Piton's helper, the project's agent, a thread of it, or a parent's manager); brings a rotated session the
+ * previous one's last exchanges; loads the essential memory (a thread shares its project chat's) with `remember` and
+ * `forget`; gives rotating chats `history_search` and `history_read`; gives project and parent chats and threads
+ * `start_session` and `request_start_permission`; and cuts a long tool run at `turn_end`. Settings come from the daemon
+ * (`chat_state`, `[chats]`); in a session in a worker nothing is registered. See the README and "Chats" and "Threads" in
+ * docs/design.md.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
 import {
     channel,
+    chatAgentOf,
     chatState,
     sessionFacts,
-    type ChatScope,
+    type ChatAgent,
     type ChatSettings,
     type SessionChannel,
 } from "../__lib/agent.js"
@@ -23,7 +26,7 @@ import { contributeToPitonContext } from "../__lib/piton-context.js"
 import { CARRY_OVER_TYPE, carryOver, conversationStarted, lastMessageAt, PreviousSession } from "./carry-over.js"
 import { registerHistoryTools } from "./history.js"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "./memory.js"
-import { ProjectAgentCache, projectAgentContribution, roleContribution } from "./role.js"
+import { RoleInstructionsCache, roleContribution, roleInstructionsContribution } from "./role.js"
 import { cut } from "./safety-net.js"
 import { stamped, stamps } from "./stamp.js"
 import { registerStartTools } from "./starts.js"
@@ -43,12 +46,8 @@ export default async function chat(pi: ExtensionAPI): Promise<void> {
         // The facts are every extension's; the permissions extension reports a failed read.
         return
     }
-    switch (owner.kind) {
-        case "standalone":
-            return
-        case "chat":
-            break
-    }
+    const agent = chatAgentOf(owner)
+    if (!agent) return
     let settings: ChatSettings
     try {
         settings = (await chatState(session)).settings
@@ -59,17 +58,17 @@ export default async function chat(pi: ExtensionAPI): Promise<void> {
         })
         return
     }
-    registerChat(pi, session, owner.scope, settings)
+    registerChat(pi, session, agent, settings)
 }
 
 /**
- * Registers what a chat with `settings` has: every chat stamps, keeps memory, and is told its role, and a rotating one
- * does the rest.
+ * Registers what `agent` with `settings` has: every chat stamps, every agent keeps memory and is told its role, and a
+ * rotating chat does the rest. A thread is a session: no stamps, no rotation.
  */
 export function registerChat(
     pi: ExtensionAPI,
     session: SessionChannel,
-    scope: ChatScope,
+    agent: ChatAgent,
     settings: ChatSettings,
 ): void {
     const memory = new MemoryCache(session)
@@ -77,13 +76,13 @@ export function registerChat(
     // The user's own instructions, as the memory: read without blocking at session start and before each prompt (an
     // edit applies to the next one), then rendered from what was read. A synchronous read while the prompt is built
     // would hold pi's process while `piton` asks the daemon.
-    const projectAgent = new ProjectAgentCache(scope)
-    contributeToPitonContext(pi, () => roleContribution(scope, () => projectAgent.files))
-    contributeToPitonContext(pi, () => projectAgentContribution(scope, () => projectAgent.files))
+    const own = new RoleInstructionsCache(agent)
+    contributeToPitonContext(pi, () => roleContribution(agent, () => own.files))
+    contributeToPitonContext(pi, () => roleInstructionsContribution(agent, () => own.files))
     registerMemoryTools(pi, memory, settings.memory.write_mode)
-    registerStartTools(pi, session, scope)
+    registerStartTools(pi, session, agent)
     pi.on("session_start", async (_event, ctx) => {
-        await Promise.all([memory.refresh(), projectAgent.refresh(ctx.cwd)])
+        await Promise.all([memory.refresh(), own.refresh(ctx.cwd)])
     })
 
     const previous = (() => {
@@ -91,14 +90,24 @@ export function registerChat(
             case "rotating":
                 return new PreviousSession(session)
             case "parent":
+            case "thread":
                 return undefined
+        }
+    })()
+    const stamping = (() => {
+        switch (settings.kind) {
+            case "rotating":
+            case "parent":
+                return settings.stamps
+            case "thread":
+                return false
         }
     })()
 
     pi.on("input", async (event, ctx) => {
         if (!stamps(event)) return { action: "continue" }
-        await Promise.all([memory.refresh(), projectAgent.refresh(ctx.cwd)])
-        if (!settings.stamps) return { action: "continue" }
+        await Promise.all([memory.refresh(), own.refresh(ctx.cwd)])
+        if (!stamping) return { action: "continue" }
         const branch = ctx.sessionManager.getBranch()
         const last = lastMessageAt(branch) ?? (await previous?.conversation())?.last
         return { action: "transform", text: stamped(event.text, new Date(), last) }
@@ -106,6 +115,7 @@ export function registerChat(
 
     switch (settings.kind) {
         case "parent":
+        case "thread":
             return
         case "rotating":
             break

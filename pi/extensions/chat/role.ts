@@ -1,12 +1,14 @@
-// What a chat's agent is for, from its scope: the app's chat helps with Piton itself, a project's is the project's
-// agent, and a parent's manages its Epic or parent Task. Piton's role note says where the project's earlier work lives
-// (its tracker and forge), since a chat's own history holds only the conversation. A project's agent also takes the
-// user's own instructions: `PROJECT_AGENT[.local].md` replaces Piton's role (a one-line preamble stays) and
-// `APPEND_PROJECT_AGENT[.local].md` adds to it, in any level of piton's configuration chain (`piton config resolve`).
+// What a chat's agent is for, from what it runs in: the app's chat helps with Piton itself, a project's is the
+// project's agent, a thread is a focused chat of that project with the same role, and a parent's manages its Epic or
+// parent Task. Piton's role note says where the project's earlier work lives (its tracker and forge), since a chat's own
+// history holds only the conversation. A project's agent and a thread also take the user's own instructions, each
+// role its own files (`piton config resolve`'s `role_instructions`): `PROJECT_AGENT[.local].md` and
+// `THREAD[.local].md` replace Piton's role (a one-line preamble stays), `APPEND_PROJECT_AGENT[.local].md` and
+// `APPEND_THREAD[.local].md` add to it, in any level of piton's configuration chain.
 
-import { type ChatScope } from "../__lib/agent.js"
+import { type ChatAgent, type FactScope } from "../__lib/agent.js"
 import { type Contribution } from "../__lib/piton-context.js"
-import { resolveSettingsAsync, section, type FileValue, type ResolvedProjectAgent } from "../__lib/settings.js"
+import { resolveSettingsAsync, section, type ChatRole, type FileValue, type RoleFiles } from "../__lib/settings.js"
 
 /** Where the notes render in `<piton>`: right after the memory, Piton's role before the user's own instructions. */
 const ROLE_ORDER = 110
@@ -20,7 +22,7 @@ const APP = [
     "Answer from Piton's MCP server (`piton`): its `schema`, `explain`, `get`, and `check` tools for configuration, and `search_docs` and its docs resources for how Piton works, its workflows included. Don't answer from memory. Change configuration only with its `set`, which the user approves as a diff.",
 ].join("\n\n")
 
-/** What a project's agent is told even when the user's own file replaces its role. */
+/** What a project's agent and a thread are told even when the user's own file replaces their role. */
 const PROJECT_PREAMBLE =
     "You are this project's agent: you start sessions for work with `start_session`, and those sessions implement it."
 
@@ -41,84 +43,115 @@ const PARENT = [
     EARLIER_WORK,
 ].join("\n")
 
-/** A project agent's own instruction files as resolved, or why they can't be read. */
-export type ProjectAgentFiles = { kind: "read"; files: ResolvedProjectAgent } | { kind: "unreadable"; error: string }
+/** The role whose own files `agent` reads; none for the app's and a parent's chat. */
+export function roleOf(agent: ChatAgent): ChatRole | undefined {
+    switch (agent.kind) {
+        case "app":
+        case "parent":
+            return undefined
+        case "project":
+            return "project_agent"
+        case "thread":
+            return "thread"
+    }
+}
+
+/** A role's own instruction files as resolved, or why they can't be read. */
+export type RoleInstructionFiles = { kind: "read"; files: RoleFiles } | { kind: "unreadable"; error: string }
 
 /**
- * A project agent's own instruction files, read without blocking pi's process; the role renders from the last read.
- * Other scopes have none and never read.
+ * The agent's role's own instruction files, read without blocking pi's process; the role renders from the last read.
+ * An agent with no role files never reads.
  */
-export class ProjectAgentCache {
-    files: ProjectAgentFiles = { kind: "read", files: { append: [] } }
+export class RoleInstructionsCache {
+    files: RoleInstructionFiles = { kind: "read", files: { append: [] } }
 
     constructor(
-        private readonly scope: ChatScope,
-        private readonly read: (cwd: string) => Promise<ResolvedProjectAgent> = async (cwd) =>
-            section((await resolveSettingsAsync(cwd)).project_agent),
+        private readonly agent: ChatAgent,
+        private readonly read: (cwd: string, role: ChatRole) => Promise<RoleFiles> = async (cwd, role) =>
+            section((await resolveSettingsAsync(cwd)).role_instructions)[role],
     ) {}
 
     async refresh(cwd: string): Promise<void> {
-        switch (this.scope.kind) {
-            case "app":
-            case "parent":
-                return
-            case "project":
-                break
-        }
+        const role = roleOf(this.agent)
+        if (!role) return
         try {
-            this.files = { kind: "read", files: await this.read(cwd) }
+            this.files = { kind: "read", files: await this.read(cwd, role) }
         } catch (error) {
             this.files = { kind: "unreadable", error: error instanceof Error ? error.message : String(error) }
         }
     }
 }
 
-/**
- * Piton's note on what this chat's agent is for. A project's agent whose own `PROJECT_AGENT.md` replaces the role keeps
- * only the preamble; `projectAgent` is read only for a project's chat.
- */
-export function roleContribution(scope: ChatScope, projectAgent: () => ProjectAgentFiles): Contribution {
-    switch (scope.kind) {
-        case "app":
-            return piton("Your role: Piton's helper", APP)
-        case "parent":
-            return piton("Your role: the parent's manager", PARENT)
-        case "project": {
-            const title = "Your role: the project's agent"
-            const files = projectAgent()
-            switch (files.kind) {
-                case "unreadable":
-                    return piton(
-                        title,
-                        `${PROJECT}\n\nYour own instructions (PROJECT_AGENT.md, APPEND_PROJECT_AGENT.md) can't be read; tell the user: ${files.error}`,
-                    )
-                case "read":
-                    return piton(title, files.files.replace ? PROJECT_PREAMBLE : PROJECT)
-            }
-        }
+/** A role's file names, for the note when they can't be read. */
+function fileNames(role: ChatRole): string {
+    switch (role) {
+        case "project_agent":
+            return "PROJECT_AGENT.md, APPEND_PROJECT_AGENT.md"
+        case "thread":
+            return "THREAD.md, APPEND_THREAD.md"
     }
 }
 
-/** The user's own instructions for a project's agent: its replacing file, then every added one. */
-export function projectAgentContribution(
-    scope: ChatScope,
-    projectAgent: () => ProjectAgentFiles,
-): Contribution | undefined {
-    switch (scope.kind) {
+/** The heading a parent's chat's role takes: the manager of its item, named by kind when the relations know it. */
+export function managerTitle(scope: Extract<FactScope, { kind: "parent" }>): string {
+    const kind = (() => {
+        switch (scope.parent) {
+            case "epic":
+                return "Epic "
+            case "task":
+                return "parent Task "
+            case undefined:
+                return ""
+        }
+    })()
+    const named = scope.item.reference ? `${scope.item.reference} ${scope.item.title}` : scope.item.title
+    return `Your role: manager of ${kind}${named}`
+}
+
+/**
+ * Piton's note on what this chat's agent is for. A project's agent or a thread whose own replacing file replaces the
+ * role keeps only the preamble; `files` is read only for them.
+ */
+export function roleContribution(agent: ChatAgent, files: () => RoleInstructionFiles): Contribution {
+    const withFiles = (title: string, role: ChatRole) => {
+        const read = files()
+        switch (read.kind) {
+            case "unreadable":
+                return piton(
+                    title,
+                    `${PROJECT}\n\nYour own instructions (${fileNames(role)}) can't be read; tell the user: ${read.error}`,
+                )
+            case "read":
+                return piton(title, read.files.replace ? PROJECT_PREAMBLE : PROJECT)
+        }
+    }
+    switch (agent.kind) {
         case "app":
+            return piton("Your role: Piton's helper", APP)
         case "parent":
+            return piton(managerTitle(agent), PARENT)
+        case "project":
+            return withFiles("Your role: the project's agent", "project_agent")
+        case "thread":
+            return withFiles("Your role: a thread of the project's agent", "thread")
+    }
+}
+
+/** The user's own instructions for the agent's role: its replacing file, then every added one. */
+export function roleInstructionsContribution(
+    agent: ChatAgent,
+    files: () => RoleInstructionFiles,
+): Contribution | undefined {
+    if (!roleOf(agent)) return undefined
+    const read = files()
+    switch (read.kind) {
+        case "unreadable":
             return undefined
-        case "project": {
-            const files = projectAgent()
-            switch (files.kind) {
-                case "unreadable":
-                    return undefined
-                case "read": {
-                    const { replace, append } = files.files
-                    const own = [...(replace ? [replace] : []), ...append]
-                    return own.length > 0 ? ownInstructions(own) : undefined
-                }
-            }
+        case "read": {
+            const { replace, append } = read.files
+            const own = [...(replace ? [replace] : []), ...append]
+            return own.length > 0 ? ownInstructions(own) : undefined
         }
     }
 }
@@ -134,7 +167,7 @@ function ownInstructions(files: FileValue<string>[]): Contribution {
             ? files[0]!.value.trim()
             : files.map((f) => `## From ${f.path}\n\n${f.value.trim()}`).join("\n\n")
     return {
-        id: "project-agent",
+        id: "role-instructions",
         order: OWN_ORDER,
         title: "Your instructions from the user",
         content: { kind: "userContent", text },

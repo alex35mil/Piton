@@ -833,12 +833,27 @@ impl Daemon {
             memory::Source::User => return Ok(None),
             memory::Source::Session { file, turn } => (file.clone(), *turn),
         };
-        // The entry names its file by name: the chain has its path.
+        // The entry names its file by name: the chain has its path, or, for an entry a thread wrote, one of the project's
+        // threads.
+        let named = |path: &Path| path.file_name().is_some_and(|n| n.to_string_lossy() == name);
+        let threads = || -> Vec<PathBuf> {
+            match chat.scope.clone() {
+                ChatScope::Project { source } => self
+                    .records
+                    .standalone()
+                    .into_iter()
+                    .filter(|r| r.project == source && r.kind() == session::SessionKind::Thread)
+                    .filter_map(|r| r.placement.file().cloned())
+                    .collect(),
+                ChatScope::App | ChatScope::Parent { .. } => Vec::new(),
+            }
+        };
         let file = chat
             .chain
             .iter()
             .map(|link| link.file.clone())
-            .find(|path| path.file_name().is_some_and(|n| n.to_string_lossy() == name))
+            .find(|path| named(path))
+            .or_else(|| threads().into_iter().find(|path| named(path)))
             .ok_or(ChatError::NotInChain { file: name.into() })?;
         let read = tokio::task::spawn_blocking(move || archive::turns_of(&file))
             .await
@@ -866,6 +881,18 @@ impl Daemon {
         Ok(next.view(settings.memory()))
     }
 
+    /// Whose memory session `key` reads and writes: its chat's, or a thread's project chat's (saved when it has none).
+    pub fn memory_chat_of(&self, key: SessionKey) -> std::result::Result<Chat, ChatError> {
+        let record = self.records.get(key).ok_or(ChatError::NotAChat)?;
+        match record.kind() {
+            session::SessionKind::Chat => self.chat_of_session(key),
+            session::SessionKind::Thread => lock(&self.state)
+                .chat_for(&ChatScope::Project { source: record.project }, session::now_ms())
+                .map_err(|e| ChatError::Failed { message: e.to_string() }),
+            session::SessionKind::Session => Err(ChatError::NotAChat),
+        }
+    }
+
     /// The chat a session belongs to, for its channel's requests.
     pub fn chat_of_session(&self, key: SessionKey) -> std::result::Result<Chat, ChatError> {
         let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
@@ -877,22 +904,46 @@ impl Daemon {
             .ok_or(ChatError::Unknown { chat })
     }
 
-    /// Whose session `key` is, for its launch's facts: a chat's carries the chat and its scope. A chat the state can't
-    /// read leaves the session without the chat's extension, as a failed `chat_state` would.
+    /// Whose session `key` is, for its launch's facts: a chat's carries the chat and its scope (a parent's with its
+    /// kind), a thread its project's chat. A chat the state can't read leaves the session without the chat's extension,
+    /// as a failed `chat_state` would.
     pub(super) fn fact_owner(&self, key: SessionKey) -> crate::agent::facts::FactOwner {
-        use crate::agent::facts::FactOwner;
-        match self.records.get(key).map(|r| r.owner) {
-            Some(Owner::Chat { .. }) => match self.chat_of_session(key) {
-                Ok(chat) => FactOwner::Chat {
+        use crate::agent::facts::{FactOwner, FactScope};
+        let Some(record) = self.records.get(key) else {
+            return FactOwner::Standalone;
+        };
+        match record.kind() {
+            session::SessionKind::Session => FactOwner::Standalone,
+            session::SessionKind::Thread => match self.memory_chat_of(key) {
+                Ok(chat) => FactOwner::Thread {
                     chat: chat.id,
-                    scope: chat.scope,
+                    source: record.project,
                 },
+                Err(e) => {
+                    crate::log!("session {key}: can't read its project's chat for the facts: {e}");
+                    FactOwner::Standalone
+                }
+            },
+            session::SessionKind::Chat => match self.chat_of_session(key) {
+                Ok(chat) => {
+                    let parent = match &chat.scope {
+                        ChatScope::Parent { source, item } => self
+                            .parents(source)
+                            .into_iter()
+                            .find(|p| p.item == item.id)
+                            .map(|p| p.kind),
+                        ChatScope::App | ChatScope::Project { .. } => None,
+                    };
+                    FactOwner::Chat {
+                        chat: chat.id,
+                        scope: FactScope::of(chat.scope, parent),
+                    }
+                }
                 Err(e) => {
                     crate::log!("session {key}: can't read its chat for the facts: {e}");
                     FactOwner::Standalone
                 }
             },
-            Some(Owner::Standalone) | None => FactOwner::Standalone,
         }
     }
 
@@ -903,21 +954,42 @@ impl Daemon {
         key: SessionKey,
         package: crate::launch::package::PackageLoad,
     ) -> crate::launch::package::PackageLoad {
-        use crate::agent::facts::FactOwner;
+        use crate::agent::facts::{FactOwner, FactScope};
         match self.fact_owner(key) {
             FactOwner::Chat {
-                scope: ChatScope::App, ..
+                scope: FactScope::App, ..
             } => package.without_workflows(),
             FactOwner::Chat {
-                scope: ChatScope::Project { .. } | ChatScope::Parent { .. },
+                scope: FactScope::Project { .. } | FactScope::Parent { .. },
                 ..
             }
+            | FactOwner::Thread { .. }
             | FactOwner::Standalone => package,
         }
     }
 
-    /// What a chat session's extension asks first.
+    /// What a chat session's extension asks first. A thread gets its project chat's id and scope, with a thread's
+    /// settings: it shares that chat's memory and nothing else.
     pub fn chat_state(&self, key: SessionKey) -> std::result::Result<ChatState, ChatError> {
+        let thread = self
+            .records
+            .get(key)
+            .is_some_and(|r| r.kind() == session::SessionKind::Thread);
+        if thread {
+            let chat = self.memory_chat_of(key)?;
+            let table = self
+                .chat_config(&chat.scope)
+                .ok()
+                .and_then(|r| r.chats.ok())
+                .unwrap_or_default();
+            return Ok(ChatState {
+                chat: chat.id,
+                scope: chat.scope,
+                settings: ChatScope::thread_settings(&table),
+                previous: None,
+                child_events: Vec::new(),
+            });
+        }
         let chat = self.chat_of_session(key)?;
         let settings = self.chat_settings(&chat.scope);
         let previous = chat.previous().map(|link| Previous {
@@ -951,7 +1023,7 @@ impl Daemon {
                 crate::chat::HistorySearch::On { hits, max_chars } => (hits, max_chars),
                 crate::chat::HistorySearch::Off => return Err(ChatError::SearchOff),
             },
-            Settings::Parent(_) => return Err(ChatError::SearchOff),
+            Settings::Parent(_) | Settings::Thread(_) => return Err(ChatError::SearchOff),
         };
         lock(&self.state)
             .search_archive(chat.id, query, after, before, hits, max_chars)
@@ -972,7 +1044,7 @@ impl Daemon {
                 crate::chat::HistorySearch::On { max_chars, .. } => max_chars,
                 crate::chat::HistorySearch::Off => return Err(ChatError::SearchOff),
             },
-            Settings::Parent(_) => return Err(ChatError::SearchOff),
+            Settings::Parent(_) | Settings::Thread(_) => return Err(ChatError::SearchOff),
         };
         let earlier = chat
             .chain

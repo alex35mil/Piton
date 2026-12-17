@@ -96,7 +96,7 @@ const PARTS = [
     "tracker",
     "forge",
     "policies",
-    "project_agent",
+    "role_instructions",
     "instructions",
     "rules",
     "workflows",
@@ -156,8 +156,8 @@ export interface ResolvedSettings {
     forge: Section<ResolvedRole>
     /** Every `POLICIES[.local].md`, farthest first, a level's shared file before its local one. */
     policies: Section<FileValue<string>[]>
-    /** The project's agent's own instructions. */
-    project_agent: Section<ResolvedProjectAgent>
+    /** Each chat role's own instructions from the user. */
+    role_instructions: Section<RoleInstructions>
     instructions: Section<{
         /** Rule folders, farthest first. */
         rules: string[]
@@ -172,11 +172,18 @@ export interface ResolvedSettings {
     watch: string[]
 }
 
+/** A chat role the user can give instructions of their own (`ChatRole` in `cli/src/config/read/resolve.rs`). */
+export type ChatRole = "project_agent" | "thread"
+
+/** Each role's own instructions. */
+export type RoleInstructions = Record<ChatRole, RoleFiles>
+
 /**
- * A project's agent's own instructions: the nearest `PROJECT_AGENT[.local].md`, which replaces Piton's default role, and
- * every `APPEND_PROJECT_AGENT[.local].md`, farthest first.
+ * One role's own instructions: the nearest replacing file (`PROJECT_AGENT[.local].md`, `THREAD[.local].md`), which
+ * replaces Piton's default role text, and every added file (`APPEND_PROJECT_AGENT[.local].md`,
+ * `APPEND_THREAD[.local].md`), farthest first.
  */
-export interface ResolvedProjectAgent {
+export interface RoleFiles {
     replace?: FileValue<string>
     append: FileValue<string>[]
 }

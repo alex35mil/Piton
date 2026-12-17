@@ -13,6 +13,8 @@
 //!   reference, and title.
 //! - A group exists when it holds a session (its own or a nested group's) or its parent has a chat.
 //! - Groups never cross projects: a parent's records are its source checkout's.
+//! - A thread (a session at the source, `SessionKind::Thread`) is in no parent's group: the apps list it under its
+//!   project's chat.
 
 use std::collections::BTreeMap;
 
@@ -63,7 +65,14 @@ pub fn groups(
 ) -> Vec<SessionGroup> {
     let mut groups = Vec::new();
     for (project, records) in parents {
-        let mut here: Vec<&SessionEntry> = sessions.iter().filter(|s| &s.project == project).collect();
+        let mut here: Vec<&SessionEntry> = sessions
+            .iter()
+            .filter(|s| &s.project == project)
+            .filter(|s| match s.kind {
+                super::SessionKind::Session | super::SessionKind::Chat => true,
+                super::SessionKind::Thread => false,
+            })
+            .collect();
         here.sort_by_key(|s| s.key);
         let tree = Tree {
             project,
@@ -132,7 +141,7 @@ impl Tree<'_> {
             // Work with no item that the parent's chat started is the parent's.
             None => match s.started_by {
                 super::StartedBy::Chat { chat: by } => chat == Some(by),
-                super::StartedBy::User => false,
+                super::StartedBy::User | super::StartedBy::Thread { .. } => false,
             },
         });
         let mut children: Vec<GroupChild> = own
@@ -191,10 +200,14 @@ mod tests {
                 title: "t".into(),
                 url: None,
             }),
-            placement: Placement::Source {
-                lifecycle: Lifecycle::Creating {
-                    run: Run::first(Default::default()),
-                    step: Step::Launch,
+            // In a worker: a session (at the source it's a thread, which no parent groups).
+            placement: Placement::Worker {
+                worker: crate::session::WorkerPlacement::Active {
+                    name: format!("w{key}"),
+                    lifecycle: Lifecycle::Creating {
+                        run: Run::first(Default::default()),
+                        step: Step::Launch,
+                    },
                 },
             },
             created_at: 0,
@@ -319,6 +332,26 @@ mod tests {
         assert_eq!(groups[0].children, [GroupChild::Session { session: 2 }]);
         assert_eq!(groups[1].chat, Some(9), "a chat alone makes the group");
         assert!(groups[1].children.is_empty());
+    }
+
+    /// A thread is listed under its project's chat, never in a parent's group, even with a parent's item.
+    #[test]
+    fn threads_are_in_no_parent_s_group() {
+        let records = app(vec![parent(
+            "github:me/app#10",
+            ParentKind::Epic,
+            &["github:me/app#11"],
+        )]);
+        let thread = SessionEntry {
+            kind: crate::session::SessionKind::Thread,
+            ..session(3, "/p/app", Some("github:me/app#11"))
+        };
+        let groups = groups(
+            &[thread, session(2, "/p/app", Some("github:me/app#11"))],
+            &records,
+            &ParentChats::new(),
+        );
+        assert_eq!(groups[0].children, [GroupChild::Session { session: 2 }]);
     }
 
     /// Work with no item that a parent's chat started belongs to the parent's group; another chat's, or the user's, doesn't.

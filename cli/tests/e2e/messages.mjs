@@ -439,7 +439,8 @@ const tests = {
 
     async "a message to a chat past its idle gap starts a new session first, as the user's would"(ctx) {
         const c = viewClient(ctx);
-        // The project's chat starts a session for work the user asked for; that session's parent is the chat.
+        // The project's chat starts a session for work the user asked for. It's no manager: the session has no parent,
+        // and writes to the chat as to any agent of its project.
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "allow"\n');
         const scope = { kind: "project", source: ctx.source };
         const chat = (await c.req("chat.open", { scope })).chat;
@@ -473,7 +474,14 @@ const tests = {
             '[sessions.permissions]\nstart_by_agent = "allow"\n[chats.project]\nidle_gap = "1s"\n',
         );
         await sleep(1500);
-        const sent = await agentRequest(child.relay, child.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "done" });
+        const orphan = await agentRequest(child.relay, child.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "done" });
+        assert.equal(orphan.refusal?.kind, "no_parent", JSON.stringify(orphan));
+        const sent = await agentRequest(child.relay, child.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "agent", agent: { kind: "project" } },
+            text: "done",
+        });
         assert.equal(sent.type, "message_sent", JSON.stringify(sent));
         await until(() => links(), (n) => n === before + 1, "the chat didn't rotate before taking the message");
         await c.req("session.watch", { session: running.session.key });
@@ -488,6 +496,63 @@ const tests = {
             0,
             "no notices in a project's chat",
         );
+        c.close();
+    },
+
+    async "a thread lists its project's agents and writes to them; another project's are refused"(ctx) {
+        const c = viewClient(ctx);
+        // A session at the source is a thread; one in a worker, a session.
+        const thread = await liveSession(c, ctx.source, { prompt: "env", title: "Pricing" });
+        assert.equal(thread.kind, "thread", JSON.stringify(thread));
+        const other = await liveSession(c, ctx.source, { prompt: "env", title: "Auth" });
+        const pi = await channelOf(c, thread.key);
+        const listed = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "list_agents" });
+        assert.equal(listed.type, "agents", JSON.stringify(listed));
+        const kinds = listed.agents.map((a) => [a.kind, a.name]);
+        assert.deepEqual(kinds[0], ["project_chat", "repo's agent"], "the project's chat first");
+        assert.ok(kinds.some(([kind, name]) => kind === "thread" && name === "Auth"), JSON.stringify(kinds));
+        assert.ok(!listed.agents.some((a) => a.address.kind === "session" && a.address.session === thread.key), "not itself");
+        // To the other thread, by the address the list gave.
+        const auth = listed.agents.find((a) => a.name === "Auth");
+        const sent = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "agent", agent: auth.address },
+            text: "see the pricing thread",
+        });
+        assert.equal(sent.type, "message_sent", JSON.stringify(sent));
+        assert.equal(sent.recipient, "Auth");
+        await c.req("session.watch", { session: other.key });
+        await until(
+            () => agentMessages(c, other.key).flatMap((i) => i.messages).find((m) => m.id === sent.id),
+            (m) => m?.from.name === "Pricing",
+            "the message didn't reach the other thread",
+            60000,
+        );
+        // Not to itself, and not to a chat of another project.
+        const self = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "agent", agent: { kind: "session", session: thread.key } },
+            text: "x",
+        });
+        assert.equal(self.refusal?.kind, "to_self", JSON.stringify(self));
+        const elsewhere = (await c.req("chat.open", { scope: { kind: "app" } })).chat;
+        const foreign = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "agent", agent: { kind: "chat", chat: elsewhere } },
+            text: "x",
+        });
+        assert.equal(foreign.refusal?.kind, "other_project", JSON.stringify(foreign));
+        // A thread has no children, and no parent.
+        const child = await agentRequest(pi.relay, pi.token, {
+            type: "message_send",
+            kind: "send",
+            to: { kind: "child", child: { kind: "session", session: other.key } },
+            text: "x",
+        });
+        assert.equal(child.refusal?.kind, "not_a_parent", JSON.stringify(child));
         c.close();
     },
 };

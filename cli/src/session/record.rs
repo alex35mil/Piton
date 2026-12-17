@@ -22,6 +22,17 @@ pub enum Owner {
     },
 }
 
+/// What a session is to the user, decided by its owner and checkout: a chat's internal session, a thread (the user's own
+/// session at the project's source: a focused project chat, for discussion), or a session (in a worker, for work).
+/// Derived, never stored: a source session from before threads is a thread at once. See "Threads" in docs/design.md.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    Session,
+    Thread,
+    Chat,
+}
+
 /// A session as the daemon keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -49,6 +60,15 @@ pub struct Record {
 }
 
 impl Record {
+    /// What it is to the user: a chat's, else a thread at the source, else a session.
+    pub fn kind(&self) -> SessionKind {
+        match (self.owner, &self.placement) {
+            (Owner::Chat { .. }, _) => SessionKind::Chat,
+            (Owner::Standalone, Placement::Source { .. }) => SessionKind::Thread,
+            (Owner::Standalone, Placement::Worker { .. }) => SessionKind::Session,
+        }
+    }
+
     /// The folder pi runs in: the project, or its worker. `None` while a new worker isn't created, and once it's deleted.
     pub fn workspace(&self) -> Option<PathBuf> {
         match &self.placement {
@@ -133,6 +153,8 @@ impl From<&Run> for ListedRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionEntry {
     pub key: SessionKey,
+    /// A session, a thread, or a chat's.
+    pub kind: SessionKind,
     /// The project: its source checkout.
     pub project: PathBuf,
     pub checkout: ListedCheckout,
@@ -248,6 +270,7 @@ impl SessionEntry {
         };
         Some(SessionEntry {
             key: record.key,
+            kind: record.kind(),
             project: record.project.clone(),
             checkout,
             workspace: record.workspace(),
@@ -354,6 +377,20 @@ mod tests {
             Some(CheckoutOf::Source)
         );
         assert_eq!(checkout_of(Path::new("/p/app"), Path::new("/q/other")), None);
+    }
+
+    /// The checkout decides: the user's own session at the source is a thread, in a worker (pending, active) a session;
+    /// a chat's is the chat's wherever it runs.
+    #[test]
+    fn the_checkout_decides_the_kind() {
+        let source = record(Placement::Source { lifecycle: first() });
+        assert_eq!(source.kind(), SessionKind::Thread);
+        assert_eq!(record(pending()).kind(), SessionKind::Session);
+        let mut chat = source.clone();
+        chat.owner = Owner::Chat { chat: 3 };
+        assert_eq!(chat.kind(), SessionKind::Chat);
+        let entry = SessionEntry::of(&source, None, None, None).unwrap();
+        assert_eq!(serde_json::to_value(&entry).unwrap()["kind"], "thread");
     }
 
     #[test]

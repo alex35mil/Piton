@@ -1,8 +1,9 @@
-// Sessions a project's or parent's chat starts for the user. `start_session` starts work the user asked for: a tracker
+// Sessions a project's or parent's chat, or a thread, starts for the user. `start_session` starts work the user asked for: a tracker
 // item (the daemon decides its worker, first prompt, and base branch, and an Epic's item starts the Epic's own chat) or
 // a prompt, with the settings the user named. `request_start_permission` asks the user for this chat's permission up
 // front, so a chat the user tells to drive an Epic doesn't wait on them for each start. The daemon decides and asks
-// (`cli/src/agent/session_starts.rs`); the app's chat has no project and gets neither.
+// (`cli/src/agent/session_starts.rs`); the app's chat has no project and gets neither. A thread starts work and forgets
+// it, as the project's chat does.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
@@ -10,7 +11,7 @@ import { Type } from "typebox"
 import {
     requestStartPermission,
     startSession,
-    type ChatScope,
+    type ChatAgent,
     type SessionChannel,
     type StartOutcome,
     type StartRequest,
@@ -83,18 +84,19 @@ const SETTINGS = Type.Object({
     ),
 })
 
-/** Registers both tools in a project's or parent's chat; the app's chat gets neither. */
+/** Registers both tools in a project's or parent's chat and a thread; the app's chat gets neither. */
 export function registerStartTools(
     pi: ExtensionAPI,
     session: SessionChannel,
-    scope: ChatScope,
+    agent: ChatAgent,
     api: StartApi = { start: startSession, permission: requestStartPermission },
 ): void {
-    switch (scope.kind) {
+    switch (agent.kind) {
         case "app":
             return
         case "project":
         case "parent":
+        case "thread":
             break
     }
     pi.registerTool({
