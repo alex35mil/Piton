@@ -13,13 +13,17 @@ private func state(_ value: JSON) throws -> DaemonState {
             "names": .array(SessionWidget.allCases.map { .string($0.rawValue) }),
         ]),
         "applies": .object(["kind": .string("live")]), "editable": .bool(true),
+        "place": .object([
+            "section": .string("workspace"), "subsection": .string("Session Widgets"), "advanced": .bool(false),
+        ]),
+        "title": .string("Widgets"),
     ])
     let json: JSON = .object([
         "version": .string("0.1.0 (abc)"), "host_id": .string("h"), "keep_awake": .bool(true), "awake": .bool(false),
         "sessions": .integer(0),
         "logging": .object(["policy": .object(["mode": .string("info")]), "default": .string("info")]),
         "settings_error": .null, "credential_refresh": .object(["state": .string("none")]),
-        "keyboard_shortcuts": .array([]),
+        "keyboard_shortcuts": .array([]), "settings_sections": .array([]),
         "theme": .object(["error": .string("no theme"), "contrast": .array([]), "themes": .array([])]),
         "settings": .array([setting]),
     ])

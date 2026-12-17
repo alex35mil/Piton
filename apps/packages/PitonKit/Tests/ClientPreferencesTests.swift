@@ -14,6 +14,7 @@ private func state(textFont: JSON) throws -> DaemonState {
         "settings_error": .null,
         "credential_refresh": .object(["state": .string("none")]),
         "keyboard_shortcuts": .array([]),
+        "settings_sections": .array([]),
         "theme": .object(["error": .string("no theme"), "contrast": .array([]), "themes": .array([])]),
         "settings": .array([
             .object([
@@ -27,6 +28,10 @@ private func state(textFont: JSON) throws -> DaemonState {
                 "value_type": .object(["kind": .string("text")]),
                 "applies": .object(["kind": .string("live")]),
                 "editable": .bool(true),
+                "place": .object([
+                    "section": .string("theme"), "subsection": .string("Fonts"), "advanced": .bool(false),
+                ]),
+                "title": .string("Text Font"),
             ])
         ]),
     ])

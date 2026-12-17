@@ -1,0 +1,167 @@
+import PitonKit
+import SwiftUI
+
+/// A setting's scope at the end of its row: one icon saying where its value applies, which opens a menu of where it can
+/// apply instead. Host and project settings: Shared (in the file dotfiles keep) or Local (this host only). Client
+/// settings: every device, or this device's sections; other devices' values are listed, each removable. The icon is dim
+/// while the value is the shared one, and lit when this row's differs. A setting no file sets has nothing to move, so
+/// its menu says so (`SettingReach`).
+struct SettingReachMenu: View {
+    let store: Store
+    let setting: Setting
+    @State private var open = false
+    @State private var saving = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let reach = SettingReach(setting, on: ClientDevice.current)
+        Button {
+            open = true
+        } label: {
+            Group {
+                if saving {
+                    PitonSpinner(.inline, tone: .muted, label: "Saving")
+                } else {
+                    Self.symbol(reach.current).view(size: theme.typography.points(.footnote))
+                }
+            }
+            .foregroundStyle(color(reach.current))
+            .frame(width: PitonSettingRow<EmptyView, EmptyView>.scopeWidth, height: 24)
+            .background {
+                if lit(reach.current) {
+                    PitonShape(.s, in: theme).fill(color(reach.current).opacity(0.14))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Self.name(reach.current))
+        .accessibilityLabel("Applies to: \(Self.name(reach.current))")
+        .disabled(saving || !setting.editable)
+        .popover(isPresented: $open) {
+            menu(reach)
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func menu(_ reach: SettingReach) -> some View {
+        var entries = reach.options.map { option in
+            MenuEntry(
+                id: option.id, title: Self.name(option.source), subtitle: Self.detail(option.source),
+                systemImage: Self.systemImage(option.source), section: "Applies To",
+                chosen: option.source == reach.current, run: { choose(option.value, option.target) })
+        }
+        entries += reach.elsewhere.map { other in
+            let name = Self.name(.section(other.section))
+            // A broader section also covers this device, shadowed here: removing it changes the other devices it covers.
+            let (title, group) =
+                switch other.relation {
+                case .broader: ("Remove \(name) Value", "Also Set, Overridden Here")
+                case .otherDevices: ("Remove \(name) Value", "Set for Other Devices")
+                }
+            return MenuEntry(
+                id: "elsewhere.\(other.section.rawValue)", title: title,
+                subtitle: setting.valueType.text(other.value), systemImage: Self.systemImage(.section(other.section)),
+                role: .danger, section: group, run: { choose(.null, other.removal) })
+        }
+        return Group {
+            if entries.isEmpty {
+                Text("Set a value first: there's nothing to move while the default applies.")
+                    .font(theme.typography.content(.footnote))
+                    .foregroundStyle(theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(theme.space.m)
+                    .frame(width: 260)
+                    .menuSurface()
+            } else {
+                PitonMenuList(
+                    entries: entries, title: setting.title, search: .never, width: .fitting(min: 220, max: 340),
+                    close: { open = false })
+            }
+        }
+        .environment(\.theme, theme)
+    }
+
+    private func choose(_ value: JSON, _ target: SettingTarget) {
+        open = false
+        saving = true
+        Task {
+            _ = await store.setSetting(setting.scope, setting.key, to: value, target: target)
+            saving = false
+        }
+    }
+
+    private func lit(_ source: SettingReach.Source) -> Bool {
+        switch source {
+        case .unset, .file(.shared), .section(.default): false
+        case .file(.local), .section(.mac), .section(.mobile), .section(.iphone), .section(.ipad): true
+        }
+    }
+
+    private func color(_ source: SettingReach.Source) -> Color {
+        switch source {
+        case .unset, .file(.shared), .section(.default): theme.dim
+        case .file(.local): theme.warning.fg
+        case .section(.mac), .section(.mobile), .section(.iphone), .section(.ipad): theme.accent.fg
+        }
+    }
+
+    /// Where a value applies, by its symbol: a globe for the shared file, a house for the local one, each device's own.
+    static func symbol(_ source: SettingReach.Source) -> PitonSymbol {
+        .system(systemImage(source))
+    }
+
+    static func systemImage(_ source: SettingReach.Source) -> String {
+        switch source {
+        case .unset, .file(.shared): "globe"
+        case .file(.local): "house"
+        case .section(.default): "macbook.and.iphone"
+        case .section(.mac): "desktopcomputer"
+        case .section(.mobile): "ipad.and.iphone"
+        case .section(.iphone): "iphone"
+        case .section(.ipad): "ipad"
+        }
+    }
+
+    static func name(_ source: SettingReach.Source) -> String {
+        switch source {
+        case .unset: "Default"
+        case .file(.shared): "Shared"
+        case .file(.local): "Local"
+        case .section(.default): "All Devices"
+        case .section(.mac): "Mac"
+        case .section(.mobile): "iPhone and iPad"
+        case .section(.iphone): "iPhone"
+        case .section(.ipad): "iPad"
+        }
+    }
+
+    private static func detail(_ source: SettingReach.Source) -> String? {
+        switch source {
+        case .unset: nil
+        case .file(.shared): "In the file your dotfiles keep"
+        case .file(.local): "On this host only"
+        case .section(.default): "Same on every device"
+        case .section(.mac), .section(.mobile), .section(.iphone), .section(.ipad): nil
+        }
+    }
+}
+
+extension PitonSettingRow where Scope == SettingReachMenu {
+    /// A setting's row: its title, description, warning, and pending restart from the daemon, with its scope.
+    /// `description` replaces the daemon's when the row knows more (what keep-awake is doing now).
+    init(_ setting: Setting, store: Store, description: String? = nil, trailing: SettingTrailing<Control>) {
+        var notes: [SettingNote] = []
+        if let warning = setting.warning { notes.append(.warning(warning)) }
+        switch setting.applies {
+        case .restart(pending: true): notes.append(.restartPending)
+        case .restart(pending: false), .live: break
+        }
+        let elsewhere = SettingReach(setting, on: ClientDevice.current).elsewhere.map {
+            (symbol: SettingReachMenu.symbol(.section($0.section)), value: setting.valueType.text($0.value))
+        }
+        self.init(
+            setting.title, description: description ?? setting.description, notes: notes, elsewhere: elsewhere,
+            trailing: trailing, scope: { SettingReachMenu(store: store, setting: setting) })
+    }
+}

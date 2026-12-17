@@ -41,6 +41,15 @@ struct Theme: Equatable {
     var raised: Color { color("color.surface.raised") }
     /// Another step up: the user's messages, dialogs, the command palette.
     var overlay: Color { color("color.surface.overlay") }
+
+    /// A surface level's color.
+    func surface(_ level: SurfaceLevel) -> Color {
+        switch level {
+        case .base: base
+        case .raised: raised
+        case .overlay: overlay
+        }
+    }
     var hairline: Color { color("color.border") }
     var grid: Color { color("color.grid") }
     /// Selection, focus, primary actions, a working session.
@@ -255,8 +264,25 @@ extension Theme {
     static var builtIn: ResolvedTheme { ResolvedTheme.builtIn }
 }
 
+/// The three surface steps, from the background up. A view draws on the level one above the one it sits on
+/// (`surfaceLevel`), so a page, its sections, and a panel nested in a section read as distinct steps in light and dark
+/// without naming colors.
+enum SurfaceLevel: Equatable {
+    case base, raised, overlay
+
+    /// One step up; the top step stays where it is.
+    var next: SurfaceLevel {
+        switch self {
+        case .base: .raised
+        case .raised, .overlay: .overlay
+        }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var theme = Theme(Theme.builtIn, appearance: .dark)
+    /// The surface a view sits on: a page sets `base`, a settings section `raised` for its rows.
+    @Entry var surfaceLevel = SurfaceLevel.base
 }
 
 extension SessionStatus {

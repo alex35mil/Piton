@@ -297,7 +297,7 @@ bindings = {
 Each entry is a widget's name, or a table with its `name` and options: `extended = true` starts it extended (every
 widget but `limits`, which has one form). Per device only at the setting level: a device's list says which widgets it
 shows, in what order, and each one's options. An unknown or repeated name, or an option the widget doesn't take, fails
-the file. Settings > Appearance writes the whole list of the section in effect there, a widget with no option set as
+the file. Settings > Workspace writes the whole list of the section in effect there, a widget with no option set as
 its name.
 
 The Limits widget shows only the windows reported for the current provider and account. For example, a weekly-only
@@ -376,7 +376,7 @@ A client setting is one value for every device, or a table of device sections: `
 `mobile` (iPhone and iPad), `iphone`, `ipad`. The most specific section that applies wins: a Mac reads `mac`, then
 `default`; an iPhone `iphone`, then `mobile`, then `default`; an iPad likewise with `ipad`. With no section for a
 device, the app's default applies. Unset, the fonts are the theme's. A font override may also be a list of families
-in order of preference, as in a theme; Settings > Appearance shows its first and writes one family when you pick. Settings > Appearance sets a font's scope
+in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. Settings > Theme sets a font's scope
 (Every device, Every Mac, iPhone and iPad, Every iPhone or iPad, or only this device, kept in the app); choosing a
 section there also removes the narrower sections that would hide it on that device.
 
@@ -446,7 +446,7 @@ is reported in Settings and the apps keep the last good theme.
 The daemon also checks the resolved palettes' contrast (`theme/contrast.rs`): text 4.5:1 on every surface (WCAG), the
 accent 3:1, status colors 3:1 (their color is shared by text, icons, and borders), text on a fill 4.5:1, a field's
 resting outline 1.75:1 and its focus ring 3:1. The built-in palettes keep every pair (a test); a theme of yours that
-doesn't gets a warning in Settings > Appearance, naming each pair, and is used anyway.
+doesn't gets a warning in Settings > Theme, naming each pair, and is used anyway.
 
 A pi gets `PITON_AGENT_SOCKET`, `PITON_AGENT_TOKEN`, and `PITON_BIN` after the workspace's mise environment. What
 else a session needs to know (its runtime, kept grants, protected files, global tier, workspace) `piton` and the pi

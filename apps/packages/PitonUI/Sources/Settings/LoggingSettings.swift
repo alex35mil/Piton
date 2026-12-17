@@ -1,9 +1,73 @@
 import PitonKit
 import SwiftUI
 
-/// The Logging settings section. On the phone it's local and works while disconnected. On the Mac it switches the
-/// daemon's host level (Mac app, daemon, phone-log collector) until it expires or the daemon restarts; the default is
-/// `[debugging] log_level` in the host's config.host.toml (changeable in Settings > Host).
+/// The Logging section's page: on the Mac, the host's level and files, then the host's logging settings (its default
+/// level, the daemon's log, the socket); on an iPhone or iPad, this device's own logging first, then the host's
+/// settings once the host has reported them.
+struct LoggingPage: View {
+    let store: Store
+    @Binding var subsection: String?
+    var chips = false
+
+    static let thisDevice = "This Device"
+    static let host = "Host"
+
+    /// Whether this device switches the host's live level here: the Mac does.
+    private static var hasHostControls: Bool {
+        #if os(macOS)
+            true
+        #else
+            false
+        #endif
+    }
+
+    /// The subsection this page adds before the host's: this device's own logging, on an iPhone or iPad.
+    static var ownAnchors: [PageAnchor] {
+        #if os(iOS)
+            [PageAnchor(id: thisDevice, title: thisDevice)]
+        #else
+            []
+        #endif
+    }
+
+    var body: some View {
+        let places = SettingsPlaces(store.daemon?.settings ?? [], section: .logging)
+        PitonPage(
+            "Logging", lead: SettingsSection.logging.lead,
+            anchors: SettingsPage.anchors(.logging, store: store, connection: .none), selection: $subsection,
+            chips: chips
+        ) {
+            #if os(iOS)
+                PitonSection(Self.thisDevice, anchor: Self.thisDevice) {
+                    LoggingSettings(scope: .device)
+                }
+            #endif
+            // On the Mac the host's live level is here whatever the host reported; elsewhere the panel waits for its
+            // settings.
+            if Self.hasHostControls || places.subsection(Self.host) != nil {
+                PitonSection(
+                    Self.host, caption: settingsCaption(.logging, Self.host, store), anchor: Self.host
+                ) {
+                    #if os(macOS)
+                        LoggingSettings(scope: .host(store))
+                    #endif
+                    if let host = places.subsection(Self.host) {
+                        ForEach(host.basic) { GenericSettingRow(store: store, setting: $0) }
+                    }
+                } advanced: {
+                    if let host = places.subsection(Self.host) {
+                        ForEach(host.advanced) { GenericSettingRow(store: store, setting: $0) }
+                    }
+                }
+            }
+        }
+        .settingsProblems(store)
+    }
+}
+
+/// The live logging controls: the level and the log files. On the phone it's local and works while disconnected. On the
+/// Mac it switches the daemon's host level (Mac app, daemon, phone-log collector) until it expires or the daemon
+/// restarts; the level it returns to is the Default Level row below it (`[debugging] log_level`).
 public struct LoggingSettings: View {
     public enum Scope {
         /// This device's own capture (the phone).
@@ -33,6 +97,7 @@ public struct LoggingSettings: View {
     let scope: Scope
     @State private var devicePolicy: LoggingPolicy = .info
     @State private var activity: Activity = .ready
+    @Environment(\.theme) private var theme
 
     public init(scope: Scope) {
         self.scope = scope
@@ -47,36 +112,15 @@ public struct LoggingSettings: View {
     }
 
     public var body: some View {
-        PitonForm {
-            // Descriptions sit in the row under its title, as in System Settings.
-            Section {
-                Picker(selection: selection) {
-                    ForEach(Selection.allCases) { Text($0.rawValue).tag($0) }
-                } label: {
-                    Text("Level")
-                    Text(levelDescription)
-                }
-                .disabled(disabled)
-            }
-            Section {
-                LabeledContent {
-                    Button("Clear…", role: .destructive) {
-                        change(.clear)
-                    }
-                } label: {
-                    Text("Log Files")
-                    Text(
-                        "Info keeps essential events in Apple logs and bounded files; Debug adds detailed traces. Files are capped at 10 MB. No message contents or credentials are recorded. Clearing doesn't change the level or remove copies collected on the Mac."
-                    )
-                }
-            }
-            switch activity {
-            case .ready: EmptyView()
-            case .saving: PitonSpinner(.inline, tone: .accent, label: "Saving")
-            case .failed(let message): Text(message).foregroundStyle(.red)
-            }
-        }
-        .navigationTitle("Logging")
+        PitonSettingRow("Level", description: levelDescription, notes: notes, trailing: .control(level))
+        PitonSettingRow(
+            "Log Files",
+            description:
+                "Info keeps essential events in Apple logs and bounded files; Debug adds detailed traces. Files are capped at 10 MB. No message contents or credentials are recorded. Clearing doesn't change the level or remove copies collected on the Mac.",
+            trailing: .control(
+                Button("Clear…") { change(.clear) }
+                    .buttonStyle(PitonButton(.outline, role: .danger, size: .s)))
+        )
         .task {
             switch scope {
             case .host: return
@@ -86,6 +130,24 @@ public struct LoggingSettings: View {
                 devicePolicy = AppLogging.shared.policy
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+    }
+
+    private var level: some View {
+        HStack(spacing: theme.space.s) {
+            switch activity {
+            case .saving: PitonSpinner(.inline, tone: .accent, label: "Saving")
+            case .ready, .failed: EmptyView()
+            }
+            PitonSelect(selection: selection, options: Selection.allCases.map { ($0, $0.rawValue) })
+                .disabled(disabled)
+        }
+    }
+
+    private var notes: [SettingNote] {
+        switch activity {
+        case .failed(let message): [.warning(message)]
+        case .ready, .saving: []
         }
     }
 
@@ -107,7 +169,7 @@ public struct LoggingSettings: View {
                 case nil:
                     "Not connected to Piton."
                 case .some(let mode):
-                    "Applies to this Mac's app, daemon, and phone-log collector, until it expires or the daemon restarts. The default is \(mode.rawValue.capitalized), set by log_level in config.host.toml (Settings > Host). No sessions restart."
+                    "Applies to this Mac's app, daemon, and phone-log collector, until it expires or the daemon restarts; then it's the Default Level, \(mode.rawValue.capitalized). No sessions restart."
                 }
             }
         switch policy {

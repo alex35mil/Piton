@@ -25,8 +25,6 @@ public struct AppearanceSettings: View {
         PitonForm {
             if let store {
                 ThemeChoice(store: store)
-                LayoutChoice(store: store)
-                WidgetChoice(store: store)
             }
             Section {
                 fontRow(.textFont, title: "Text", detail: "Messages and titles.", design: .default)
@@ -71,7 +69,7 @@ public struct AppearanceSettings: View {
                 }
             }
         }
-        .navigationTitle("Appearance")
+        .navigationTitle("Theme")
         .settingsProblems(store)
         .onAppear { imported = FontLibrary.importedFamilies() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.font], allowsMultipleSelection: true) { result in

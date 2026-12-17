@@ -17,7 +17,8 @@ public struct RootView: View {
     @State private var mode = RootMode.sessions
     /// The window's actions, and the state they change: the selection, the new-session sheet, the palette.
     @State private var actions: ActionHandler
-    @State private var section: SettingsSection?
+    /// The iPad's settings mode: the section shown and the subsection scrolled to, shared by the sidebar and the page.
+    @State private var settingsSelection = SettingsSelection()
     /// The image viewer, for every image strip in the app.
     @State private var viewer: ImageViewerModel
     /// Each shown session's images, kept while the store keeps its model.
@@ -336,9 +337,15 @@ public struct RootView: View {
         switch (mode, settings) {
         case (.sessions, _), (.settings, nil):
             SessionListView(store: store, selected: selectedBinding)
-        case (.settings, .some):
+        case (.settings, .some(let device)):
             #if os(iOS)
-                SettingsSidebar(sections: deviceSections, section: $section)
+                SettingsSidebar(
+                    sections: settingsSections(store),
+                    anchors: {
+                        SettingsPage.anchors(
+                            $0, store: store, connection: .device(host: device.host, port: device.port))
+                    },
+                    selection: $settingsSelection)
             #else
                 SessionListView(store: store, selected: selectedBinding)
             #endif
@@ -353,7 +360,10 @@ public struct RootView: View {
             #if os(iOS)
                 NavigationStack {
                     DeviceSettingsSection(
-                        section: section ?? .general, store: store, host: device.host, port: device.port)
+                        section: settingsSelection.section, store: store, host: device.host, port: device.port,
+                        subsection: $settingsSelection.subsection
+                    )
+                    .id(settingsSelection.section)
                 }
             #else
                 sessionDetail

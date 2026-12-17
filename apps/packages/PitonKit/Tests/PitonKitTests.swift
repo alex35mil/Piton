@@ -455,6 +455,18 @@ private let decoder = JSONDecoder()
     // An integration enabled but not installed carries its warning; other settings have none.
     #expect(state.setting(.host, "integrations.tailscale.enabled")?.warning?.contains("tailscale") == true)
     #expect(state.setting(.host, "keep_awake")?.warning == nil)
+    // Where Settings shows each setting, and its sections in order: the daemon's, and the bundled copy the same.
+    let tailscale = try #require(state.setting(.host, "integrations.tailscale.enabled"))
+    #expect(tailscale.place == SettingPlace(section: .connection, subsection: "Remote Access", advanced: false))
+    #expect(tailscale.title == "Tailscale" && tailscale.description != nil)
+    #expect(port.place.advanced && port.description == nil)
+    #expect(state.settingsSections.map(\.section) == SettingsSection.allCases)
+    #expect(state.settingsSections.first?.group == .app && state.settingsSections.last?.group == .system)
+    #expect(state.settingsSections == SettingsSectionInfo.bundled)
+    // Each subsection's caption says where its settings live; whole numbers carry their range.
+    let connection = try #require(state.settingsSections.first { $0.section == .connection })
+    #expect(connection.caption("Remote Access") == "config.host.toml › [integrations.tailscale]")
+    #expect(port.valueType == .integer(min: 1, max: 65535, step: 1, unit: nil))
     #expect(SettingScope.host.fileName(.local) == "config.host.local.toml")
     #expect(state.keepAwake && state.awake && state.sessions == 2)
     #expect(

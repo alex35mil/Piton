@@ -22,7 +22,8 @@ extension SettingValueType {
             .filter { !$0.isEmpty }
         switch self {
         case .text: return .string(trimmed)
-        case .integer: return Self.nonNegative(trimmed).map(JSON.integer)
+        case .integer(let min, let max, _, _):
+            return Int64(trimmed).flatMap { (Int64(min)...Int64(max)).contains($0) ? JSON.integer($0) : nil }
         case .duration(let never):
             return (never && trimmed == "never") || Self.isDuration(trimmed) ? .string(trimmed) : nil
         case .textList: return .array(lines.map(JSON.string))
@@ -63,10 +64,6 @@ extension SettingValueType {
     public static func mapRows(_ value: JSON) -> [MapRow] {
         guard case .object(let map) = value else { return [] }
         return map.keys.sorted().map { MapRow(key: $0, value: map[$0]?.string ?? "") }
-    }
-
-    private static func nonNegative(_ text: String) -> Int64? {
-        Int64(text).flatMap { $0 >= 0 ? $0 : nil }
     }
 
     /// A positive whole number and one unit (`ms`, `s`, `m`, `h`), as the daemon's host file takes it. Its own

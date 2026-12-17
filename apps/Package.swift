@@ -18,7 +18,7 @@ let package = Package(
             name: "PitonKit",
             path: "packages/PitonKit/Sources",
             // The built-in theme as the daemon resolves it, written by the daemon's tests (`fixtures`).
-            resources: [.copy("Resources/built-in-theme.json")]
+            resources: [.copy("Resources/built-in-theme.json"), .copy("Resources/settings-sections.json")]
         ),
         .testTarget(
             name: "PitonKitTests",

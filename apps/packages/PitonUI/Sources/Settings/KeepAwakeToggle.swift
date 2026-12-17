@@ -2,22 +2,41 @@ import PitonKit
 import SwiftUI
 
 /// Keep-awake on/off: while on, the daemon holds the Mac awake whenever sessions are live (idle ones too), so the phone
-/// can reach them. The choice is `keep_awake` in the host's `config.host.toml`.
+/// can reach them. The choice is `keep_awake` in the host's `config.host.toml`. In Settings it's a row with its scope
+/// (`setting`); the Mac's menu bar item shows it alone, as a switch with its label.
 public struct KeepAwakeToggle: View {
     let store: Store
+    /// The setting as the daemon reports it, for Settings' row; nil for the menu bar's switch.
+    var setting: Setting?
     @State private var pending: Bool?
 
     public init(store: Store) {
         self.store = store
     }
 
+    init(store: Store, setting: Setting) {
+        self.store = store
+        self.setting = setting
+    }
+
     public var body: some View {
-        // Title and description as two label texts: a form styles the second as the row's description, the same as
-        // the other settings rows.
-        Toggle(isOn: binding) {
-            Text("Keep Mac Awake")
-            Text(detail)
+        switch setting {
+        case .some(let setting):
+            // Its description is what it's doing now, live, in place of the daemon's.
+            PitonSettingRow(setting, store: store, description: detail, trailing: .control(toggle.labelsHidden()))
+        case nil:
+            toggle
         }
+    }
+
+    private var toggle: some View {
+        Toggle(isOn: binding) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keep Mac Awake")
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(PitonToggle())
         .disabled(store.daemon == nil || pending != nil)
     }
 
@@ -33,7 +52,8 @@ public struct KeepAwakeToggle: View {
             })
     }
 
-    private var detail: String {
+    /// What it's doing now.
+    var detail: String {
         guard let state = store.daemon else { return "Not connected to Piton" }
         switch (state.keepAwake, state.awake) {
         case (true, true): return "Awake for \(state.sessions) session\(state.sessions == 1 ? "" : "s")"

@@ -3,9 +3,11 @@ import Testing
 
 @testable import PitonKit
 
+private let port = SettingValueType.integer(min: 1, max: 65535, step: 1, unit: nil)
+
 @Test func emptyTextResetsEveryType() {
     let types: [SettingValueType] = [
-        .bool, .text, .textList, .integer, .duration(never: true), .choice(options: ["a"]), .choiceList(options: ["a"]),
+        .bool, .text, .textList, port, .duration(never: true), .choice(options: ["a"]), .choiceList(options: ["a"]),
         .map(values: ["allow", "deny"]), .sessionWidgets(names: ["work"]),
     ]
     for type in types {
@@ -15,9 +17,12 @@ import Testing
 
 @Test func editsParseByType() {
     #expect(SettingValueType.text.parse(" ~/p ") == .string("~/p"))
-    #expect(SettingValueType.integer.parse("9000") == .integer(9000))
-    #expect(SettingValueType.integer.parse("-1") == nil)
-    #expect(SettingValueType.integer.parse("12a") == nil)
+    #expect(port.parse("9000") == .integer(9000))
+    #expect(port.parse("-1") == nil)
+    #expect(port.parse("12a") == nil)
+    // Outside its range.
+    #expect(port.parse("0") == nil)
+    #expect(port.parse("70000") == nil)
     #expect(SettingValueType.textList.parse("~/a\n\n  ~/b ") == .array([.string("~/a"), .string("~/b")]))
     let presets = SettingValueType.choiceList(options: ["rust", "swift"])
     #expect(presets.parse("rust\n swift") == .array([.string("rust"), .string("swift")]))
@@ -42,7 +47,7 @@ import Testing
 
 @Test func valuesShowAsEditableText() {
     #expect(SettingValueType.textList.text(.array([.string("~/a"), .string("~/b")])) == "~/a\n~/b")
-    #expect(SettingValueType.integer.text(.integer(7357)) == "7357")
+    #expect(port.text(.integer(7357)) == "7357")
     #expect(SettingValueType.text.text(.null) == "")
     // Text round-trips through parse.
     let list: JSON = .array([.string("rust"), .string("swift")])

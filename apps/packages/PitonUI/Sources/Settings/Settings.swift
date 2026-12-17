@@ -1,124 +1,538 @@
 import PitonKit
 import SwiftUI
 
-/// The settings sections. Each is a view shared by every platform; the containers differ: a sidebar of sections in the
-/// Mac's Settings window (`SettingsSplit`) and in the iPad's app window (RootView's settings mode), a list that pushes
-/// sections in the phone's Settings tab. Declared in display order.
-public enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Sendable {
-    /// Daemon state and keep-awake.
-    case general
-    /// Where this device connects: the phone's host address; the Mac's role.
-    case connection
-    /// Every setting of the host (its files and its state).
-    case host
-    /// Fonts: shared through the host, or local to this device.
-    case appearance
-    /// Shortcuts for the app's actions, kept by the host.
-    case keyboard
-    case logging
-
-    public var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .connection: "Connection"
-        case .general: "General"
-        case .host: "Host"
-        case .appearance: "Appearance"
-        case .keyboard: "Keyboard"
-        case .logging: "Logging"
-        }
-    }
-
+/// Settings: the daemon lists its sections in order (`DaemonState.settingsSections`, or the bundled copy before any host),
+/// each under its group, and places every setting in one (`Setting.place`). The containers differ: a sidebar of sections
+/// in the Mac's Settings window (`SettingsSplit`) and in the iPad's app window (RootView's settings mode), a list that
+/// pushes sections in the phone's Settings tab. Each section is one page (`SettingsPage`), shared by every platform.
+extension SettingsSection {
+    /// Its symbol in the section list.
     var systemImage: String {
         switch self {
-        case .connection: "network"
         case .general: "gearshape"
-        case .host: "server.rack"
-        case .appearance: "textformat"
+        case .connection: "network"
+        case .theme: "paintpalette"
+        case .workspace: "rectangle.split.3x1"
         case .keyboard: "keyboard"
+        case .sessions: "bubble.left.and.text.bubble.right"
+        case .chats: "ellipsis.bubble"
+        case .sandbox: "shield.lefthalf.filled"
+        case .workers: "square.on.square.dashed"
+        case .integrations: "puzzlepiece.extension"
+        case .pi: "terminal"
         case .logging: "waveform.path.ecg"
         }
     }
-}
 
-/// Daemon-wide settings and state: keep-awake and the daemon's version.
-public struct GeneralSettings: View {
-    let store: Store
-
-    public init(store: Store) {
-        self.store = store
-    }
-
-    public var body: some View {
-        PitonForm {
-            Section {
-                KeepAwakeToggle(store: store)
-            }
-            Section("Piton") {
-                LabeledContent("Connection", value: connection)
-                if let version = store.daemon?.version {
-                    LabeledContent("Version") {
-                        Text(version).font(.callout.monospaced()).textSelection(.enabled)
-                    }
-                }
-                if let daemon = store.daemon {
-                    LabeledContent("Live sessions", value: "\(daemon.sessions)")
-                }
-            }
-        }
-        .navigationTitle("General")
-        .settingsProblems(store)
-    }
-
-    private var connection: String {
-        switch store.link {
-        case .connected: "Connected to \(store.endpoint.label)"
-        case .offline: "No network"
-        case .connecting: "Connecting…"
-        case .unresponsive: "Not answering…"
-        case .retrying(let error, _, _): "Reconnecting: \(error)"
+    /// One line under the page's title.
+    var lead: String {
+        switch self {
+        case .general: "This host's state."
+        case .connection: "How this device reaches Piton, and how others reach the host."
+        case .theme: "How the apps look. Any setting can differ per device."
+        case .workspace: "What the session list and a session show."
+        case .keyboard: "Shortcuts for the app's actions."
+        case .sessions: "Where sessions start, what they start with, and when they wait for you."
+        case .chats: "Standing conversations: the app's, each project's, and each Epic's."
+        case .sandbox: "What sandboxed sessions may do. Projects can override any of it."
+        case .workers: "Copies of a project an agent works in."
+        case .integrations: "Tools the host runs every session through."
+        case .pi: "How the host starts and stops Pi."
+        case .logging: "What Piton records for troubleshooting."
         }
     }
 }
 
-/// The sections in a sidebar: the list a split view's sidebar shows. The Mac's Settings window has its own split view
-/// (`SettingsSplit`); the iPad shows it in the app's split view, in place of the sessions.
+/// The sections this device lists: the host's, else the bundled list.
+@MainActor func settingsSections(_ store: Store?) -> [SettingsSectionInfo] {
+    store?.daemon?.settingsSections ?? SettingsSectionInfo.bundled
+}
+
+/// A section's title, as the list names it.
+@MainActor func settingsTitle(_ section: SettingsSection, _ store: Store?) -> String {
+    settingsSections(store).first { $0.section == section }?.title ?? section.rawValue.capitalized
+}
+
+/// Where a subsection's settings live in the files, as the daemon says: shown faintly beside its title.
+@MainActor func settingsCaption(_ section: SettingsSection, _ subsection: String, _ store: Store?) -> String? {
+    settingsSections(store).first { $0.section == section }?.caption(subsection)
+}
+
+extension PitonSection {
+    /// The subsection `setting` is placed in: its title, caption, and page anchor from the daemon.
+    @MainActor init(
+        placing setting: Setting, store: Store, @ViewBuilder rows: @escaping () -> Rows,
+        @ViewBuilder advanced: @escaping () -> Advanced
+    ) {
+        let place = setting.place
+        self.init(
+            place.subsection, caption: settingsCaption(place.section, place.subsection, store),
+            anchor: place.subsection,
+            rows: rows, advanced: advanced)
+    }
+}
+
+extension PitonSection where Advanced == EmptyView {
+    @MainActor init(placing setting: Setting, store: Store, @ViewBuilder rows: @escaping () -> Rows) {
+        self.init(placing: setting, store: store, rows: rows, advanced: { EmptyView() })
+    }
+}
+
+/// Settings' own window (the Mac's) or tab (the phone's) draws its selects' menus over itself, as the app's window does:
+/// the action handler RootView gives the app's window, made here for Settings alone. The iPad's settings mode is inside
+/// RootView and uses its window's.
+private struct SettingsMenus: ViewModifier {
+    @State private var actions: ActionHandler
+
+    init(store: Store) {
+        _actions = State(initialValue: ActionHandler(store: store))
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(actions)
+            .windowMenu(actions.menu) { actions.menu = nil }
+    }
+}
+
+extension View {
+    /// Settings' selects open their menus over this view (`SettingsMenus`).
+    fileprivate func settingsMenus(_ store: Store) -> some View {
+        modifier(SettingsMenus(store: store))
+    }
+}
+
+/// Where the Settings window and the iPad keep their place: the section shown and the subsection scrolled to.
+struct SettingsSelection: Equatable {
+    var section: SettingsSection = .general
+    var subsection: String?
+}
+
+/// The section list in a sidebar: each group's label and its sections as rows, the selected one with its subsections
+/// under it. A click or tap selects; ↑ and ↓ move between sections on a keyboard. The Mac's Settings window has its own
+/// split view (`SettingsSplit`); the iPad shows it in the app's split view, in place of the sessions.
 struct SettingsSidebar: View {
-    let sections: [SettingsSection]
-    @Binding var section: SettingsSection?
+    let sections: [SettingsSectionInfo]
+    let anchors: (SettingsSection) -> [PageAnchor]
+    @Binding var selection: SettingsSelection
+    @FocusState private var focused: Bool
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        List(sections, selection: $section) { section in
-            Label(section.title, systemImage: section.systemImage).tag(section)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(groups, id: \.title) { group in
+                    SectionLabel(group.title)
+                        .padding(.horizontal, theme.space.m)
+                        .padding(.top, theme.space.m)
+                        .padding(.bottom, theme.space.xs)
+                    ForEach(group.sections) { info in
+                        let selected = info.section == selection.section
+                        Button {
+                            selection = SettingsSelection(section: info.section)
+                        } label: {
+                            PitonRow(info.title, systemImage: info.section.systemImage, selected: selected)
+                        }
+                        .buttonStyle(.plain)
+                        if selected {
+                            ForEach(anchors(info.section)) { anchor in
+                                subsection(anchor)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, theme.space.m)
         }
-        .themedForm()
-        .navigationTitle("Settings")
+        .background(theme.surface(.base).ignoresSafeArea())
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.downArrow) { move(1) }
+        .onKeyPress(.upArrow) { move(-1) }
+        .onAppear { focused = true }
+    }
+
+    private func subsection(_ anchor: PageAnchor) -> some View {
+        let current = selection.subsection == anchor.id
+        return Button {
+            selection.subsection = anchor.id
+        } label: {
+            Text(anchor.title)
+                .font(theme.typography.content(.footnote))
+                .foregroundStyle(current ? theme.accent.fg : theme.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, theme.space.m + theme.typography.points(.body) * 1.25 + theme.space.m)
+                .padding(.trailing, theme.space.m)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private struct Group {
+        let title: String
+        var sections: [SettingsSectionInfo]
+    }
+
+    /// The sections under their groups, in the daemon's order.
+    private var groups: [Group] {
+        sections.reduce(into: []) { groups, info in
+            if groups.last?.title == info.groupTitle {
+                groups[groups.count - 1].sections.append(info)
+            } else {
+                groups.append(Group(title: info.groupTitle, sections: [info]))
+            }
+        }
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        let order = sections.map(\.section)
+        guard let index = order.firstIndex(of: selection.section) else { return .ignored }
+        let next = index + step
+        guard order.indices.contains(next) else { return .handled }
+        selection = SettingsSelection(section: order[next])
+        return .handled
     }
 }
 
-/// Settings as a sidebar of sections with the chosen one beside it, as in System Settings. `sections` are the ones this
-/// platform has, in order; `content` is a section's view.
+/// Settings as a sidebar of sections with the chosen one beside it, as in System Settings. `content` is a section's
+/// page, given the subsection to scroll to.
 struct SettingsSplit<Content: View>: View {
-    let sections: [SettingsSection]
+    let sections: [SettingsSectionInfo]
     let sidebarWidth: CGFloat
-    @ViewBuilder let content: (SettingsSection) -> Content
-    @State private var section: SettingsSection?
+    let anchors: (SettingsSection) -> [PageAnchor]
+    @ViewBuilder let content: (SettingsSection, Binding<String?>) -> Content
+    @State private var selection = SettingsSelection()
 
     var body: some View {
         NavigationSplitView {
-            SettingsSidebar(sections: sections, section: $section)
+            SettingsSidebar(sections: sections, anchors: anchors, selection: $selection)
                 .navigationSplitViewColumnWidth(sidebarWidth)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             NavigationStack {
-                if let section = section ?? sections.first {
-                    content(section)
-                }
+                content(selection.section, $selection.subsection)
+                    .id(selection.section)
             }
         }
         .navigationSplitViewStyle(.balanced)
     }
+}
+
+/// One section's page on any device: the views each section has, and, for a section whose own design hasn't come yet,
+/// its settings as generic rows grouped by the daemon's subsections.
+struct SettingsPage: View {
+    let section: SettingsSection
+    let store: Store
+    let connection: ConnectionPlace
+    @Binding var subsection: String?
+    var chips = false
+
+    var body: some View {
+        // A section of the host's settings waits for the host's state: until the daemon has reported it (connecting, or
+        // the host lost), it says so instead of showing an empty page. General, Connection, Theme, Keyboard, and Logging
+        // have rows of their own without it.
+        switch (section, store.daemon) {
+        case (.general, _):
+            GeneralSettings(store: store, subsection: $subsection, chips: chips)
+        case (.connection, _):
+            ConnectionSettings(store: store, place: connection, subsection: $subsection, chips: chips)
+        case (.theme, _):
+            AppearanceSettings(store: store)
+        case (.keyboard, _):
+            KeyboardSettings(store: store)
+        case (.logging, _):
+            LoggingPage(store: store, subsection: $subsection, chips: chips)
+        case (.workspace, .some):
+            GenericSettings(store: store, section: section, subsection: $subsection, chips: chips) {
+                LayoutChoice(store: store)
+                WidgetChoice(store: store)
+            }
+        case (.sessions, .some), (.chats, .some), (.sandbox, .some), (.workers, .some), (.integrations, .some),
+            (.pi, .some):
+            GenericSettings(store: store, section: section, subsection: $subsection, chips: chips) { EmptyView() }
+        case (.workspace, nil), (.sessions, nil), (.chats, nil), (.sandbox, nil), (.workers, nil), (.integrations, nil),
+            (.pi, nil):
+            NotConnectedPage(section: section, store: store)
+        }
+    }
+
+    /// The subsections this device shows for `section`: its own rows' (General's About, Connection's Status), then the
+    /// daemon's, in order.
+    static func anchors(_ section: SettingsSection, store: Store?, connection: ConnectionPlace) -> [PageAnchor] {
+        let own: [PageAnchor] =
+            switch section {
+            case .general: []
+            case .connection: ConnectionSettings.ownAnchors(connection)
+            case .logging: LoggingPage.ownAnchors
+            case .theme, .workspace, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations, .pi: []
+            }
+        let placed = SettingsPlaces(store?.daemon?.settings ?? [], section: section).subsections.map {
+            PageAnchor(id: $0.title, title: $0.title)
+        }
+        let after: [PageAnchor] =
+            switch section {
+            case .general: [PageAnchor(id: GeneralSettings.about, title: GeneralSettings.about)]
+            case .connection, .theme, .workspace, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations, .pi,
+                .logging:
+                []
+            }
+        // Sections without their own design yet show the daemon's subsections only once their view draws them.
+        switch section {
+        case .general, .connection, .workspace, .sessions, .chats, .sandbox, .workers, .integrations, .pi, .logging:
+            return own + placed + after
+        case .theme, .keyboard:
+            return []
+        }
+    }
+}
+
+/// A section's settings by subsection, in the daemon's order.
+struct SettingsPlaces {
+    struct Subsection: Identifiable {
+        let title: String
+        var basic: [Setting]
+        var advanced: [Setting]
+        var id: String { title }
+    }
+
+    let subsections: [Subsection]
+
+    /// `settings` placed in `section`, leaving out the keys in `drawn` (the ones the section's own view draws).
+    init(_ settings: [Setting], section: SettingsSection, drawn: Set<String> = []) {
+        subsections = settings.reduce(into: []) { subsections, setting in
+            guard setting.place.section == section, !drawn.contains(setting.key) else { return }
+            let index =
+                subsections.firstIndex { $0.title == setting.place.subsection }
+                ?? {
+                    subsections.append(Subsection(title: setting.place.subsection, basic: [], advanced: []))
+                    return subsections.count - 1
+                }()
+            if setting.place.advanced {
+                subsections[index].advanced.append(setting)
+            } else {
+                subsections[index].basic.append(setting)
+            }
+        }
+    }
+
+    func subsection(_ title: String) -> Subsection? {
+        subsections.first { $0.title == title }
+    }
+}
+
+/// A section of the host's settings while the host hasn't reported them: connecting, or the host lost. Connection says
+/// why.
+struct NotConnectedPage: View {
+    let section: SettingsSection
+    let store: Store
+
+    var body: some View {
+        PitonPage(settingsTitle(section, store), lead: section.lead) {
+            PitonEmptyState(
+                "Not connected to the host", systemImage: "network.slash",
+                hint: "These settings are the host's. Connection shows where it stands."
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        }
+    }
+}
+
+/// The host's state: keep-awake, and the daemon's version and live sessions.
+public struct GeneralSettings: View {
+    let store: Store
+    @Binding var subsection: String?
+    var chips = false
+
+    static let about = "About"
+
+    public init(store: Store) {
+        self.store = store
+        _subsection = .constant(nil)
+    }
+
+    init(store: Store, subsection: Binding<String?>, chips: Bool) {
+        self.store = store
+        _subsection = subsection
+        self.chips = chips
+    }
+
+    public var body: some View {
+        let places = SettingsPlaces(store.daemon?.settings ?? [], section: .general, drawn: ["keep_awake"])
+        PitonPage(
+            "General", lead: SettingsSection.general.lead,
+            anchors: SettingsPage.anchors(.general, store: store, connection: .none), selection: $subsection,
+            chips: chips
+        ) {
+            if let keepAwake = store.daemon?.setting(.host, "keep_awake") {
+                PitonSection(placing: keepAwake, store: store) {
+                    KeepAwakeToggle(store: store, setting: keepAwake)
+                }
+            }
+            GenericSubsections(store: store, section: .general, places: places)
+            PitonSection(Self.about, anchor: Self.about) {
+                if let daemon = store.daemon {
+                    PitonSettingRow("Version", value: daemon.version)
+                    PitonSettingRow("Live Sessions", value: "\(daemon.sessions)")
+                } else {
+                    PitonSettingRow("Version", value: "Not connected")
+                }
+            }
+        }
+        .settingsProblems(store)
+    }
+}
+
+/// Where this device stands with its host: what Connection shows above the host's own settings.
+enum ConnectionPlace {
+    /// The Mac: its role, and the host's address when it's a client; `change` goes back to onboarding.
+    case mac(role: MacRole?, hostAddress: String, change: () -> Void)
+    /// An iPhone or iPad: the host's address and port, edited here.
+    case device(host: Binding<String>, port: Binding<Int>)
+    /// A section that isn't Connection.
+    case none
+}
+
+/// How this device reaches Piton (its status; the Mac's role, or a device's host address), and how others reach the
+/// host (Tailscale, from the host's settings).
+public struct ConnectionSettings: View {
+    let store: Store?
+    let place: ConnectionPlace
+    @Binding var subsection: String?
+    var chips = false
+
+    static let status = "Status"
+    static let thisMac = "This Mac"
+    static let hostAddress = "Host Address"
+
+    #if os(iOS)
+        /// The first run on a device: no host yet, only its address.
+        public init(host: Binding<String>, port: Binding<Int>) {
+            store = nil
+            place = .device(host: host, port: port)
+            _subsection = .constant(nil)
+        }
+    #endif
+
+    init(store: Store?, place: ConnectionPlace, subsection: Binding<String?>, chips: Bool) {
+        self.store = store
+        self.place = place
+        _subsection = subsection
+        self.chips = chips
+    }
+
+    /// The subsections this view adds before the host's own.
+    static func ownAnchors(_ place: ConnectionPlace) -> [PageAnchor] {
+        switch place {
+        case .mac: [status, thisMac].map { PageAnchor(id: $0, title: $0) }
+        case .device: [status, hostAddress].map { PageAnchor(id: $0, title: $0) }
+        case .none: [PageAnchor(id: status, title: status)]
+        }
+    }
+
+    public var body: some View {
+        let places = SettingsPlaces(store?.daemon?.settings ?? [], section: .connection)
+        PitonPage(
+            "Connection", lead: SettingsSection.connection.lead,
+            anchors: SettingsPage.anchors(.connection, store: store, connection: place), selection: $subsection,
+            chips: chips
+        ) {
+            PitonSection(Self.status, anchor: Self.status) {
+                PitonSettingRow("Connected To", value: status)
+            }
+            switch place {
+            case .mac(let role, let hostAddress, let change):
+                PitonSection(
+                    Self.thisMac,
+                    description: "A host runs your agents; a client connects to another host over Tailscale.",
+                    anchor: Self.thisMac
+                ) {
+                    PitonSettingRow("Role", value: Self.describe(role, hostAddress))
+                    PitonSettingRow(
+                        "Change Role",
+                        trailing: .control(
+                            Button("Change…", action: change).buttonStyle(PitonButton(.outline, size: .s))))
+                }
+            case .device(let host, let port):
+                HostAddressSection(host: host, port: port)
+            case .none:
+                EmptyView()
+            }
+            if let store {
+                GenericSubsections(store: store, section: .connection, places: places)
+            }
+        }
+        .settingsProblems(store)
+    }
+
+    private var status: String {
+        guard let store else { return "Not set up" }
+        switch store.link {
+        case .connected: return store.endpoint.label
+        case .offline: return "No network"
+        case .connecting: return "Connecting…"
+        case .unresponsive: return "Not answering…"
+        case .retrying(let error, _, _): return "Reconnecting: \(error)"
+        }
+    }
+
+    static func describe(_ role: MacRole?, _ hostAddress: String) -> String {
+        switch role {
+        case .host: "Host"
+        case .client: "Client of \(hostAddress)"
+        case nil: "Not set up"
+        }
+    }
+}
+
+/// A device's host address: where it reaches the daemon over the tailnet. Saved with Connect (or Save), so a half-typed
+/// address never replaces the one in use.
+struct HostAddressSection: View {
+    @Binding var host: String
+    @Binding var port: Int
+    @State private var draftHost = ""
+    @State private var draftPort = 7357
+
+    var body: some View {
+        PitonSection(
+            ConnectionSettings.hostAddress,
+            description:
+                "Your Mac's MagicDNS name or 100.x address. Piton on the Mac accepts only devices on your Tailscale account.",
+            anchor: ConnectionSettings.hostAddress
+        ) {
+            PitonSettingRow("Address", trailing: .control(address))
+            PitonSettingRow(
+                "Port", trailing: .control(PitonStepper("Port", value: $draftPort, in: 1...65535)))
+            PitonSettingRow(
+                host.isEmpty ? "Connect" : "Save",
+                trailing: .control(
+                    Button(host.isEmpty ? "Connect" : "Save") {
+                        host = trimmed
+                        port = draftPort
+                    }
+                    .buttonStyle(PitonButton(.filled, size: .s))
+                    .disabled(trimmed.isEmpty || (trimmed == host && draftPort == port))))
+        }
+        .onAppear {
+            draftHost = host
+            draftPort = port
+        }
+    }
+
+    private var address: some View {
+        PitonTextField("my-mac.example.ts.net", text: $draftHost, mono: true)
+            .frame(maxWidth: 260)
+            #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            #endif
+    }
+
+    private var trimmed: String { draftHost.trimmingCharacters(in: .whitespaces) }
 }
 
 #if os(macOS)
@@ -137,17 +551,10 @@ struct SettingsSplit<Content: View>: View {
 
         public var body: some View {
             SettingsSplit(
-                sections: [.general, .connection, .host, .appearance, .keyboard, .logging],
-                sidebarWidth: Self.sidebarWidth
-            ) { section in
-                switch section {
-                case .general: GeneralSettings(store: store)
-                case .connection: MacConnectionSettings(role: $role, hostAddress: $hostAddress)
-                case .host: HostSettings(store: store)
-                case .appearance: AppearanceSettings(store: store)
-                case .keyboard: KeyboardSettings(store: store)
-                case .logging: LoggingSettings(scope: .host(store))
-                }
+                sections: settingsSections(store), sidebarWidth: Self.sidebarWidth,
+                anchors: { SettingsPage.anchors($0, store: store, connection: connection) }
+            ) { section, subsection in
+                SettingsPage(section: section, store: store, connection: connection, subsection: subsection)
             }
             // A fixed width (taller is fine), as System Settings has; the scene sizes the window to it.
             .frame(width: Self.width)
@@ -155,7 +562,12 @@ struct SettingsSplit<Content: View>: View {
             // Esc closes the window, as in System Settings. It arrives as the responder chain's cancel, so a field
             // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first.
             .onExitCommand { dismiss() }
+            .settingsMenus(store)
             .pitonTheme(store.theme)
+        }
+
+        private var connection: ConnectionPlace {
+            .mac(role: role, hostAddress: hostAddress, change: { role = nil })
         }
 
         /// System Settings' window and sidebar widths (macOS 13 and later).
@@ -164,141 +576,82 @@ struct SettingsSplit<Content: View>: View {
     }
 #endif
 
-#if os(macOS)
-    /// What this Mac does for piton: a host (its own daemon) or a client of another host. Changing it returns to
-    /// onboarding.
-    struct MacConnectionSettings: View {
-        @Binding var role: MacRole?
-        @Binding var hostAddress: String
-
-        var body: some View {
-            PitonForm {
-                Section {
-                    LabeledContent("This Mac", value: description)
-                    Button("Change…") { role = nil }
-                } footer: {
-                    Text("A host runs your agents; a client connects to another host over Tailscale.")
-                }
-            }
-            .navigationTitle("Connection")
-        }
-
-        private var description: String {
-            switch role {
-            case .host: "Host"
-            case .client: "Client of \(hostAddress)"
-            case nil: "Not set up"
-            }
-        }
-    }
-#endif
-
 #if os(iOS)
-    /// The phone's Mac address: where the app reaches the daemon over the tailnet.
-    public struct ConnectionSettings: View {
-        @Binding var host: String
-        @Binding var port: Int
-        @State private var draftHost = ""
-        @State private var draftPort = 7357
-
-        public init(host: Binding<String>, port: Binding<Int>) {
-            _host = host
-            _port = port
-        }
-
-        public var body: some View {
-            PitonForm {
-                Section {
-                    TextField("my-mac.example.ts.net", text: $draftHost)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    Stepper("Port \(draftPort)", value: $draftPort, in: 1...65535)
-                } header: {
-                    Text("Your Mac on Tailscale")
-                } footer: {
-                    Text(
-                        "Its MagicDNS name or 100.x address. Piton on the Mac accepts only devices on your Tailscale account."
-                    )
-                }
-                Button(host.isEmpty ? "Connect" : "Save") {
-                    host = trimmed
-                    port = draftPort
-                }
-                .disabled(trimmed.isEmpty || (trimmed == host && draftPort == port))
-            }
-            .navigationTitle("Connection")
-            .onAppear {
-                draftHost = host
-                draftPort = port
-            }
-        }
-
-        private var trimmed: String { draftHost.trimmingCharacters(in: .whitespaces) }
-    }
-
-    /// A device's settings sections (iPhone, iPad): the daemon in General, then the device's own settings.
-    let deviceSections: [SettingsSection] = [.general, .connection, .host, .appearance, .keyboard, .logging]
-
-    /// One of a device's settings sections (iPhone, iPad).
-    struct DeviceSettingsSection: View {
-        let section: SettingsSection
+    /// The phone's Settings tab: every section as a row under its group, in its own navigation stack, pushing the
+    /// section's page.
+    public struct PhoneSettings: View {
         let store: Store
         @Binding var host: String
         @Binding var port: Int
 
-        var body: some View {
-            switch section {
-            case .general: GeneralSettings(store: store)
-            case .connection: ConnectionSettings(host: $host, port: $port)
-            case .host: HostSettings(store: store)
-            case .appearance: AppearanceSettings(store: store)
-            case .keyboard: KeyboardSettings(store: store)
-            case .logging: LoggingSettings(scope: .device)
-            }
-        }
-    }
-
-    /// The phone's Settings: Connection, General (when connected), Logging.
-    public struct PhoneSettings: View {
-        let store: Store?
-        @Binding var host: String
-        @Binding var port: Int
-
-        public init(store: Store?, host: Binding<String>, port: Binding<Int>) {
+        public init(store: Store, host: Binding<String>, port: Binding<Int>) {
             self.store = store
             _host = host
             _port = port
         }
 
         public var body: some View {
-            PitonList {
-                ForEach(sections) { section in
-                    NavigationLink(value: section) {
-                        Label(section.title, systemImage: section.systemImage)
+            NavigationStack { list }
+                .settingsMenus(store)
+        }
+
+        private var list: some View {
+            PitonPage("Settings") {
+                ForEach(groups, id: \.0) { title, sections in
+                    PitonSection(title) {
+                        ForEach(sections) { info in
+                            NavigationLink(value: info.section) {
+                                PitonSettingRow(
+                                    info.title, symbol: .system(info.section.systemImage), navigation: nil, open: {}
+                                )
+                                .allowsHitTesting(false)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
-            .navigationTitle("Settings")
             .navigationDestination(for: SettingsSection.self) { section in
-                switch (section, store) {
-                case (.connection, _): ConnectionSettings(host: $host, port: $port)
-                case (.general, .some(let store)): GeneralSettings(store: store)
-                case (.general, nil), (.host, nil): EmptyView()
-                case (.host, .some(let store)): HostSettings(store: store)
-                case (.appearance, let store): AppearanceSettings(store: store)
-                case (.keyboard, .some(let store)): KeyboardSettings(store: store)
-                case (.keyboard, nil): EmptyView()
-                case (.logging, _): LoggingSettings(scope: .device)
-                }
+                PhonePage(section: section, store: store, connection: .device(host: $host, port: $port))
             }
         }
 
-        private var sections: [SettingsSection] {
-            switch store {
-            case .some: [.general, .connection, .host, .appearance, .keyboard, .logging]
-            case nil: [.connection, .appearance, .logging]
+        private var groups: [(String, [SettingsSectionInfo])] {
+            settingsSections(store).reduce(into: []) { groups, info in
+                if groups.last?.0 == info.groupTitle {
+                    groups[groups.count - 1].1.append(info)
+                } else {
+                    groups.append((info.groupTitle, [info]))
+                }
             }
+        }
+    }
+
+    /// A section's page pushed on the phone, with its subsections as chips under the title.
+    private struct PhonePage: View {
+        let section: SettingsSection
+        let store: Store
+        let connection: ConnectionPlace
+        @State private var subsection: String?
+
+        var body: some View {
+            SettingsPage(
+                section: section, store: store, connection: connection, subsection: $subsection, chips: true)
+        }
+    }
+
+    /// One of a device's settings sections in the iPad's settings mode.
+    struct DeviceSettingsSection: View {
+        let section: SettingsSection
+        let store: Store
+        @Binding var host: String
+        @Binding var port: Int
+        @Binding var subsection: String?
+
+        var body: some View {
+            SettingsPage(
+                section: section, store: store, connection: .device(host: $host, port: $port),
+                subsection: $subsection)
         }
     }
 #endif

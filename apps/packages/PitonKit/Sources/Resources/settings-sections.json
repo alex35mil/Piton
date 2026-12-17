@@ -1,0 +1,196 @@
+[
+  {
+    "section": "general",
+    "group": "app",
+    "group_title": "App",
+    "title": "General",
+    "subsections": [
+      {
+        "title": "Power",
+        "caption": "config.host.toml › keep_awake"
+      }
+    ]
+  },
+  {
+    "section": "connection",
+    "group": "app",
+    "group_title": "App",
+    "title": "Connection",
+    "subsections": [
+      {
+        "title": "Remote Access",
+        "caption": "config.host.toml › [integrations.tailscale]"
+      }
+    ]
+  },
+  {
+    "section": "theme",
+    "group": "app",
+    "group_title": "App",
+    "title": "Theme",
+    "subsections": [
+      {
+        "title": "Colors",
+        "caption": "config.client.toml › [appearance]"
+      },
+      {
+        "title": "Fonts",
+        "caption": "config.client.toml › [appearance.tokens]"
+      },
+      {
+        "title": "Shape",
+        "caption": "config.client.toml › [appearance.tokens]"
+      }
+    ]
+  },
+  {
+    "section": "workspace",
+    "group": "app",
+    "group_title": "App",
+    "title": "Workspace",
+    "subsections": [
+      {
+        "title": "Session List",
+        "caption": "config.client.toml › [layout]"
+      },
+      {
+        "title": "Conversation",
+        "caption": "config.client.toml › [layout]"
+      },
+      {
+        "title": "Session Widgets",
+        "caption": "config.client.toml › [session]"
+      },
+      {
+        "title": "Widget Zones",
+        "caption": "config.host.toml › [zones]"
+      }
+    ]
+  },
+  {
+    "section": "keyboard",
+    "group": "app",
+    "group_title": "App",
+    "title": "Keyboard",
+    "subsections": []
+  },
+  {
+    "section": "sessions",
+    "group": "agents",
+    "group_title": "Agents",
+    "title": "Sessions",
+    "subsections": [
+      {
+        "title": "Gates",
+        "caption": "config.toml › [sessions.defaults.gates]"
+      },
+      {
+        "title": "Projects",
+        "caption": "config.host.toml › roots, favorites"
+      },
+      {
+        "title": "Approvals",
+        "caption": "config.host.toml › approval_timeout"
+      },
+      {
+        "title": "Models",
+        "caption": "config.toml › [sessions.defaults.models]"
+      }
+    ]
+  },
+  {
+    "section": "chats",
+    "group": "agents",
+    "group_title": "Agents",
+    "title": "Chats",
+    "subsections": []
+  },
+  {
+    "section": "sandbox",
+    "group": "agents",
+    "group_title": "Agents",
+    "title": "Sandbox",
+    "subsections": [
+      {
+        "title": "Profile",
+        "caption": "config.toml › [sandbox]"
+      },
+      {
+        "title": "Filesystem",
+        "caption": "config.toml › [sandbox.filesystem]"
+      },
+      {
+        "title": "Network",
+        "caption": "config.toml › [sandbox.network]"
+      },
+      {
+        "title": "macOS Services",
+        "caption": "config.toml › [sandbox.macos.services]"
+      }
+    ]
+  },
+  {
+    "section": "workers",
+    "group": "agents",
+    "group_title": "Agents",
+    "title": "Workers",
+    "subsections": [
+      {
+        "title": "Agent Requests",
+        "caption": "config.toml › [workers.permissions]"
+      },
+      {
+        "title": "Copying",
+        "caption": "config.toml › [workers]"
+      }
+    ]
+  },
+  {
+    "section": "integrations",
+    "group": "system",
+    "group_title": "System",
+    "title": "Integrations",
+    "subsections": [
+      {
+        "title": "mise",
+        "caption": "config.host.toml › [integrations.mise]"
+      },
+      {
+        "title": "fnox",
+        "caption": "config.host.toml › [integrations.fnox]"
+      }
+    ]
+  },
+  {
+    "section": "pi",
+    "group": "system",
+    "group_title": "System",
+    "title": "Pi",
+    "subsections": [
+      {
+        "title": "Command",
+        "caption": "config.host.toml › [pi]"
+      },
+      {
+        "title": "Environment",
+        "caption": "config.host.toml › [env]"
+      },
+      {
+        "title": "Stopping",
+        "caption": "config.host.toml › [stop]"
+      }
+    ]
+  },
+  {
+    "section": "logging",
+    "group": "system",
+    "group_title": "System",
+    "title": "Logging",
+    "subsections": [
+      {
+        "title": "Host",
+        "caption": "config.host.toml › debugging.log_level, log, socket"
+      }
+    ]
+  }
+]

@@ -1,0 +1,174 @@
+import SwiftUI
+
+/// What a settings row shows at its trailing edge.
+enum SettingTrailing<Control: View> {
+    /// A control: a toggle, a select, a stepper, a field, a button.
+    case control(Control)
+    /// A value to read, in the data font, selectable.
+    case value(String)
+    /// A row that opens something: an optional value, then a chevron; `open` runs on a click or tap anywhere on the row.
+    case navigation(String?, open: () -> Void)
+}
+
+/// A note under a row's label: something to fix, or a change waiting for something.
+enum SettingNote: Hashable {
+    /// Something the user should fix, in the danger role: an integration enabled but not installed.
+    case warning(String)
+    /// A change that applies once the daemon restarts.
+    case restartPending
+}
+
+/// A settings row: a leading symbol (optional), a label with an optional description and notes under it, the trailing
+/// control or value, and an optional scope at the end. The trailing control and the scope each take a fixed column, so
+/// they line up across a section's rows. `elsewhere` lists values set for other places (a device's own value), each
+/// after its symbol.
+struct PitonSettingRow<Control: View, Scope: View>: View {
+    let title: String
+    var description: String?
+    var symbol: PitonSymbol?
+    var notes: [SettingNote]
+    var elsewhere: [(symbol: PitonSymbol, value: String)]
+    let trailing: SettingTrailing<Control>
+    /// The scope's column: present when the section's rows have scopes, so rows without one keep the alignment.
+    var scope: (() -> Scope)?
+    @Environment(\.theme) private var theme
+
+    init(
+        _ title: String, description: String? = nil, symbol: PitonSymbol? = nil, notes: [SettingNote] = [],
+        elsewhere: [(symbol: PitonSymbol, value: String)] = [], trailing: SettingTrailing<Control>,
+        scope: (() -> Scope)?
+    ) {
+        self.title = title
+        self.description = description
+        self.symbol = symbol
+        self.notes = notes
+        self.elsewhere = elsewhere
+        self.trailing = trailing
+        self.scope = scope
+    }
+
+    var body: some View {
+        switch trailing {
+        case .navigation(_, let open):
+            Button(action: open) { row }
+                .buttonStyle(.plain)
+        case .control, .value:
+            row
+        }
+    }
+
+    private var row: some View {
+        HStack(alignment: .center, spacing: theme.space.m) {
+            if let symbol {
+                symbol.view(size: theme.typography.points(.body))
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: theme.typography.points(.body) * 1.25)
+            }
+            label
+            Spacer(minLength: theme.space.s)
+            trailingView
+            if let scope {
+                scope()
+                    .frame(width: Self.scopeWidth)
+            }
+        }
+        .padding(.leading, theme.space.m)
+        .padding(.trailing, scope == nil ? theme.space.m : theme.space.xs)
+        .padding(.vertical, theme.space.s)
+        .frame(minHeight: theme.typography.points(.body) * 2.5)
+        .contentShape(Rectangle())
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(theme.typography.content())
+                .foregroundStyle(theme.text)
+            if let description {
+                Text(description)
+                    .font(theme.typography.content(.footnote))
+                    .foregroundStyle(theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !elsewhere.isEmpty {
+                HStack(spacing: theme.space.s) {
+                    ForEach(Array(elsewhere.enumerated()), id: \.offset) { _, other in
+                        HStack(spacing: 3) {
+                            other.symbol.view(size: theme.typography.points(.caption))
+                            Text(other.value).lineLimit(1)
+                        }
+                    }
+                }
+                .font(theme.typography.content(.caption))
+                .foregroundStyle(theme.dim)
+            }
+            ForEach(notes, id: \.self) { note in
+                switch note {
+                case .warning(let text):
+                    Label(text, systemImage: "exclamationmark.triangle")
+                        .font(theme.typography.content(.footnote))
+                        .foregroundStyle(theme.danger.fg)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .restartPending:
+                    Text("Restart the daemon to apply")
+                        .font(theme.typography.content(.footnote))
+                        .foregroundStyle(theme.warning.fg)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var trailingView: some View {
+        switch trailing {
+        case .control(let control):
+            control
+        case .value(let value):
+            Text(value)
+                .font(theme.typography.data(.footnote))
+                .foregroundStyle(theme.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        case .navigation(let value, _):
+            HStack(spacing: theme.space.xs) {
+                if let value {
+                    Text(value)
+                        .font(theme.typography.content(.footnote))
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: theme.typography.points(.caption), weight: .semibold))
+                    .foregroundStyle(theme.dim)
+            }
+        }
+    }
+
+    /// The scope column: an icon button's square.
+    static var scopeWidth: CGFloat { 28 }
+}
+
+extension PitonSettingRow where Scope == EmptyView {
+    init(
+        _ title: String, description: String? = nil, symbol: PitonSymbol? = nil, notes: [SettingNote] = [],
+        trailing: SettingTrailing<Control>
+    ) {
+        self.init(
+            title, description: description, symbol: symbol, notes: notes, trailing: trailing, scope: nil)
+    }
+}
+
+extension PitonSettingRow where Control == EmptyView, Scope == EmptyView {
+    /// A row with a value or a navigation arrow, no control and no scope.
+    init(_ title: String, description: String? = nil, symbol: PitonSymbol? = nil, value: String) {
+        self.init(title, description: description, symbol: symbol, trailing: .value(value), scope: nil)
+    }
+
+    init(
+        _ title: String, description: String? = nil, symbol: PitonSymbol? = nil, navigation value: String? = nil,
+        open: @escaping () -> Void
+    ) {
+        self.init(
+            title, description: description, symbol: symbol, trailing: .navigation(value, open: open), scope: nil)
+    }
+}

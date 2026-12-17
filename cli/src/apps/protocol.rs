@@ -471,8 +471,11 @@ pub struct DaemonState {
     pub sessions: usize,
     /// Host logging (this Mac's app, the daemon, and the phone-log collector).
     pub logging: crate::logging::State,
-    /// Every setting the apps show: its value, where it lives, and whether it waits for a restart.
+    /// Every setting the apps show: its value, where it lives, whether it waits for a restart, and where Settings shows
+    /// it.
     pub settings: Vec<crate::apps::SettingInfo>,
+    /// Settings' sections, in order, each with its group.
+    pub settings_sections: Vec<crate::apps::SettingsSectionInfo>,
     /// The client file's `[[keyboard.shortcuts]]` blocks as written, every device's (the apps resolve them and check a
     /// write for the devices it covers): the last good read's when the file can't be used.
     pub keyboard_shortcuts: Vec<crate::config::KeymapBlock>,

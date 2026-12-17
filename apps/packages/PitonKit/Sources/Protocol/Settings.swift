@@ -21,8 +21,11 @@ public struct DaemonState: Codable, Sendable, Hashable {
     public let sessions: Int
     /// Host logging: this Mac's app, the daemon, and the phone-log collector.
     public let logging: HostLogging
-    /// Every setting the apps show: its value, where it lives, and whether it waits for a restart.
+    /// Every setting the apps show: its value, where it lives, whether it waits for a restart, and where Settings shows
+    /// it.
     public let settings: [Setting]
+    /// Settings' sections, in order, each with its group.
+    public let settingsSections: [SettingsSectionInfo]
     /// The client file's `[[keyboard.shortcuts]]` blocks as written, every device's (the last good read's when the
     /// file can't be used).
     public let keyboardShortcuts: [KeymapBlockWire]
@@ -38,6 +41,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
         case hostID = "host_id"
         case keepAwake = "keep_awake"
         case keyboardShortcuts = "keyboard_shortcuts"
+        case settingsSections = "settings_sections"
         case settingsError = "settings_error"
         case credentialRefresh = "credential_refresh"
     }
@@ -156,6 +160,79 @@ public enum SettingLocation: Codable, Sendable, Hashable {
     }
 }
 
+/// A section of Settings. The daemon places every setting in one and lists them in order; the apps draw each and add
+/// the device's own rows (the connection, the version) to the sections that have them.
+public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
+    case general
+    case connection
+    case theme
+    case workspace
+    case keyboard
+    case sessions
+    case chats
+    case sandbox
+    case workers
+    case integrations
+    case pi
+    case logging
+
+    public var id: Self { self }
+}
+
+/// The groups Settings lists its sections under.
+public enum SettingsGroup: String, Codable, Sendable, Hashable {
+    case app
+    case agents
+    case system
+}
+
+/// A section as Settings lists it.
+public struct SettingsSectionInfo: Codable, Sendable, Hashable, Identifiable {
+    public let section: SettingsSection
+    public let group: SettingsGroup
+    public let groupTitle: String
+    public let title: String
+    /// The subsections its settings are placed in, in order.
+    public let subsections: [SettingsSubsection]
+
+    public var id: SettingsSection { section }
+
+    enum CodingKeys: String, CodingKey {
+        case section, group, title, subsections
+        case groupTitle = "group_title"
+    }
+
+    /// The caption of the subsection titled `title`: where its settings live in the files.
+    public func caption(_ title: String) -> String? {
+        subsections.first { $0.title == title }?.caption
+    }
+
+    /// The sections before any host has sent its own (a phone without an address): bundled with PitonKit as
+    /// `settings-sections.json`, which the daemon's tests write (`fixtures`), so it can't drift from the daemon's.
+    public static let bundled: [SettingsSectionInfo] = {
+        guard let url = Bundle.module.url(forResource: "settings-sections", withExtension: "json"),
+            let data = try? Data(contentsOf: url),
+            let sections = try? JSONDecoder().decode([SettingsSectionInfo].self, from: data)
+        else { preconditionFailure("PitonKit's bundled settings-sections.json is missing or doesn't decode") }
+        return sections
+    }()
+}
+
+/// A subsection: its title, and where its settings live in the files (`config.host.toml › [integrations.tailscale]`),
+/// shown faintly beside the title.
+public struct SettingsSubsection: Codable, Sendable, Hashable {
+    public let title: String
+    public let caption: String
+}
+
+/// Where Settings shows a setting: its section, the subsection in it, and whether it waits under the subsection's
+/// Advanced fold.
+public struct SettingPlace: Codable, Sendable, Hashable {
+    public let section: SettingsSection
+    public let subsection: String
+    public let advanced: Bool
+}
+
 /// A settings change the host refused: the key and the host's reason.
 public struct SettingsProblem: Sendable, Hashable {
     public let key: String
@@ -184,13 +261,19 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     public let applies: SettingApplies
     /// Whether the apps may change it.
     public let editable: Bool
+    /// Where Settings shows it.
+    public let place: SettingPlace
+    /// Its name in Settings, in words.
+    public let title: String
+    /// One line under the title, when the title alone doesn't say what it does.
+    public let description: String?
     /// Something the user should fix, shown with the setting: an integration enabled but not installed.
     public let warning: String?
 
     public var id: String { "\(scope.rawValue).\(key)" }
 
     enum CodingKeys: String, CodingKey {
-        case key, scope, value, location, applies, editable, warning
+        case key, scope, value, location, applies, editable, place, title, description, warning
         case valueType = "value_type"
     }
 
@@ -214,7 +297,8 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     case bool
     case text
     case textList
-    case integer
+    /// A whole number from `min` to `max`, changed `step` at a time; `unit` after it (`pt`, `%`).
+    case integer(min: Int, max: Int, step: Int, unit: String?)
     /// A length of time as text (`"10s"`); `"never"` too when `never`.
     case duration(never: Bool)
     case choice(options: [String])
@@ -226,7 +310,7 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     /// options. Settings > Appearance edits it with its own control.
     case sessionWidgets(names: [String])
 
-    enum CodingKeys: String, CodingKey { case kind, options, values, never, names }
+    enum CodingKeys: String, CodingKey { case kind, options, values, never, names, min, max, step, unit }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -234,7 +318,10 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         case "bool": self = .bool
         case "text": self = .text
         case "text_list": self = .textList
-        case "integer": self = .integer
+        case "integer":
+            self = .integer(
+                min: try c.decode(Int.self, forKey: .min), max: try c.decode(Int.self, forKey: .max),
+                step: try c.decode(Int.self, forKey: .step), unit: try c.decodeIfPresent(String.self, forKey: .unit))
         case "duration": self = .duration(never: try c.decode(Bool.self, forKey: .never))
         case "choice": self = .choice(options: try c.decode([String].self, forKey: .options))
         case "choice_list": self = .choiceList(options: try c.decode([String].self, forKey: .options))
@@ -252,7 +339,12 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         case .bool: try c.encode("bool", forKey: .kind)
         case .text: try c.encode("text", forKey: .kind)
         case .textList: try c.encode("text_list", forKey: .kind)
-        case .integer: try c.encode("integer", forKey: .kind)
+        case .integer(let min, let max, let step, let unit):
+            try c.encode("integer", forKey: .kind)
+            try c.encode(min, forKey: .min)
+            try c.encode(max, forKey: .max)
+            try c.encode(step, forKey: .step)
+            try c.encodeIfPresent(unit, forKey: .unit)
         case .duration(let never):
             try c.encode("duration", forKey: .kind)
             try c.encode(never, forKey: .never)

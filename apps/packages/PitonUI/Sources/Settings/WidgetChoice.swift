@@ -1,49 +1,53 @@
 import PitonKit
 import SwiftUI
 
-/// The session widgets part of Settings > Appearance: which widgets the session's view shows, in what order, and which
-/// start extended. The host's (`config.client.toml`, `[session] widgets`): each change writes the whole list to the
-/// device section in effect here (every device when none is yet), as the layout's choices are.
+/// Settings > Workspace's session widgets: which widgets the session's view shows, in what order, and which start
+/// extended. The host's (`config.client.toml`, `[session] widgets`): each change writes the whole list to the device
+/// section in effect here (every device when none is yet), as the layout's choices are. The list is one setting, so its
+/// scope is on the first row, which says how many show.
 struct WidgetChoice: View {
     let store: Store
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Section {
-            ForEach(SessionWidget.allCases) { widget in
-                let shown = list.widgets.firstIndex(of: widget)
-                LabeledContent {
-                    HStack(spacing: theme.space.s) {
-                        if let shown {
-                            Button("Move up", systemImage: "chevron.up") { write(list.moving(widget, by: -1)) }
-                                .buttonStyle(PitonButton(.glyph, role: .quiet))
-                                .disabled(shown == 0)
-                                .help("Move up")
-                            Button("Move down", systemImage: "chevron.down") { write(list.moving(widget, by: 1)) }
-                                .buttonStyle(PitonButton(.glyph, role: .quiet))
-                                .disabled(shown == list.entries.count - 1)
-                                .help("Move down")
-                        }
-                        if widget.extends {
-                            PitonSegmented(
-                                selection: extended(widget), options: [(false, "Default"), (true, "Extended")]
-                            )
-                            .fixedSize()
-                            .disabled(shown == nil)
-                        }
-                        Toggle(widget.title, isOn: shownBinding(widget))
-                            .labelsHidden()
-                            .toggleStyle(PitonToggle())
-                    }
-                } label: {
-                    Text(widget.title)
-                    Text(widget.detail)
+        if let setting = store.daemon?.setting(.client, SessionWidgetPreferences.key) {
+            PitonSection(placing: setting, store: store) {
+                PitonSettingRow<EmptyView, SettingReachMenu>(
+                    setting, store: store,
+                    trailing: .value("\(list.widgets.count) of \(SessionWidget.allCases.count) shown"))
+                ForEach(SessionWidget.allCases) { widget in
+                    PitonSettingRow(
+                        widget.title, description: widget.detail, trailing: .control(controls(widget)),
+                        scope: { Color.clear })
                 }
             }
-        } header: {
-            Text("Session Widgets")
         }
-        .disabled(store.daemon == nil)
+    }
+
+    private func controls(_ widget: SessionWidget) -> some View {
+        let shown = list.widgets.firstIndex(of: widget)
+        return HStack(spacing: theme.space.s) {
+            if let shown {
+                Button("Move up", systemImage: "chevron.up") { write(list.moving(widget, by: -1)) }
+                    .buttonStyle(PitonButton(.glyph, role: .quiet))
+                    .disabled(shown == 0)
+                    .help("Move up")
+                Button("Move down", systemImage: "chevron.down") { write(list.moving(widget, by: 1)) }
+                    .buttonStyle(PitonButton(.glyph, role: .quiet))
+                    .disabled(shown == list.entries.count - 1)
+                    .help("Move down")
+            }
+            if widget.extends {
+                PitonSegmented(
+                    selection: extended(widget), options: [(false, "Default"), (true, "Extended")]
+                )
+                .fixedSize()
+                .disabled(shown == nil)
+            }
+            Toggle(widget.title, isOn: shownBinding(widget))
+                .labelsHidden()
+                .toggleStyle(PitonToggle())
+        }
     }
 
     private var list: SessionWidgetList { SessionWidgetPreferences().widgets(store.daemon) }
