@@ -42,6 +42,8 @@ struct PitonApp: App {
                 Onboarding(role: connection.roleBinding, hostAddress: connection.hostAddressBinding)
             }
         }
+        // No title bar, as the main window: the sidebar's and the page's top rows sit under the traffic lights.
+        .windowStyle(.hiddenTitleBar)
         // The window follows MacSettings' fixed width; only its height resizes.
         .windowResizability(.contentSize)
         MenuBarExtra {

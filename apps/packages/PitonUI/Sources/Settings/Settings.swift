@@ -205,12 +205,24 @@ struct SettingsSplit<Content: View>: View {
     let anchors: (SettingsSection) -> [PageAnchor]
     @ViewBuilder let content: (SettingsSection, Binding<String?>) -> Content
     @State private var selection = SettingsSelection()
+    @Environment(\.theme) private var theme
 
     var body: some View {
         NavigationSplitView {
-            SettingsSidebar(sections: sections, anchors: anchors, selection: $selection)
-                .navigationSplitViewColumnWidth(sidebarWidth)
-                .toolbar(removing: .sidebarToggle)
+            VStack(spacing: 0) {
+                #if os(macOS)
+                    // The window has no title bar: the sidebar's top row is the traffic lights' room, and drags the
+                    // window.
+                    WindowHeader(trafficLights: true) { Spacer(minLength: 0) }
+                #endif
+                SettingsSidebar(sections: sections, anchors: anchors, selection: $selection)
+            }
+            .background(theme.surface(.base).ignoresSafeArea())
+            #if os(macOS)
+                .ignoresSafeArea(.container, edges: .top)
+            #endif
+            .navigationSplitViewColumnWidth(sidebarWidth)
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             NavigationStack {
                 content(selection.section, $selection.subsection)
@@ -218,6 +230,12 @@ struct SettingsSplit<Content: View>: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        #if os(macOS)
+            // No title and no toolbar band: the page draws its own title on the traffic lights' row.
+            .toolbar(removing: .title)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .background(TrafficLights())
+        #endif
     }
 }
 

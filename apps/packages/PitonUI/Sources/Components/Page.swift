@@ -77,16 +77,24 @@ struct PitonPage<Content: View>: View {
         .background(theme.surface(.base).ignoresSafeArea())
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+        #else
+            // The window has no title bar: the head's top row takes its place, under the traffic lights.
+            .ignoresSafeArea(.container, edges: .top)
         #endif
     }
 
     private func head(_ proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: theme.space.xs) {
-                Text(title)
-                    .font(theme.typography.content(.headline).weight(.semibold))
-                    .foregroundStyle(theme.text)
-                    .accessibilityAddTraits(.isHeader)
+                #if os(macOS)
+                    // The window has no title bar: the title sits on the traffic lights' row, which drags the window.
+                    WindowHeader {
+                        titleText
+                        Spacer(minLength: 0)
+                    }
+                #else
+                    titleText
+                #endif
                 if let lead {
                     Text(lead)
                         .font(theme.typography.content(.footnote))
@@ -112,11 +120,20 @@ struct PitonPage<Content: View>: View {
             .frame(maxWidth: Self.maxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, theme.space.xl)
-            .padding(.top, theme.space.l)
+            #if os(iOS)
+                .padding(.top, theme.space.l)
+            #endif
             .padding(.bottom, theme.space.m)
             PitonDivider().opacity(scrolled ? 1 : 0)
         }
         .background(theme.surface(.base))
+    }
+
+    private var titleText: some View {
+        Text(title)
+            .font(theme.typography.content(.headline).weight(.semibold))
+            .foregroundStyle(theme.text)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func scroll(to id: String, _ proxy: ScrollViewProxy) {
