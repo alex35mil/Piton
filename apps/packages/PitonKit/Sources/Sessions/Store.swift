@@ -1606,9 +1606,9 @@ public final class Store {
         chats.first { $0.scope == .app }
     }
 
-    /// The sidebar's order, which never follows state: projects by name; in each, the project's chat first with its
-    /// threads under it, then its own checkout's other sessions, new workers, and its workers by name; within each,
-    /// sessions in `order`. A project is listed while it has sessions or drafts, or when it's a favorite.
+    /// The sidebar lists projects by name. Each shows its chat with its threads, then drafts, then other sessions.
+    /// Threads and other sessions each run newest first by creation, regardless of state or checkout.
+    /// A project is listed while it has sessions or drafts, or when it's a favorite.
     public var projects: [ProjectGroup] {
         Self.group(sessions, drafts: drafts, groups: sessionGroups, chats: chats)
     }
@@ -1631,20 +1631,14 @@ public final class Store {
         let favorites = projectChats.filter { $0.value.favorite }.keys
         let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites)
         let groups = paths.map { path in
-            let all = byProject[path] ?? []
-            // Threads sit under the project's chat, newest first; sessions under their checkouts.
-            let threads = all.filter { $0.kind == .thread }.sorted(by: order)
-            let byCheckout = Dictionary(grouping: all.filter { $0.kind != .thread }, by: \.checkout)
-            let checkouts = byCheckout.map { checkout, sessions in
-                ProjectGroup.CheckoutGroup(checkout: checkout, sessions: sessions.sorted(by: order))
-            }
-            .sorted { a, b in a.checkout.order < b.checkout.order }
-            // Tuples compare left to right: the kind, then the name.
+            let all = (byProject[path] ?? []).sorted(by: order)
+            let threads = all.filter { $0.kind == .thread }
+            let sessions = all.filter { $0.kind != .thread }
             return ProjectGroup(
-                path: path, chat: projectChats[path], threads: threads, checkouts: checkouts,
+                path: path, chat: projectChats[path], threads: threads, sessions: sessions,
                 drafts: draftsByProject[path] ?? [],
                 rows: ProjectRow.rows(
-                    checkouts.flatMap(\.sessions),
+                    sessions,
                     // A group's sessions are one project's; one with only a chat is its chat's project's.
                     groups: sessionGroups.filter { ($0.project(chatsByID) ?? path) == path }, chats: chatsByID))
         }
@@ -1682,17 +1676,6 @@ struct KeptSessions: Sendable, Equatable {
         guard let index = sessions.firstIndex(of: session) else { return false }
         sessions.remove(at: index)
         return true
-    }
-}
-
-extension Checkout {
-    /// The source checkout first, then new workers, then workers by name.
-    var order: (Int, String) {
-        switch self {
-        case .source: (0, "")
-        case .newWorker: (1, "")
-        case .worker(let name): (2, name)
-        }
     }
 }
 
@@ -1750,44 +1733,24 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     }
 }
 
-/// A project's sessions: its threads (under its chat), and its sessions in its own checkout, in workers being created,
-/// and in each of its workers.
+/// A project's sidebar section: its chat and threads, drafts, then its other sessions.
 public struct ProjectGroup: Sendable, Hashable, Identifiable {
-    public struct CheckoutGroup: Sendable, Hashable, Identifiable {
-        public let checkout: Checkout
-        public let sessions: [SessionEntry]
-        public var id: Checkout { checkout }
-    }
-
     /// The project's checkout path.
     public let path: String
     /// The project's chat, its first row; nil when the daemon hasn't listed one.
     public let chat: ChatEntry?
     /// Its threads (sessions at the source), newest first by creation: under the project's chat.
     public let threads: [SessionEntry]
-    /// Its other sessions, by checkout.
-    public let checkouts: [CheckoutGroup]
+    /// Its other sessions, newest first by creation across all checkouts.
+    public let sessions: [SessionEntry]
     /// Its sessions not created yet, newest first.
     public let drafts: [Draft]
-    /// Its sessions as the list draws them: in the checkouts' order, a group's sessions together where its first one
-    /// would be, then the groups that hold only their chat.
+    /// The list gathers each group at its newest session's position, then appends groups with only a chat.
     public let rows: [ProjectRow]
-
-    public init(
-        path: String, chat: ChatEntry? = nil, threads: [SessionEntry] = [], checkouts: [CheckoutGroup],
-        drafts: [Draft], rows: [ProjectRow]? = nil
-    ) {
-        self.path = path
-        self.chat = chat
-        self.threads = threads
-        self.checkouts = checkouts
-        self.drafts = drafts
-        self.rows = rows ?? checkouts.flatMap(\.sessions).map(ProjectRow.session)
-    }
 
     public var id: String { path }
     public var name: String { URL(fileURLWithPath: path).lastPathComponent }
-    public var sessionCount: Int { threads.count + checkouts.reduce(0) { $0 + $1.sessions.count } + drafts.count }
+    public var sessionCount: Int { threads.count + sessions.count + drafts.count }
 
     /// The project's chat with the threads `shown` keeps under it, as the list's rows: the chat's row heads them with
     /// the groups' rails, as a parent's chat heads its Tasks. Its row alone, with no rail, when none is shown; nothing
@@ -1805,7 +1768,7 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
 
     /// Its sessions waiting on the user, by why: its header's badges, since the order doesn't show them.
     public var waiting: Waiting {
-        (threads + checkouts.flatMap(\.sessions)).reduce(into: Waiting()) { counts, session in
+        (threads + sessions).reduce(into: Waiting()) { counts, session in
             switch session.waitReason {
             case .needsInput?: counts.needsInput += 1
             case .failed?: counts.failed += 1

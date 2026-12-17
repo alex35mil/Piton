@@ -1446,10 +1446,10 @@ arrive out of request order.
 A session's `project` is its source checkout, and its `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (not createdyet), or `{kind: "worker", name}` for a worker `<repo>.workers/<name>`. The daemon decides it the way it does for the
 sandbox (the worker's `agent.source` git config, accepted only for the `<repo>.workers/<name>` layout next to
 `<repo>`), so clients never parse folder names: a repository whose own name ends in `.workers` stays a project. The
-apps group the session list by project, in an order that never follows state, so a row moves only when sessions are
-added or removed: projects by name; under each, its drafts (sessions not created yet), then the project's own
-checkout, then new workers, then its workers by name; within each, sessions newest first by creation (session keys
-increase with creation time). Its stopped sessions fold under one row. Since the order doesn't show what needs the
+apps list projects by name. Each project shows its chat and threads, then its drafts (sessions not created yet),
+then its other sessions. Threads and other sessions each appear newest first by creation (session keys increase
+with creation time). Neither state nor checkout affects that order, so creating a worker moves neither the session
+nor its parent group. Stopped sessions fold under one row. Since the order doesn't show what needs the
 user, each project's header has one pill per reason, each in its status dot's color and shown only above zero: the
 sessions needing input (warning) and the failed ones (danger); then its session count and its menu (New Session,
 History) under a `…`. An icon-only control (`PitonButton`'s `.glyph`) has the same hit room on all four sides of its
