@@ -2466,14 +2466,16 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
   default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
   checks every path and kind).
-- **Who owns a chord** (`ClientDevice.owner(of:)`): the system's (⌘Tab, ⌘Space, screenshots, ⌃ + arrows on the Mac)
-  reach no app, so a binding on one isn't bound. The standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
+- **Who owns a chord** (`ClientDevice.owner(of:)`): on the Mac no chord is the system's. A shortcut macOS or another
+  app holds (⌘Tab, Spotlight, screenshots, Mission Control, a launcher's hotkey) never reaches the app, so the
+  recorder can't catch it; a key that reaches the recorder is free, whatever macOS's defaults are, and is saved. The
+  standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
   the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
   sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
   removing it gives the key back. Open Gates' default, ⇧⌘G, takes Find Previous (Piton has no Find). The window's
   own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
-  iOS, where the window's shortcuts are registered with the system, text editing's keys stay the system's. Shortcuts
-  the user defined in System Settings aren't read.
+  iOS, where the window's shortcuts are registered with the system, ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and text
+  editing's keys stay the system's, so a binding on one isn't bound. System Settings' shortcuts aren't read.
 - **Command palette** (⌘P; a toolbar button on iOS): a picker over what can run on the focus path it was opened
   from, each action a row with every shortcut it has there as keycaps; ↩ (`command_palette.run_command`) runs it.
 - **Pickers** (`PitonPicker`, its state `PickerModel` in PitonKit): a search field over sectioned two-line rows,
