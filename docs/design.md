@@ -794,7 +794,7 @@ The `view` protocol's requests:
   Task is refused (`not_a_parent`).
 - `chat.send {chat, message_id, text, mode?, draft?}`: the first message creates the session (`{session}`, or
   `{trust_needed}`); later ones resume a stopped session, rotate after the gap (only before a prompt to an idle
-  session), and send with `mode` as in `session.send` (`{session, sent}`). The apps send every message of a chat's
+  session), and send with `mode` as in `session.send` (`{session, sent}`, `sent` that send's reply, with its point). The apps send every message of a chat's
   session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
 - `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
@@ -1244,9 +1244,10 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 `switch_session`/`new_session`/`fork`/`clone` and successful compactions, and kept current from the event stream.
 
 - **Items** (flat list, conversation order, each with a daemon-assigned `id`):
-  - `user {content, delivery?}`: pi's content (string or blocks). `delivery` (`steer`, `follow_up`) says how a message
-    from the queue ("The queue") was sent: the view tags the user message that starts after a hand-off with its lane.
-    pi persists no such mark, so it's there only for messages this view saw delivered.
+  - `user {content, delivery?, message_id?}`: pi's content (string or blocks). `delivery` (`steer`, `follow_up`) says
+    how a message from the queue ("The queue") was sent: the view tags the user message that starts after a hand-off
+    with its lane. `message_id` is the client's id of the `session.send` that started it ("Sent messages"). pi persists
+    neither, so they're there only for messages this view saw live (kept through rebuilds of the same conversation).
   - `assistant {content, streaming, stop_reason, error, model}`: pi's content blocks (`text`, `thinking`, `toolCall`).
   - `tool {call_id, message, name, kind, view?, status, preview, truncated, started_at?, duration_ms?, summary?,
     actions}`: one per tool call, `message` = the assistant item that made it. `preview` is the output's text tail (40 lines, 4 KB);
@@ -1316,7 +1317,7 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 - **State:** `status` (`idle`, `working`, `needs_input`, `stopping`), workspace, runtime, session id/file/name, `title`
   (name, else the first line of the first user message), `model` (`{provider, id, name, thinking}`: the levels it
   supports), `thinking_level`, `queue` (`{messages: [{id, lane: steer|follow_up, text, images: [{image, mime_type}],
-  state: waiting|paused|editing|sending, sendable}]}`, `sendable` when Send Now applies (the agent idle, the message waiting or paused), see "The queue"; images come by `session.image`), `run` (`{verb, doing?}`, the active verb while a run works,
+  state: waiting|paused|editing|sending, sendable, message_id?}]}`, `sendable` when Send Now applies (the agent idle, the message waiting or paused), `message_id` the `session.send` it came from, see "The queue"; images come by `session.image`), `arriving` (the `message_id`s of sends pi has or is preparing that the view doesn't show yet; left out when none, see "Sent messages"), `run` (`{verb, doing?}`, the active verb while a run works,
   the same on every client, and what it's doing now: `{type: thinking}`, `{type: writing}`, or `{type: tool, name}`,
   from the newest running call, else the streaming message's newest block), `compaction` (`{reason: manual|threshold|overflow}`, from pi's `compaction_start` until
   its `compaction_end`: the apps show it at the history's end, over the run's verb, since pi refuses a manual
@@ -1368,7 +1369,8 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   it as it was. Either way the box gets back what it had, and when the agent is idle what's next goes at once, as it
   would have when the run ended. One message at a time per session.
 - **Each message's state:** `waiting`, `paused`, `editing`, or `sending` (handed over, until its user message starts;
-  that message's item says how it was queued, `delivery`). A change to one that's gone or with pi is refused with a
+  that message's item says how it was queued, `delivery`). A message a native client sent carries that send's
+  `message_id` ("Sent messages"). A change to one that's gone or with pi is refused with a
   code: `already_sent`, `sending`, `being_edited`, `other_editing`.
 - **Attached clients (pi.nvim)** get the queue as pi's `queue_update` records, made by the daemon whenever it changes
   and kept in the replay; pi's own `queue_update`s are dropped. Their `clear_queue` is answered by the daemon with
@@ -1377,6 +1379,27 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   own doesn't. An extension's queued custom messages (`sendMessage` with `deliverAs`) still go through pi's queue.
 - **Other agents' messages** wait in the state database, not here, and go at a boundary where the user's queue has
   nothing to hand over ("Messages between agents").
+
+#### Sent messages
+
+A client draws a sent message where it will land, until the view shows it there, so nothing moves when it arrives
+("Lost replies" for the outbox). pi answers `prompt` before the events it causes, and the queue extension's `add`
+reaches the daemon in no set order with that answer (`docs/pi-findings.md`), so the `session.send` reply alone can't say
+whether the view shows the message yet. The session tracks each send from the moment it writes it to pi
+(`cli/src/session/arrivals.rs`):
+
+- It **lands** at the first live user message, or the first queue `add`, whose text matches it (the same text, the text
+  with pi's image hints after a blank line, or any text for a `/` command, which pi expands). That user item or queue
+  entry carries its `message_id`.
+- Until then the state lists it in `arriving`. It leaves without landing when pi refuses it, when pi answers `handled`
+  while no run may be active (an extension command ran), when the run it started settles without it, or, answered
+  `handled` during a run (taken by the queue extension, or a command), at the queue's second turn or run-end boundary
+  after it, or the settled one. A run may be active from pi's `started` answer to any prompt, before its `agent_start`
+  arrives. A conversation change forgets them.
+- The `session.send` reply carries the view's point (`view`, `seq`) once the state shows the send (arriving, or
+  landed). A client keeps the message until its view has its tagged item or queue entry, or reached that point without
+  listing it, or is another view. The view's changes can reach the client before the reply: a message its view shows
+  is never drawn as pending, even while it waits for its reply.
 
 ### The `view` protocol
 
@@ -1433,7 +1456,7 @@ arrive out of request order.
 | `session.file_review {session, dialog}` | `{path, language?, diff}`: a pending file review's diff, highlighted. `diff` is `{kind: "files", lines}` (each `{kind: "same", old, new, runs}`, `{kind: "removed", old, runs}`, `{kind: "added", new, runs}`, or `{kind: "gap", lines}`) or `{kind: "hunks", hunks: [{removed, added}]}`, each side `{lines}`. Refused when the dialog isn't pending or isn't a file review. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as `session.file_review`: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
 | `code.highlight {language?, code}` | `{language?, lines}`: `code` as lines of runs `{text, meaning?}`; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
-| `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"). `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
+| `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"), and what it becomes carries it (see "Sent messages"). The reply adds `view` and `seq`: the view's point whose state shows the message. `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
 | `session.abort {session}` | `{}` |
 | `queue.remove {session, message}`, `queue.switch {session, message}`, `queue.send {session, message}` | `{}`, or `{refused: {code}, message}` when it can't (`already_sent`, `sending`, `being_edited`). Switch moves it to the other lane's end; send sends it now, only while the agent is idle (a run of its own, which releases what an abort kept); while it works it's refused (`agent_working`), since the message goes at its boundary anyway. See "The queue" |
 | `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | `{draft}`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes); `null` when empty. `{refused: {code}, message}` as above, or `other_editing` |
@@ -1949,12 +1972,15 @@ tap on the line), and "Connected" shows for 2 s after a problem. A tap on the ch
 attempt and its error, when the next try is, what waits on this device, and Reconnect now (`wake(.user)`). A Mac host's
 words name its daemon ("Daemon not running · retrying in 8 s"), and it never shows no network.
 
-A box shows its session's unsent messages (not the queue: those the host has) in a tray at its top, "Not sent" while
-the link is down, "Sending" while it goes, or refused with the reason; once the host has one, it shows in the
-conversation. Edit takes one back into the empty box, with its images (still in its draft), and Delete drops it with
-them; both only for a message the host can't have: never written to a connection (recorded on the device before each
-write), or refused. One whose send went out and whose reply was lost goes again. A box's refusals and "Updated from
-another device" float just above it, over the conversation, instead of in its controls row.
+A sent message shows at once where it will land in the conversation, as the card it becomes, dimmed: the next user
+message when the agent was idle as it was sent, else the next card under "Queued". Its header has a spinner while it
+goes, "Not sent" while the link is down, or "Refused" with the reason under its text. It stays, also after the host
+took it, until the conversation shows the item or queue entry it became ("Sent messages"), which takes its place with
+no change in height. Its menu (and the Mac's right-click) has Edit, which takes it back into the empty box with its
+images (still in its draft), Delete, which drops it with them, and Retry for a refused one: Edit and Delete only for a
+message the host can't have, never written to a connection (recorded on the device before each write), or refused. One
+whose send went out and whose reply was lost says it may have reached the agent, and goes again. A box's refusals and
+"Updated from another device" float just above it, over the conversation, instead of in its controls row.
 
 What the host hasn't confirmed is one queue in the store (`Sessions/UnsentWork.swift`), in the order the user made it:
 messages, images added to or removed from a box, and a box's text (the last save of each). It's delivered oldest
@@ -2709,7 +2735,7 @@ app leaves the foreground (iOS, in a background task) or quits (the Mac app wait
 main thread, and the newest always wins. Answered entries leave the file, and an empty queue removes the folder. A
 file that doesn't decode or has another version is moved aside with its images, and the app starts with none. There's
 no host check: session keys are never reused, so a kept message for a session the host doesn't have is refused and
-stays in its box's tray, not sent, for Retry or Delete.
+stays in its conversation, refused, for Retry or Delete.
 
 #### A new or second Mac
 

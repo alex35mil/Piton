@@ -113,6 +113,7 @@ mod tests {
             timestamp: None,
             content: json!("hi"),
             delivery: None,
+            message_id: None,
         }
     }
 

@@ -111,8 +111,12 @@ public final class Store {
     /// and a box's text. Kept on the device (`unsent`), and delivered oldest first whenever the link is connected.
     public private(set) var unsentWork = UnsentWork()
     /// Messages not yet confirmed by the daemon, oldest first. A message leaves the outbox when the daemon accepts it
-    /// (it then appears in the conversation); see `send`.
+    /// (and stays pending until its conversation shows it, `landing`); see `send`.
     public var outbox: [Outgoing] { unsentWork.messages }
+    /// Messages the daemon took that their conversations don't show yet. Not kept on the device: the daemon has them.
+    private var landing = LandingMessages()
+    /// Each pending message's text as Markdown, by id: parsed once, not as a view redraws.
+    @ObservationIgnored private var pendingMarkdown: [String: MarkdownDocument] = [:]
     /// Prompt boxes' text saves the host hasn't answered, the last one per draft key; see `saveDraft`.
     var unsavedDrafts: [UnsavedDraft] { unsentWork.texts }
     /// Writes the unsent work to the device, off the main thread.
@@ -493,6 +497,7 @@ public final class Store {
         for message in outbox where message.session == session && message.state == .sending {
             unsentWork.update(message: message.id) { $0.state = .failed("the session ended") }
         }
+        landing.forget(session)
         persist()
     }
 
@@ -523,6 +528,10 @@ public final class Store {
         public let draft: String?
         /// The ids of the images that go with it, from the box's draft: what Delete removes.
         public let images: [String]
+        /// Unix milliseconds of when the user sent it: the time its pending card shows.
+        public let at: Int64
+        /// Where it shows until its conversation does (`PendingMessage`).
+        public let place: Place
         public internal(set) var state: State
         /// Whether a send of it may have been written to a connection: set and kept on the device before the write. A
         /// written message whose reply was lost may have reached pi, so it can't be taken back (`withdraw`).
@@ -530,7 +539,8 @@ public final class Store {
 
         public init(
             id: String, session: SessionKey, route: Route = .session, text: String, mode: SendMode, draft: String?,
-            images: [String], state: State = .sending, written: Bool = false
+            images: [String], at: Int64 = 0, place: Place = .conversation, state: State = .sending,
+            written: Bool = false
         ) {
             self.id = id
             self.session = session
@@ -539,8 +549,19 @@ public final class Store {
             self.mode = mode
             self.draft = draft
             self.images = images
+            self.at = at
+            self.place = place
             self.state = state
             self.written = written
+        }
+
+        /// Where a sent message shows until its conversation does: decided when it's sent, and kept, so it doesn't move
+        /// as the agent's status changes on its way (a run starts before its user message comes).
+        public enum Place: Sendable, Equatable, Codable {
+            /// The conversation's next message: the agent was idle.
+            case conversation
+            /// The queue's next message: the agent was working.
+            case queue
         }
 
         /// Whether the user can take it back (`Store.withdraw`): the host can't have it, because no send of it was ever
@@ -566,6 +587,32 @@ public final class Store {
         outbox.filter { $0.session == session }
     }
 
+    /// The messages sent to `session` that its conversation doesn't show yet, oldest first: what the daemon took and its
+    /// view is still bringing, then the outbox's. One the conversation shows already goes, whatever stage it's at: the
+    /// view's changes can reach the app before the daemon's reply to the send, and the item and its pending card would
+    /// both show until the reply came.
+    public func pending(for session: SessionKey) -> [PendingMessage] {
+        let landing = landing.messages(for: session).map { ($0, PendingMessage.Stage.landing) }
+        let unsent = outbox(for: session).map { ($0, PendingMessage.Stage.unsent) }
+        let model = models[session]
+        return (landing + unsent)
+            .filter { message, _ in !(model?.shows(sent: message.id) ?? false) }
+            .map { message, stage in
+                PendingMessage(message: message, stage: stage, markdown: markdown(of: message))
+            }
+    }
+
+    private func markdown(of message: Outgoing) -> MarkdownDocument? {
+        guard !message.text.isEmpty else { return nil }
+        if let kept = pendingMarkdown[message.id] { return kept }
+        let document = MarkdownDocument(message.text, streaming: false, breaks: .hard)
+        pendingMarkdown[message.id] = document
+        // Only what's pending stays: the rest went with its message.
+        let pending = Set(outbox.map(\.id)).union(landing.bySession.values.flatMap { $0.map(\.message.id) })
+        pendingMarkdown = pendingMarkdown.filter { pending.contains($0.key) }
+        return document
+    }
+
     /// Sends a message. It waits in the outbox until the daemon confirms it. When the connection drops before the
     /// reply, the message may or may not have reached pi: it's sent again with the same id after reconnecting, and the
     /// daemon passes it on only if it hadn't.
@@ -578,7 +625,7 @@ public final class Store {
     ) {
         let message = Outgoing(
             id: UUID().uuidString, session: session, route: route(of: session), text: text, mode: mode, draft: draft,
-            images: images)
+            images: images, at: Int64(clamping: at), place: place(of: session))
         unsentWork.send(message, at: at)
         diagnostics.record(
             "outbox.queued message=\(message.id) session=\(session) mode=\(mode.rawValue)", detail: .info)
@@ -587,6 +634,22 @@ public final class Store {
         Task { [weak self] in
             await written.value
             self?.deliverOutbox()
+        }
+    }
+
+    /// Where a message sent to `session` now lands: the queue while the agent works, or while an earlier message is on
+    /// its way into the conversation (it starts a run, so pi queues this one); else the conversation.
+    private func place(of session: SessionKey) -> Outgoing.Place {
+        let ahead = pending(for: session).contains { $0.message.place == .conversation }
+        return isWorking(session) || ahead ? .queue : .conversation
+    }
+
+    /// Whether `session`'s agent is working, as its view's state says (else its list entry): a message sent now waits
+    /// in the queue.
+    public func isWorking(_ session: SessionKey) -> Bool {
+        switch models[session]?.state?.status ?? entry(session)?.live?.status ?? .idle {
+        case .working, .needsInput: true
+        case .idle, .stopping: false
         }
     }
 
@@ -670,7 +733,16 @@ public final class Store {
         let outcome: Delivery
         var kept: Draft?
         do {
-            kept = try await send(entry, over: connection)
+            switch try await send(entry, over: connection) {
+            case .draft(let draft): kept = draft
+            case .message(let session, let point?):
+                // Taken: it stays where it shows until its session's view shows it (`LandingMessages`).
+                if case .message(let message) = entry {
+                    landing.took(message, session: session, at: point)
+                    if let model = models[session] { _ = landing.settle(with: model) }
+                }
+            case .message(_, nil), .done: break
+            }
             outcome = .taken
         } catch let error as Connection.RequestError where error.isLost {
             outcome = .lost(error)
@@ -724,9 +796,18 @@ public final class Store {
         }
     }
 
-    /// Sends one entry over `connection`; a text save's reply is the draft as the host keeps it.
-    @discardableResult
-    private func send(_ entry: UnsentEntry, over connection: Connection) async throws -> Draft? {
+    /// What the host answered an unsent entry.
+    private enum Answered {
+        /// A text save: the draft as the host keeps it.
+        case draft(Draft?)
+        /// A message: the session it went to (a chat's may be newer), and the view's point that shows it; none when
+        /// it created the chat's session, or was saved as an edit of a queued message.
+        case message(SessionKey, ResumePoint?)
+        case done
+    }
+
+    /// Sends one entry over `connection`.
+    private func send(_ entry: UnsentEntry, over connection: Connection) async throws -> Answered {
         switch entry {
         case .message(let message):
             // Recorded as maybe with pi before it goes, so a kill or a lost reply can't let the user take it back.
@@ -736,16 +817,23 @@ public final class Store {
             }
             switch message.route {
             case .session:
-                try await connection.sendMessage(
+                let sent = try await connection.sendMessage(
                     message.session, text: message.text, mode: message.mode, id: message.id, draft: message.draft)
+                switch sent {
+                case .delivered(let point): return .message(message.session, point)
+                case .edited: return .message(message.session, nil)
+                }
             case .chat(let chat):
-                _ = try await connection.sendToChat(
+                let sent = try await connection.sendToChat(
                     chat, messageID: message.id, text: message.text, mode: message.mode, draft: message.draft)
+                switch sent {
+                case .session(let session, let point): return .message(session, point)
+                case .trustNeeded: return .message(message.session, nil)
+                }
             }
-            return nil
         case .text(let draft):
-            return try await connection.saveDraft(
-                key: draft.key, target: draft.target, text: draft.text, at: draft.at)
+            return .draft(
+                try await connection.saveDraft(key: draft.key, target: draft.target, text: draft.text, at: draft.at))
         case .attach(let image):
             guard let data = await writer.image(image.id) ?? images[image.id] else {
                 // Its data is gone (a failed write, then a relaunch): nothing to send.
@@ -759,11 +847,11 @@ public final class Store {
                 at: image.at)
             images[image.id] = nil
             tell(image.id, .attached(draft.images))
-            return nil
+            return .done
         case .detach(let draft, let image):
             let kept = try await connection.detachImage(key: draft, image: image)
             tell("detach:\(image)", .removed(kept?.images))
-            return nil
+            return .done
         }
     }
 
@@ -1542,6 +1630,9 @@ public final class Store {
             }
             models[model.session] = model
             watchFailures[model.session] = nil
+            if landing.settle(with: model) {
+                diagnostics.record("outbox.landed session=\(model.session)", detail: .info)
+            }
         case .daemon(let state):
             daemon = state
             // The host's shared client preferences, for starting offline.
