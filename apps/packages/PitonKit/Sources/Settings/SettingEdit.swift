@@ -1,7 +1,8 @@
 import Foundation
 
 extension SettingValueType {
-    /// A setting's value as editable text: lists one item per line; a map one `key = value` per line.
+    /// A setting's value as text, to show it: lists one item per line; a map one `key = value` per line; a list item
+    /// with options by its name.
     public func text(_ value: JSON) -> String {
         switch value {
         case .array(let items): items.map(Self.scalar).joined(separator: "\n")
@@ -12,58 +13,22 @@ extension SettingValueType {
         }
     }
 
-    /// The edited text as a value for `settings.set`. Empty text resets to the default (`.null`) for every type; nil
-    /// when the text isn't a value of this type.
+    /// Edited text as a value for `settings.set`, for the types edited in a text field (text, numbers, durations).
+    /// Empty text resets to the default (`.null`); nil when the text isn't a value of this type, or the type isn't
+    /// edited as text (lists and maps have their own editors).
     public func parse(_ input: String) -> JSON? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .null }
-        let lines = trimmed.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
         switch self {
         case .text: return .string(trimmed)
         case .integer(let min, let max, _, _):
             return Int64(trimmed).flatMap { (Int64(min)...Int64(max)).contains($0) ? JSON.integer($0) : nil }
         case .duration(let never):
             return (never && trimmed == "never") || Self.isDuration(trimmed) ? .string(trimmed) : nil
-        case .textList: return .array(lines.map(JSON.string))
         case .bool: return ["true": JSON.bool(true), "false": .bool(false)][trimmed]
-        case .choice(let options): return options.contains(trimmed) ? .string(trimmed) : nil
-        case .choiceList(let options):
-            return lines.allSatisfy(options.contains) ? .array(lines.map(JSON.string)) : nil
-        case .map(let values):
-            var rows: [MapRow] = []
-            for line in lines {
-                // The last ` = ` splits: a key (a path, a host) never holds one, a value never does.
-                guard let split = line.range(of: " = ", options: .backwards) else { return nil }
-                rows.append(
-                    MapRow(
-                        key: String(line[..<split.lowerBound]).trimmingCharacters(in: .whitespaces),
-                        value: String(line[split.upperBound...]).trimmingCharacters(in: .whitespaces)))
-            }
-            return Self.mapValue(rows, values: values)
-        // Not text: Settings > Appearance edits it with its own control.
-        case .sessionWidgets: return nil
+        case .choice(let options): return options.contains { $0.name == trimmed } ? .string(trimmed) : nil
+        case .textList, .choiceList, .map, .sessionWidgets: return nil
         }
-    }
-
-    /// A map's rows as a value for `settings.set`: rows with an empty key are skipped; nil when a value isn't one of
-    /// `values` or a key repeats. No rows resets it (`.null`).
-    public static func mapValue(_ rows: [MapRow], values: [String]) -> JSON? {
-        var map: [String: JSON] = [:]
-        for row in rows {
-            let key = row.key.trimmingCharacters(in: .whitespaces)
-            if key.isEmpty { continue }
-            guard values.contains(row.value), map[key] == nil else { return nil }
-            map[key] = .string(row.value)
-        }
-        return map.isEmpty ? .null : .object(map)
-    }
-
-    /// A map value as rows, sorted by key.
-    public static func mapRows(_ value: JSON) -> [MapRow] {
-        guard case .object(let map) = value else { return [] }
-        return map.keys.sorted().map { MapRow(key: $0, value: map[$0]?.string ?? "") }
     }
 
     /// A positive whole number and one unit (`ms`, `s`, `m`, `h`), as the daemon's host file takes it. Its own
@@ -82,25 +47,8 @@ extension SettingValueType {
         case .number(let n): String(n)
         case .bool(let b): String(b)
         case .null: ""
-        case .array, .object: String(describing: value)
+        case .object(let table): table["name"]?.string ?? String(describing: value)
+        case .array: String(describing: value)
         }
-    }
-}
-
-/// One row of a map setting: a key (a path, a host, a service name) and its value.
-public struct MapRow: Sendable, Hashable, Identifiable {
-    public let id = UUID()
-    public var key: String
-    public var value: String
-
-    public init(key: String, value: String) {
-        self.key = key
-        self.value = value
-    }
-
-    public static func == (a: MapRow, b: MapRow) -> Bool { a.key == b.key && a.value == b.value }
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(key)
-        hasher.combine(value)
     }
 }

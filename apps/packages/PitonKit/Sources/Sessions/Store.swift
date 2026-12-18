@@ -913,7 +913,7 @@ public final class Store {
     public func sectionInEffect(for key: String) -> DeviceSection {
         switch daemon?.setting(.client, key)?.location {
         case .devices(_, let section): section ?? .default
-        case .file, nil: .default
+        case .file, .entries, nil: .default
         }
     }
 
@@ -922,6 +922,23 @@ public final class Store {
     ) async -> Bool {
         do {
             let state = try await require().setSetting(scope, key, to: value, target: target)
+            daemon = state
+            ClientPreferences().cache(state)
+            settingsProblem = nil
+            return true
+        } catch {
+            settingsProblem = SettingsProblem(key: key, message: String(describing: error))
+            return false
+        }
+    }
+
+    /// Changes one entry of a per-entry setting in its file (see `Request.settingsEntry`).
+    @discardableResult
+    public func changeSettingEntry(
+        _ scope: SettingScope, _ key: String, entry: String, file: SettingPlacement, change: SettingEntryChange
+    ) async -> Bool {
+        do {
+            let state = try await require().changeSettingEntry(scope, key, entry: entry, file: file, change: change)
             daemon = state
             ClientPreferences().cache(state)
             settingsProblem = nil

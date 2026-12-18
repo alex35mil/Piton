@@ -4200,7 +4200,10 @@ mod tests {
                         default: crate::logging::Mode::Info,
                     },
                     settings: {
-                        use crate::apps::{AppliesInfo, SettingInfo, SettingLocation, SettingPlace, SettingsSection, ValueType};
+                        use crate::apps::{
+                            AppliesInfo, SettingEffectiveOption, SettingEntryInfo, SettingInfo, SettingLocation, SettingOptionSource,
+                            SettingOverridden, SettingPlace, SettingsSection, ValueType,
+                        };
                         use crate::config::{DeviceSection, Scope, Sharing};
                         let setting = |scope, key, value, placement, value_type, applies, editable| SettingInfo {
                             key,
@@ -4217,13 +4220,19 @@ mod tests {
                         };
                         vec![
                             setting(Scope::Host, "keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
-                            setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList, AppliesInfo::Live, true),
+                            setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole }, AppliesInfo::Live, true),
                             setting(
                                 Scope::Host,
                                 "debugging.log_level",
                                 json!("info"),
                                 None,
-                                ValueType::Choice { options: &["info", "debug"] },
+                                ValueType::Choice {
+                                    options: {
+                                        const LEVELS: [crate::config::Choice; 2] =
+                                            [crate::config::Choice::plain("info"), crate::config::Choice::described("debug", "Every request")];
+                                        &LEVELS
+                                    },
+                                },
                                 AppliesInfo::Live,
                                 true,
                             ),
@@ -4256,7 +4265,86 @@ mod tests {
                                 },
                                 ..setting(Scope::Client, "appearance.dark_palette", json!("midnight"), None, ValueType::Text, AppliesInfo::Live, true)
                             },
-                            setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList, AppliesInfo::Live, true),
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![SettingEntryInfo {
+                                        entry: ".build".into(),
+                                        value: json!(".build"),
+                                        placement: Sharing::Shared,
+                                        overridden: SettingOverridden::No,
+                                        options: Vec::new(),
+                                    }],
+                                },
+                                ..setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList { merge: crate::apps::SettingMerge::PerEntry }, AppliesInfo::Live, true)
+                            },
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![
+                                        SettingEntryInfo {
+                                            entry: "~/x".into(),
+                                            value: json!("write"),
+                                            placement: Sharing::Local,
+                                            overridden: SettingOverridden::No,
+                                            options: Vec::new(),
+                                        },
+                                        SettingEntryInfo {
+                                            entry: "~/x".into(),
+                                            value: json!("read"),
+                                            placement: Sharing::Shared,
+                                            overridden: SettingOverridden::Whole,
+                                            options: Vec::new(),
+                                        },
+                                    ],
+                                },
+                                ..setting(
+                                    Scope::Project,
+                                    "sandbox.filesystem",
+                                    json!({ "~/x": "write" }),
+                                    None,
+                                    ValueType::Map { values: &crate::config::FileAccess::CHOICES, placeholder: "~/path" },
+                                    AppliesInfo::Live,
+                                    true,
+                                )
+                            },
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![
+                                        SettingEntryInfo {
+                                            entry: "pi-claude-code".into(),
+                                            value: json!({ "name": "pi-claude-code", "login": "token" }),
+                                            placement: Sharing::Local,
+                                            overridden: SettingOverridden::No,
+                                            options: vec![SettingEffectiveOption {
+                                                key: "login",
+                                                set: Some("token".into()),
+                                                value: "token".into(),
+                                                source: SettingOptionSource::Local,
+                                            }],
+                                        },
+                                        SettingEntryInfo {
+                                            entry: "pi-claude-code".into(),
+                                            value: json!({ "name": "pi-claude-code", "login": "keychain" }),
+                                            placement: Sharing::Shared,
+                                            overridden: SettingOverridden::Options { keys: vec!["login".into()] },
+                                            options: vec![SettingEffectiveOption {
+                                                key: "login",
+                                                set: Some("keychain".into()),
+                                                value: "token".into(),
+                                                source: SettingOptionSource::Local,
+                                            }],
+                                        },
+                                    ],
+                                },
+                                ..setting(
+                                    Scope::Project,
+                                    "sandbox.presets",
+                                    json!([{ "name": "pi-claude-code", "login": "token" }]),
+                                    None,
+                                    ValueType::ChoiceList { choices: &crate::config::Preset::CHOICES },
+                                    AppliesInfo::Live,
+                                    true,
+                                )
+                            },
                             SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
                                 place: SettingPlace { section: SettingsSection::Connection, subsection: "Remote Access", advanced: false },

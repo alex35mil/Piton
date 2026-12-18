@@ -331,7 +331,7 @@ fn write_with(
 }
 
 /// The file a write replaces: a symlink's final target, so the link stays a link.
-fn link_target(path: &Path) -> Result<PathBuf, EditError> {
+pub(super) fn link_target(path: &Path) -> Result<PathBuf, EditError> {
     match std::fs::canonicalize(path) {
         Ok(target) => Ok(target),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -350,7 +350,7 @@ fn link_target(path: &Path) -> Result<PathBuf, EditError> {
 }
 
 /// Replaces `target` atomically (a temporary file in its folder, then a rename), keeping its permissions.
-fn replace(target: &Path, text: &str) -> Result<(), EditError> {
+pub(super) fn replace(target: &Path, text: &str) -> Result<(), EditError> {
     let io = |path: &Path, source| EditError::Io {
         path: path.to_path_buf(),
         source,
@@ -375,7 +375,7 @@ fn replace(target: &Path, text: &str) -> Result<(), EditError> {
     })
 }
 
-fn read(path: &Path) -> Result<Option<String>, EditError> {
+pub(super) fn read(path: &Path) -> Result<Option<String>, EditError> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -386,14 +386,14 @@ fn read(path: &Path) -> Result<Option<String>, EditError> {
     }
 }
 
-fn document(text: &str, path: &Path) -> Result<DocumentMut, EditError> {
+pub(super) fn document(text: &str, path: &Path) -> Result<DocumentMut, EditError> {
     text.parse().map_err(|e: toml_edit::TomlError| EditError::Parse {
         path: path.to_path_buf(),
         reason: e.to_string(),
     })
 }
 
-fn get<'a>(doc: &'a DocumentMut, key: &[&str]) -> Option<&'a Item> {
+pub(super) fn get<'a>(doc: &'a DocumentMut, key: &[&str]) -> Option<&'a Item> {
     let mut item = doc.as_item();
     for part in key {
         item = item.get(part)?;
@@ -401,7 +401,7 @@ fn get<'a>(doc: &'a DocumentMut, key: &[&str]) -> Option<&'a Item> {
     (!item.is_none()).then_some(item)
 }
 
-fn insert(doc: &mut DocumentMut, key: &[&str], value: Item, path: &Path) -> Result<(), EditError> {
+pub(super) fn insert(doc: &mut DocumentMut, key: &[&str], value: Item, path: &Path) -> Result<(), EditError> {
     let Some((last, tables)) = key.split_last() else {
         return Ok(());
     };
@@ -446,7 +446,7 @@ fn insert(doc: &mut DocumentMut, key: &[&str], value: Item, path: &Path) -> Resu
 }
 
 /// Removes `key`, and the tables it leaves empty. Whether anything was removed.
-fn remove(doc: &mut DocumentMut, key: &[&str]) -> bool {
+pub(super) fn remove(doc: &mut DocumentMut, key: &[&str]) -> bool {
     fn remove_in(table: &mut Table, key: &[&str]) -> bool {
         match key {
             [] => false,

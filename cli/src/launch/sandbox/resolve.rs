@@ -1250,32 +1250,25 @@ impl Grants {
             );
         }
 
-        // Booleans: the nearest file's value, else the base layer's `true`.
-        let preset_listen = presets.iter().find_map(|(preset, from)| {
-            policy::preset_grants(preset)
-                .allow_tcp_listening
-                .then(|| preset_source(preset, from))
-        });
-        let base_listen = entries
-            .allow_tcp_listening
-            .then(|| profile_source("allow_tcp_listening"))
-            .or(preset_listen);
+        // Booleans: the nearest file's value, else what the profile or a preset opens (`policy::switch_base`).
+        let base = |switch, key: &str| match policy::switch_base(switch, profile, &presets, |(preset, _)| preset) {
+            policy::SwitchBase::Profile => Some(profile_source(key)),
+            policy::SwitchBase::Preset((preset, from)) => Some(preset_source(preset, from)),
+            policy::SwitchBase::Closed => None,
+        };
+        let base_listen = base(policy::Switch::TcpListening, "allow_tcp_listening");
         let listen = match boolean(&settings.allow_tcp_listening, "allow_tcp_listening", base_listen) {
             Some((true, source)) => Listen::Open { source },
             Some((false, source)) => Listen::Denied { source },
             None => Listen::Closed,
         };
-        let base_apps = entries
-            .allow_launching_apps
-            .then(|| profile_source("allow_launching_apps"));
+        let base_apps = base(policy::Switch::LaunchingApps, "allow_launching_apps");
         let (apps, apps_open) = match boolean(&settings.allow_launching_apps, "allow_launching_apps", base_apps) {
             Some((true, source)) => (Apps::Open { source: source.clone() }, Some(source)),
             Some((false, source)) => (Apps::Denied { source }, None),
             None => (Apps::Closed, None),
         };
-        let base_git = entries
-            .allow_git_control_files
-            .then(|| profile_source("allow_git_control_files"));
+        let base_git = base(policy::Switch::GitControlFiles, "allow_git_control_files");
         let git_control = match boolean(&settings.allow_git_control_files, "allow_git_control_files", base_git) {
             Some((true, source)) => Some(source),
             Some((false, _)) | None => None,

@@ -13,7 +13,8 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls,
   filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), badges, keycaps, shortcut fields
   (`PitonShortcutField`), settings pages (`PitonPage`), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
-  settings rows (`PitonSettingRow`), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
+  settings rows (`PitonSettingRow`), list and map editors (`PitonListEditor`, `PitonMapEditor`: entries on a nested
+  panel, each row's own scope), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
   `ActionHandler.dialog`, a sheet's over its content), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,
   spacing, corners, and borders come from the theme (`@Environment(\.theme)`), never literals. Surfaces are levels

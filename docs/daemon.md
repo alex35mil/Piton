@@ -1203,7 +1203,8 @@ Hooks run in the sandbox either way.
 sandbox, so an agent can run a script it wrote on the host (`open x.command`).
 
 A preset is its name, or a table with its name and options (`{ name = "pi-claude-code", login = "keychain" }`); a
-nearer file's options win one by one. The apps show a preset list with options read-only: edit it in the file. No
+nearer file's options win one by one. Settings lists a row per preset and file, each option a select that writes only
+that file's entry (Not Set leaves it to the other file or the default). No
 preset lets the sandbox write what the host runs or trusts (installed tools, `~/.cargo/bin`, rustup's toolchains,
 mise's trusted configs). The `mise` preset writes mise's cache and its install bookkeeping; `mise install` itself is
 asked about when the sandbox blocks it (below), or granted per command.

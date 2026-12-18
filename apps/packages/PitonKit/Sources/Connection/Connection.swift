@@ -265,6 +265,16 @@ public actor Connection {
             as: DaemonState.self)
     }
 
+    /// Changes one entry of a per-entry setting in its file (see `Request.settingsEntry`); returns the new state.
+    @discardableResult
+    public func changeSettingEntry(
+        _ scope: SettingScope, _ key: String, entry: String, file: SettingPlacement, change: SettingEntryChange
+    ) async throws -> DaemonState {
+        try decode(
+            try await send(.settingsEntry(scope: scope, key: key, entry: entry, file: file, change: change))["state"],
+            as: DaemonState.self)
+    }
+
     /// Changes bindings in the client file's keymap blocks, in one write; returns the new state.
     @discardableResult
     public func editKeyboard(_ edits: [KeymapBlockEdit]) async throws -> DaemonState {

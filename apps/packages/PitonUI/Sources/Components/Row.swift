@@ -37,6 +37,8 @@ enum RowText {
 struct PitonRow<Trailing: View>: View {
     let title: String
     var subtitle: String?
+    /// What it does, in words, under the title (and subtitle): the content font, wrapping.
+    var description: String?
     var systemImage: String?
     var accessories: [RowAccessory]
     var selected: Bool
@@ -52,12 +54,13 @@ struct PitonRow<Trailing: View>: View {
     @Environment(\.theme) private var theme
 
     init(
-        _ title: String, subtitle: String? = nil, systemImage: String? = nil, accessories: [RowAccessory] = [],
-        selected: Bool = false, highlight: [String.Index] = [], subtitleHighlight: [String.Index] = [],
-        @ViewBuilder trailing: @escaping () -> Trailing
+        _ title: String, subtitle: String? = nil, description: String? = nil, systemImage: String? = nil,
+        accessories: [RowAccessory] = [], selected: Bool = false, highlight: [String.Index] = [],
+        subtitleHighlight: [String.Index] = [], @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.description = description
         self.systemImage = systemImage
         self.accessories = accessories
         self.selected = selected
@@ -107,6 +110,12 @@ struct PitonRow<Trailing: View>: View {
                         .foregroundStyle(theme.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                }
+                if let description {
+                    Text(description)
+                        .font(theme.typography.content(text.subtitle))
+                        .foregroundStyle(theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: theme.space.s)

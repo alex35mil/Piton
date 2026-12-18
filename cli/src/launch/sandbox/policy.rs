@@ -371,6 +371,54 @@ pub const APP_SERVICES: &[&str] = &[
     "com.apple.coreservices.quarantine-resolver",
 ];
 
+/// One of `[sandbox]`'s three switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    TcpListening,
+    GitControlFiles,
+    LaunchingApps,
+}
+
+/// What opens a switch before any file sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchBase<T> {
+    /// The profile's entries open it.
+    Profile,
+    /// A preset opens it (the first that does).
+    Preset(T),
+    Closed,
+}
+
+/// What opens `switch` when no file sets it: the profile's entries, else a preset among `presets` that opens it. The
+/// one decision both a launch (`resolve.rs`) and Settings' unset value use.
+pub fn switch_base<T>(
+    switch: Switch,
+    profile: Profile,
+    presets: &[T],
+    preset: impl Fn(&T) -> &Preset,
+) -> SwitchBase<&T> {
+    let entries = profile_entries(profile);
+    let (from_profile, from_presets) = match switch {
+        Switch::TcpListening => (entries.allow_tcp_listening, true),
+        Switch::GitControlFiles => (entries.allow_git_control_files, false),
+        Switch::LaunchingApps => (entries.allow_launching_apps, false),
+    };
+    if from_profile {
+        return SwitchBase::Profile;
+    }
+    let opens = |p: &Preset| match switch {
+        Switch::TcpListening => preset_grants(p).allow_tcp_listening,
+        Switch::GitControlFiles | Switch::LaunchingApps => false,
+    };
+    match from_presets
+        .then(|| presets.iter().find(|p| opens(preset(p))))
+        .flatten()
+    {
+        Some(p) => SwitchBase::Preset(p),
+        None => SwitchBase::Closed,
+    }
+}
+
 /// What a preset grants, as written (`~/...`): base-layer entries of the maps of the same names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PresetGrants {

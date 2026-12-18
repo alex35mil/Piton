@@ -74,8 +74,13 @@
         "value_type": {
           "kind": "choice",
           "options": [
-            "info",
-            "debug"
+            {
+              "name": "info"
+            },
+            {
+              "name": "debug",
+              "description": "Every request"
+            }
           ]
         },
         "applies": {
@@ -239,11 +244,184 @@
           ".build"
         ],
         "location": {
-          "kind": "file",
-          "placement": null
+          "kind": "entries",
+          "entries": [
+            {
+              "entry": ".build",
+              "value": ".build",
+              "placement": "shared",
+              "overridden": {
+                "kind": "no"
+              }
+            }
+          ]
         },
         "value_type": {
           "kind": "text_list"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "sessions",
+          "subsection": "Projects",
+          "advanced": false
+        },
+        "title": "Folders"
+      },
+      {
+        "key": "sandbox.filesystem",
+        "scope": "project",
+        "value": {
+          "~/x": "write"
+        },
+        "location": {
+          "kind": "entries",
+          "entries": [
+            {
+              "entry": "~/x",
+              "value": "write",
+              "placement": "local",
+              "overridden": {
+                "kind": "no"
+              }
+            },
+            {
+              "entry": "~/x",
+              "value": "read",
+              "placement": "shared",
+              "overridden": {
+                "kind": "whole"
+              }
+            }
+          ]
+        },
+        "value_type": {
+          "kind": "map",
+          "values": [
+            {
+              "name": "read",
+              "description": "Sessions can read and run it, not change it"
+            },
+            {
+              "name": "write",
+              "description": "Sessions can read and change it"
+            },
+            {
+              "name": "deny",
+              "description": "Sessions can't touch it, even where the profile allows"
+            }
+          ],
+          "placeholder": "~/path"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "sessions",
+          "subsection": "Projects",
+          "advanced": false
+        },
+        "title": "Folders"
+      },
+      {
+        "key": "sandbox.presets",
+        "scope": "project",
+        "value": [
+          {
+            "name": "pi-claude-code",
+            "login": "token"
+          }
+        ],
+        "location": {
+          "kind": "entries",
+          "entries": [
+            {
+              "entry": "pi-claude-code",
+              "value": {
+                "name": "pi-claude-code",
+                "login": "token"
+              },
+              "placement": "local",
+              "overridden": {
+                "kind": "no"
+              },
+              "options": [
+                {
+                  "key": "login",
+                  "set": "token",
+                  "value": "token",
+                  "source": "local"
+                }
+              ]
+            },
+            {
+              "entry": "pi-claude-code",
+              "value": {
+                "name": "pi-claude-code",
+                "login": "keychain"
+              },
+              "placement": "shared",
+              "overridden": {
+                "kind": "options",
+                "keys": [
+                  "login"
+                ]
+              },
+              "options": [
+                {
+                  "key": "login",
+                  "set": "keychain",
+                  "value": "token",
+                  "source": "local"
+                }
+              ]
+            }
+          ]
+        },
+        "value_type": {
+          "kind": "choice_list",
+          "choices": [
+            {
+              "name": "mise",
+              "description": "mise's cache and install bookkeeping, never its installed tools"
+            },
+            {
+              "name": "rust",
+              "description": "Cargo's registry and git checkouts, rustup's downloads"
+            },
+            {
+              "name": "node",
+              "description": "npm, pnpm, bun, and Yarn caches"
+            },
+            {
+              "name": "swift",
+              "description": "SwiftPM's caches, clang's module cache, Xcode's DerivedData"
+            },
+            {
+              "name": "pi-claude-code",
+              "description": "What Pi's Claude Code extension needs: its config folder, log cache, and local relay",
+              "options": [
+                {
+                  "key": "login",
+                  "title": "Login",
+                  "values": [
+                    {
+                      "name": "token",
+                      "description": "CLAUDE_CODE_OAUTH_TOKEN from claude setup-token"
+                    },
+                    {
+                      "name": "keychain",
+                      "description": "A claude auth login in the keychain; opens the keychain to the sandbox"
+                    }
+                  ],
+                  "default": "token"
+                }
+              ]
+            }
+          ]
         },
         "applies": {
           "kind": "live"
@@ -683,6 +861,8 @@
             "field.raised.border.color": "#E7EAED",
             "keycap.background": "#FBFCFC",
             "keycap.border.color": "#FBFCFC",
+            "keycap.overlay.background": "#14171A17",
+            "keycap.overlay.text.color": "#14171AA8",
             "keycap.text.color": "#14171A9C",
             "markdown.code.background": "#14171A1F",
             "menu.background": "#FFFFFF",
@@ -774,6 +954,8 @@
             "field.raised.border.color": "#08090A",
             "keycap.background": "#181A1F",
             "keycap.border.color": "#181A1F",
+            "keycap.overlay.background": "#FFFFFF17",
+            "keycap.overlay.text.color": "#FFFFFF94",
             "keycap.text.color": "#FFFFFF87",
             "markdown.code.background": "#FFFFFF1F",
             "menu.background": "#202428",

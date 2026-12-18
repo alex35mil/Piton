@@ -6,6 +6,8 @@ import SwiftUI
 struct PitonKeycap: View {
     let sequence: KeySequence
     @Environment(\.theme) private var theme
+    /// On an overlay (a picker, a menu, the palette), which is lighter, a keycap takes its overlay tokens.
+    @Environment(\.surfaceLevel) private var level
 
     init(_ sequence: KeySequence) {
         self.sequence = sequence
@@ -29,18 +31,39 @@ struct PitonKeycap: View {
                         // Square: as wide as tall, the symbol centered; a word (Esc, Space, F12) widens it.
                         Text(cap)
                             .font(theme.typography.data(.caption))
-                            .foregroundStyle(theme.color("keycap.text.color"))
+                            .foregroundStyle(text)
                             .padding(.horizontal, cap.count > 1 ? theme.length("keycap.padding.horizontal") : 0)
                             .frame(minWidth: side, minHeight: side)
-                            .pitonShape(
-                                .s, fill: theme.color("keycap.background"),
-                                border: theme.color("keycap.border.color"))
+                            .pitonShape(.s, fill: fill, border: border)
                     }
                 }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(KeyEquivalents.display(sequence))
+    }
+
+    private var fill: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.background")
+        case .overlay: theme.color("keycap.overlay.background")
+        }
+    }
+
+    /// Its outline: none on an overlay. Its fill there is translucent, so stroking the edge with the same color drew it
+    /// twice and showed a ring; clear draws nothing.
+    private var border: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.border.color")
+        case .overlay: .clear
+        }
+    }
+
+    private var text: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.text.color")
+        case .overlay: theme.color("keycap.overlay.text.color")
+        }
     }
 
     /// A keycap's side: the caption's line with room around it.

@@ -5,7 +5,10 @@
 use std::path::{Path, PathBuf};
 
 pub use super::edit::Placement;
-use super::edit::{Change, EditError, append_table, edited, item_from_json, write_changes};
+use super::{
+    edit::{Change, EditError, append_table, edited, item_from_json, write_changes},
+    entries::{EntryChange, EntryError, EntryShape, change_entry, entries},
+};
 use crate::config::{
     ConfigError,
     model::{
@@ -261,6 +264,52 @@ pub fn set_global(paths: &Paths, scope: Scope, change: &KeyChange, placement: Pl
     files.set(key, item.clone(), placement, &|text, path, sharing| {
         level.validate(text, path, sharing)
     })
+}
+
+/// Changes one entry of a map or list of a global pair, in the file `sharing` names only (and, for a move, the other
+/// one): see [`super::entries`].
+pub fn set_global_entry(
+    paths: &Paths,
+    scope: Scope,
+    key: &KeyPath,
+    shape: EntryShape,
+    entry: &str,
+    sharing: Sharing,
+    change: &EntryChange,
+) -> Result<(), EntryError> {
+    let level = WriteLevel::global(scope);
+    let files = level.files(paths);
+    let parts: Vec<&str> = key.parts().iter().map(String::as_str).collect();
+    change_entry(&files, &parts, shape, entry, sharing, change, &|text, path, sharing| {
+        level.validate(text, path, sharing)
+    })
+}
+
+/// The entries of `key` in each file of a global pair, shared first, each in its file's order. A file that can't be
+/// read or parsed has none (the settings list reports why from its own read).
+pub fn global_entries(
+    paths: &Paths,
+    scope: Scope,
+    key: &KeyPath,
+    shape: EntryShape,
+) -> Vec<(Sharing, String, serde_json::Value)> {
+    let parts: Vec<&str> = key.parts().iter().map(String::as_str).collect();
+    paths
+        .global_files(scope)
+        .paths()
+        .flat_map(|(sharing, path)| {
+            let doc = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok());
+            doc.map(|doc| {
+                entries(&doc, &parts, shape)
+                    .into_iter()
+                    .map(|(name, value)| (sharing, name, value))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+        })
+        .collect()
 }
 
 /// Changes as key parts and TOML items.

@@ -38,6 +38,12 @@ pub enum ViewRequest {
         #[serde(default)]
         section: Option<crate::config::DeviceSection>,
     },
+    /// Change one entry of a setting the global pair merges entry by entry (a `[sandbox]` map, `presets`,
+    /// `workers.skip`), in the file `file` names only: `{kind: "set", value}` (a map key's value, or the list item:
+    /// its name or a table with its name and options), `{kind: "rename", to}`, `{kind: "remove"}`, or `{kind: "move"}`
+    /// (to the other file). Replies with the new daemon state.
+    #[serde(rename = "settings.entry")]
+    SettingsEntry(crate::apps::SettingEntryRequest),
     /// Change bindings in the client file's `[[keyboard.shortcuts]]` blocks, in one write: every edit lands, or none.
     /// Each edit names its block's `context` and `device`, and which block: `"last"` (the last with exactly those, or
     /// a new one at the end) or `{"at": index}` (that block, which must still have exactly those). Each change sets a

@@ -40,7 +40,7 @@ struct SettingReachMenu: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(Self.name(reach.current))
+        .pitonTooltip(Self.name(reach.current))
         .accessibilityLabel("Applies to: \(Self.name(reach.current))")
         .disabled(saving || !setting.editable)
         .onGeometryChange(for: CGRect.self) {
@@ -155,7 +155,7 @@ struct SettingReachMenu: View {
         }
     }
 
-    private static func detail(_ source: SettingReach.Source) -> String? {
+    static func detail(_ source: SettingReach.Source) -> String? {
         switch source {
         case .unset: nil
         case .file(.shared): "In the file your dotfiles keep"
@@ -166,16 +166,80 @@ struct SettingReachMenu: View {
     }
 }
 
-extension PitonSettingRow where Scope == SettingReachMenu {
-    /// A setting's row: its title, description, warning, and pending restart from the daemon, with its scope.
-    /// `description` replaces the daemon's when the row knows more (what keep-awake is doing now).
-    init(_ setting: Setting, store: Store, description: String? = nil, trailing: SettingTrailing<Control>) {
+/// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (globe) or
+/// Local (house), and a menu to move the entry to the other file. `move` is nil when it can't move (the other file has
+/// the same entry).
+struct EntryReachMenu: View {
+    let title: String
+    let placement: SettingPlacement
+    let move: (SettingPlacement) -> (() -> Void)?
+    @State private var frame: CGRect = .zero
+    @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        let source = SettingReach.Source.file(placement)
+        Button(action: show) {
+            SettingReachMenu.symbol(source).view(size: theme.typography.points(.settings(.text)))
+                .foregroundStyle(placement == .local ? theme.warning.fg : theme.dim)
+                .frame(width: PitonSettingRow<EmptyView, EmptyView>.scopeWidth, height: 24)
+                .background {
+                    if placement == .local {
+                        PitonShape(.s, in: theme).fill(theme.warning.fg.opacity(0.14))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pitonTooltip(SettingReachMenu.name(source))
+        .accessibilityLabel("\(title) applies to: \(SettingReachMenu.name(source))")
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            frame = $0
+        }
+    }
+
+    private func show() {
+        let entries = [SettingPlacement.shared, .local].map { file in
+            let source = SettingReach.Source.file(file)
+            let run = file == placement ? nil : move(file)
+            return MenuEntry(
+                id: file.rawValue, title: SettingReachMenu.name(source),
+                subtitle: run == nil && file != placement ? "Already set there" : SettingReachMenu.detail(source),
+                systemImage: SettingReachMenu.systemImage(source), section: "Applies To", chosen: file == placement,
+                run: {
+                    actions.menu = nil
+                    run?()
+                })
+        }
+        let list = PitonMenuList(
+            entries: entries, title: title, search: .never, width: .fitting(min: 220, max: 340),
+            close: { actions.menu = nil })
+        actions.menu = WindowMenu(anchor: frame, side: .below, content: AnyView(list))
+    }
+}
+
+/// The notes under a setting's label: its warning and a pending restart, from the daemon.
+struct SettingRowNotes {
+    let notes: [SettingNote]
+
+    init(_ setting: Setting) {
         var notes: [SettingNote] = []
         if let warning = setting.warning { notes.append(.warning(warning)) }
         switch setting.applies {
         case .restart(pending: true): notes.append(.restartPending)
         case .restart(pending: false), .live: break
         }
+        self.notes = notes
+    }
+}
+
+extension PitonSettingRow where Scope == SettingReachMenu {
+    /// A setting's row: its title, description, warning, and pending restart from the daemon, with its scope.
+    /// `description` replaces the daemon's when the row knows more (what keep-awake is doing now).
+    init(_ setting: Setting, store: Store, description: String? = nil, trailing: SettingTrailing<Control>) {
+        let notes = SettingRowNotes(setting).notes
         let elsewhere = SettingReach(setting, on: ClientDevice.current).elsewhere.map {
             (symbol: SettingReachMenu.symbol(.section($0.section)), value: setting.valueType.text($0.value))
         }

@@ -886,6 +886,13 @@ pub static TOKENS: &[Token] = &[
         "A keycap's fill: a step over the raised surface, so it reads in a field and on a panel, without an outline.",
     ),
     token(
+        "keycap.overlay.background",
+        Color,
+        "\"{color.ink} @ 0.09\"",
+        "A keycap's fill on an overlay (a picker's footer, a menu, the command palette): a tint of the foreground over \
+         the surface, so it reads on the overlay and on a menu, in light and dark.",
+    ),
+    token(
         "keycap.border.color",
         Color,
         "\"{keycap.background}\"",
@@ -895,7 +902,13 @@ pub static TOKENS: &[Token] = &[
         "keycap.text.color",
         Color,
         "\"{color.text.tertiary}\"",
-        "A keycap's symbol.",
+        "A keycap's symbol on a page or a panel.",
+    ),
+    token(
+        "keycap.overlay.text.color",
+        Color,
+        "\"{color.text.secondary}\"",
+        "A keycap's symbol on an overlay, where the surface under it is lighter: a step brighter, so it stays readable.",
     ),
     // Sections: a settings section's panel of rows.
     token(

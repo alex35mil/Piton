@@ -11,6 +11,9 @@ public enum Request: Sendable, Hashable {
     /// Changes one setting of `scope`; `value: .null` returns it to the default (for a client setting, removes the
     /// section). `target` is a file for host and project settings, a device section for client ones.
     case settingsSet(scope: SettingScope, key: String, value: JSON, target: SettingTarget)
+    /// Changes one entry of a per-entry setting (a map, the presets, `workers.skip`), in the file `file` names only.
+    case settingsEntry(
+        scope: SettingScope, key: String, entry: String, file: SettingPlacement, change: SettingEntryChange)
     /// Changes bindings in the client file's keymap blocks, in one write: each edit to the last block with its context
     /// and device (appended when there's none), or to the block at an index.
     case keyboardEdit([KeymapBlockEdit])
@@ -130,7 +133,8 @@ public enum Request: Sendable, Hashable {
     var hasLargeReply: Bool {
         switch self {
         case .sessionImage, .draftImage: true
-        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .keyboardEdit, .daemonLogging,
+        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
+            .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
@@ -167,6 +171,19 @@ public enum Request: Sendable, Hashable {
             case .file(let local): if let local { fields["local"] = .bool(local) }
             case .section(let section): fields["section"] = .string(section.rawValue)
             }
+        case .settingsEntry(let scope, let key, let entry, let file, let change):
+            fields["type"] = .string("settings.entry")
+            fields["scope"] = .string(scope.rawValue)
+            fields["key"] = .string(key)
+            fields["entry"] = .string(entry)
+            fields["file"] = .string(file.rawValue)
+            fields["change"] =
+                switch change {
+                case .set(let value): .object(["kind": .string("set"), "value": value])
+                case .rename(let to): .object(["kind": .string("rename"), "to": .string(to)])
+                case .remove: .object(["kind": .string("remove")])
+                case .move: .object(["kind": .string("move")])
+                }
         case .keyboardEdit(let edits):
             fields["type"] = .string("keyboard.edit")
             fields["edits"] = .array(

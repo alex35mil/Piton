@@ -128,7 +128,7 @@ struct KeyboardRow: View {
             intent(.record(action, .add(action.context), anchor: addFrame))
         } label: {
             // In the same box as the row action, so the gaps on both sides of the field match.
-            RowActionIcon(symbol: "plus")
+            RowActionIcon(symbol: PitonRowAction.addSymbol)
         }
         .buttonStyle(.plain)
         .pitonTooltip("Add Shortcut", tap: .containerTaps)
@@ -201,10 +201,10 @@ struct KeyboardRow: View {
                 }
             let (symbol, title): (String, String) =
                 switch rowAction {
-                case .delete: ("xmark", "Delete")
+                case .delete: (PitonRowAction.removeSymbol, "Delete")
                 case .reset(let sequence):
                     (
-                        "arrow.counterclockwise",
+                        PitonRowAction.resetSymbol,
                         "Reset to default: \(KeyEquivalents.display(sequence))" + (changed ? "; \(deleteInstead)" : "")
                     )
                 }
@@ -229,13 +229,13 @@ struct KeyboardRow: View {
     private func swipe(_ shortcut: KeymapShortcut) -> SwipeAction? {
         switch shortcut.state {
         case .changed:
-            SwipeAction(title: "Delete", systemImage: "xmark") { intent(.delete(action, shortcut)) }
+            SwipeAction(title: "Delete", systemImage: PitonRowAction.removeSymbol) { intent(.delete(action, shortcut)) }
         case .untouched, .added, .turnedOff:
             nil
         }
     }
 
-    static let actionWidth: CGFloat = 26
+    static let actionWidth: CGFloat = PitonRowAction.size
 
     // MARK: Conflicts
 
@@ -289,25 +289,6 @@ struct KeyboardRow: View {
         .padding(.horizontal, theme.space.s)
         .padding(.vertical, theme.space.xs)
         .pitonShape(.s, fill: Role.warning.tint(theme))
-    }
-}
-
-/// A shortcut's row action as a neutral icon: the secondary color, brighter with a fill under the pointer.
-private struct RowActionIcon: View {
-    let symbol: String
-    @State private var hovered = false
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: theme.typography.points(.settings(.detail)), weight: .medium))
-            .foregroundStyle(hovered ? theme.text : theme.dim)
-            .frame(width: KeyboardRow.actionWidth, height: KeyboardRow.actionWidth)
-            .background(PitonShape(.s, in: theme).fill(hovered ? theme.color("row.hover.background") : .clear))
-            .contentShape(Rectangle())
-            #if os(macOS)
-                .onHover { hovered = $0 }
-            #endif
     }
 }
 
