@@ -140,13 +140,15 @@ struct PitonMenuList: View {
                     }
                 }
                 ScrollViewReader { proxy in
-                    FittedScroll(min: 0, max: listMax) {
+                    FittedScroll(min: 0, max: listMax, indicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                                 // A new group: a rule after the one before it, as far from the rows as their highlight is
                                 // from the menu's sides (`row.inset`), then its title.
                                 if index > 0, shown[index - 1].section != entry.section {
-                                    PitonDivider(weight: .separator).padding(.vertical, theme.length("row.inset"))
+                                    PitonDivider(weight: .separator)
+                                        .padding(.vertical, theme.length("row.inset"))
+                                        .padding(.horizontal, theme.length("row.inset"))
                                 }
                                 if let section = entry.section, index == 0 || shown[index - 1].section != section {
                                     SectionLabel(section)
@@ -180,6 +182,7 @@ struct PitonMenuList: View {
                 }
                 if searchable {
                     PitonDivider(weight: .separator)
+                        .padding(.horizontal, theme.length("row.inset"))
                     PitonSearchField(placeholder: "Search…", text: searchText, focus: $focus, equals: .field)
                         .onSubmit {
                             if shown.indices.contains(selected) { run(shown[selected]) }

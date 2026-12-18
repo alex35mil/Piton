@@ -6,11 +6,13 @@ import SwiftUI
 struct FittedScroll<Content: View>: View {
     var min: CGFloat
     var max: CGFloat
+    /// Whether a scroller shows beside it: a picker's and a menu's lists don't (their selection shows where you are).
+    var indicators: Bool = true
     @ViewBuilder var content: () -> Content
     @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: indicators) {
             content()
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height

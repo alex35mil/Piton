@@ -26,12 +26,12 @@ struct PitonKeycap: View {
                 }
                 HStack(spacing: 2) {
                     ForEach(Array(Self.caps(chord).enumerated()), id: \.offset) { _, cap in
+                        // Square: as wide as tall, the symbol centered; a word (Esc, Space, F12) widens it.
                         Text(cap)
                             .font(theme.typography.data(.caption))
                             .foregroundStyle(theme.color("keycap.text.color"))
-                            .frame(minWidth: theme.typography.sizes[.caption].map { $0 * 1.4 })
-                            .padding(.horizontal, theme.length("keycap.padding.horizontal"))
-                            .padding(.vertical, 1)
+                            .padding(.horizontal, cap.count > 1 ? theme.length("keycap.padding.horizontal") : 0)
+                            .frame(minWidth: side, minHeight: side)
                             .pitonShape(
                                 .s, fill: theme.color("keycap.background"),
                                 border: theme.color("keycap.border.color"))
@@ -42,6 +42,9 @@ struct PitonKeycap: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(KeyEquivalents.display(sequence))
     }
+
+    /// A keycap's side: the caption's line with room around it.
+    private var side: CGFloat { (theme.typography.sizes[.caption] ?? 11) * 1.75 }
 
     /// A chord's caps: each modifier, then the key.
     @MainActor

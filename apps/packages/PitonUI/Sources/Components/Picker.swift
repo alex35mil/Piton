@@ -79,10 +79,13 @@ struct PitonPicker: View {
             } action: {
                 fieldHeight = $0
             }
-            // The rule under the field is the progress line: it sweeps while the picker waits on the host.
+            // The rule under the field is the progress line: it sweeps while the picker waits on the host. It and the
+            // rule above the footer stop short of the sides, at the rows' inset, as a panel's lines between rows.
             PitonProgressBar(active: model.busy)
+                .padding(.horizontal, theme.length("row.inset"))
             content
             PitonDivider(weight: .separator)
+                .padding(.horizontal, theme.length("row.inset"))
             footer
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
@@ -153,7 +156,7 @@ struct PitonPicker: View {
         let inset = 2 * theme.length("row.inset")
         let rowsMin = metrics.height(rows: theme.number("picker.rows.min")) + inset
         ScrollViewReader { proxy in
-            FittedScroll(min: rowsMin, max: listMax(min: rowsMin)) {
+            FittedScroll(min: rowsMin, max: listMax(min: rowsMin), indicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if case .failed(let message) = model.page.status {
                         PitonBanner(message, role: .danger)

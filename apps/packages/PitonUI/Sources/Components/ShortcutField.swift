@@ -82,7 +82,7 @@ struct PitonShortcutField: View {
     /// Wide enough for a sequence of two chords and its context.
     static let width: CGFloat = 170
     /// The tallest it shows: a row of keycaps.
-    static let contentHeight: CGFloat = 20
+    static let contentHeight: CGFloat = 22
 
     private var tooltip: String? {
         if recording { return nil }
