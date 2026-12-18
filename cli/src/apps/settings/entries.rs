@@ -1,0 +1,330 @@
+//! A setting the global pair merges entry by entry (a `[sandbox]` map, the presets, `workers.skip`), listed and changed
+//! one entry at a time, each in the file that holds it. Writing such a value whole would copy one file's entries into
+//! the other and leave a removed entry in effect where the other file still sets it, so `settings.set` refuses it and
+//! `settings.entry` changes one entry of one file.
+//!
+//! A key in both files is two entries: a map's or `workers.skip`'s local one is in effect and the shared one is
+//! overridden whole. A preset in both files is one preset whose options come from the nearer file that sets each
+//! (`Preset::merge`), so only the options the local entry sets override the shared entry's.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{CatalogEntry, SetError, ValueType, catalog_entry, catalog_key};
+use crate::config::{EntryChange, EntryShape, ListChoice, Paths, Scope, Sharing};
+
+/// One entry of one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EntryInfo {
+    /// The map key, or the list item's name.
+    pub entry: String,
+    /// As the file writes it: a map's value, or the list item (its name, or a table with its name and options).
+    pub value: Value,
+    pub placement: Sharing,
+    pub overridden: Overridden,
+    /// A list item's options: each option of its choice, with the value in effect and where it comes from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<EffectiveOption>,
+}
+
+/// Whether a nearer entry overrides this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Overridden {
+    No,
+    /// The local file sets the same entry: this one isn't in effect.
+    Whole,
+    /// The local entry of the same preset sets these options.
+    Options {
+        keys: Vec<String>,
+    },
+}
+
+/// One option of a list item, as sessions get it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EffectiveOption {
+    pub key: &'static str,
+    /// What this entry sets, if it sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
+    /// The value in effect.
+    pub value: String,
+    pub source: OptionSource,
+}
+
+/// Where an option's value in effect comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionSource {
+    Shared,
+    Local,
+    Default,
+}
+
+/// Every entry of `entry`'s value in the global pair, local before shared for the same entry. `current` is the merged
+/// value, which a list's order follows.
+pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, current: &Value) -> Vec<EntryInfo> {
+    let found = crate::config::global_entries(paths, entry.scope, &catalog_key(entry.key), shape);
+    let choices: &[ListChoice] = match entry.value_type {
+        ValueType::ChoiceList { choices } => choices,
+        ValueType::Bool
+        | ValueType::Text
+        | ValueType::TextList { .. }
+        | ValueType::Integer { .. }
+        | ValueType::Duration { .. }
+        | ValueType::Choice { .. }
+        | ValueType::Map { .. }
+        | ValueType::SessionWidgets { .. } => &[],
+    };
+    let set_in = |sharing: Sharing, name: &str| {
+        found
+            .iter()
+            .find(|(s, n, _)| *s == sharing && n == name)
+            .map(|(_, _, v)| v)
+    };
+    // Names in order: a list's as merged, a map's by key.
+    let mut names: Vec<String> = match shape {
+        EntryShape::List => current
+            .as_array()
+            .map(|items| items.iter().filter_map(item_name).map(str::to_string).collect())
+            .unwrap_or_default(),
+        EntryShape::Map => Vec::new(),
+    };
+    for (_, name, _) in &found {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    if shape == EntryShape::Map {
+        names.sort();
+    }
+    let mut out = Vec::new();
+    for name in names {
+        let local = set_in(Sharing::Local, &name);
+        let shared = set_in(Sharing::Shared, &name);
+        let choice = choices.iter().find(|c| c.choice.name == name);
+        for (sharing, value) in [(Sharing::Local, local), (Sharing::Shared, shared)] {
+            let Some(value) = value else { continue };
+            let options = choice.map(|c| options(c, sharing, local, shared)).unwrap_or_default();
+            let overridden = match (sharing, local, choice) {
+                (Sharing::Local, _, _) | (Sharing::Shared, None, _) => Overridden::No,
+                (Sharing::Shared, Some(_), None) => Overridden::Whole,
+                (Sharing::Shared, Some(local), Some(choice)) => {
+                    let keys: Vec<String> = choice
+                        .options
+                        .iter()
+                        .filter(|o| option_value(local, o.key).is_some() && option_value(value, o.key).is_some())
+                        .map(|o| o.key.to_string())
+                        .collect();
+                    match keys.is_empty() {
+                        true => Overridden::No,
+                        false => Overridden::Options { keys },
+                    }
+                }
+            };
+            out.push(EntryInfo {
+                entry: name.clone(),
+                value: value.clone(),
+                placement: sharing,
+                overridden,
+                options,
+            });
+        }
+    }
+    out
+}
+
+/// A list item's name: the string, or a table's `name`.
+fn item_name(item: &Value) -> Option<&str> {
+    item.as_str().or_else(|| item.get("name").and_then(Value::as_str))
+}
+
+fn option_value<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+    item.get(key).and_then(Value::as_str)
+}
+
+/// Each option of `choice` for the entry in `sharing`: what it sets, and the value in effect, from the nearer file that
+/// sets it, else the default.
+fn options(
+    choice: &ListChoice,
+    sharing: Sharing,
+    local: Option<&Value>,
+    shared: Option<&Value>,
+) -> Vec<EffectiveOption> {
+    let this = match sharing {
+        Sharing::Local => local,
+        Sharing::Shared => shared,
+    };
+    choice
+        .options
+        .iter()
+        .map(|option| {
+            let (value, source) = match (
+                local.and_then(|v| option_value(v, option.key)),
+                shared.and_then(|v| option_value(v, option.key)),
+            ) {
+                (Some(v), _) => (v.to_string(), OptionSource::Local),
+                (None, Some(v)) => (v.to_string(), OptionSource::Shared),
+                (None, None) => (option.default.to_string(), OptionSource::Default),
+            };
+            EffectiveOption {
+                key: option.key,
+                set: this.and_then(|v| option_value(v, option.key)).map(str::to_string),
+                value,
+                source,
+            }
+        })
+        .collect()
+}
+
+/// `settings.entry`: one entry of a per-entry setting, in one file.
+#[derive(Debug, Clone, Deserialize)]
+pub struct EntryRequest {
+    pub scope: Scope,
+    pub key: String,
+    pub entry: String,
+    /// Where the entry is, or, for a new one, where it goes.
+    pub file: Sharing,
+    pub change: EntryChangeRequest,
+}
+
+/// What happens to the entry, as the apps send it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EntryChangeRequest {
+    Set { value: Value },
+    Rename { to: String },
+    Remove,
+    Move,
+}
+
+/// A checked entry change.
+#[derive(Debug)]
+pub struct EntryEdit {
+    scope: Scope,
+    key: &'static str,
+    shape: EntryShape,
+    entry: String,
+    file: Sharing,
+    change: EntryChange,
+}
+
+/// Checks an entry change: the key is a per-entry setting the apps may change, the entry's name and value have its
+/// type. The file's own check runs when it's written.
+pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
+    let entry = catalog_entry(request.scope, &request.key).ok_or_else(|| SetError::Unknown {
+        scope: request.scope,
+        key: request.key.clone(),
+    })?;
+    if !entry.editable {
+        return Err(SetError::NotEditable { key: entry.key });
+    }
+    let shape = entry.value_type.shape().ok_or(SetError::Whole { key: entry.key })?;
+    let wrong = |expected| SetError::WrongType {
+        key: entry.key,
+        expected,
+    };
+    let name_ok = |name: &str| !name.trim().is_empty() && name.trim() == name;
+    if !name_ok(&request.entry) {
+        return Err(wrong("an entry name with no surrounding spaces"));
+    }
+    let change = match request.change {
+        EntryChangeRequest::Set { value } => {
+            check_value(entry, &request.entry, &value)?;
+            EntryChange::Set(value)
+        }
+        EntryChangeRequest::Rename { to } => {
+            if !name_ok(&to) {
+                return Err(wrong("an entry name with no surrounding spaces"));
+            }
+            match entry.value_type {
+                // A preset is renamed by choosing another: its options are its own.
+                ValueType::ChoiceList { .. } => return Err(wrong("a new entry rather than a renamed preset")),
+                ValueType::Bool
+                | ValueType::Text
+                | ValueType::TextList { .. }
+                | ValueType::Integer { .. }
+                | ValueType::Duration { .. }
+                | ValueType::Choice { .. }
+                | ValueType::Map { .. }
+                | ValueType::SessionWidgets { .. } => {}
+            }
+            EntryChange::Rename(to)
+        }
+        EntryChangeRequest::Remove => EntryChange::Remove,
+        EntryChangeRequest::Move => EntryChange::Move,
+    };
+    Ok(EntryEdit {
+        scope: request.scope,
+        key: entry.key,
+        shape,
+        entry: request.entry,
+        file: request.file,
+        change,
+    })
+}
+
+/// A value for entry `name`: a map's value is one of its values; a list item is its name (a text list's, or a choice's
+/// with only valid options).
+fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), SetError> {
+    let (ok, expected) = match entry.value_type {
+        ValueType::Map { values, .. } => (
+            value.as_str().is_some_and(|v| values.iter().any(|c| c.name == v)),
+            "one of the listed values",
+        ),
+        ValueType::TextList { .. } => (value.as_str() == Some(name), "the item's text"),
+        ValueType::ChoiceList { choices } => (
+            choices
+                .iter()
+                .find(|c| c.choice.name == name)
+                .is_some_and(|choice| match value {
+                    Value::String(s) => s == name,
+                    Value::Object(table) => table.iter().all(|(k, v)| match k.as_str() {
+                        "name" => v.as_str() == Some(name),
+                        option => choice
+                            .option(option)
+                            .is_some_and(|o| v.as_str().is_some_and(|v| o.values.iter().any(|c| c.name == v))),
+                    }),
+                    Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => false,
+                }),
+            "a listed choice, by name or with its listed options",
+        ),
+        ValueType::Bool
+        | ValueType::Text
+        | ValueType::Integer { .. }
+        | ValueType::Duration { .. }
+        | ValueType::Choice { .. }
+        | ValueType::SessionWidgets { .. } => return Err(SetError::Whole { key: entry.key }),
+    };
+    match ok {
+        true => Ok(()),
+        false => Err(SetError::WrongType {
+            key: entry.key,
+            expected,
+        }),
+    }
+}
+
+/// Writes a checked entry change to its file (and, for a move, the other one).
+pub fn write_entry(paths: &Paths, edit: &EntryEdit) -> Result<(), SetError> {
+    crate::config::set_global_entry(
+        paths,
+        edit.scope,
+        &catalog_key(edit.key),
+        edit.shape,
+        &edit.entry,
+        edit.file,
+        &edit.change,
+    )?;
+    Ok(())
+}
+
+impl EntryEdit {
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+}

@@ -76,11 +76,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                     .frame(width: Self.scopeWidth)
             }
         }
-        .padding(.leading, theme.space.m)
-        .padding(.trailing, scope == nil ? theme.space.m : theme.space.xs)
-        .padding(.vertical, theme.space.s)
-        .frame(minHeight: theme.typography.points(.settings(.text)) * 2.75)
-        .contentShape(Rectangle())
+        .settingRowFrame()
     }
 
     private var label: some View {
@@ -106,24 +102,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                 .font(theme.typography.content(.settings(.detail)))
                 .foregroundStyle(theme.dim)
             }
-            ForEach(notes, id: \.self) { note in
-                switch note {
-                case .warning(let text):
-                    Label(text, systemImage: "exclamationmark.triangle")
-                        .font(theme.typography.content(.settings(.detail)))
-                        .foregroundStyle(theme.danger.fg)
-                        .fixedSize(horizontal: false, vertical: true)
-                case .restartPending:
-                    Text("Restart the daemon to apply")
-                        .font(theme.typography.content(.settings(.detail)))
-                        .foregroundStyle(theme.warning.fg)
-                case .note(let text, let role):
-                    Text(text)
-                        .font(theme.typography.content(.settings(.detail)))
-                        .foregroundStyle(role?.colors(theme).fg ?? theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            ForEach(notes, id: \.self) { SettingNoteView(note: $0) }
         }
     }
 
@@ -157,6 +136,53 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
 
     /// The scope column: an icon button's square.
     static var scopeWidth: CGFloat { 28 }
+}
+
+/// A note under a settings row's label, in its role's color.
+struct SettingNoteView: View {
+    let note: SettingNote
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch note {
+        case .warning(let text):
+            Label(text, systemImage: "exclamationmark.triangle")
+                .font(theme.typography.content(.settings(.detail)))
+                .foregroundStyle(theme.danger.fg)
+                .fixedSize(horizontal: false, vertical: true)
+        case .restartPending:
+            Text("Restart the daemon to apply")
+                .font(theme.typography.content(.settings(.detail)))
+                .foregroundStyle(theme.warning.fg)
+        case .note(let text, let role):
+            Text(text)
+                .font(theme.typography.content(.settings(.detail)))
+                .foregroundStyle(role?.colors(theme).fg ?? theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension View {
+    /// A settings row's margins and height: `PitonSettingRow`'s, and an editor's entry rows', so they line up in one
+    /// section.
+    func settingRowFrame() -> some View {
+        modifier(SettingRowFrame())
+    }
+}
+
+private struct SettingRowFrame: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            // The same margin on both sides, whatever ends the row (a scope, a row action, a control), so every
+            // settings surface (Keyboard's included) has one edge.
+            .padding(.horizontal, theme.space.m)
+            .padding(.vertical, theme.space.s)
+            .frame(minHeight: theme.typography.points(.settings(.text)) * 2.75)
+            .contentShape(Rectangle())
+    }
 }
 
 extension Theme {

@@ -8,19 +8,25 @@ enum BadgeLettering {
     case verbatim
 }
 
-/// A short label in a role's color on its tint: `host`, `sandbox`, a tracker reference, `draft`, a branch.
+/// A short label in a role's color on its tint: `host`, `sandbox`, a tracker reference, `draft`, a branch. `size` is its
+/// text's size: the label size by default; a badge that is a row's name (a preset in Settings) takes the row's.
 struct PitonBadge: View {
     let text: String
     var role: Role = .quiet
     var systemImage: String?
     var lettering: BadgeLettering = .label
+    var size: TextSize = .label
     @Environment(\.theme) private var theme
 
-    init(_ text: String, role: Role = .quiet, systemImage: String? = nil, lettering: BadgeLettering = .label) {
+    init(
+        _ text: String, role: Role = .quiet, systemImage: String? = nil, lettering: BadgeLettering = .label,
+        size: TextSize = .label
+    ) {
         self.text = text
         self.role = role
         self.systemImage = systemImage
         self.lettering = lettering
+        self.size = size
     }
 
     var body: some View {
@@ -28,13 +34,20 @@ struct PitonBadge: View {
             if let systemImage { Image(systemName: systemImage) }
             Text(text).lineLimit(1).truncationMode(.middle)
         }
-        .font(theme.typography.data(.label))
+        .font(theme.typography.data(size))
         .tracking(tracking)
         .textCase(textCase)
         .foregroundStyle(role.colors(theme).fg)
-        .padding(.horizontal, theme.space.xs + 2)
-        .padding(.vertical, 2)
+        // Its room grows with its text: the label size's 6 and 2 pt.
+        .padding(.horizontal, (theme.space.xs + 2) * scale)
+        .padding(.vertical, 2 * scale)
         .pitonShape(.s, fill: role.tint(theme), border: .clear, borderWidth: 0)
+    }
+
+    /// Its size against the label size.
+    private var scale: CGFloat {
+        let label = theme.typography.points(.label)
+        return label > 0 ? theme.typography.points(size) / label : 1
     }
 
     private var tracking: CGFloat {

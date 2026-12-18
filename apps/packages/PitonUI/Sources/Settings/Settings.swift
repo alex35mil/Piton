@@ -591,8 +591,11 @@ struct HostAddressSection: View {
             .frame(width: Self.width)
             .frame(minHeight: Self.minHeight)
             // Esc closes the window, as in System Settings. It arrives as the responder chain's cancel, so a field
-            // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first.
+            // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first. A key that
+            // reaches no focused view never becomes the chain's cancel (a list editor's draft field that took focus,
+            // then went away), so the window's own key monitor closes it too (`SettingsEscape`).
             .onExitCommand { dismiss() }
+            .background(SettingsEscape { dismiss() })
             .settingsOverlays(store)
             .pitonTheme(store.theme)
         }
@@ -607,6 +610,57 @@ struct HostAddressSection: View {
         private static let sidebarWidth: CGFloat = 215
         /// Tall enough for the sidebar's sections and a page's first subsections.
         private static let minHeight: CGFloat = 800
+    }
+
+    /// Esc closing the Settings window when nothing in it takes the key: no view has focus (a draft field that had it
+    /// went away), so `onExitCommand` never sees it. It runs after the focused view and any open menu (the window's
+    /// menu monitor and the views come first), and only when the key isn't handled: a field's own Esc still wins.
+    private struct SettingsEscape: NSViewRepresentable {
+        let close: () -> Void
+        /// The window's menus and dialogs (`SettingsOverlays`): Esc closes the topmost of them before the window.
+        @Environment(ActionHandler.self) private var actions
+
+        func makeNSView(context: Context) -> EscapeView {
+            let view = EscapeView()
+            view.close = close
+            view.modals = actions.modals
+            return view
+        }
+
+        func updateNSView(_ view: EscapeView, context: Context) {
+            view.close = close
+            view.modals = actions.modals
+        }
+
+        final class EscapeView: NSView {
+            var close: (() -> Void)?
+            var modals: ModalStack?
+            private var monitor: Any?
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                guard let window else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
+                    // Esc with no modifiers, in this window, while nothing in it holds focus: the window's own key.
+                    guard let self, let window, event.window === window, event.keyCode == 53,
+                        event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+                        window.firstResponder === window || window.firstResponder == nil
+                    else { return event }
+                    MainActor.assumeIsolated {
+                        if self.modals?.closeTop() != true { self.close?() }
+                    }
+                    return nil
+                }
+            }
+
+            override func removeFromSuperview() {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                super.removeFromSuperview()
+            }
+        }
     }
 #endif
 

@@ -23,15 +23,17 @@ use tokio::sync::{mpsc, oneshot};
 
 #[cfg(test)]
 pub use self::settings::{
-    AppliesInfo, CODE_FONT, Location as SettingLocation, Place as SettingPlace, Section as SettingsSection, TEXT_FONT,
-    ValueType,
+    AppliesInfo, CODE_FONT, EffectiveOption as SettingEffectiveOption, EntryInfo as SettingEntryInfo,
+    Location as SettingLocation, Merge as SettingMerge, OptionSource as SettingOptionSource,
+    Overridden as SettingOverridden, Place as SettingPlace, Section as SettingsSection, TEXT_FONT, ValueType,
 };
 pub use self::{
     protocol::{DaemonState, ModelsFor, ResumeTarget, SendModeWire, TrustDecisionWire, ViewEnvelope, ViewRequest},
     settings::{
-        Change as SettingChange, Destination as SettingDestination, SectionInfo as SettingsSectionInfo,
-        SetError as SettingError, SettingInfo, Snapshot as SettingsSnapshot, ThemeState, sections as settings_sections,
-        validate as validate_setting, write as write_setting,
+        Change as SettingChange, Destination as SettingDestination, EntryEdit as SettingEntryEdit,
+        EntryRequest as SettingEntryRequest, SectionInfo as SettingsSectionInfo, SetError as SettingError, SettingInfo,
+        Snapshot as SettingsSnapshot, ThemeState, sections as settings_sections, validate as validate_setting,
+        validate_entry as validate_setting_entry, write as write_setting, write_entry as write_setting_entry,
     },
     tailnet::{SelfNode, TailnetError, self_node as tailnet_self_node},
     websocket::serve_tailnet,
@@ -153,6 +155,27 @@ fn handle(
                         let destination = crate::apps::SettingDestination { local, section, device };
                         crate::apps::validate_setting(scope, &key, &value, destination)
                             .and_then(|change| daemon.set_app_setting(change))
+                            .map(|()| json!({"state": daemon.state(device)}))
+                            .map_err(|e| e.to_string())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                }
+                .boxed(),
+            )
+        }
+        ViewRequest::SettingsEntry(request) => {
+            crate::log!(
+                "view client {watcher}: set an entry of {} ({:?})",
+                request.key,
+                request.scope
+            );
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::apps::validate_setting_entry(request)
+                            .and_then(|edit| daemon.set_app_setting_entry(edit))
                             .map(|()| json!({"state": daemon.state(device)}))
                             .map_err(|e| e.to_string())
                     })

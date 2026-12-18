@@ -5,8 +5,10 @@ import SwiftUI
 struct MenuEntry: Identifiable {
     let id: String
     let title: String
-    /// A second line under the title (a model's `provider/id`); searched with it.
+    /// A second line under the title (a model's `provider/id`), in the data font; searched with it.
     var subtitle: String?
+    /// What it does, in words, under the title: wraps rather than truncates; searched too.
+    var description: String?
     var systemImage: String?
     var shortcut: KeySequence?
     var role: Role = .quiet
@@ -16,7 +18,7 @@ struct MenuEntry: Identifiable {
     let run: () -> Void
 
     /// What a search matches: the title, and the subtitle after it.
-    var searched: String { subtitle.map { "\(title) \($0)" } ?? title }
+    var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
 extension EnvironmentValues {
@@ -255,7 +257,10 @@ struct PitonMenuList: View {
 
     /// One entry as a row: its title, symbol, keycap, and check, in its role's color.
     private func row(_ entry: MenuEntry, selected: Bool) -> some View {
-        PitonRow(entry.title, subtitle: entry.subtitle, systemImage: entry.systemImage, selected: selected) {
+        PitonRow(
+            entry.title, subtitle: entry.subtitle, description: entry.description, systemImage: entry.systemImage,
+            selected: selected
+        ) {
             if let shortcut = entry.shortcut { PitonKeycap(shortcut) }
             if entry.chosen { MenuCheck() }
         }
@@ -346,6 +351,7 @@ private struct MenuSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.surfaceLevel, .overlay)
             .frame(width: width)
             .pitonShape(.m, fill: theme.color("menu.background"), border: theme.color("menu.border.color"))
             .compositingGroup()

@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// One value a select offers: its title, and an optional second line (a model's `provider/id`).
+/// One value a select offers: its title, an optional second line (a model's `provider/id`), and an optional sentence
+/// saying what it does.
 struct SelectOption<Value: Hashable>: Identifiable {
     let value: Value
     let title: String
     var subtitle: String?
+    var description: String?
     /// An inherited value may be highlighted even though choosing it pins an explicit value.
     var highlighted: Bool?
 
@@ -29,6 +31,13 @@ struct WindowMenu: Identifiable {
         case above, below
     }
 
+    /// Which side it asks for: one side always, or (`roomier`) the side of its control with more room (a select in the
+    /// middle of a page).
+    enum Placement {
+        case side(Side)
+        case roomier
+    }
+
     /// How it lines up with its control across: leading edges together (a select's options), or centered on it (a
     /// bubble pointing at it).
     enum Alignment {
@@ -37,7 +46,7 @@ struct WindowMenu: Identifiable {
 
     let id: UUID
     var anchor: CGRect
-    var side: Side = .above
+    var placement: Placement
     var alignment: Alignment = .leading
     let content: AnyView
     /// The keys it takes before the window's, when it has its own (a dialog stepping between pages).
@@ -48,9 +57,16 @@ struct WindowMenu: Identifiable {
         id: UUID = UUID(), anchor: CGRect, side: Side = .above, alignment: Alignment = .leading, content: AnyView,
         keys: (any MenuKeys)? = nil
     ) {
+        self.init(id: id, anchor: anchor, placement: .side(side), alignment: alignment, content: content, keys: keys)
+    }
+
+    init(
+        id: UUID = UUID(), anchor: CGRect, placement: Placement, alignment: Alignment = .leading, content: AnyView,
+        keys: (any MenuKeys)? = nil
+    ) {
         self.id = id
         self.anchor = anchor
-        self.side = side
+        self.placement = placement
         self.alignment = alignment
         self.content = content
         self.keys = keys
@@ -162,7 +178,7 @@ struct PitonSelect<Value: Hashable>: View {
     private func entries(_ options: [SelectOption<Value>]) -> [MenuEntry] {
         options.map { option in
             MenuEntry(
-                id: option.id, title: option.title, subtitle: option.subtitle,
+                id: option.id, title: option.title, subtitle: option.subtitle, description: option.description,
                 chosen: option.highlighted ?? (option.value == selection), run: { selection = option.value })
         }
     }
@@ -170,12 +186,15 @@ struct PitonSelect<Value: Hashable>: View {
     private func makeMenu() -> WindowMenu {
         switch options {
         case .given(let options):
-            let list = PitonMenuList(entries: entries(options), title: title, height: .select, close: close)
-            return WindowMenu(anchor: frame, content: AnyView(list))
+            // As wide as its widest option, never narrower than its control: a short list (Allow, Deny) stays small.
+            let list = PitonMenuList(
+                entries: entries(options), title: title, height: .select,
+                width: .fitting(min: max(frame.width, 160), max: 360), close: close)
+            return WindowMenu(anchor: frame, placement: .roomier, content: AnyView(list))
         case .loading:
-            return WindowMenu(anchor: frame, content: AnyView(MenuLoading(title: title)))
+            return WindowMenu(anchor: frame, placement: .roomier, content: AnyView(MenuLoading(title: title)))
         case .failed(let message):
-            return WindowMenu(anchor: frame, content: AnyView(MenuFailure(message: message)))
+            return WindowMenu(anchor: frame, placement: .roomier, content: AnyView(MenuFailure(message: message)))
         }
     }
 }
@@ -270,14 +289,16 @@ private struct WindowMenuLayer: View {
     private let margin: CGFloat = 8
     private let gap: CGFloat = 6
 
-    /// The side it opens on: the one asked for; for a centered bubble, the other side when it doesn't fit there.
+    /// The side it opens on: the one asked for (a centered bubble the other side when it doesn't fit there), or the
+    /// side with more room.
     private var side: WindowMenu.Side {
-        switch (menu.alignment, menu.side) {
-        case (.leading, _): return menu.side
-        case (.centered, .above):
-            return menu.anchor.minY - window.minY - gap - margin >= size.height ? .above : .below
-        case (.centered, .below):
-            return window.maxY - menu.anchor.maxY - gap - margin >= size.height ? .below : .above
+        let above = menu.anchor.minY - window.minY - gap - margin
+        let below = window.maxY - menu.anchor.maxY - gap - margin
+        switch (menu.alignment, menu.placement) {
+        case (.leading, .side(let side)): return side
+        case (.centered, .side(.above)): return above >= size.height ? .above : .below
+        case (.centered, .side(.below)): return below >= size.height ? .below : .above
+        case (.leading, .roomier), (.centered, .roomier): return above >= below ? .above : .below
         }
     }
 

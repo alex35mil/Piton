@@ -39,6 +39,7 @@ pub use self::read::resolve::{McpOrigin, McpServer};
 pub use self::{
     check::report::check,
     model::{
+        choice::{Choice, ListChoice},
         client::{
             AppearanceGroup, ColumnWidth, Device, DeviceSection, PerDevice, SessionCards, SessionWidget, SessionWidgets,
         },
@@ -77,7 +78,8 @@ pub use self::{
     },
     write::{
         edit::{EditError, Placement},
-        file::{ChangeReach, ConfigFile, KeyChange, KeyPath, WriteLevel, set_global},
+        entries::{EntryChange, EntryError, EntryShape},
+        file::{ChangeReach, ConfigFile, KeyChange, KeyPath, WriteLevel, global_entries, set_global, set_global_entry},
         keymap::{BindingChange, BindingEdit, BlockEdit, BlockTarget, edit_keymap},
     },
 };

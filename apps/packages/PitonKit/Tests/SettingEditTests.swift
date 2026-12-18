@@ -5,10 +5,9 @@ import Testing
 
 private let port = SettingValueType.integer(min: 1, max: 65535, step: 1, unit: nil)
 
-@Test func emptyTextResetsEveryType() {
+@Test func emptyTextResetsEveryTextType() {
     let types: [SettingValueType] = [
-        .bool, .text, .textList, port, .duration(never: true), .choice(options: ["a"]), .choiceList(options: ["a"]),
-        .map(values: ["allow", "deny"]), .sessionWidgets(names: ["work"]),
+        .bool, .text, port, .duration(never: true), .choice(options: [SettingChoice("a")]),
     ]
     for type in types {
         #expect(type.parse("  \n ") == .null, "\(type)")
@@ -23,13 +22,13 @@ private let port = SettingValueType.integer(min: 1, max: 65535, step: 1, unit: n
     // Outside its range.
     #expect(port.parse("0") == nil)
     #expect(port.parse("70000") == nil)
-    #expect(SettingValueType.textList.parse("~/a\n\n  ~/b ") == .array([.string("~/a"), .string("~/b")]))
-    let presets = SettingValueType.choiceList(options: ["rust", "swift"])
-    #expect(presets.parse("rust\n swift") == .array([.string("rust"), .string("swift")]))
-    #expect(presets.parse("rust\npython") == nil)
     #expect(SettingValueType.bool.parse("true") == .bool(true))
-    #expect(SettingValueType.choice(options: ["info", "debug"]).parse("debug") == .string("debug"))
-    #expect(SettingValueType.choice(options: ["info", "debug"]).parse("loud") == nil)
+    let levels = SettingValueType.choice(options: [SettingChoice("info"), SettingChoice("debug")])
+    #expect(levels.parse("debug") == .string("debug"))
+    #expect(levels.parse("loud") == nil)
+    // Lists and maps have their own editors: no text edits them.
+    #expect(SettingValueType.textList.parse("~/a") == nil)
+    #expect(SettingValueType.map(values: [SettingChoice("read")], placeholder: "").parse("~/a = read") == nil)
 }
 
 @Test func durationsParseInTheHostFilesGrammar() {
@@ -45,40 +44,39 @@ private let port = SettingValueType.integer(min: 1, max: 65535, step: 1, unit: n
     #expect(duration.text(.string("10m")) == "10m")
 }
 
-@Test func valuesShowAsEditableText() {
+@Test func valuesShowAsText() {
     #expect(SettingValueType.textList.text(.array([.string("~/a"), .string("~/b")])) == "~/a\n~/b")
     #expect(port.text(.integer(7357)) == "7357")
     #expect(SettingValueType.text.text(.null) == "")
-    // Text round-trips through parse.
-    let list: JSON = .array([.string("rust"), .string("swift")])
-    let presets = SettingValueType.choiceList(options: ["rust", "swift"])
-    #expect(presets.parse(presets.text(list)) == list)
+    let map: JSON = .object(["~/.cache/x": .string("write"), "~/secrets": .string("deny")])
+    #expect(SettingValueType.textList.text(map) == "~/.cache/x = write\n~/secrets = deny")
+    // A list item with options shows by its name.
+    let presets: JSON = .array([
+        .string("rust"), .object(["name": .string("pi-claude-code"), "login": .string("token")]),
+    ])
+    #expect(SettingValueType.textList.text(presets) == "rust\npi-claude-code")
 }
 
-@Test func mapsEditAsRows() {
-    let type = SettingValueType.map(values: ["read", "write", "deny"])
-    let value: JSON = .object(["~/.cache/x": .string("write"), "~/secrets": .string("deny")])
-    #expect(type.text(value) == "~/.cache/x = write\n~/secrets = deny")
-    #expect(type.parse(type.text(value)) == value)
-    #expect(type.parse("~/x = allow") == nil, "not one of the values")
-    #expect(type.parse("~/x") == nil, "no value")
-    let rows = SettingValueType.mapRows(value)
-    #expect(rows.map(\.key) == ["~/.cache/x", "~/secrets"])
-    #expect(SettingValueType.mapValue(rows, values: ["read", "write", "deny"]) == value)
-    // An empty key is a row being typed: skipped. A repeated key is refused.
+@Test func describedTypesDecodeFromTheDaemon() throws {
+    let map = try JSONDecoder().decode(
+        SettingValueType.self,
+        from: Data(
+            #"{"kind":"map","values":[{"name":"read","description":"Read"},{"name":"deny"}],"placeholder":"~/path"}"#
+                .utf8))
     #expect(
-        SettingValueType.mapValue(rows + [MapRow(key: " ", value: "read")], values: ["read", "write", "deny"])
-            == value)
-    #expect(
-        SettingValueType.mapValue(
-            [MapRow(key: "/a", value: "read"), MapRow(key: "/a", value: "deny")], values: ["read", "deny"]) == nil)
-    #expect(SettingValueType.mapValue([], values: ["read"]) == .null)
-}
-
-@Test func mapTypesDecodeFromTheDaemon() throws {
-    let data = Data(#"{"kind":"map","values":["allow","deny"]}"#.utf8)
-    let type = try JSONDecoder().decode(SettingValueType.self, from: data)
-    #expect(type == .map(values: ["allow", "deny"]))
-    let back = try JSONDecoder().decode(SettingValueType.self, from: try JSONEncoder().encode(type))
-    #expect(back == type)
+        map == .map(values: [SettingChoice("read", description: "Read"), SettingChoice("deny")], placeholder: "~/path"))
+    let list = try JSONDecoder().decode(
+        SettingValueType.self,
+        from: Data(
+            #"{"kind":"choice_list","choices":[{"name":"rust"},{"name":"pi-claude-code","options":[{"key":"login","title":"Login","values":[{"name":"token"},{"name":"keychain"}],"default":"token"}]}]}"#
+                .utf8))
+    guard case .choiceList(let choices) = list else {
+        Issue.record("\(list)")
+        return
+    }
+    #expect(choices.map(\.name) == ["rust", "pi-claude-code"])
+    #expect(choices[1].options.first?.default == "token")
+    for type in [map, list] {
+        #expect(try JSONDecoder().decode(SettingValueType.self, from: try JSONEncoder().encode(type)) == type)
+    }
 }

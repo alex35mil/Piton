@@ -516,11 +516,24 @@ impl Daemon {
         change: crate::apps::SettingChange,
     ) -> Result<(), crate::apps::SettingError> {
         let mut snapshot = lock(&self.app_settings);
-        // A value the apps show read-only (a preset with options) is edited in the file: saving the list control's
-        // names would drop the options.
-        snapshot.check_editable(&change)?;
         crate::apps::write_setting(&self.config().paths, &change)?;
         crate::log!("config: {} ({:?}) changed from the apps", change.key, change.scope);
+        self.reload_locked(&mut snapshot);
+        Ok(())
+    }
+
+    /// Applies a change to one entry of a per-entry setting from the apps, in its own file, then rereads the files.
+    pub fn set_app_setting_entry(
+        self: &Arc<Self>,
+        edit: crate::apps::SettingEntryEdit,
+    ) -> Result<(), crate::apps::SettingError> {
+        let mut snapshot = lock(&self.app_settings);
+        crate::apps::write_setting_entry(&self.config().paths, &edit)?;
+        crate::log!(
+            "config: an entry of {} ({:?}) changed from the apps",
+            edit.key(),
+            edit.scope()
+        );
         self.reload_locked(&mut snapshot);
         Ok(())
     }

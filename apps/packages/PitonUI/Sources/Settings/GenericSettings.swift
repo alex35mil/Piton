@@ -72,8 +72,9 @@ struct GenericSubsections: View {
     }
 }
 
-/// One setting as its type shows it: a toggle, a select, a text field saved on Return, a map's rows, or its value read
-/// only. Its title, description, warning, pending restart, and scope come from the daemon.
+/// One setting as its type shows it: a toggle, a select, a text field saved on Return, a list's or map's editor
+/// (`SettingEditor`), or its value read only. Its title, description, warning, pending restart, and scope come from the
+/// daemon.
 struct GenericSettingRow: View {
     let store: Store
     let setting: Setting
@@ -89,7 +90,7 @@ struct GenericSettingRow: View {
         case (true, .integer(let min, let max, let step, let unit)):
             PitonSettingRow(
                 setting, store: store, trailing: .control(stepper(min: min, max: max, step: step, unit: unit)))
-        case (true, .text), (true, .duration), (true, .textList), (true, .choiceList):
+        case (true, .text), (true, .duration):
             VStack(alignment: .leading, spacing: 0) {
                 PitonSettingRow(setting, store: store, trailing: .control(EmptyView()))
                 TextSettingField(
@@ -97,12 +98,8 @@ struct GenericSettingRow: View {
                 )
                 .padding([.horizontal, .bottom], theme.space.m)
             }
-        case (true, .map(let values)):
-            VStack(alignment: .leading, spacing: 0) {
-                PitonSettingRow(setting, store: store, trailing: .control(EmptyView()))
-                MapSettingField(rows: SettingValueType.mapRows(setting.value), values: values, save: save(_:))
-                    .padding([.horizontal, .bottom], theme.space.m)
-            }
+        case (true, .textList), (true, .choiceList), (true, .map):
+            SettingEditor(store: store, setting: setting)
         // A setting with a control of its own elsewhere (the session's widgets), or read only: its value.
         case (false, _), (true, .sessionWidgets):
             PitonSettingRow<EmptyView, SettingReachMenu>(
@@ -134,10 +131,13 @@ struct GenericSettingRow: View {
         .disabled(saving)
     }
 
-    private func select(_ options: [String]) -> some View {
-        PitonSelect(
-            selection: Binding(get: { setting.value.string ?? "" }, set: { save(.string($0)) }),
-            options: options.map { ($0, $0.capitalized) }
+    private func select(_ options: [SettingChoice]) -> some View {
+        let value = setting.value.string ?? ""
+        return PitonSelect(
+            selection: Binding(get: { value }, set: { save(.string($0)) }),
+            options: .given(
+                options.map { SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description) }),
+            label: .text(value.capitalized)
         )
         .disabled(saving)
     }
@@ -148,47 +148,6 @@ struct GenericSettingRow: View {
             _ = await store.setSetting(setting.scope, setting.key, to: value)
             saving = false
         }
-    }
-}
-
-/// A map edited as rows, each a key field and a value select, with Add and Remove; saved as a whole with Save, so a
-/// half-typed key never reaches the host.
-struct MapSettingField: View {
-    let rows: [MapRow]
-    let values: [String]
-    let save: (JSON) -> Void
-    @State private var draft: [MapRow] = []
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: theme.space.xs) {
-            ForEach($draft) { $row in
-                HStack(spacing: theme.space.s) {
-                    PitonTextField("Path, host, or name", text: $row.key, mono: true)
-                    PitonSelect(selection: $row.value, options: values.map { ($0, $0) })
-                    Button("Remove \(row.key)", systemImage: "minus") {
-                        draft.removeAll { $0.id == row.id }
-                    }
-                    .buttonStyle(PitonButton(.icon, role: .danger, size: .s))
-                }
-            }
-            HStack {
-                Button("Add") { draft.append(MapRow(key: "", value: values.first ?? "")) }
-                    .buttonStyle(PitonButton(.ghost, size: .s))
-                Spacer()
-                Button("Save", action: commit)
-                    .buttonStyle(PitonButton(.outline, size: .s))
-                    .disabled(value == nil || draft == rows)
-            }
-        }
-        .onAppear { draft = rows }
-        .onChange(of: rows) { _, new in draft = new }
-    }
-
-    private var value: JSON? { SettingValueType.mapValue(draft, values: values) }
-
-    private func commit() {
-        if let value { save(value) }
     }
 }
 

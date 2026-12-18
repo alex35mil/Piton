@@ -14,6 +14,8 @@ struct PitonOverlay<Content: View>: View {
                 .ignoresSafeArea()
                 .onTapGesture(perform: close)
             content()
+                // What's inside draws on the top step: a keycap takes its overlay fill.
+                .environment(\.surfaceLevel, .overlay)
                 .frame(maxWidth: theme.length("overlay.width"))
                 // Its outline is a theme token, its own fill by default: the surface reads by its fill and shadow.
                 .pitonShape(

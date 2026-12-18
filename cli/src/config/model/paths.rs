@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The folder piton's tools read in a repository or a parent folder.
 pub const PITON_DIR: &str = ".piton";
@@ -109,7 +109,7 @@ pub fn expand_home(path: &str, home: &Path) -> PathBuf {
 }
 
 /// Which file of a level's pair: the one that's shared (committed, or through dotfiles) or this machine's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sharing {
     /// `config.toml`.

@@ -78,14 +78,15 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.horizontal, theme.space.xs)
+                // Lined up with the rows' text inside the panel (`settingRowFrame`'s leading margin).
+                .padding(.horizontal, theme.space.m)
             }
             panel
             if let footer {
                 Text(footer)
                     .font(theme.typography.content(.settings(.detail)))
                     .foregroundStyle(theme.dim)
-                    .padding(.horizontal, theme.space.xs)
+                    .padding(.horizontal, theme.space.m)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
