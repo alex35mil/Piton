@@ -4271,11 +4271,11 @@ mod tests {
                             },
                         ]
                     },
-                    settings_sections: crate::apps::settings_sections(),
+                    settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
-                         [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\noverride = true\n\
+                         [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\n\
                          bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\" }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\n\
                          bindings = { return = { project = \"project_picker.choose_project\", folder = false } }\n",
@@ -4444,9 +4444,15 @@ mod tests {
         .unwrap();
         let bundled = [
             ("built-in-theme.json", serde_json::to_string_pretty(&theme).unwrap()),
+            // Each device's list: the sections a device shows before any host has sent its own.
             (
                 "settings-sections.json",
-                serde_json::to_string_pretty(&crate::apps::settings_sections()).unwrap(),
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "mac": crate::apps::settings_sections(crate::config::Device::Mac),
+                    "iphone": crate::apps::settings_sections(crate::config::Device::Iphone),
+                    "ipad": crate::apps::settings_sections(crate::config::Device::Ipad),
+                }))
+                .unwrap(),
             ),
         ];
         for (name, content) in bundled {

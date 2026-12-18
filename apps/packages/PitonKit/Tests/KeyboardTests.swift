@@ -6,18 +6,15 @@ import Testing
 private func chord(_ text: String) throws -> KeyChord { try KeyChord(parsing: text) }
 private func seq(_ text: String) throws -> KeySequence { try KeySequence(parsing: text) }
 
-private func wire(
-    _ context: [String], device: String? = nil, overrides: Bool = false,
-    _ bindings: [(String, KeymapBlockWire.BindingWire)]
+func wire(
+    _ context: [String], device: String? = nil, _ bindings: [(String, KeymapBlockWire.BindingWire)]
 ) -> KeymapBlockWire {
-    KeymapBlockWire(context: context, device: device, overrides: overrides, bindings: bindings)
+    KeymapBlockWire(context: context, device: device, bindings: bindings)
 }
 
 /// A window block.
-private func wire(
-    device: String? = nil, overrides: Bool = false, _ bindings: [(String, KeymapBlockWire.BindingWire)]
-) -> KeymapBlockWire {
-    wire([], device: device, overrides: overrides, bindings)
+func wire(device: String? = nil, _ bindings: [(String, KeymapBlockWire.BindingWire)]) -> KeymapBlockWire {
+    wire([], device: device, bindings)
 }
 
 private let window: [KeymapContext] = [.app]
@@ -103,7 +100,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             let sequence = try seq(key)
             #expect(keymap.resolve(sequence, on: existing.path) == .unbound)
             #expect(keymap.resolve(sequence, on: creating.path) == .action(action))
-            #expect(keymap.check(sequence, for: action, in: existing, device: nil) == .outsideContext)
+            #expect(keymap.check(sequence, for: action, in: existing, scope: .allDevices) == .outsideContext)
         }
         #expect(keymap.resolve(try seq("shift+command+m"), on: creating.path) == .action(.openModels))
     }
@@ -130,7 +127,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(unknown.isEmpty)
     #expect(first?.bindings.contains { $0.sequence == (try? seq("command+p")) && $0.action == .off } == true)
     let second = try #require(state.keyboardShortcuts[1].parsed().block)
-    #expect(second.context == [.sessionList] && second.device == .ipad && second.overrides)
+    #expect(second.context == [.sessionList] && second.device == .ipad)
     #expect(
         second.bindings.contains { $0.sequence == (try? seq("command+j x")) && $0.action == .action(.stopSession) })
     // A key bound per kind: one binding per kind.
@@ -156,7 +153,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
                 entry.issues.contains { issue in
                     switch issue {
                     case .takesStandard: !takenOver.contains(entry.binding.sequence)
-                    case .outsideContext, .systemKey, .fieldKey, .prefixClash, .unmarkedOverride: true
+                    case .outsideContext, .systemKey, .fieldKey, .prefixClash: true
                     }
                 }
             }
@@ -239,54 +236,21 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(unknown.unknown == ["return.new"])
 }
 
-/// Settings' new value for a key keeps what the key does for the other kinds there.
-@Test func recordingOneKindKeepsTheOthers() throws {
-    let file = [wire(["picker", "project_picker"], [("command+c", .action("project_picker.copy_absolute_path"))])]
-    let keymap = Keymap(file: file, device: .mac)
-    let change = keymap.change(
-        try seq("command+c"), to: .action(.toggleFolder), for: [.folder], in: .projectPicker, device: nil)
-    #expect(change.value == .perKind([.project: .action(.copyAbsolutePath), .folder: .action(.toggleFolder)]))
-    // Back to the plain name once it alone covers what's there.
-    let applied = Keymap(
-        file: [
-            wire(
-                ["picker", "project_picker"],
-                [
-                    (
-                        "command+c",
-                        .perKind([
-                            "project": .action("project_picker.copy_absolute_path"),
-                            "folder": .action("project_picker.toggle_folder"),
-                        ])
-                    )
-                ])
-        ], device: .mac)
-    let back = applied.change(
-        try seq("command+c"), to: .action(.copyAbsolutePath), for: [.folder], in: .projectPicker, device: nil)
-    #expect(back.value == .every(.action(.copyAbsolutePath)))
-    // Removing an action's kinds removes the key when nothing's left.
-    let gone = keymap.change(try seq("command+c"), to: nil, for: [.project, .folder], in: .projectPicker, device: nil)
-    #expect(gone.value == nil)
-    // A page's action, or one outside a picker with kinds: the plain value.
-    #expect(
-        keymap.change(try seq("command+e"), to: .action(.selectNextTab), for: [], in: .trackerPicker, device: nil).value
-            == .every(.action(.selectNextTab)))
-}
-
 /// ↩ and ⇥ are bindable where text is typed; characters, editing, and Esc aren't, and arrows only for an action that
 /// gives them back.
 @Test func plainKeysInTextContexts() throws {
     let keymap = Keymap(file: [], device: .mac)
+    // ⇥ in the window: the Inspector's ⇥ is inside it, shadowing, not a conflict.
+    #expect(keymap.check(try seq("tab"), for: .startSession, in: .app, scope: .allDevices) == .ok)
+    #expect(keymap.check(try seq("tab"), for: .openPromptInNewWorker, in: .projectPicker, scope: .allDevices) == .ok)
+    #expect(keymap.check(try seq("j"), for: .startSession, in: .app, scope: .allDevices) == .fieldKey(.types))
+    #expect(keymap.check(try seq("delete"), for: .startSession, in: .app, scope: .allDevices) == .fieldKey(.edits))
     #expect(
-        keymap.check(try seq("tab"), for: .startSession, in: .app, device: nil)
-            == .conflict(.toggleInspectorView, .inspector, .mac))
-    #expect(keymap.check(try seq("tab"), for: .openPromptInNewWorker, in: .projectPicker, device: nil) == .ok)
-    #expect(keymap.check(try seq("j"), for: .startSession, in: .app, device: nil) == .fieldKey(.types))
-    #expect(keymap.check(try seq("delete"), for: .startSession, in: .app, device: nil) == .fieldKey(.edits))
+        keymap.check(try seq("up"), for: .openPromptInNewWorker, in: .projectPicker, scope: .allDevices)
+            == .fieldKey(.moves))
+    #expect(keymap.check(try seq("down"), for: .openFolder, in: .projectPicker, scope: .allDevices) == .ok)
     #expect(
-        keymap.check(try seq("up"), for: .openPromptInNewWorker, in: .projectPicker, device: nil) == .fieldKey(.moves))
-    #expect(keymap.check(try seq("down"), for: .openFolder, in: .projectPicker, device: nil) == .ok)
-    #expect(keymap.check(try seq("shift+return"), for: .sendOrSteer, in: .prompt, device: nil) == .fieldKey(.edits))
+        keymap.check(try seq("shift+return"), for: .sendOrSteer, in: .prompt, scope: .allDevices) == .fieldKey(.edits))
 }
 
 @Test func precedenceIsDepthThenDeviceThenOrder() throws {
@@ -308,11 +272,11 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(ipad.menuChord(for: .startSession, on: window) == (try chord("command+n")))
 }
 
-@Test func aDeeperFalseOrOverrideChangesTheMenu() throws {
+@Test func aDeeperFalseOrBindingChangesTheMenu() throws {
     let keymap = Keymap(
         file: [
             wire(["conversation"], [("command+p", .off)]),
-            wire(["conversation"], overrides: true, [("command+n", .action("app.open_command_palette"))]),
+            wire(["conversation"], [("command+n", .action("app.open_command_palette"))]),
         ], device: .mac)
     #expect(keymap.menuChord(for: .openCommandPalette, on: window) == (try chord("command+p")))
     #expect(keymap.menuChord(for: .openCommandPalette, on: conversation) == (try chord("command+n")))
@@ -344,8 +308,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // A standard command's key: bound, taking it over, with a warning; the system's: not bound.
     #expect(try issues("command+c", window) == [.takesStandard("Copy")])
     #expect(try issues("command+k", conversation) == [.outsideContext])
-    // A user binding taking a default's key in a deeper context, without `override`: bound, with a warning.
-    #expect(try issues("command+n", list) == [.unmarkedOverride(.startSession)])
+    // A user binding taking a default's key in a deeper context: bound, no issue (shadowing, which Settings notes).
+    #expect(try issues("command+n", list).isEmpty)
     #expect(keymap.resolve(try seq("command+n"), on: list) == .action(.selectNextSession))
     // A plain key is fine where nothing types.
     #expect(try issues("x", list).isEmpty)
@@ -398,78 +362,45 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(matcher.press(try chord("command+p"), keymap: off, path: window) == .off)
 }
 
-@Test func aWriteIsCheckedForTheDevicesItCovers() throws {
+/// A recording asks about another action on the same key in the same context, or a sequence one starts, on every
+/// device the scope covers; another action's key in a context outside or inside it is shadowing, recorded without
+/// asking.
+@Test func aRecordingIsCheckedForTheDevicesItCovers() throws {
     let keymap = Keymap(file: [wire(device: "mac", [("command+k", .action("app.open_command_palette"))])], device: .mac)
-    // ⌘K in the window is checked against the contexts inside it: every picker's ⌘K (a row's actions) is there on
-    // every device.
+    func others(_ check: BindingCheck) -> [AppAction] {
+        switch check {
+        case .conflicts(let places, _): places.map(\.action)
+        case .ok, .outsideContext, .systemKey, .fieldKey: []
+        }
+    }
+    // ⌘K in the window: every picker's ⌘K is inside it, shadowing; the Mac's block has it in the window itself.
+    #expect(keymap.check(try seq("command+k"), for: .startSession, in: .app, scope: .device(.ipad)) == .ok)
     #expect(
-        keymap.check(try seq("command+k"), for: .startSession, in: .app, device: .ipad)
-            == .conflict(.showPickerActions, .picker, .ipad))
+        others(keymap.check(try seq("command+k"), for: .startSession, in: .app, scope: .device(.mac)))
+            == [.openCommandPalette])
     #expect(
-        keymap.check(try seq("command+k"), for: .startSession, in: .app, device: .mac)
-            == .conflict(.openCommandPalette, .app, .mac))
-    // ⌘U is free on the iPad.
-    #expect(keymap.check(try seq("command+u"), for: .startSession, in: .app, device: .ipad) == .ok)
-    #expect(
-        keymap.check(try seq("command+p"), for: .startSession, in: .app, device: .ipad)
-            == .conflict(.openCommandPalette, .app, .ipad))
+        others(keymap.check(try seq("command+p"), for: .startSession, in: .app, scope: .allDevices))
+            == [.openCommandPalette])
     // ⌘E is a standard command's on the Mac only: a binding may take it over there too. ⌘Space is the system's.
-    #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, device: .ipad) == .ok)
-    #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, device: nil) == .ok)
-    #expect(keymap.check(try seq("command+space"), for: .startSession, in: .app, device: nil) == .systemKey(.mac))
-    // Text editing's keys stay the system's on iOS: its shortcuts are registered with the system.
-    #expect(keymap.check(try seq("command+c"), for: .startSession, in: .app, device: .iphone) == .systemKey(.iphone))
-    #expect(keymap.check(try seq("k"), for: .startSession, in: .app, device: nil) == .fieldKey(.types))
-    #expect(keymap.check(try seq("j"), for: .selectNextSession, in: .sessionList, device: nil) == .ok)
-    #expect(keymap.check(try seq("command+k"), for: .changeModel, in: .app, device: nil) == .outsideContext)
-    // A prefix of another binding conflicts too, and siblings don't.
+    #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, scope: .allDevices) == .ok)
     #expect(
-        keymap.check(try seq("command+n x"), for: .stopSession, in: .app, device: .mac)
-            == .conflict(.startSession, .app, .mac))
-    #expect(keymap.check(try seq("x"), for: .stopSession, in: .sessionList, device: nil) == .ok)
-    // A binding added in the window is checked against deeper contexts too.
+        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .allDevices) == .systemKey(.mac))
+    // Text editing's keys stay the system's on iOS.
+    #expect(
+        keymap.check(try seq("command+c"), for: .startSession, in: .app, scope: .device(.iphone))
+            == .systemKey(.iphone))
+    #expect(keymap.check(try seq("k"), for: .startSession, in: .app, scope: .allDevices) == .fieldKey(.types))
+    #expect(keymap.check(try seq("j"), for: .selectNextSession, in: .sessionList, scope: .allDevices) == .ok)
+    #expect(keymap.check(try seq("command+k"), for: .changeModel, in: .app, scope: .allDevices) == .outsideContext)
+    // A sequence another one starts conflicts, wherever it applies.
+    #expect(
+        others(keymap.check(try seq("command+n x"), for: .stopSession, in: .app, scope: .device(.mac)))
+            == [.startSession])
     let deeper = Keymap(file: [wire(["session_list"], [("command+u x", .action("app.stop_session"))])], device: .mac)
     #expect(
-        deeper.check(try seq("command+u"), for: .startSession, in: .app, device: nil)
-            == .conflict(.stopSession, .sessionList, .mac))
-}
-
-/// Removing a shortcut writes where the removal wins: Settings' own block loses the key; anything else gets `false` in
-/// the binding's own context, for devices at least as specific as its block's.
-@Test func aRemovalWins() throws {
-    let file = [
-        wire(device: "ipad", [("shift+command+n", .action("app.start_session"))]),
-        wire(["session_list"], [("x", .action("app.stop_session"))]),
-    ]
-    let ipad = Keymap(file: file, device: .ipad)
-    func binding(_ sequence: String, _ path: [KeymapContext]) throws -> ActiveBinding {
-        let wanted = try seq(sequence)
-        return try #require(ipad.active(on: path).first { $0.sequence == wanted })
-    }
-    // The iPad block's own key, removed with Applies to "every device": deleted from that block (ipad), not a `false`
-    // in a block for every device, which would lose.
-    let own = ipad.removal(of: try binding("shift+command+n", window), applyingTo: nil)
-    #expect(own.device == .ipad && own.context == .app && own.change.value == nil)
-    // A deeper context's binding is removed in that context.
-    let deeper = ipad.removal(of: try binding("x", list), applyingTo: nil)
-    #expect(deeper.context == .sessionList && deeper.change.value == nil)
-    // A default is turned off, and the `false` wins once written.
-    let builtIn = ipad.removal(of: try binding("command+p", window), applyingTo: .mobile)
-    #expect(builtIn.change.value == .every(.off) && builtIn.device == .mobile)
-    let after = Keymap(file: file + [wire(device: "mobile", [("command+p", .off)])], device: .ipad)
-    #expect(after.resolve(try seq("command+p"), on: window) == .off)
-    // A binding from an `override` block after Settings' own block: the `false` goes in a new block at the end.
-    let overridden = [
-        wire(["conversation"], [("command+k", .action("app.stop_session"))]),
-        wire(["conversation"], overrides: true, [("command+n", .action("app.open_command_palette"))]),
-    ]
-    let mac = Keymap(file: overridden, device: .mac)
-    let fromOverride = try #require(
-        mac.active(on: conversation).first { $0.sequence == (try? seq("command+n")) })
-    let removal = mac.removal(of: fromOverride, applyingTo: nil)
-    #expect(removal.change.value == .every(.off) && removal.appendBlock && removal.context == .conversation)
-    let removed = Keymap(file: overridden + [wire(["conversation"], [("command+n", .off)])], device: .mac)
-    #expect(removed.resolve(try seq("command+n"), on: conversation) == .off)
+        others(deeper.check(try seq("command+u"), for: .startSession, in: .app, scope: .allDevices)) == [.stopSession])
+    // A key the window has, recorded in the session list: shadowing, no question.
+    #expect(keymap.check(try seq("command+n"), for: .stopSession, in: .sessionList, scope: .allDevices) == .ok)
 }
 
 /// Esc and ⌘W close the topmost modal, then the one below it; with none open they close nothing (⌘W then reaches the
@@ -566,74 +497,6 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(cache.blocks() == state.keyboardShortcuts)
 }
 
-@Test func anEditRequestCarriesItsChanges() throws {
-    let request = Request.keyboardEdit(
-        context: [.sessionList], device: .ipad, newBlock: true,
-        changes: [
-            KeymapChange(try seq("j"), .action(.selectNextSession)), KeymapChange(try seq("x"), .every(.off)),
-            KeymapChange(try seq("k"), nil),
-            KeymapChange(try seq("return"), .perKind([.project: .action(.chooseProject), .folder: .off])),
-        ])
-    let json = request.json(id: "1")
-    #expect(json["type"] == .string("keyboard.edit"))
-    #expect(json["context"] == .array([.string("session_list")]))
-    #expect(json["device"] == .string("ipad"))
-    #expect(json["new_block"] == .bool(true))
-    #expect(json["changes"]?[2]?["binding"] == .null)
-    #expect(json["changes"]?[1]?["binding"] == .bool(false))
-    #expect(
-        json["changes"]?[3]?["binding"]
-            == .object(["project": .string("project_picker.choose_project"), "folder": .bool(false)]))
-}
-
-/// Removing a two-kind action from a key it shares with another kind's action takes only its own kind: the other
-/// action keeps the key.
-@Test func removingASharedKeysActionKeepsTheOtherKind() throws {
-    let file = [
-        wire(
-            ["picker", "project_picker"],
-            [
-                (
-                    "command+u",
-                    .perKind([
-                        "project": .action("project_picker.copy_absolute_path"),
-                        "folder": .action("project_picker.toggle_folder"),
-                    ])
-                )
-            ])
-    ]
-    let keymap = Keymap(file: file, device: .mac)
-    let binding = try #require(
-        keymap.active(on: KeymapContext.projectPicker.path, kind: .project).first {
-            $0.sequence == (try? seq("command+u"))
-        })
-    #expect(binding.binding == .action(.copyAbsolutePath))
-    let removal = keymap.removal(of: binding, applyingTo: nil)
-    // What's left is toggle_folder on folders: its plain name says exactly that.
-    #expect(removal.change.value == .every(.action(.toggleFolder)))
-    // Which kinds the key covers, for Settings' note: a plain name covers both.
-    let plain = Keymap(
-        file: [wire(["picker", "project_picker"], [("command+u", .action("project_picker.copy_absolute_path"))])],
-        device: .mac)
-    #expect(
-        plain.kinds(running: .copyAbsolutePath, on: try seq("command+u"), at: .projectPicker) == [.project, .folder])
-    #expect(keymap.kinds(running: .copyAbsolutePath, on: try seq("command+u"), at: .projectPicker) == [.project])
-}
-
-/// Removing a default per-kind key turns it off for that action's kinds only: the other kind keeps its default.
-@Test func removingADefaultKindKeepsTheOtherKind() throws {
-    let keymap = Keymap(file: [], device: .mac)
-    let projects = KeymapContext.projectPicker.path
-    let binding = try #require(
-        keymap.active(on: projects, kind: .folder).first { $0.sequence == (try? seq("return")) })
-    let removal = keymap.removal(of: binding, applyingTo: nil)
-    #expect(removal.change.value == .perKind([.folder: .off]))
-    let after = Keymap(
-        file: [wire(["picker", "project_picker"], [("return", .perKind(["folder": .off]))])], device: .mac)
-    #expect(after.resolve(try seq("return"), on: projects, kind: .folder) == .off)
-    #expect(after.resolve(try seq("return"), on: projects, kind: .project) == .action(.chooseProject))
-}
-
 /// Esc isn't a picker's binding (the picker's own: menu, step, close).
 @Test func escapeIsntAPickerBinding() throws {
     for device in ClientDevice.allCases {
@@ -651,14 +514,18 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.resolve(try seq("option+return"), on: prompt) == .action(.sendOrFollowUp))
     #expect(keymap.resolve(try seq("shift+return"), on: prompt) == .unbound, "⇧↩ breaks the line")
     #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
-    #expect(
-        keymap.check(try seq("return"), for: .sendOrFollowUp, in: .prompt, device: nil)
-            == .conflict(.sendOrSteer, .prompt, .mac))
-    #expect(keymap.check(try seq("k"), for: .sendOrSteer, in: .prompt, device: nil) == .fieldKey(.types))
-    // ↩ is bindable wherever a field is: a field's submit, the box's send.
-    #expect(
-        keymap.check(try seq("return"), for: .startSession, in: .conversation, device: nil)
-            == .conflict(.sendOrSteer, .prompt, .mac))
+    // ↩ in the box is Send or Steer's: another action there asks.
+    guard
+        case .conflicts(let places, .mac) = keymap.check(
+            try seq("return"), for: .sendOrFollowUp, in: .prompt, scope: .allDevices)
+    else {
+        Issue.record("↩ in the box should conflict")
+        return
+    }
+    #expect(places.map(\.action) == [.sendOrSteer])
+    #expect(keymap.check(try seq("k"), for: .sendOrSteer, in: .prompt, scope: .allDevices) == .fieldKey(.types))
+    // ↩ is bindable wherever a field is; in the conversation, the box's ↩ is inside it: shadowing.
+    #expect(keymap.check(try seq("return"), for: .startSession, in: .conversation, scope: .allDevices) == .ok)
 }
 
 /// ↑ in the prompt box edits the queued message closest to it, by default; it's the one action whose key goes on to the
@@ -669,9 +536,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.resolve(try seq("up"), on: prompt) == .action(.editLastQueued))
     #expect(keymap.resolve(try seq("up"), on: [.app, .conversation]) == .unbound, "only in the box")
     #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
-    #expect(keymap.check(try seq("down"), for: .editLastQueued, in: .prompt, device: nil) == .ok)
+    #expect(keymap.check(try seq("down"), for: .editLastQueued, in: .prompt, scope: .allDevices) == .ok)
     // Another action on ↑ in the box would take the caret's key: refused.
-    #expect(keymap.check(try seq("up"), for: .changeModel, in: .prompt, device: nil) == .fieldKey(.moves))
+    #expect(keymap.check(try seq("up"), for: .changeModel, in: .prompt, scope: .allDevices) == .fieldKey(.moves))
     #expect(
         AppAction.allCases.filter(\.passesThroughWhenUnavailable) == [
             .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab, .editLastQueued,

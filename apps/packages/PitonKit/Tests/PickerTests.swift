@@ -85,7 +85,7 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
     let keymap = Keymap(
         file: [
             KeymapBlockWire(
-                context: ["picker", "project_picker"], device: nil, overrides: false,
+                context: ["picker", "project_picker"], device: nil,
                 bindings: [
                     ("return", .perKind(["project": .action("project_picker.open_prompt_in_source")])),
                     ("command+return", .action("project_picker.choose_project")),
@@ -138,7 +138,7 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
     let off = Keymap(
         file: [
             KeymapBlockWire(
-                context: ["picker", "project_picker"], device: nil, overrides: false, bindings: [("return", .off)])
+                context: ["picker", "project_picker"], device: nil, bindings: [("return", .off)])
         ], device: .mac)
     let other = PickerModel(projects(ran), keymap: off)
     #expect(!other.submit())
@@ -155,7 +155,7 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
     let keymap = Keymap(
         file: [
             KeymapBlockWire(
-                context: ["picker", "project_picker"], device: nil, overrides: false,
+                context: ["picker", "project_picker"], device: nil,
                 bindings: [("return", .perKind(["folder": .action("project_picker.open_folder")]))])
         ], device: .mac)
     let model = PickerModel(

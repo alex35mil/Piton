@@ -22,6 +22,10 @@ struct MenuEntry: Identifiable {
 extension EnvironmentValues {
     /// Height available beside a menu's anchor, including its header and search. A change resizes the list in place.
     @Entry var windowMenuRoom: CGFloat = .infinity
+    /// Where the anchor's middle is from a window menu's leading edge: a bubble points its arrow there.
+    @Entry var windowMenuAnchorX: CGFloat? = nil
+    /// Which side of its control a window menu opened on: a bubble's arrow points the other way.
+    @Entry var windowMenuSide: WindowMenu.Side = .above
 }
 
 /// The keys an open menu takes before the window's (its keymap, Esc and ⌘W closing it): a menu with keys of its own,

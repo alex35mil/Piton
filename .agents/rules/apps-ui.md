@@ -10,8 +10,9 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
 
 - **Use the components.** Buttons are `PitonButton` styles, fields `PitonTextField`/`PitonSearchField`, lists
   `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
-  tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls, badges, keycaps,
-  settings pages (`PitonPage`), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
+  tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls,
+  filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), badges, keycaps, shortcut fields
+  (`PitonShortcutField`), settings pages (`PitonPage`), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
   `ActionHandler.dialog`, a sheet's over its content), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,

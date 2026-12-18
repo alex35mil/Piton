@@ -17,7 +17,13 @@ struct PitonKeycap: View {
 
     var body: some View {
         HStack(spacing: theme.space.xs) {
-            ForEach(Array(sequence.chords.enumerated()), id: \.offset) { _, chord in
+            ForEach(Array(sequence.chords.enumerated()), id: \.offset) { index, chord in
+                if index > 0 {
+                    // Then: a dim arrow between a sequence's steps.
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: (theme.typography.sizes[.caption] ?? 11) * 0.75, weight: .semibold))
+                        .foregroundStyle(theme.dim.opacity(0.7))
+                }
                 HStack(spacing: 2) {
                     ForEach(Array(Self.caps(chord).enumerated()), id: \.offset) { _, cap in
                         Text(cap)
@@ -39,7 +45,7 @@ struct PitonKeycap: View {
 
     /// A chord's caps: each modifier, then the key.
     @MainActor
-    private static func caps(_ chord: KeyChord) -> [String] {
+    static func caps(_ chord: KeyChord) -> [String] {
         let display = KeyEquivalents.display(chord)
         let modifiers = chord.modifiers.sorted().map(\.symbol)
         let key = String(display.dropFirst(modifiers.joined().count))

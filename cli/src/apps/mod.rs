@@ -162,25 +162,16 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::KeyboardEdit {
-            context,
-            device: block_device,
-            new_block,
-            changes,
-        } => {
-            let target = match new_block {
-                true => crate::config::BlockTarget::New,
-                false => crate::config::BlockTarget::Last,
-            };
+        ViewRequest::KeyboardEdit { edits } => {
             crate::log!("view client {watcher}: edit keyboard shortcuts");
             let daemon = daemon.clone();
-            let changes: Vec<crate::config::BindingChange> = changes.into_iter().map(Into::into).collect();
+            let edits: Vec<crate::config::BlockEdit> = edits.into_iter().map(Into::into).collect();
             // Writes the file: off the connection's loop.
             Handled::Later(
                 async move {
                     tokio::task::spawn_blocking(move || {
                         daemon
-                            .edit_keymap(&context, block_device, target, &changes)
+                            .edit_keymap(&edits)
                             .map(|()| json!({"state": daemon.state(device)}))
                             .map_err(|e| e.to_string())
                     })

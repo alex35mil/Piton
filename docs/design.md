@@ -2165,7 +2165,9 @@ with each setting, and the ordered section list with each section's group and it
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
 and sections are **App:** General, Connection, Theme, Workspace, Keyboard; **Agents:** Sessions, Chats, Sandbox,
-Workers; **System:** Integrations, Pi, Logging. Every section shows on every device, and any client can change the
+Workers; **System:** Integrations, Pi, Logging. Every section shows on every device but Keyboard, which the iPhone
+leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
+bundles each device's list for before a host answers), and any client can change the
 host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a
 device's host address), and a section without its own design yet shows its settings as generic rows by subsection.
 
@@ -2180,7 +2182,7 @@ values other devices set, each removable. A setting no file sets offers no move.
 all devices or this one.
 
 Only the container differs. The Mac has a Settings window (⌘,, also in the menu bar item) that follows System
-Settings' geometry: a fixed width (715 pt, sidebar 215 pt) and resizable height, and Esc closes it, after anything
+Settings' sidebar (215 pt) in a wider fixed width (860 pt, for rows with controls beside their labels) and a resizable height from 800 pt, and Esc closes it, after anything
 inside that uses Esc first (a search field, an open select). Its sidebar lists the sections under their groups, the
 selected one with its subsections under it: a click scrolls the page there, scrolling moves the highlight, and ↑ ↓
 move between sections. The phone has a Settings tab next to Sessions: the sections as rows under their groups, each
@@ -2312,7 +2314,7 @@ and controls `control.<part or state>.<property>`
   (the original near-black #0B0C0E / #111316 / #171A1D), both dark, and Light: near-black ink #14171A on a cool gray
   canvas #E8EBEE with lighter panels, the accent and status colors deepened to about 5:1 against the canvas (cyan
   #006E86), white text on an accent fill, and no glow on status dots. With no choice the apps follow the system:
-  Light, or Graphite. Its corners are rounded: 4 pt on controls, overlays, and panels (`chamfer` brings back
+  Light, or Graphite. Its corners are rounded: 5 pt on controls, overlays, and panels (`chamfer` brings back
   the cut-corner look, cut 6, 8, and 9 pt).
 - **Choosing** (`config.client.toml` `[appearance]`, each per device): `theme`, `mode` (`system`, `light`, `dark`),
   and `light_palette` / `dark_palette` (unset: the theme's default). A theme with palettes of one appearance only uses
@@ -2387,7 +2389,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **The keymap is blocks.** `Keymap.defaults` is one list of blocks in Swift; the user's `[[keyboard.shortcuts]]`
   blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) follow it. A block
   has an optional `context` (an array of names, matching when each is on the focus path in order; absent: the
-  window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), an optional `override = true`, and `bindings`
+  window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), and `bindings`
   from a key sequence to an action's name or `false` (off), or, where rows come in kinds, a table from kind to either.
   A plain name of a row action binds the kinds it has. Several keys may run one action. Conditions beyond
   context and device (Zed's expressions) will be block fields.
@@ -2395,7 +2397,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
-  current project ⇧⌘N and ⌃⇧N, Stop Session ⇧⌘⌫ (the active session: the
+  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
   one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
   Piton's Chat ⇧⌘J, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Parent's Chat have no key:
   the chat's menu and the palette run them, and the app's chat binds Parent's Chat when the user asks); in
@@ -2427,15 +2429,21 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Sequences:** a prefix waits without a timeout, with "⌘J …" at the bottom of the window; Esc, a key that matches
   nothing, or a focus change cancels, and that key is dropped (`SequenceMatcher`).
 - **Dispatch:** on the Mac a key monitor per window asks the keymap first and lets only unbound keys through to the
-  menus and the focused view, so a context's `false` or override always wins over a menu's shortcut. On iOS the
+  menus and the focused view, so a context's `false` or its own binding always wins over a menu's shortcut. On iOS the
   window registers hidden shortcuts for the active first chords (a plain key only while its context has focus), and
   while a sequence is pending an invisible view takes first responder so typing can't reach the composer.
 - **Issues,** shown in Settings: a binding outside its action's context or kinds, one whose first chord is the system's,
   a first key a focused field uses (`FieldUse`: one without ⌘, ⌃, or ⌥ that types, edits (⌫, ⌦, ⇧↩), moves (the
   arrows, Home, End, Page keys), or closes (Esc), in a context that holds text; ↩, ⇥, and function keys are free, and
   a key that moves, edits, or closes may go to an action that gives it back when it can't run), or a sequence that's
-  both bound and the prefix of another active binding isn't bound. Settings says which of them it is. A user binding that takes a key an earlier layer gives another
-  action still applies, with a warning unless its block says `override = true`.
+  both bound and the prefix of another active binding isn't bound. Settings says which of them it is.
+- **Conflicts and shadowing** (`KeymapShortcuts`): a conflict is two actions on one sequence in one context and device
+  level, at least one the user's (the later block wins), or a sequence that starts another (the deeper or later one
+  is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
+  binding in a context over another action's sequence outside it is shadowing, which is what contexts are for (the
+  floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
+  default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
+  checks every path and kind).
 - **Who owns a chord** (`ClientDevice.owner(of:)`): the system's (⌘Tab, ⌘Space, screenshots, ⌃ + arrows on the Mac)
   reach no app, so a binding on one isn't bound. The standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
   the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
@@ -2467,17 +2475,50 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   joins the same way.
 - **Menus** show each action's first single-chord shortcut on the focused path, recomputed as focus moves; on iPadOS
   they're what the ⌘-hold overlay lists. The palette and Settings show sequences too.
-- **Settings > Keyboard:** each action with its shortcuts as fields, grouped by context, with their issues, and an
-  empty field to add one. "Applies to" picks the devices edits target. Click a field and type: each key is a chord,
-  and a short pause saves the sequence (Esc cancels, ⌫ removes); the app's shortcuts are suspended meanwhile. A new
-  shortcut is checked for every device the target covers: a conflict (the same sequence, or a prefix of it either way,
-  for another action in an overlapping context) is refused, naming the other action. Removing (×) deletes the key
-  from Settings' own block, or writes `false` in the binding's own context for devices at least as specific as its
-  block's, so the `false` wins. Reset (↺) removes the action's keys and `false`s from Settings' blocks. A row action's
-  key is written for its kinds: Settings works out the key's whole new value (keeping the other kinds' entries, a
-  plain name when that alone says it), and a shortcut bound for one of several kinds says which. Edits go through `keyboard.edit`, which changes
-  the last block with exactly that context and device and no `override` (or appends one) and leaves the user's other
-  blocks and comments as written.
+- **Settings > Keyboard** (`KeyboardSettings`, `KeyboardRow`; the Mac's and the iPad's): one list of every action on this device, grouped by
+  context (the page's subsections), under a head of two rows: the search, then the filter chips (All, Conflicts
+  with a count, Changed) at the start and the scope switch (All Devices, or This Mac, iPad, or iPhone) at the end. The search (`KeymapSearch`) takes name words and
+  key terms: modifier words (`cmd`, `shift`, `opt`, `alt`, `ctrl`), `enter`, `esc`, symbols (`⇧⌘`, `⌘R`), and a key
+  named right after one (`opt w`); every name word must be in the title and, with key terms, one shortcut must have
+  them all. Each shortcut is a field at the row's trailing edge with + to add one on the last line, and one row action
+  by its state (`ShortcutState`, against `Keymap.defaults`): an untouched default × (turns it off), a turned-off
+  default an empty field and ↺, one the user added ×, a changed default (one added beside a turned-off default of the
+  same action and context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
+  Reset's tooltip names the default. A click on a field or + opens a bubble above it, centered, with an arrow pointing
+  at it (below when there's no room above), as Raycast's recorder (`PitonShortcutRecorder`, its keys
+  `ShortcutRecorder`): a stage with the keys typed as large keycaps (up to three chords in a sequence) and one line on
+  what they'd do when that's worth saying; before any key, the stage cycles through examples that teach the rules, each
+  a sentence around its keys ("Press ⌘ K / for a single key"; a combination, a sequence, ⌫ taking back a key).
+  Keycaps are a step over the raised surface, without an outline, with tertiary text (`keycap.*` tokens), and a
+  sequence's steps have a dim arrow between them, here and wherever shortcuts show; as in the system's grouped lists, a
+  settings panel, a field, and a keycap read by their fills: each one's outline token defaults to its own fill
+  (`section.border.color`, `field.border.color`, `field.raised.border.color`, `keycap.border.color`), so it shows
+  none until a theme sets a color. Fills are relative to what they sit on: a field on the page is a step up from it
+  (`field.background`), one on a raised panel a step down into it (`field.raised.background`). A panel's rows, and a
+  widget's, are split by the fainter `color.separator`, inset from both edges. A toggle
+  in the bubble's top-right corner (`ellipsis.rectangle`) records ↩, Esc, ⌘W, and ⌫ as keys from then on, at any
+  point in a sequence. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
+  role's tint and the theme's shape (as the connection's status chip), over the stage's lower edge, so neither the
+  keys nor the bubble move. The bubble is 360 pt wide and widens only when its footer or that message needs more; a
+  line short of both edges, as a widget's, separates its footer; its outline is
+  `menu.border.color`, its own fill by default. The footer has the context over the action's name on the left, and on the right
+  "Cancel Esc" first, then what the keys do ("Save ↩", "Swap ⌘↩", "Replace ⌥↩"); the bubble's controls, and the rows' × and ↺ (neutral; a changed default's ↺ says how to
+  delete it instead), show a fill under the pointer. The field keeps its shortcut until the bubble saves, and the app's shortcuts are suspended
+  meanwhile. ↩ saves, Esc and ⌘W cancel, as does a click outside, and a plain ⌫ takes back the last key (⌫ with a
+  modifier is a key; deleting a shortcut is the row's ×). A key the system or a focused field takes is refused in the bubble, saying
+  why. A key another action has in that context, or a sequence one starts, turns the bubble into the question: Swap
+  (⌘↩, offered with one other action, a shortcut being replaced, and no new conflict for the other action) or Replace
+  (⌥↩). Another action's key only outside the context is shadowing: the bubble notes it, and ↩ saves. While the toggle
+  is on, the footer's buttons save and close. Reset asks in a dialog when its
+  default is another action's now. A conflict in the file shows on its keys and under the winning row, with Swap
+  (when the winner is a changed default) and Replace. Every operation is planned in PitonKit (`KeymapEditor`) as
+  assignments (a sequence at a context, for some kinds, runs an action, nothing, or what the defaults give), each one
+  removing the sequence from the user's blocks at exactly that context within the scope and, when that's not enough,
+  writing it in the last block with that context and the scope's device. The plan is simulated and checked on every
+  device the scope covers before it's sent, and the conflict it resolves must be gone. `keyboard.edit` takes the
+  plan's block edits, each to `last` (that block, appended when there's none) or `{at: index}` (a block the user wrote,
+  which must still have that context and device, else the edit fails and Settings asks to try again), applied in one
+  write that leaves every other block and comment as written.
 
 The independent collector uses Apple's paired-device file service, not Piton's WebSocket: it can retrieve logs of a
 failed Piton connection when CoreDevice can still reach the phone. At Info it makes no device calls. It

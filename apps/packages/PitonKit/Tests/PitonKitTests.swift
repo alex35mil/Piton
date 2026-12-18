@@ -425,7 +425,8 @@ private let decoder = JSONDecoder()
     #expect(theme.theme == "piton")
     #expect(theme.dark.id == "graphite" && theme.light.id == "light")
     #expect(theme.tokens["shape.corner"] == .name("round"))
-    #expect(theme.tokens["row.radius"] == .number(2))
+    // Half the overlay's 5 pt corner: the rows' inset leaves no room for a concentric one.
+    #expect(theme.tokens["row.radius"] == .number(2.5))
     #expect(theme.dark.colors["row.selected.background"] == "#FFFFFF14")
 }
 
@@ -480,7 +481,12 @@ private let decoder = JSONDecoder()
     #expect(port.place.advanced && port.description == nil)
     #expect(state.settingsSections.map(\.section) == SettingsSection.allCases)
     #expect(state.settingsSections.first?.group == .app && state.settingsSections.last?.group == .system)
-    #expect(state.settingsSections == SettingsSectionInfo.bundled)
+    // The fixture's state is the Mac's; the bundled lists are each device's: the iPhone has no Keyboard section.
+    #expect(state.settingsSections == SettingsSectionInfo.bundled(for: .mac))
+    #expect(SettingsSectionInfo.bundled(for: .ipad) == state.settingsSections)
+    #expect(
+        SettingsSectionInfo.bundled(for: .iphone).map(\.section)
+            == SettingsSection.allCases.filter { $0 != .keyboard })
     // Each subsection's caption says where its settings live; whole numbers carry their range.
     let connection = try #require(state.settingsSections.first { $0.section == .connection })
     #expect(connection.caption("Remote Access") == "config.host.toml › [integrations.tailscale]")

@@ -126,9 +126,11 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 /// through doesn't close the connection.
 @Test func aSlowLargeSendIsNotADrop() async throws {
     let transport = FakeTransport { _, _ in .none }
-    // 4 KiB/s: a 2 KiB message holds the probe for half a second.
+    // 4 KiB/s: a 2 KiB message holds the probe for half a second. Without the hold, the request would be overdue 60 ms
+    // after it's written. Idle is long: the write's hold and its overdue clock start together, but a write loop the test
+    // pool schedules late mustn't meet a short idle probe first.
     let liveness = Liveness(
-        idle: .milliseconds(100), overdue: .milliseconds(60), answer: .milliseconds(60),
+        idle: .seconds(1), overdue: .milliseconds(60), answer: .milliseconds(60),
         replaceAfter: .milliseconds(30), minimumRate: 4 * 1024, largeReply: .milliseconds(100))
     let connection = try await connect(transport, liveness)
     let big = Request.draftSave(

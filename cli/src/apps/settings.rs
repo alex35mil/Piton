@@ -135,6 +135,31 @@ impl Section {
     }
 }
 
+impl Section {
+    /// Whether `device` lists it. Keyboard isn't the iPhone's: shortcuts are recorded on a hardware keyboard, which
+    /// an iPhone rarely has; its shortcuts still apply there, set from the Mac or an iPad.
+    pub fn shows_on(self, device: crate::config::Device) -> bool {
+        match (self, device) {
+            (Section::Keyboard, crate::config::Device::Iphone) => false,
+            (Section::Keyboard, crate::config::Device::Mac | crate::config::Device::Ipad)
+            | (
+                Section::General
+                | Section::Connection
+                | Section::Theme
+                | Section::Workspace
+                | Section::Sessions
+                | Section::Chats
+                | Section::Sandbox
+                | Section::Workers
+                | Section::Integrations
+                | Section::Pi
+                | Section::Logging,
+                _,
+            ) => true,
+        }
+    }
+}
+
 impl Group {
     pub fn title(self) -> &'static str {
         match self {
@@ -165,10 +190,11 @@ pub struct SubsectionInfo {
     pub caption: String,
 }
 
-/// Every section, in order.
-pub fn sections() -> Vec<SectionInfo> {
+/// The sections `device` lists, in order.
+pub fn sections(device: crate::config::Device) -> Vec<SectionInfo> {
     Section::ALL
         .iter()
+        .filter(|&&section| section.shows_on(device))
         .map(|&section| SectionInfo {
             section,
             group: section.group(),
@@ -1516,8 +1542,25 @@ mod tests {
         let count = keys.len();
         keys.dedup();
         assert_eq!(keys.len(), count, "a key is listed twice");
-        let listed: Vec<_> = sections().iter().map(|info| info.section).collect();
+        let listed: Vec<_> = sections(crate::config::Device::Mac)
+            .iter()
+            .map(|info| info.section)
+            .collect();
         assert_eq!(listed, Section::ALL);
+        // The iPhone lists every section but Keyboard; the iPad all of them.
+        let iphone: Vec<_> = sections(crate::config::Device::Iphone)
+            .iter()
+            .map(|info| info.section)
+            .collect();
+        assert_eq!(
+            iphone,
+            Section::ALL
+                .iter()
+                .copied()
+                .filter(|&section| section != Section::Keyboard)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(sections(crate::config::Device::Ipad).len(), Section::ALL.len());
     }
 
     #[test]
@@ -1951,7 +1994,7 @@ mod tests {
             crate::config::theme_value::ValueWire::Keyword("round")
         );
         assert_eq!(theme.tokens["corner.chamfer.l"], number(12.0));
-        assert_eq!(theme.tokens["corner.l"], number(4.0), "round: the chamfer's size waits");
+        assert_eq!(theme.tokens["corner.l"], number(5.0), "round: the chamfer's size waits");
         write(
             &paths,
             &validate(Scope::Client, CORNER_STYLE, &json!("chamfer"), every).unwrap(),

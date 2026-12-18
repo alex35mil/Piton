@@ -5,479 +5,517 @@ import SwiftUI
     import AppKit
 #endif
 
-/// The Keyboard settings section: each action on this device with every shortcut it has, grouped by the context it
-/// runs in. Each shortcut is a field: click it and press the new keys to replace it, × (or ⌫ while recording) to
-/// remove it; the empty field after them adds one; ↺ puts the action back to its defaults. Edits go to the host's
-/// `config.client.toml` (`[[keyboard.shortcuts]]`), in the block Settings writes for a context and the "Applies to"
-/// devices (the daemon finds or appends it), leaving the user's other blocks alone. A new shortcut is checked for every
-/// device the block covers.
-public struct KeyboardSettings: View {
-    @Environment(\.theme) private var theme
+/// Settings › Keyboard: every action on this device in one list, grouped by the context it runs in (the page's
+/// subsections), with a search over names and keys and filter chips (All, Conflicts, Changed) at the top. Each action
+/// is a row (`KeyboardRow`) of shortcut fields with one row action each; the scope switch picks whether edits go to every
+/// device's blocks or this device's. Recording a key another action has in the same context asks: Swap, Replace, or
+/// Cancel. The model is PitonKit's (`KeymapShortcuts`, `KeymapEditor`, `KeymapSearch`); edits go to the host's
+/// `config.client.toml` (`[[keyboard.shortcuts]]`) in one batch.
+struct KeyboardSettings: View {
     let store: Store
-    /// The devices edits apply to: nil, every device; else a device section covering this one.
-    @State private var target: BlockDevice?
+    /// The context scrolled to: the sidebar's subsections. The phone shows no anchor chips: the filter chips are the
+    /// page's.
+    @Binding var subsection: String?
+    @State private var scope = Scope.allDevices
+    @State private var query = ""
+    @State private var filter = Filter.all
     @State private var recording: Recording?
+    /// The last refused edit, under its action's row.
     @State private var problem: (action: AppAction, message: String)?
+    @State private var alternate = false
+    @FocusState private var searchFocused: Bool
+    @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
 
-    /// A field being recorded: a new shortcut for `action` in `context`, replacing `replacing` when set.
+    enum Scope: Hashable {
+        case allDevices, thisDevice
+    }
+
+    enum Filter: Hashable {
+        case all, conflicts, changed
+    }
+
+    /// A field being recorded, in the bubble under it.
     struct Recording: Equatable {
+        enum Target: Equatable {
+            /// A new shortcut, in this context.
+            case add(KeymapContext)
+            /// In place of this one (an empty turned-off default's field adds in its context).
+            case replace(KeymapShortcut)
+        }
+
         let action: AppAction
-        let context: KeymapContext
-        let replacing: ActiveBinding?
-        var chords: [KeyChord] = []
-        /// Bumped by each key, so only the last key's pause commits.
-        var generation = 0
+        let target: Target
+        /// The keys typed, and whether ↩, Esc, and ⌘W are recorded too.
+        var recorder = ShortcutRecorder()
+        /// The bubble's id while it's the window's menu.
+        var menuID: UUID?
 
-        /// Which field it is.
-        var field: Field { Field(action: action, context: context, sequence: replacing?.sequence) }
+        var chords: [KeyChord] { recorder.chords }
+
+        var context: KeymapContext {
+            switch target {
+            case .add(let context): context
+            case .replace(let shortcut): shortcut.context
+            }
+        }
+
+        /// The shortcut it replaces, when it has keys.
+        var replacing: KeymapShortcut? {
+            switch target {
+            case .add: nil
+            case .replace(let shortcut): shortcut.binding == nil ? nil : shortcut
+            }
+        }
     }
 
-    /// One field of a row: an existing shortcut (its sequence) or the empty one that adds.
-    struct Field: Hashable {
-        let action: AppAction
-        let context: KeymapContext
-        let sequence: KeySequence?
+    /// What a row asks for.
+    enum Intent {
+        /// Record for the action, in the bubble under `anchor` (the field's frame in the window).
+        case record(AppAction, Recording.Target, anchor: CGRect)
+        case delete(AppAction, KeymapShortcut)
+        case reset(AppAction, KeymapShortcut)
+        case replace(KeymapConflict)
+        case swap(KeymapConflict, KeySequence)
     }
 
-    /// How long recording waits after a key for the next one of a sequence before saving.
-    static let sequencePause: Duration = .milliseconds(900)
-
-    public init(store: Store) {
-        self.store = store
+    /// The page's subsections: the contexts with actions on `device`.
+    static func anchors(_ device: ClientDevice) -> [PageAnchor] {
+        KeymapContext.allCases.filter { context in
+            AppAction.allCases.contains { $0.context == context && $0.devices.contains(device) }
+        }.map { PageAnchor(id: "keyboard.\($0.rawValue)", title: $0.title) }
     }
 
-    public var body: some View {
+    var body: some View {
         let keymap = store.keymap
-        PitonForm {
-            Section {
-                Picker("Applies to", selection: $target) {
-                    Text("Every device").tag(BlockDevice?.none)
-                    ForEach(store.device.sections.compactMap(BlockDevice.init(section:)), id: \.self) { device in
-                        Text(Self.title(device)).tag(BlockDevice?.some(device))
-                    }
-                }
-            } footer: {
-                Text(
-                    "Shortcuts are kept by the host, for the devices this names. Your own blocks in the file stay as written."
-                )
-            }
+        let shortcuts = KeymapShortcuts(keymap)
+        let search = KeymapSearch(query)
+        let groups = self.groups(shortcuts, search)
+        PitonPage(
+            settingsTitle(.keyboard, store), lead: SettingsSection.keyboard.lead,
+            anchors: Self.anchors(store.device), selection: $subsection, chips: false
+        ) {
+            head(shortcuts)
+        } content: {
             if !keymap.unknown.isEmpty {
-                Section {
-                    Text("Not used by this version: " + keymap.unknown.joined(separator: ", "))
-                        .foregroundStyle(theme.warning.fg)
-                }
+                PitonBanner("Not used by this version: " + keymap.unknown.joined(separator: ", "), role: .warning)
             }
-            ForEach(KeymapContext.allCases, id: \.self) { context in
-                let actions = AppAction.allCases.filter { $0.context == context && $0.devices.contains(store.device) }
-                if !actions.isEmpty {
-                    Section(context.title) {
-                        ForEach(actions) { action in row(action, keymap) }
+            if groups.isEmpty {
+                PitonEmptyState(
+                    "No shortcuts match", systemImage: "keyboard", hint: "Try an action's name or keys: cmd shift k"
+                )
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+            }
+            ForEach(groups, id: \.context) { group in
+                PitonSection(group.context.title, anchor: "keyboard.\(group.context.rawValue)") {
+                    ForEach(group.actions) { action in
+                        KeyboardRow(
+                            action: action, shortcuts: shortcuts, recording: recording, alternate: alternate,
+                            problem: problem.flatMap { $0.action == action ? $0.message : nil }, intent: handle)
                     }
                 }
             }
         }
-        .barTitle("Keyboard", phone: .inline)
         // An edit goes to the host: it needs the connection.
         .disabled(store.link != .connected)
         .onChange(of: store.link) { stopRecording() }
         .onDisappear { stopRecording() }
+        #if os(macOS)
+            // ⌥ held turns a changed shortcut's ↺ into ×. iOS has no modifier observer: there, a swipe deletes it.
+            .onModifierKeysChanged(mask: .option) { _, keys in alternate = keys.contains(.option) }
+        #endif
         .background {
             if recording != nil {
-                ChordRecorder(take: take, cancel: { commitOrCancel(keymap) })
+                ChordRecorder(take: take, cancel: { stopRecording() })
             }
+        }
+        // The bubble is the window's menu: refresh it as the keys and the verdict change; close recording with it.
+        .onChange(of: recording) { showBubble() }
+        .onChange(of: actions.menu?.id) { _, id in
+            if let recording, let shown = recording.menuID, id != shown { stopRecording(closeMenu: false) }
         }
     }
 
-    // MARK: Rows
+    // MARK: Head
 
-    @ViewBuilder private func row(_ action: AppAction, _ keymap: Keymap) -> some View {
-        let shortcuts = shortcuts(for: action, keymap)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(action.title)
-                    if let note = note(action, keymap) {
-                        Text(note).font(.caption).foregroundStyle(theme.secondary)
-                    }
-                }
-                Spacer()
-                Button("Reset to Default", systemImage: "arrow.counterclockwise") { reset(action, keymap) }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Reset to default")
-                    .disabled(!canReset(action, keymap))
-            }
-            FlowFields {
-                ForEach(shortcuts, id: \.self) { shortcut in
-                    field(
-                        Field(action: action, context: shortcut.binding.context, sequence: shortcut.binding.sequence),
-                        shortcut: shortcut, keymap: keymap)
-                }
-                addField(action, keymap)
-            }
-            if let problem, problem.action == action {
-                Text(problem.message).font(.caption).foregroundStyle(theme.danger.fg)
-            }
-        }
-    }
-
-    /// One shortcut as a field: click to record its replacement, × to remove it.
-    @ViewBuilder private func field(_ field: Field, shortcut: Shortcut, keymap: Keymap) -> some View {
-        let active = recording?.field == field
-        PitonShortcutField(
-            content: active ? .recording(recording?.chords ?? []) : .keys(shortcut.binding.sequence),
-            // The deeper context it's bound in, and, for a row action bound for one of its kinds only, which.
-            detail: [
-                shortcut.binding.context != field.action.context ? shortcut.binding.context.title : nil,
-                Self.kindNote(shortcut.binding, field.action, keymap),
-            ].compactMap { $0 }.joined(separator: " · ").nilIfEmpty,
-            warning: shortcut.issue,
-            record: {
-                startRecording(
-                    Recording(action: field.action, context: field.context, replacing: shortcut.binding))
-            },
-            clear: { remove(shortcut.binding, keymap) })
-    }
-
-    /// The empty field after an action's shortcuts: click to record a new one. Its menu adds one in a context inside
-    /// the action's ("In Session list").
-    @ViewBuilder private func addField(_ action: AppAction, _ keymap: Keymap) -> some View {
-        let deeper = action.context.descendantsAndSelf.filter { $0 != action.context }
-        let active = recording.map { $0.action == action && $0.replacing == nil } ?? false
-        HStack(spacing: 4) {
-            PitonShortcutField(
-                content: active ? .recording(recording?.chords ?? []) : .add,
-                detail: active ? recording?.context.title : nil,
-                record: { startRecording(Recording(action: action, context: action.context, replacing: nil)) })
-            if !deeper.isEmpty && !active {
-                Menu {
-                    ForEach(deeper, id: \.self) { context in
-                        Button("Add in \(context.title)") {
-                            startRecording(Recording(action: action, context: context, replacing: nil))
-                        }
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.borderless)
+    private func head(_ shortcuts: KeymapShortcuts) -> some View {
+        let all = AppAction.allCases.filter { $0.devices.contains(store.device) }
+        let conflicts = shortcuts.conflicts.count
+        let changed = all.filter { shortcuts.shortcuts(for: $0).contains(where: \.isChanged) }.count
+        // The search across the page; under it, what's shown (the filters) at the start and where edits go (the
+        // devices) at the end, so the two read as different things.
+        return VStack(alignment: .leading, spacing: theme.space.m) {
+            PitonSearchField(
+                placeholder: "Search actions or keys: cmd shift, opt w, ⌘R", text: $query,
+                focus: $searchFocused, equals: true
+            )
+            .fieldSurface(focused: searchFocused)
+            HStack(spacing: theme.space.m) {
+                PitonFilterChips(
+                    selection: $filter,
+                    chips: [
+                        .init(value: .all, title: "All"),
+                        .init(value: .conflicts, title: "Conflicts", count: conflicts, role: .warning),
+                        .init(value: .changed, title: "Changed", count: changed),
+                    ]
+                )
                 .fixedSize()
-                .help("Add a shortcut that works only in part of the window")
+                Spacer(minLength: theme.space.m)
+                PitonSegmented(
+                    selection: $scope,
+                    options: [(.allDevices, "All Devices"), (.thisDevice, "This \(Self.name(store.device))")]
+                )
+                .frame(width: 200)
+                .pitonTooltip("Where your changes go: every device, or only this one", tap: .containerTaps)
             }
         }
+        .padding(.top, theme.space.l)
     }
 
-    /// One shortcut of an action as a row shows it.
-    struct Shortcut: Hashable {
-        let binding: ActiveBinding
-        let issue: String?
+    // MARK: Groups
+
+    private struct Group {
+        let context: KeymapContext
+        let actions: [AppAction]
     }
 
-    /// Which kinds a shortcut works on, when its action has several and the key runs it for only some: "Folders only".
-    static func kindNote(_ binding: ActiveBinding, _ action: AppAction, _ keymap: Keymap) -> String? {
-        guard action.rowKinds.count > 1 else { return nil }
-        let kinds = keymap.kinds(running: action, on: binding.sequence, at: binding.context)
-        guard !kinds.isEmpty, kinds.count < action.rowKinds.count else { return nil }
-        return kinds.map(\.title).joined(separator: ", ") + " only"
-    }
-
-    /// Every sequence that runs `action` in its context or a context inside it, on this device, with what's wrong: one
-    /// per sequence (a key bound for two of its kinds is one shortcut).
-    private func shortcuts(for action: AppAction, _ keymap: Keymap) -> [Shortcut] {
-        var seen: Set<KeySequence> = []
-        var out: [Shortcut] = []
-        for context in action.context.descendantsAndSelf {
-            for entry in keymap.resolved(on: context.path) where entry.binding.binding == .action(action) {
-                guard entry.binding.context == context, seen.insert(entry.binding.sequence).inserted else { continue }
-                out.append(Shortcut(binding: entry.binding, issue: entry.issues.first.map(Self.describe)))
-            }
-        }
-        return out
-    }
-
-    /// Whether a block's binding is one Reset takes for `action`: the action's own, or a `false` on one of its default
-    /// sequences for rows it acts on.
-    private static func resets(_ binding: KeymapBinding, _ action: AppAction, defaults: Set<KeySequence>) -> Bool {
-        switch binding.action {
-        case .action(let bound): return bound == action
-        case .off:
-            guard defaults.contains(binding.sequence) else { return false }
-            switch binding.scope {
-            case .every: return true
-            case .kind(let kind): return action.rowKinds.contains(kind)
-            }
-        }
-    }
-
-    /// The entries Reset removes: in the blocks Settings writes for the action's contexts and the "Applies to" devices,
-    /// the action's bindings and the `false`s for its default sequences. A key bound per kind loses only this action's
-    /// kinds; the other kinds' entries stay.
-    private func resetChanges(_ action: AppAction, _ keymap: Keymap) -> [(KeymapContext, [KeymapChange])] {
-        let defaults = defaults(of: action)
-        return action.context.descendantsAndSelf.compactMap { context in
-            guard let index = keymap.targetBlock(context, target),
-                let block = keymap.layers.first(where: { $0.1 == .file(index) })?.0
-            else { return nil }
-            let reset = block.bindings.filter { Self.resets($0, action, defaults: defaults) }
-            var seen: Set<KeySequence> = []
-            let changes = reset.filter { seen.insert($0.sequence).inserted }.map { binding in
-                // Only the kinds this key does this action's thing for: another action's kind on it stays.
-                let kinds = action.rowKinds.filter { kind in
-                    reset.contains { $0.sequence == binding.sequence && $0.scope.covers(kind) }
+    /// The contexts and their actions the search and filter leave.
+    private func groups(_ shortcuts: KeymapShortcuts, _ search: KeymapSearch) -> [Group] {
+        KeymapContext.allCases.compactMap { context in
+            let actions = AppAction.allCases.filter { action in
+                guard action.context == context, action.devices.contains(store.device) else { return false }
+                let list = shortcuts.shortcuts(for: action)
+                switch filter {
+                case .all: break
+                case .conflicts:
+                    guard
+                        list.contains(where: { !shortcuts.conflicts(of: action, $0.sequence, at: $0.context).isEmpty })
+                    else { return false }
+                case .changed:
+                    guard list.contains(where: \.isChanged) else { return false }
                 }
-                return keymap.change(binding.sequence, to: nil, for: kinds, in: context, device: target)
+                let sequences = list.filter { $0.binding != nil }.map(\.sequence)
+                return search.isEmpty || search.matches(title: action.title, sequences: sequences)
             }
-            return changes.isEmpty ? nil : (context, changes)
+            return actions.isEmpty ? nil : Group(context: context, actions: actions)
         }
     }
 
-    private func canReset(_ action: AppAction, _ keymap: Keymap) -> Bool { !resetChanges(action, keymap).isEmpty }
+    // MARK: Intents
 
-    /// Whether blocks Settings doesn't write to (another device's, an `override` block, or an earlier one) also
-    /// change this action, which Reset leaves.
-    private func note(_ action: AppAction, _ keymap: Keymap) -> String? {
-        let defaults = defaults(of: action)
-        let targets = Set(action.context.descendantsAndSelf.compactMap { keymap.targetBlock($0, target) })
-        let elsewhere = keymap.layers.contains { block, source in
-            guard case .file(let index) = source, !targets.contains(index) else { return false }
-            return block.bindings.contains { Self.resets($0, action, defaults: defaults) }
-        }
-        return elsewhere ? "Also changed by other blocks in your file, which Reset leaves" : nil
+    private var editor: KeymapEditor {
+        KeymapEditor(file: store.keymap.file, scope: keymapScope)
     }
 
-    private func defaults(of action: AppAction) -> Set<KeySequence> {
-        Set(Keymap.defaults.flatMap(\.bindings).filter { $0.action == .action(action) }.map(\.sequence))
-    }
-
-    /// Why a key a text field uses can't be bound here.
-    static func describe(_ use: FieldUse) -> String {
-        switch use {
-        case .types: "a plain key types into the field here: add ⌘, ⌃, or ⌥"
-        case .edits: "it edits the field's text here: add ⌘, ⌃, or ⌥"
-        case .moves: "it moves the caret or the selection here: add ⌘, ⌃, or ⌥"
-        case .dismisses: "it closes or cancels here: add ⌘, ⌃, or ⌥"
+    private var keymapScope: KeymapScope {
+        switch scope {
+        case .allDevices: .allDevices
+        case .thisDevice: .device(store.device)
         }
     }
 
-    static func describe(_ issue: KeymapIssue) -> String {
-        switch issue {
-        case .outsideContext: "Not bound: it can't run there"
-        case .systemKey: "Not bound: the system uses it"
-        case .takesStandard(let name): "Takes it over from \(name); remove this shortcut to give it back"
-        case .fieldKey(let use): "Not bound: \(describe(use))"
-        case .prefixClash(let other): "Not bound: clashes with \(KeyEquivalents.display(other))"
-        case .unmarkedOverride(let other): "Takes it from \(other.title) (add override = true to silence)"
+    private func handle(_ intent: Intent) {
+        problem = nil
+        switch intent {
+        case .record(let action, let target, let anchor):
+            startRecording(Recording(action: action, target: target), anchor: anchor)
+        case .delete(let action, let shortcut):
+            stopRecording()
+            send(action) { try editor.delete(shortcut, of: action) }
+        case .reset(let action, let shortcut):
+            stopRecording()
+            reset(action, shortcut)
+        case .replace(let conflict):
+            send(conflict.kept.action) { try editor.replace(conflict) }
+        case .swap(let conflict, let replaced):
+            send(conflict.kept.action) { try editor.swap(conflict, replaced: replaced) }
+        }
+    }
+
+    /// Reset asks first when the default's keys are another action's in that context now.
+    private func reset(_ action: AppAction, _ shortcut: KeymapShortcut) {
+        let sequence: KeySequence =
+            switch shortcut.state {
+            case .changed(let replacing): replacing
+            case .turnedOff, .untouched, .added: shortcut.sequence
+            }
+        let check = store.keymap.check(sequence, for: action, in: shortcut.context, scope: keymapScope)
+        switch check {
+        case .conflicts(let places, let device):
+            // Swap gives the other action the changed shortcut; only when it takes it with no new conflict.
+            let swappable =
+                shortcut.binding != nil && places.count == 1
+                && editor.canSwap(sequence, for: action, in: shortcut.context, replacing: shortcut, with: places[0])
+            ask(
+                sequence, for: action, places: places, device: device,
+                swapGives: swappable ? shortcut.sequence : nil,
+                replace: {
+                    send(action) {
+                        try editor.record(
+                            sequence, for: action, in: shortcut.context,
+                            replacing: shortcut.binding == nil ? nil : shortcut, choice: .replace(places))
+                    }
+                },
+                swap: { other in send(action) { try editor.reset(shortcut, of: action, swapTo: other.action) } })
+        case .ok, .outsideContext, .systemKey, .fieldKey:
+            send(action) { try editor.reset(shortcut, of: action) }
+        }
+    }
+
+    /// Plans and sends an edit; a refusal shows under the action's row.
+    private func send(_ action: AppAction, _ plan: () throws -> [KeymapBlockEdit]) {
+        let edits: [KeymapBlockEdit]
+        do {
+            edits = try plan()
+        } catch let error as KeymapEditError {
+            problem = (action, Self.describe(error))
+            return
+        } catch {
+            problem = (action, String(describing: error))
+            return
+        }
+        Task {
+            do {
+                try await store.editKeyboard(edits)
+            } catch {
+                problem = (action, String(describing: error))
+            }
         }
     }
 
     // MARK: Recording
 
-    private func startRecording(_ new: Recording) {
+    private func startRecording(_ new: Recording, anchor: CGRect) {
         problem = nil
+        if actions.menu != nil { actions.menu = nil }
+        bubbleAnchor = anchor
         recording = new
         ShortcutRecording.shared.isRecording = true
     }
 
-    private func stopRecording() {
+    /// Ends recording; closes the bubble too unless it's already closing (a click outside, Esc from the modal stack).
+    private func stopRecording(closeMenu: Bool = true) {
+        if closeMenu, let id = recording?.menuID, actions.menu?.id == id { actions.menu = nil }
         recording = nil
         ShortcutRecording.shared.isRecording = false
     }
 
-    /// A key while a field records. Plain Esc cancels; plain ⌫ on an existing shortcut removes it; anything else is the
-    /// next chord, saved after a pause unless another key follows (a sequence).
+    /// A key while the bubble records (`ShortcutRecorder`): ↩ saves, Esc and ⌘W cancel, any other key is the next chord;
+    /// in a conflict, ⌘↩ swaps and ⌥↩ replaces. With literal on, every key is a chord.
     private func take(_ chord: KeyChord) {
         guard var current = recording else { return }
-        let keymap = store.keymap
-        if current.chords.isEmpty {
-            switch chord {
-            case KeyChord(.escape):
-                stopRecording()
+        if case .commands = current.recorder.mode, case .conflict(_, let swapOffered) = verdict(current).kind {
+            if chord == KeyChord(.return, [.command]), swapOffered {
+                commit(current, .swap)
                 return
-            case KeyChord(.delete):
-                stopRecording()
-                if let old = current.replacing { remove(old, keymap) }
+            }
+            if chord == KeyChord(.return, [.option]) {
+                commit(current, .replace)
                 return
-            default: break
             }
         }
-        current.chords.append(chord)
-        current.generation += 1
-        recording = current
-        let generation = current.generation
-        Task {
-            try? await Task.sleep(for: Self.sequencePause)
-            guard recording?.generation == generation, let pending = recording else { return }
-            save(pending, store.keymap)
+        switch current.recorder.press(chord) {
+        case .recorded, .full, .deleted:
+            recording?.recorder = current.recorder
+        case .nothingToSave:
+            break
+        case .cancel:
+            stopRecording()
+        case .save:
+            current = recording ?? current
+            switch verdict(current).kind {
+            case .ready: commit(current, .save)
+            case .waiting, .refused, .conflict: break
+            }
         }
     }
 
-    /// The field lost focus (another window, a click elsewhere): save what was typed, and stop either way, so the
-    /// app's shortcuts never stay suspended.
-    private func commitOrCancel(_ keymap: Keymap) {
-        guard let pending = recording else { return }
-        if pending.chords.isEmpty { stopRecording() } else { save(pending, keymap, retry: false) }
+    /// What the bubble resolves to.
+    private enum Commit {
+        case save, swap, replace
     }
 
-    /// Saves a recorded shortcut, replacing the field's old one, when every device the target covers allows it; else
-    /// says why and, with `retry`, keeps recording so the next keys try again (without, it stops).
-    private func save(_ pending: Recording, _ keymap: Keymap, retry: Bool = true) {
-        let sequence = KeySequence(pending.chords)
+    /// What the keys typed would do, with what each choice records.
+    private struct Verdict {
+        let kind: ShortcutVerdict
+        let places: [KeymapPlace]
+    }
+
+    private func verdict(_ pending: Recording) -> Verdict {
+        guard let sequence = pending.recorder.sequence else { return Verdict(kind: .waiting, places: []) }
         let action = pending.action
-        let refusal: String? =
-            switch keymap.check(sequence, for: action, in: pending.context, device: target) {
-            case .ok: nil
-            case .conflict(let other, let context, let device):
-                "\(KeyEquivalents.display(sequence)) is \(other.title)'s (\(context.title)) on \(Self.name(device)). Remove it there first."
-            case .systemKey(let device):
-                "\(KeyEquivalents.display(sequence)) is taken by the system on \(Self.name(device))."
-            case .fieldKey(let use): "Not here: \(Self.describe(use))."
-            case .outsideContext: "\(action.title) can't run in \(pending.context.title)."
-            }
-        if let refusal {
-            problem = (action, refusal)
-            if retry {
-                recording = Recording(action: action, context: pending.context, replacing: pending.replacing)
-            } else {
-                stopRecording()
-            }
+        if pending.replacing?.sequence == sequence {
+            return Verdict(kind: .ready(note: "It's this shortcut already"), places: [])
+        }
+        let check = store.keymap.check(sequence, for: action, in: pending.context, scope: keymapScope)
+        switch check {
+        case .ok:
+            // Shadowing says so; nothing to resolve.
+            let outer = store.keymap.active(on: pending.context.path).first { $0.sequence == sequence }
+            let note: String? =
+                if case .action(let other)? = outer?.binding, other != action {
+                    "Outside \(pending.context.title), \(KeyEquivalents.display(sequence)) runs \(other.title)"
+                } else {
+                    nil
+                }
+            return Verdict(kind: .ready(note: note), places: [])
+        case .systemKey(let device):
+            return Verdict(kind: .refused("\(Self.name(device)) keeps this shortcut for itself"), places: [])
+        case .fieldKey(let use):
+            return Verdict(kind: .refused(Self.describe(use)), places: [])
+        case .outsideContext:
+            return Verdict(kind: .refused("\(action.title) doesn't work in \(pending.context.title)"), places: [])
+        case .conflicts(let places, let device):
+            let names = places.map { $0.action.title }.joined(separator: ", ")
+            // One short line; the buttons say what each choice does. A device is named only when the key is taken on
+            // one device and not this one.
+            var question = "Used by \(names)"
+            if device != store.device { question += " on \(Self.name(device))" }
+            let swap =
+                places.count == 1
+                && pending.replacing.map {
+                    editor.canSwap(sequence, for: action, in: pending.context, replacing: $0, with: places[0])
+                } == true
+            return Verdict(kind: .conflict(question, swap: swap), places: places)
+        }
+    }
+
+    private func commit(_ pending: Recording, _ choice: Commit) {
+        guard let sequence = pending.recorder.sequence else { return }
+        let verdict = verdict(pending)
+        let action = pending.action
+        let resolution: KeymapConflictChoice?
+        switch (choice, verdict.kind) {
+        case (.save, .ready): resolution = nil
+        case (.replace, .conflict): resolution = .replace(verdict.places)
+        case (.swap, .conflict(_, swap: true)): resolution = verdict.places.first.map(KeymapConflictChoice.swap)
+        case (.save, .waiting), (.save, .refused), (.save, .conflict), (.replace, .waiting), (.replace, .ready),
+            (.replace, .refused), (.swap, .waiting), (.swap, .ready), (.swap, .refused), (.swap, .conflict):
             return
         }
         stopRecording()
         if pending.replacing?.sequence == sequence { return }
-        var edits: [(context: KeymapContext, device: BlockDevice?, newBlock: Bool, changes: [KeymapChange])] = []
-        if let old = pending.replacing {
-            let removal = keymap.removal(of: old, applyingTo: target)
-            edits.append((removal.context, removal.device, removal.appendBlock, [removal.change]))
+        send(action) {
+            try editor.record(
+                sequence, for: action, in: pending.context, replacing: pending.replacing, choice: resolution)
         }
-        // The key's whole new value in that block: this action for its kinds, the other kinds' entries kept.
-        let add = keymap.change(
-            sequence, to: .action(action), for: action.rowKinds, in: pending.context, device: target)
-        // One write when the removal and the new shortcut go to the same block.
-        if let first = edits.first, first.context == pending.context, first.device == target, !first.newBlock {
-            edits[0].changes.append(add)
+    }
+
+    /// Where the bubble opens: above the field it records into, centered on it, as a window menu.
+    @State private var bubbleAnchor: CGRect = .zero
+
+    /// Shows the bubble for the recording (or refreshes it as keys and the verdict change).
+    private func showBubble() {
+        guard let current = recording else { return }
+        let verdict = verdict(current)
+        let literal = Binding<Bool>(
+            get: { recording?.recorder.mode == .literal },
+            set: { on in
+                recording?.recorder.mode = on ? .literal : .commands
+            })
+        let bubble = PitonShortcutRecorder(
+            title: current.action.title, context: current.context.title, chords: current.chords, verdict: verdict.kind,
+            literal: literal,
+            save: { if let r = recording { commit(r, .save) } },
+            swap: { if let r = recording { commit(r, .swap) } },
+            replace: { if let r = recording { commit(r, .replace) } },
+            cancel: { stopRecording() }
+        )
+        .environment(\.theme, theme)
+        if let id = current.menuID, actions.menu?.id == id {
+            // Same menu, new content: keep its id so the modal stack and the close hook stay.
+            actions.menu = WindowMenu(
+                id: id, anchor: bubbleAnchor, side: .above, alignment: .centered, content: AnyView(bubble))
         } else {
-            edits.append((pending.context, target, false, [add]))
-        }
-        run(action, edits)
-    }
-
-    // MARK: Writes
-
-    /// Removes a shortcut (`Keymap.removal`): deleted from Settings' own block, else turned off where `false` wins.
-    private func remove(_ binding: ActiveBinding, _ keymap: Keymap) {
-        let removal = keymap.removal(of: binding, applyingTo: target)
-        if case .action(let action) = binding.binding {
-            edit(
-                action, context: removal.context, device: removal.device, newBlock: removal.appendBlock,
-                [removal.change])
+            let menu = WindowMenu(anchor: bubbleAnchor, side: .above, alignment: .centered, content: AnyView(bubble))
+            recording?.menuID = menu.id
+            actions.menu = menu
         }
     }
 
-    /// Back to the defaults (`resetChanges`). Other blocks stay.
-    private func reset(_ action: AppAction, _ keymap: Keymap) {
-        stopRecording()
-        run(action, resetChanges(action, keymap).map { ($0.0, target, false, $0.1) })
-    }
-
-    private func edit(
-        _ action: AppAction, context: KeymapContext, device: BlockDevice?, newBlock: Bool = false,
-        _ changes: [KeymapChange]
+    /// The question when Reset's default is another action's now: Swap (when there's one other action and a shortcut
+    /// being replaced to give it), Replace, or Cancel.
+    private func ask(
+        _ sequence: KeySequence, for action: AppAction, places: [KeymapPlace], device: ClientDevice,
+        swapGives old: KeySequence?, replace: @escaping () -> Void, swap: @escaping (KeymapPlace) -> Void
     ) {
-        run(action, [(context, device, newBlock, changes)])
+        let keys = KeyEquivalents.display(sequence)
+        let names = places.map { place in
+            place.context == action.context ? place.action.title : "\(place.action.title) (\(place.context.title))"
+        }
+        let title = places.count == 1 ? "\(keys) is \(places[0].action.title)'s" : "\(keys) is taken"
+        var message = "\(keys) runs \(names.joined(separator: ", "))"
+        // With All Devices, say which device it was found on: it may be one device's binding.
+        switch keymapScope {
+        case .allDevices: message += " on \(Self.name(device))"
+        case .device: break
+        }
+        message += ". "
+        if let old, places.count == 1 {
+            message +=
+                "Swap gives \(places[0].action.title) \(KeyEquivalents.display(old)); Replace takes the key from it."
+        } else {
+            message += places.count == 1 ? "Replace takes the key from it." : "Replace takes the key from them."
+        }
+        let close = { actions.dialog = nil }
+        var buttons: [DialogAction] = []
+        if old != nil, places.count == 1 {
+            buttons.append(
+                DialogAction(title: "Swap", role: .accent) {
+                    close()
+                    swap(places[0])
+                })
+        }
+        buttons.append(
+            DialogAction(title: "Replace", role: .warning, primary: true) {
+                close()
+                replace()
+            })
+        actions.dialog = ModalDialog(
+            PitonDialog(title: title, message: message, actions: buttons, content: EmptyView(), cancel: close),
+            cancel: close)
     }
 
-    /// Sends the writes in order; stops at the first that fails and says why.
-    private func run(
-        _ action: AppAction,
-        _ edits: [(context: KeymapContext, device: BlockDevice?, newBlock: Bool, changes: [KeymapChange])]
-    ) {
-        problem = nil
-        Task {
-            for edit in edits {
-                do {
-                    try await store.editKeyboard(
-                        context: edit.context, device: edit.device, newBlock: edit.newBlock, changes: edit.changes)
-                } catch {
-                    problem = (action, String(describing: error))
-                    return
-                }
-            }
+    // MARK: Words
+
+    /// Why a key can't be a shortcut where a text field takes it: one plain sentence, whatever the key would do in the
+    /// field (type, edit, move the cursor, close).
+    static func describe(_ use: FieldUse) -> String {
+        switch use {
+        case .types, .edits, .moves, .dismisses: "You can't set this key here"
         }
     }
 
-    static func title(_ device: BlockDevice) -> String {
-        switch device {
-        case .mac: "Every Mac"
-        case .mobile: "iPhone and iPad"
-        case .iphone: "Every iPhone"
-        case .ipad: "Every iPad"
+    /// A shortcut in the file that doesn't work as written, or works with a catch: the field's tooltip.
+    static func describe(_ issue: KeymapIssue) -> String {
+        switch issue {
+        case .outsideContext: "Doesn't work: this action can't run here"
+        case .systemKey: "Doesn't work: the system keeps this shortcut for itself"
+        case .takesStandard(let name): "Replaces the Mac's \(name). Delete this shortcut to get \(name) back"
+        case .fieldKey: "Doesn't work: this key can't be set here"
+        case .prefixClash(let other):
+            "Doesn't work: \(KeyEquivalents.display(other)) starts the same way and wins"
+        }
+    }
+
+    static func describe(_ error: KeymapEditError) -> String {
+        switch error {
+        case .notHeld(let sequence, let context, let device):
+            "Couldn't change \(KeyEquivalents.display(sequence)) in \(context.title) on \(name(device)): a shortcut you wrote in config.client.toml overrides it."
+        case .conflictRemains(let device):
+            "Couldn't fix this on \(name(device)): a shortcut you wrote in config.client.toml uses the same key."
+        case .swapConflicts(let action, let device):
+            "Swap would leave \(action.title) with a key that's already used on \(name(device)). Use Replace instead."
         }
     }
 
     static func name(_ device: ClientDevice) -> String {
         switch device {
-        case .mac: "the Mac"
+        case .mac: "Mac"
         case .iphone: "iPhone"
         case .ipad: "iPad"
         }
-    }
-}
-
-extension String {
-    fileprivate var nilIfEmpty: String? { isEmpty ? nil : self }
-}
-
-extension KeymapContext {
-    /// This context and every one inside it.
-    var descendantsAndSelf: [KeymapContext] { Self.allCases.filter { $0.isWithin(self) } }
-}
-
-/// A row's fields, left to right, wrapping to the next line when they don't fit.
-private struct FlowFields: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(subviews, width: proposal.width ?? .infinity)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in arrange(subviews, width: bounds.width) {
-            var x = bounds.minX
-            for index in row.items {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
-            }
-            y += row.height + spacing
-        }
-    }
-
-    private struct Row {
-        var items: [Int] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
-        var rows: [Row] = [Row()]
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            let extra =
-                rows[rows.count - 1].items.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
-            if extra > width, !rows[rows.count - 1].items.isEmpty {
-                rows.append(Row())
-            }
-            var row = rows[rows.count - 1]
-            row.width = row.items.isEmpty ? size.width : row.width + spacing + size.width
-            row.height = max(row.height, size.height)
-            row.items.append(index)
-            rows[rows.count - 1] = row
-        }
-        return rows
     }
 }
 

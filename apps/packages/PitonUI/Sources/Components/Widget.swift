@@ -304,12 +304,13 @@ extension PitonWidgetRow {
     }
 }
 
-/// A hairline between a widget's rows.
+/// The line between a widget's rows: the panel's row separator, short of both edges, as a settings section's.
 struct PitonWidgetDivider: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Rectangle().fill(theme.hairline).frame(height: theme.borderWidth)
+        PitonDivider(weight: .separator)
+            .padding(.horizontal, theme.space.m)
     }
 }
 
