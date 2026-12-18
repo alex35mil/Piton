@@ -255,12 +255,17 @@ struct ConversationView: View {
                 } else if let run = model?.state?.run {
                     ActiveRunView(run: run)
                 }
+                // The end every scroll to the end goes to (`ConversationEnd`), and the room below the last card: with the
+                // stack's spacing before it, the same inset as the box's band below.
+                Color.clear.frame(height: max(theme.space.l - Self.entrySpacing, 0))
+                    .id(ConversationEnd())
+                    .accessibilityHidden(true)
             }
-            // The same inset as the box's band on the sides and below, so the cards and the box line up. None above: the
-            // first card starts where the conversation's area does, level with the session's first widget, which
-            // has none either; a top inset inside the scroll content scrolled away and left them misaligned.
+            // The same inset as the box's band on the sides (and below, `ConversationEnd`), so the cards and the box line
+            // up. None above: the first card starts where the conversation's area does, level with the session's first
+            // widget, which has none either; a top inset inside the scroll content scrolled away and left them
+            // misaligned.
             .padding(.horizontal, theme.space.l)
-            .padding(.bottom, theme.space.l)
             // The scroll view spans the conversation's area, so it scrolls with the pointer anywhere in it; the cards
             // keep to the column, as the box does.
             .inConversationColumn()
@@ -309,14 +314,9 @@ struct ConversationView: View {
             if let spot = scroll.placing, frames.laidOut, let frame = frames.frames[spot.entry] {
                 handle(.entry(spot.entry, top: frame.minY, bottom: frame.maxY))
             }
-            // Hidden, it shows once the geometry rests; shown with a spot still reaching past the content, the wait for
-            // it ends there too.
-            let waits: Bool =
-                switch scroll.placement {
-                case .reaching?: true
-                case .seeking?, nil: !scroll.shows
-                }
-            if model != nil, waits { opening.rested { handle(.settled) } }
+            // Hidden, it shows once the geometry rests; a spot still reaching past the content, or a chase after the end,
+            // ends there too.
+            if model != nil, scroll.awaitsRest { opening.rested { handle(.settled) } }
         }
         // Whether there's older history to load: the snapshot says, and each page after it.
         .onChange(of: model?.hasMore, initial: true) { _, more in
@@ -410,20 +410,33 @@ struct ConversationView: View {
     /// `scroll` category, at debug), so a session that opens short of its end can be traced.
     private func handle(_ event: ConversationScroll.Event) {
         let before = scroll.mode
+        let chase = scroll.chase
         let command = scroll.handle(event)
         apply(command)
         save()
-        guard scroll.mode != before || command != nil else { return }
+        guard scroll.mode != before || command != nil || held(scroll.chase) != held(chase) else { return }
         let at =
             scroll.metrics.map { "position=\(Int($0.offset + $0.insetTop)) end=\(Int($0.furthest))" } ?? "no geometry"
         AppLogging.shared.record(
-            "conversation session=\(session) \(event.name) \(before) -> \(scroll.mode) command=\(command.map { "\($0)" } ?? "none") \(at)",
+            "conversation session=\(session) \(event.name) \(before) -> \(scroll.mode) command=\(command.map { "\($0)" } ?? "none") \(at) chase=\(scroll.chase.name)",
             category: "scroll")
+    }
+
+    /// Whether following is held on a cycling end: its start and its end are logged.
+    private func held(_ chase: EndChase) -> Bool {
+        switch chase {
+        case .held: true
+        case .idle, .chasing: false
+        }
     }
 
     private func apply(_ command: ConversationScrollCommand?) {
         switch command {
-        case .toBottom?: position.scrollTo(edge: .bottom)
+        // To the lazy stack's last row, not the scroll view's bottom edge: the edge is the end the stack estimates, and
+        // a scroll there could land where it laid nothing out (an AppKit probe: a blank window at the end after a far
+        // jump in 6 of 12 conversations, none to the row), or bring in rows that estimated the end anew on every scroll
+        // (6 of 180 short conversations looped, none to the row). A scroll to a row lays that row out first.
+        case .toBottom?: position.scrollTo(id: ConversationEnd(), anchor: .bottom)
         case .to(let y)?: position.scrollTo(y: y)
         case .toEntry(let id)?:
             trace.seek(session: session, entry: id, frame: frames.frames[id], metrics: scroll.metrics)
@@ -766,6 +779,9 @@ private struct QueueActions {
         }
     }
 }
+
+/// The id of the conversation's end: the lazy stack's last row, which every scroll to the end goes to.
+private struct ConversationEnd: Hashable {}
 
 /// Where a conversation's scroll view starts.
 private enum ScrollStart: Equatable {
