@@ -188,6 +188,9 @@ the conversation's prompt box, as a user mid-message has it: a box that redraws 
 Mac can't be used while it runs, and it needs a logged-in, unlocked session with a lit display. A full run of every
 phase takes about 3 minutes; `--runs 5` about 16. Run it only for a Task's before and after measurement, never to debug
 a change or a phase: debug with the model's unit tests and with probes that don't take the screen, then measure once.
+A run whose app doesn't watch the bench's session within 30 s (it can't read the fake daemon's lines) exits instead of
+holding the screen. PitonKit's `BenchFixtureTests` decode the fake daemon's lines with the app's decoder, so a protocol
+change that breaks them fails `apps:test:unit` before anyone runs the bench.
 
 For the two return phases it also prints how long a return took to show the conversation current, the instructions
 retired meanwhile, and how many points short of where it settled the conversation first showed (`returning`: from the
@@ -328,6 +331,16 @@ The code blocks were first hosted SwiftUI views (`NSHostingView`) inside the tex
 lines and the fixes from review). A TextKit 2 attachment's own view provider
 loads its view but doesn't show it in a read-only text view (macOS 27), so the text view places its blocks' views
 itself.
+
+**Scrolling to the end row** (#660, same machine, median of 5; before: main at `54fe0c6` with this Task's bench fix).
+Every scroll to the end goes to the lazy stack's last row, and following holds while its end cycles.
+
+| Phase | Before: M instructions/s | After: M instructions/s |
+| --- | --- | --- |
+| streaming | 710 | 739 |
+| returning | 726 | 730 |
+| switching | 3,507 | 3,508 |
+| opening | 2,957 | 2,942 |
 
 ## Getting the app on the iPhone and iPad
 

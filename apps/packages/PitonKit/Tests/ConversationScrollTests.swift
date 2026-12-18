@@ -94,6 +94,109 @@ private func opened() -> ConversationScroll {
     #expect(!scroll.offersBottom)
 }
 
+/// Following a conversation whose end cycles: each scroll to it lays out other rows, which estimate the end anew (a Mac
+/// crash: the end cycling between 1443, 1754 and 2309 about 1,000 times a second until AppKit aborted).
+private func cycling(_ scroll: inout ConversationScroll, rounds: Int) -> [ConversationScrollCommand?] {
+    var commands: [ConversationScrollCommand?] = []
+    for _ in 0..<rounds {
+        for (at, content) in [(759.0, 2039.0), (1314.0, 2350.0), (759.0, 2905.0)] {
+            commands.append(scroll.handle(.geometry(metrics(at: at, content: content, visible: 596))))
+        }
+    }
+    return commands
+}
+
+/// An end that keeps coming back after a different one holds the following, instead of scrolling on every geometry
+/// change, until the geometry rests: then it scrolls to the end once, and follows again.
+@Test func aCyclingEndHoldsUntilItRests() {
+    var scroll = opened()
+    _ = scroll.handle(.follow)
+    let commands = cycling(&scroll, rounds: 6)
+    let scrolls = commands.prefix { $0 != nil }.count
+    #expect(scrolls <= 12, "held within a few rounds, not after \(scrolls)")
+    #expect(commands.dropFirst(scrolls).allSatisfy { $0 == nil }, "held: no scroll after")
+    #expect(scroll.chase == .held(ceiling: 2905 - 596))
+    #expect(scroll.mode == .following, "still following: no \u{2193} button")
+    #expect(scroll.awaitsRest, "the rest releases it")
+    #expect(scroll.handle(.settled) == .toBottom, "caught up once it rests")
+    #expect(scroll.chase == .idle)
+    #expect(!scroll.awaitsRest)
+}
+
+/// A stream into a held conversation never rests (a delta every few ms): its growth past the cycle's ends releases it,
+/// and it follows the reply again. An end within the cycle doesn't.
+@Test func growthPastTheCycleFollowsAgain() {
+    var scroll = opened()
+    _ = scroll.handle(.follow)
+    _ = cycling(&scroll, rounds: 6)
+    #expect(scroll.chase == .held(ceiling: 2309))
+    #expect(scroll.handle(.geometry(metrics(at: 759, content: 2900, visible: 596))) == nil, "within the cycle")
+    #expect(scroll.handle(.geometry(metrics(at: 759, content: 2950, visible: 596))) == .toBottom, "grew past it")
+    #expect(scroll.chase == .chasing(ends: [2354], revisits: 0))
+}
+
+/// A stream only grows its end, and a far jump's settling moves it mostly one way: neither is a cycle.
+@Test func growingOrSettlingNeverHolds() {
+    var streaming = opened()
+    _ = streaming.handle(.follow)
+    for step in 0..<200 {
+        let content = 1000 + CGFloat(step) * 26
+        #expect(streaming.handle(.geometry(metrics(at: content - 426, content: content))) == .toBottom)
+    }
+    var settling = opened()
+    _ = settling.handle(.follow)
+    for step in 0..<200 {
+        let content = 400_000 - CGFloat(step) * 300
+        #expect(settling.handle(.geometry(metrics(at: 1000, content: content))) == .toBottom)
+    }
+    // Following alternates 2 pt while nothing changes (3651, 3653): the same end.
+    var still = opened()
+    _ = still.handle(.follow)
+    for step in 0..<40 {
+        let content: CGFloat = step % 2 == 0 ? 4051 : 4053
+        #expect(still.handle(.geometry(metrics(at: 3000, content: content))) == .toBottom)
+    }
+}
+
+/// Only a rest ends the chase, not a geometry that needs no scroll: an AppKit probe's loops passed through the end, and
+/// through a content shorter than its frame, on every round.
+@Test func aCycleThroughTheEndStillHolds() {
+    var scroll = opened()
+    _ = scroll.handle(.follow)
+    for _ in 0..<8 {
+        _ = cycling(&scroll, rounds: 1)
+        #expect(scroll.handle(.geometry(metrics(at: 1754, content: 2350, visible: 596))) == nil, "at the end")
+        #expect(scroll.handle(.geometry(metrics(at: 0, content: 280, visible: 596))) == nil, "too short")
+    }
+    #expect(scroll.chase == .held(ceiling: 2309))
+}
+
+/// The ↓ button, sending, and the user's scroll each start from no chase: a held conversation scrolls again at once.
+@Test func followingOrScrollingResetsTheChase() {
+    var scroll = opened()
+    _ = scroll.handle(.follow)
+    _ = cycling(&scroll, rounds: 6)
+    #expect(scroll.handle(.follow) == .toBottom)
+    #expect(scroll.chase == .idle)
+    _ = cycling(&scroll, rounds: 6)
+    _ = scroll.handle(.userScrolling)
+    #expect(scroll.chase == .idle, "not following while the user scrolls")
+    #expect(!scroll.awaitsRest)
+}
+
+/// The view reports a rest while the conversation opens, a spot reaches past the content, or following chases its end.
+@Test func awaitsRestWhileSomethingEndsThere() {
+    var scroll = ConversationScroll()
+    #expect(scroll.awaitsRest, "opening")
+    _ = scroll.handle(.geometry(metrics(at: 600)))
+    _ = scroll.handle(.settled)
+    #expect(!scroll.awaitsRest, "following at its end")
+    _ = scroll.handle(.geometry(metrics(at: 600, content: 1300)))
+    #expect(scroll.awaitsRest, "chasing")
+    _ = scroll.handle(.settled)
+    #expect(!scroll.awaitsRest)
+}
+
 /// The user scrolling up stops the following: new content doesn't move the conversation, the ↓ button shows, and a
 /// resize of the box keeps the bottom edge's content where it was.
 @Test func readingStaysWhereTheUserLeftIt() {

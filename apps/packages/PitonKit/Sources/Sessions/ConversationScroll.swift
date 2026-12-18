@@ -115,6 +115,40 @@ public enum ConversationScrollCommand: Sendable, Equatable {
 /// The most pages an opening conversation loads, hidden, looking for the spot it was left at: 500 entries.
 let pagesTowardSpot = 10
 
+/// How a conversation that follows its end is chasing it: the scrolls back to the end since its geometry last rested.
+///
+/// Each scroll to the end can bring other rows into the lazy stack, which estimates the end anew. That usually settles
+/// within a few scrolls. Sometimes the end cycles between a few values instead: about 1,000 scrolls a second, until AppKit
+/// gave up on the window's constraint passes and aborted the app (a Mac crash with the end cycling between 1443, 1754 and
+/// 2309; an AppKit probe looped this way in 6 of 180 short conversations). An end that comes back after a different one,
+/// `revisitsToHold` times, holds the following until the geometry rests or the content grows past the cycle.
+public enum EndChase: Sendable, Equatable {
+    /// No scroll to the end since the geometry last rested.
+    case idle
+    /// Scrolling to the end: the ends scrolled to (the latest last, at most `chaseMemory`), and how many of them came
+    /// back after a different one.
+    case chasing(ends: [CGFloat], revisits: Int)
+    /// The end cycled: geometry doesn't scroll to it until the geometry rests (`settled`) or the end grows past
+    /// `ceiling`, the furthest end the chase saw. A cycle never does; a stream does at its next delta.
+    case held(ceiling: CGFloat)
+
+    /// The chase's state, for a log line (without its ends).
+    public var name: String {
+        switch self {
+        case .idle: "idle"
+        case .chasing(_, let revisits): "chasing(revisits: \(revisits))"
+        case .held(let ceiling): "held(ceiling: \(Int(ceiling)))"
+        }
+    }
+}
+
+/// Revisited ends that hold the chase: a settling stack's end moves mostly one way, and a stream's only grows.
+let revisitsToHold = 8
+/// The ends a chase remembers.
+let chaseMemory = 16
+/// Ends within this many points are the same end: following alternates 2 pt (3651, 3653) while nothing changes.
+let sameEnd: CGFloat = 2
+
 /// Who moves a conversation: it follows the newest items while it's at its end, and stays where the user put
 /// it once they scroll away.
 ///
@@ -254,6 +288,8 @@ public struct ConversationScroll: Sendable, Equatable {
     }
 
     public private(set) var mode: Mode
+    /// How it's chasing its end while it follows (`opening(.end)`, `following`); `idle` in every other mode.
+    public private(set) var chase: EndChase = .idle
     /// The last geometry the scroll view reported.
     public private(set) var metrics: ScrollMetrics?
     public private(set) var history: History = .none
@@ -281,6 +317,20 @@ public struct ConversationScroll: Sendable, Equatable {
         case .opening, .following: false
         case .scrolling(let atEnd, _): !atEnd
         case .reading: true
+        }
+    }
+
+    /// Whether the view reports when the geometry rests (`settled`, 300 ms without a change): while it opens (it shows
+    /// then), while a spot reaches past where the content ends, and while it chases its end (the chase ends then).
+    public var awaitsRest: Bool {
+        switch mode {
+        case .opening, .reading(placing: .reaching?): true
+        case .following:
+            switch chase {
+            case .idle: false
+            case .chasing, .held: true
+            }
+        case .scrolling, .reading(placing: .seeking?), .reading(placing: nil): false
         }
     }
 
@@ -323,6 +373,16 @@ public struct ConversationScroll: Sendable, Equatable {
 
     /// Takes `event`, and says how to scroll for it, if at all.
     public mutating func handle(_ event: Event) -> ConversationScrollCommand? {
+        let command = take(event)
+        // Only a conversation that follows its end chases it.
+        switch mode {
+        case .opening(.end), .following: break
+        case .opening(.spot), .scrolling, .reading: chase = .idle
+        }
+        return command
+    }
+
+    private mutating func take(_ event: Event) -> ConversationScrollCommand? {
         switch event {
         case .appear:
             switch mode {
@@ -345,8 +405,16 @@ public struct ConversationScroll: Sendable, Equatable {
             case .opening: mode = .opening(.end)
             case .following, .scrolling, .reading: mode = .following
             }
+            chase = .idle
             return .toBottom
         case .settled:
+            // The geometry rested: whatever the chase was, it's over. A held one catches up with the end once.
+            let held: Bool =
+                switch chase {
+                case .held: true
+                case .idle, .chasing: false
+                }
+            chase = .idle
             switch mode {
             // Still looking for the spot: pages take as long as they take.
             case .opening(.spot(.finding)):
@@ -367,7 +435,9 @@ public struct ConversationScroll: Sendable, Equatable {
             case .reading(placing: .reaching?):
                 mode = .reading(placing: nil)
                 return nil
-            case .following, .scrolling, .reading:
+            case .following:
+                return held ? metrics.flatMap(Self.toEnd) : nil
+            case .scrolling, .reading:
                 return nil
             }
         case .userScrolling:
@@ -554,7 +624,7 @@ public struct ConversationScroll: Sendable, Equatable {
     private mutating func changed(from old: ScrollMetrics?, to new: ScrollMetrics) -> ConversationScrollCommand? {
         switch mode {
         case .opening(.end), .following:
-            return Self.toEnd(new)
+            return chased(new)
         // Looking for the spot, or waiting for its entry to report where it is.
         case .opening(.spot):
             return nil
@@ -570,6 +640,37 @@ public struct ConversationScroll: Sendable, Equatable {
             }
             guard let old else { return nil }
             return Self.keepBottomEdge(from: old, to: new)
+        }
+    }
+
+    /// Following, to the end as the geometry changes, unless the end cycles (`EndChase`). A geometry at the end or too
+    /// short to scroll doesn't count either way: the cycles seen alternate them with the ends they revisit.
+    private mutating func chased(_ new: ScrollMetrics) -> ConversationScrollCommand? {
+        guard let command = Self.toEnd(new) else { return nil }
+        let end = new.furthest
+        switch chase {
+        case .idle:
+            chase = .chasing(ends: [end], revisits: 0)
+            return command
+        case .chasing(let ends, let revisits):
+            // Past every end seen: content growing (a stream), not a cycle.
+            guard let furthest = ends.max(), end <= furthest + sameEnd else {
+                chase = .chasing(ends: [end], revisits: 0)
+                return command
+            }
+            let moved = ends.last.map { abs($0 - end) > sameEnd } ?? true
+            let revisit = moved && ends.dropLast().contains { abs($0 - end) <= sameEnd }
+            let count = revisits + (revisit ? 1 : 0)
+            guard count < revisitsToHold else {
+                chase = .held(ceiling: furthest)
+                return nil
+            }
+            chase = .chasing(ends: Array((ends + [end]).suffix(chaseMemory)), revisits: count)
+            return command
+        case .held(let ceiling):
+            guard end > ceiling + sameEnd else { return nil }
+            chase = .chasing(ends: [end], revisits: 0)
+            return command
         }
     }
 

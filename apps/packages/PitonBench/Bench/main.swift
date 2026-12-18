@@ -106,7 +106,15 @@ struct Run {
             endpoint: .remote(url: try await daemon.start()), client: "piton-bench", device: .mac, unsent: .memory)
         store.start()
         let window = BenchWindow(store: store, session: LongConversation.session)
+        // Bounded: an app that can't read the fake daemon's lines never watches, and the bench held the screen for good.
+        // The wait itself can't be cancelled, so the run ends its process (`runFailed` in the parent).
+        let limit = Task {
+            try await Task.sleep(for: .seconds(30))
+            FileHandle.standardError.write(Data("piton-bench: \(BenchError.notWatched)\n".utf8))
+            exit(1)
+        }
         await daemon.watched()
+        limit.cancel()
         // The opening conversation shows within 1 s of its snapshot; its items measure themselves meanwhile.
         try await Task.sleep(for: .seconds(3))
         let script = Script(base: conversation.nextID)
@@ -480,6 +488,7 @@ enum BenchError: Error, CustomStringConvertible {
     case notCaughtUp(String)
     case notShown(String)
     case noHistoryRequest
+    case notWatched
 
     var description: String {
         switch self {
@@ -492,6 +501,8 @@ enum BenchError: Error, CustomStringConvertible {
         case .notCaughtUp(let phase): "the conversation didn't catch up within 60 s during \(phase)"
         case .notShown(let phase): "a switch didn't show its session within 10 s during \(phase)"
         case .noHistoryRequest: "the conversation didn't ask for older history within 20 s of scrolling to its top"
+        case .notWatched:
+            "the app didn't watch the bench's session within 30 s: does it still read the fake daemon's lines? (`BenchFixtureTests`)"
         }
     }
 }

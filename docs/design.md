@@ -1624,7 +1624,20 @@ One state decides who moves the conversation (`ConversationScroll`), and the vie
   (each scroll to the entry, the first and every fifth resend, with the entry's frame or none), and `spot placed`.
   A session left following has no spot and opens following.
 - **Following:** after that it follows, staying at its end as the conversation streams, items measure themselves
-  after they show (markdown, images), and the box resizes.
+  after they show (markdown, images), and the box resizes. Every scroll to the end goes to the lazy stack's last row
+  (`ConversationEnd`, the room below the last card), not to the scroll view's bottom edge. The edge is the end the stack
+  estimates for rows it hasn't laid out. In an AppKit probe, a far jump there (the ↓ button, a send while scrolled up)
+  landed on the end with no row laid out, a blank window, in 6 of 12 conversations; to the row it showed the last rows
+  in all 12, with the prompt box and the toolbar's insets too (#660). Each scroll to the end can bring other rows into
+  the stack, which estimate the end anew. That usually settles, but sometimes the end cycles: about 1,000 scrolls a
+  second until AppKit aborted the app (a Mac crash), and in the probe 6 of 180 short conversations looped this way to
+  the edge (none to the row). So following also watches its chase (`EndChase`): an end that comes back after a
+  different one, 8 times before the geometry rests, holds it. It doesn't scroll again until the geometry rests 300 ms
+  or the content grows past the cycle's ends (a streaming reply, which never rests), then catches up once and follows
+  as before. While held it still counts as following (no ↓ button). The `scroll` log names the chase (`chase=`) on
+  each line, and logs the hold and its release.
+  An expanded tool block takes at most part of the visible height (`conversationHeight`). That's the scroll view's
+  frame (the area above the box), which the content's height doesn't change, so it can't feed back into the following.
 - **Scrolling:** while the user scrolls (a wheel, a trackpad, a drag, its momentum: the scroll view's phase), nothing
   else moves it.
 - **Reading:** the user left it away from its end. New content arrives below without moving it, and when the box
