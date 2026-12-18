@@ -1,5 +1,5 @@
-//! Sessions an agent starts for the user (`start_session`): a project's or a parent's chat, or a thread. The daemon
-//! resolves the work (a tracker item, or a prompt) and the session's settings, checks the starter's limit, and creates
+//! Sessions an agent starts for the user (`start_session`): a project's or a parent's chat, or any standalone session
+//! (a thread, or a session in a worker). The daemon resolves the work (a tracker item, or a prompt) and the session's settings, checks the starter's limit, and creates
 //! the session through the creation route as the starter's (`Caller::Agent`). Asking the user is the agent channel's
 //! (`agent/session_starts.rs`); the per-starter answers it keeps live here, until the daemon restarts. See "Agents start
 //! sessions" in docs/design.md.
@@ -29,7 +29,7 @@ use crate::{
     tracker::Listing,
 };
 
-/// How many unfinished Task sessions a chat may have started at once, unless `[chats] max_running` says.
+/// How many unfinished Task sessions a starter may have started at once, unless `[chats] max_running` says.
 pub const DEFAULT_MAX_RUNNING: u32 = 3;
 
 /// What the agent asks to start.
@@ -95,8 +95,8 @@ pub struct StartingAgent {
     pub limit: LimitKind,
 }
 
-/// Which `[chats]` table's `max_running` an agent's starts count against: a project's chat and its threads share the
-/// project's setting (each with its own count), a parent's chat has its own.
+/// Which `[chats]` table's `max_running` an agent's starts count against: a project's chat and its standalone sessions
+/// share the project's setting (each with its own count), a parent's chat has its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitKind {
     Project,
@@ -182,10 +182,10 @@ impl PlannedStart {
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartRefusal {
-    /// Only a project's or a parent's chat, or a thread, starts sessions.
-    #[error("only a project's chat, a thread, or an Epic's chat starts sessions")]
+    /// The app's chat, which has no project, starts no sessions; nor does a session that's gone.
+    #[error("only a session or a project's or parent's chat starts sessions; the app's chat has no project")]
     NotAStarter,
-    #[error("the chat's limit is reached: {} of {max_running} started Tasks are unfinished; start more as they finish", running.len())]
+    #[error("the limit is reached: {} of {max_running} Tasks you started are unfinished; start more as they finish", running.len())]
     LimitReached { max_running: u32, running: Vec<SessionKey> },
     #[error("{reference} isn't in the tracker: {message}")]
     ItemNotFound { reference: String, message: String },
@@ -264,7 +264,8 @@ fn max_running(limit: LimitKind, table: &crate::config::tables::chats::ChatsTabl
     .unwrap_or(DEFAULT_MAX_RUNNING)
 }
 
-/// The starters the user allowed to start sessions until the daemon restarts ("Allow for this chat").
+/// The starters the user allowed to start sessions until the daemon restarts ("Allow for this chat" or "for this
+/// session").
 #[derive(Debug, Default)]
 pub struct Grants(std::sync::Mutex<BTreeSet<Starter>>);
 
@@ -279,16 +280,16 @@ impl Grants {
 }
 
 impl Daemon {
-    /// The agent session `session` is, when it may start sessions: a project's or a parent's chat, or a thread.
+    /// The agent session `session` is, when it may start sessions: a project's or a parent's chat, or a standalone
+    /// session (a thread, or a session in a worker).
     pub fn starter_of(&self, session: SessionKey) -> Result<StartingAgent, StartRefusal> {
         let record = self.records.get(session).ok_or(StartRefusal::NotAStarter)?;
         match record.kind() {
-            session::SessionKind::Thread => Ok(StartingAgent {
-                starter: Starter::Thread { session },
+            session::SessionKind::Thread | session::SessionKind::Session => Ok(StartingAgent {
+                starter: Starter::Session { session },
                 project: record.project,
                 limit: LimitKind::Project,
             }),
-            session::SessionKind::Session => Err(StartRefusal::NotAStarter),
             session::SessionKind::Chat => {
                 let chat = self.chat_of_session(session).map_err(|_| StartRefusal::NotAStarter)?;
                 let (project, limit) = match chat.scope {
@@ -316,7 +317,7 @@ impl Daemon {
         Ok(sessions.permissions.start_by_agent())
     }
 
-    /// The per-chat answers ("for this chat").
+    /// The per-starter answers ("for this chat", "for this session").
     pub fn start_grants(&self) -> &Grants {
         &self.session_starts
     }
@@ -491,14 +492,14 @@ impl Daemon {
                     .start_parent(&planned.project, item, planned.text, planned.choice, planned.gates)
                     .await?;
                 // A chat that started it is its parent when it's a manager and its item has no parent of its own
-                // (`messages_parent_of`). A thread is no chat: it keeps nothing.
+                // (`messages_parent_of`). A session is no chat: it keeps nothing.
                 match planned.starter {
                     Starter::Chat { chat: by } => {
                         if let Err(e) = lock(&self.state).set_chat_started_by(chat, by) {
                             crate::log!("chat {chat}: can't record that chat {by} started it: {e}");
                         }
                     }
-                    Starter::Thread { .. } => {}
+                    Starter::Session { .. } => {}
                 }
                 Ok(Started::Chat { chat })
             }
@@ -788,7 +789,7 @@ mod tests {
         assert!(lines.contains(&"Gates: plan asks you, submit asks you, ship on its own".to_string()));
     }
 
-    /// A grant is its starter's: a chat's doesn't cover a thread with the same number, nor another chat.
+    /// A grant is its starter's: a chat's doesn't cover a session with the same number, nor another chat.
     #[test]
     fn grants_last_for_their_starter() {
         let grants = Grants::default();
@@ -797,6 +798,6 @@ mod tests {
         grants.allow(chat);
         assert!(grants.allowed(chat));
         assert!(!grants.allowed(Starter::Chat { chat: 4 }));
-        assert!(!grants.allowed(Starter::Thread { session: 3 }));
+        assert!(!grants.allowed(Starter::Session { session: 3 }));
     }
 }

@@ -8,7 +8,7 @@ import { Type } from "typebox"
 import { registerChat } from "../extensions/chat/index.ts"
 import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
 import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
-import { START_TOOLS } from "../extensions/chat/starts.ts"
+import { registerStartTools, START_TOOLS } from "../extensions/starts/index.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
@@ -20,8 +20,8 @@ import { codingFactories, workflowFactories } from "./workflow-tools-fixture.ts"
 const json = (value: unknown) => JSON.parse(JSON.stringify(value))
 
 /**
- * Every tool the pi package registers, the workers extension's and the protected-file tools as in a Piton session, and
- * the chat extension's as in a project chat's session (rotating, with the start tools).
+ * Every tool the pi package registers, the workers extension's, the start tools, and the protected-file tools as in a
+ * Piton session, and the chat extension's as in a project chat's session (rotating).
  */
 async function registeredTools(): Promise<ToolDefinition[]> {
     const tools: ToolDefinition[] = []
@@ -38,6 +38,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     } as unknown as ExtensionAPI
     for (const factory of [...codingFactories, ...workflowFactories]) await factory(pi)
     registerWorkerTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerStartTools(pi, { kind: "session", socket: "/nowhere", token: "t" }, { kind: "standalone" })
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerSubscriptionTools(

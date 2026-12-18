@@ -46,7 +46,7 @@ export function registerWorkerTools(pi: ExtensionAPI, session: SessionChannel): 
     pi.registerTool({
         name: "create_worker",
         label: "create worker",
-        description: `Create a worker: a copy-on-write clone of this project's source checkout, next to it, where another session can work in isolation. ${ASKS}`,
+        description: `Create a worker: a copy-on-write clone of this project's source checkout, next to it, where another session can work in isolation. It starts no session: to start work the user asked for, use start_session. ${ASKS}`,
         parameters: Type.Object({
             name: Type.String({ description: "The worker's name; its folder is <repo>.workers/<name>, normalized" }),
             label: Type.Optional(Type.String({ description: "The name shown for it; defaults to `name`" })),

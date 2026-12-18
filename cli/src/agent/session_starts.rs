@@ -1,8 +1,8 @@
-//! Sessions a chat's agent starts for the user (`session_start`), and the permission it asks for up front
-//! (`session_start_permission`): the daemon resolves and checks the start (`daemon/session_starts.rs`), decides from
-//! `[sessions.permissions] start_by_agent`, asks the user in the chat's session when it says `"ask"`, then creates it.
-//! The agent never approves: answers come only from clients. "For this chat" lasts until the daemon restarts, so it
-//! outlives the chat's rotation to a new session.
+//! Sessions an agent (a chat's, or a standalone session's) starts for the user (`session_start`), and the permission it
+//! asks for up front (`session_start_permission`): the daemon resolves and checks the start (`daemon/session_starts.rs`),
+//! decides from `[sessions.permissions] start_by_agent`, asks the user in the agent's session when it says `"ask"`, then
+//! creates it. The agent never approves: answers come only from clients. "For this chat" (or "for this session") lasts
+//! until the daemon restarts, so a chat's outlives its rotation to a new session.
 
 use std::path::{Path, PathBuf};
 
@@ -14,10 +14,10 @@ use super::block::{CHOOSE_BELOW, PersistScope};
 use crate::{
     config::PermissionMode,
     daemon::{Daemon, PlannedStart, StartRefusal, StartRequest, Started},
-    session::{SessionCmd, SessionKey},
+    session::{SessionCmd, SessionKey, Starter},
 };
 
-/// What a chat's agent asks.
+/// What an agent asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartAsk {
     /// Start this work now.
@@ -38,17 +38,18 @@ pub enum Asking {
 pub enum StartAnswer {
     /// This start only.
     Once,
-    /// Every start this chat asks for, until the daemon restarts.
-    Chat,
+    /// Every start this starter (the chat, or the session) asks for, until the daemon restarts.
+    Starter,
     /// Saved: `start_by_agent = "allow"` in the project's `.piton/config.local.toml`, or the global `config.toml`.
     Always(PersistScope),
     Deny,
 }
 
-/// The question in the chat's session, with where its answer goes. Dropping it unanswered closes its reply: nothing
-/// starts.
+/// The question in the agent's session, with who asks and where its answer goes. Dropping it unanswered closes its
+/// reply: nothing starts.
 #[derive(Debug)]
 pub struct Asked {
+    pub starter: Starter,
     pub asking: Asking,
     pub reply: oneshot::Sender<StartAnswer>,
 }
@@ -62,8 +63,12 @@ impl Asked {
             Asking::Start(_) => options.push(("Allow once".into(), Some(StartAnswer::Once))),
             Asking::Permission { .. } => {}
         }
+        let this = match self.starter {
+            Starter::Chat { .. } => "Allow for this chat",
+            Starter::Session { .. } => "Allow for this session",
+        };
         options.extend([
-            ("Allow for this chat".into(), Some(StartAnswer::Chat)),
+            (this.into(), Some(StartAnswer::Starter)),
             (
                 format!("Always allow {}", PersistScope::Project.label()),
                 Some(StartAnswer::Always(PersistScope::Project)),
@@ -128,7 +133,7 @@ pub enum StartResponse {
     SessionStarted {
         started: Started,
     },
-    /// The permission is granted for this chat (or saved), so starts don't ask.
+    /// The permission is granted for this starter (or saved), so starts don't ask.
     StartAllowed,
     StartRefused {
         refusal: StartRefusal,
@@ -174,8 +179,8 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
             if allowed {
                 return StartResponse::StartAllowed;
             }
-            match ask_user(&daemon, session, Asking::Permission { reason }).await {
-                Ok(StartAnswer::Once) | Ok(StartAnswer::Chat) => {
+            match ask_user(&daemon, session, starter, Asking::Permission { reason }).await {
+                Ok(StartAnswer::Once) | Ok(StartAnswer::Starter) => {
                     daemon.start_grants().allow(starter);
                     StartResponse::StartAllowed
                 }
@@ -199,9 +204,9 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                 PermissionMode::Deny => return denied_by_setting(),
             };
             if !allowed {
-                match ask_user(&daemon, session, Asking::Start(Box::new(planned.clone()))).await {
+                match ask_user(&daemon, session, starter, Asking::Start(Box::new(planned.clone()))).await {
                     Ok(StartAnswer::Once) => {}
-                    Ok(StartAnswer::Chat) => daemon.start_grants().allow(starter),
+                    Ok(StartAnswer::Starter) => daemon.start_grants().allow(starter),
                     Ok(StartAnswer::Always(scope)) => save_allow(&daemon, session, &project, scope),
                     Ok(StartAnswer::Deny) => return denied(),
                     Err(response) => return response,
@@ -240,8 +245,13 @@ fn denied_by_setting() -> StartResponse {
     not_done("off: `start_by_agent = \"deny\"` in [sessions.permissions]; don't ask again")
 }
 
-/// Asks the chat session's user: the answer, or what the agent hears when there's none.
-async fn ask_user(daemon: &Daemon, session: SessionKey, asking: Asking) -> Result<StartAnswer, StartResponse> {
+/// Asks the user in the agent's session: the answer, or what the agent hears when there's none.
+async fn ask_user(
+    daemon: &Daemon,
+    session: SessionKey,
+    starter: Starter,
+    asking: Asking,
+) -> Result<StartAnswer, StartResponse> {
     let Some(handle) = daemon.session(session) else {
         return Err(StartResponse::Ended);
     };
@@ -249,7 +259,7 @@ async fn ask_user(daemon: &Daemon, session: SessionKey, asking: Asking) -> Resul
     if handle
         .tx
         .send(SessionCmd::StartQuestion {
-            asked: Asked { asking, reply },
+            asked: Asked { starter, asking, reply },
         })
         .is_err()
     {
@@ -310,8 +320,12 @@ mod tests {
     }
 
     fn asked(asking: Asking) -> (Asked, oneshot::Receiver<StartAnswer>) {
+        asked_by(Starter::Chat { chat: 1 }, asking)
+    }
+
+    fn asked_by(starter: Starter, asking: Asking) -> (Asked, oneshot::Receiver<StartAnswer>) {
         let (reply, rx) = oneshot::channel();
-        (Asked { asking, reply }, rx)
+        (Asked { starter, asking, reply }, rx)
     }
 
     fn permission() -> Asking {
@@ -324,7 +338,7 @@ mod tests {
     #[test]
     fn options_answer_what_they_say() {
         for (label, expected) in [
-            ("Allow for this chat", StartAnswer::Chat),
+            ("Allow for this chat", StartAnswer::Starter),
             (
                 "Always allow in this project",
                 StartAnswer::Always(PersistScope::Project),
@@ -347,6 +361,16 @@ mod tests {
         let (question, _rx) = asked(permission());
         let dialog = question.dialog("piton:start:1");
         assert!(dialog["title"].as_str().unwrap().contains("Drive the Epic"));
+    }
+
+    /// A session's question offers "for this session", not "for this chat".
+    #[test]
+    fn a_session_is_allowed_for_itself() {
+        let (question, mut rx) = asked_by(Starter::Session { session: 7 }, permission());
+        let options = question.dialog("piton:start:1")["options"].clone();
+        assert!(!options.as_array().unwrap().iter().any(|o| o == "Allow for this chat"));
+        assert!(question.answer(&answered("Allow for this session")).is_none());
+        assert_eq!(rx.try_recv().unwrap(), StartAnswer::Starter);
     }
 
     /// "Always" saves `allow` in the chosen file's `[sessions.permissions]`.

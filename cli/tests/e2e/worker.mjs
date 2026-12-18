@@ -243,6 +243,31 @@ await runTests({
         c.close();
     },
 
+    // Any session starts work the user asked for, as the project's chat does; what it starts has no parent.
+    async "a session in a worker starts a session, allowed for this session"(ctx) {
+        const created = await cli(ctx, ["worker", "create", "task", "--json"]);
+        const worker = created.json.worker.path;
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { key, token, relay } = await piSession(c, ctx.source, { worker: basename(worker) });
+        const start = () => agentRequest(relay, token, { type: "session_start", work: { kind: "prompt", text: "env", title: "Started" } });
+
+        const asking = start();
+        const dialog = await c.dialog("piton:start:");
+        assert.match(dialog.title, /Prompt: env/);
+        assert.ok(dialog.options.includes("Allow for this session"), JSON.stringify(dialog.options));
+        assert.ok(!dialog.options.includes("Allow for this chat"));
+        await c.answer(key, dialog, "Allow for this session");
+        const started = await asking;
+        assert.equal(started.type, "session_started", JSON.stringify(started));
+        assert.deepEqual(started.started.session.started_by, { kind: "session", session: key });
+        // The answer holds for this session: the next start doesn't ask.
+        const again = await start();
+        assert.equal(again.type, "session_started", JSON.stringify(again));
+        c.close();
+    },
+
     async "a session deletes the worker it runs in"(ctx) {
         const created = await cli(ctx, ["worker", "create", "self", "--json"]);
         const worker = created.json.worker.path;

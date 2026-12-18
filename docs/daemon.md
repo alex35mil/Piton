@@ -717,26 +717,26 @@ With `PROJECT_AGENT.md` or `THREAD.md`, one line of Piton's stays: the agent sta
 project that works only at the source can replace the thread's role with its own. Edits apply on the next message. Names are exact, as pi's own `SYSTEM.md` and `APPEND_SYSTEM.md` are. An Epic's chat has no such
 file: its workflow and your Project Policies (`POLICIES.md`, with a personal `POLICIES.local.md`) instruct it.
 
-#### Chats start sessions
+#### Agents start sessions
 
-A project's chat, a thread, and an Epic's or parent Task's chat start sessions you ask them for: "file this bug and start a
-worker for it", "start #427", "start the first two Tasks, the second with a plan gate". The agent names the work (a
+A project's chat, an Epic's or parent Task's chat, and any session (a thread, or a session in a worker such as a Task's)
+start sessions you ask them for: "file this bug and start a worker for it", "start #427", "start the first two Tasks, the second with a plan gate". The agent names the work (a
 tracker item, or a prompt) and the settings you mentioned (a model profile or model, thinking, gates); the rest is
 the project's default, and Piton decides the worker (the item's own when it has one), the first prompt, and the base
 branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
 under their Epic, in the project's default runtime: the agent can't choose the host. The app's chat has no project
-and starts nothing. The project's chat and threads start work and forget it: what they start has no parent to report
-to (it can still write to them, below).
+and starts nothing. Only an Epic's or parent Task's chat follows what it starts; the project's chat and sessions
+start work and forget it: what they start has no parent to report to (it can still write to them, below).
 
 ```toml
 [sessions.permissions]
 start_by_agent = "ask"   # ask (the default), allow, or deny; the nearest file wins
 
-[chats.project]          # and [chats.parent], each on its own; [chats.project]'s for threads too
-max_running = 3          # unfinished Tasks one chat or thread may have started at once
+[chats.project]          # and [chats.parent], each on its own; [chats.project]'s for sessions too
+max_running = 3          # unfinished Tasks one chat or session may have started at once
 ```
 
-On `"ask"`, the chat asks you, showing the work, where it runs, and its settings: once, for this chat or thread (until
+On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until
 the daemon restarts), always in this project (`.piton/config.local.toml`), everywhere (the global `config.toml`), or
 deny. Telling a chat to drive an Epic, it can ask for that permission up front, so you answer once and leave. A
 repository's committed `"allow"` counts only once you trust the repository.

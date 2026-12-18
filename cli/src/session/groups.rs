@@ -141,7 +141,7 @@ impl Tree<'_> {
             // Work with no item that the parent's chat started is the parent's.
             None => match s.started_by {
                 super::StartedBy::Chat { chat: by } => chat == Some(by),
-                super::StartedBy::User | super::StartedBy::Thread { .. } => false,
+                super::StartedBy::User | super::StartedBy::Session { .. } => false,
             },
         });
         let mut children: Vec<GroupChild> = own
