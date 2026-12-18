@@ -214,8 +214,8 @@ pub static TOKENS: &[Token] = &[
     token(
         "color.surface.raised",
         Color,
-        "\"lighten({color.surface.base}, 2.75%)\"",
-        "A step up from the base: cards, rows, the composer, buttons.",
+        "\"lighten({color.surface.base}, 3.5%)\"",
+        "A step up from the base: cards, rows, the composer, buttons. Far enough from it to read without an outline.",
     ),
     token(
         "color.surface.overlay",
@@ -240,7 +240,13 @@ pub static TOKENS: &[Token] = &[
         "color.border",
         Color,
         "\"{color.ink} @ 0.13\"",
-        "Hairlines: panel borders, rules, separators.",
+        "Hairlines: panel borders and rules.",
+    ),
+    token(
+        "color.separator",
+        Color,
+        "\"{color.ink} @ 0.07\"",
+        "Between rows on a panel (a settings section's): fainter than a border, as the system's lists draw them.",
     ),
     token(
         "color.grid",
@@ -587,19 +593,19 @@ pub static TOKENS: &[Token] = &[
     token(
         "corner.round.l",
         Length,
-        "4",
+        "5",
         "A panel's corner radius, when corners are round.",
     ),
     token(
         "corner.round.m",
         Length,
-        "4",
+        "5",
         "An overlay's corner radius (the command palette, a picker), when corners are round.",
     ),
     token(
         "corner.round.s",
         Length,
-        "4",
+        "5",
         "A control's corner radius (buttons, fields, the composer), when corners are round.",
     ),
     token(
@@ -820,14 +826,27 @@ pub static TOKENS: &[Token] = &[
     token(
         "field.background",
         Color,
-        "\"{color.surface.base}\"",
-        "A text field's background.",
+        "\"lighten({color.surface.base}, 3.5%)\"",
+        "A text field's background on the page: a step from it, so the field reads by its fill (the search above a list).",
+    ),
+    token(
+        "field.raised.background",
+        Color,
+        "\"darken({color.surface.raised}, 4%)\"",
+        "A text field's background on a raised panel (a settings row): a step under the panel, so it reads as sunk in.",
     ),
     token(
         "field.border.color",
         Color,
-        "\"{color.ink} @ 0.22\"",
-        "A text field's outline at rest: 1.75:1 against the base, stronger than a decorative hairline.",
+        "\"{field.background}\"",
+        "A text field's outline at rest: its own fill by default, so it shows none; set a color to draw one. On a raised \
+         panel the field's outline is `field.raised.border.color`.",
+    ),
+    token(
+        "field.raised.border.color",
+        Color,
+        "\"{field.raised.background}\"",
+        "A text field's outline at rest on a raised panel: its own fill by default, so it shows none.",
     ),
     token(
         "field.focused.border.color",
@@ -863,20 +882,28 @@ pub static TOKENS: &[Token] = &[
     token(
         "keycap.background",
         Color,
-        "\"{color.surface.raised}\"",
-        "A keycap's background.",
+        "\"lighten({color.surface.raised}, 3%)\"",
+        "A keycap's fill: a step over the raised surface, so it reads in a field and on a panel, without an outline.",
     ),
     token(
         "keycap.border.color",
         Color,
-        "\"{color.border}\"",
-        "A keycap's outline.",
+        "\"{keycap.background}\"",
+        "A keycap's outline: its own fill by default, so it shows none; set a color to draw one.",
     ),
     token(
         "keycap.text.color",
         Color,
-        "\"{color.text.secondary}\"",
+        "\"{color.text.tertiary}\"",
         "A keycap's symbol.",
+    ),
+    // Sections: a settings section's panel of rows.
+    token(
+        "section.border.color",
+        Color,
+        "\"{color.surface.raised}\"",
+        "A section panel's outline where it steps up from the page: the panel's own fill by default, so it shows none \
+         and the panel reads by its fill, as the system's grouped lists; set a color to draw one.",
     ),
     token(
         "keycap.padding.horizontal",
@@ -936,6 +963,13 @@ pub static TOKENS: &[Token] = &[
         Color,
         "\"lighten({color.surface.overlay}, 4%)\"",
         "A menu's background: a step above the picker it opens over, so its edges show.",
+    ),
+    token(
+        "menu.border.color",
+        Color,
+        "\"{menu.background}\"",
+        "A floating bubble's outline (the shortcut recorder): its own fill by default, so it shows none; set a color \
+         to draw one.",
     ),
     token(
         "picker.rows.min",

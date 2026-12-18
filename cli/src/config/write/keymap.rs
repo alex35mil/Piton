@@ -1,6 +1,8 @@
-//! Editing `[[keyboard.shortcuts]]` in `config.client.toml` the way a person would: the apps' Settings changes bindings
-//! in the block it writes for one context and device (the last block with exactly that context and device and no
-//! `override`, or a new one at the end), and leaves every other block, comment, and key as written. A block's
+//! Editing `[[keyboard.shortcuts]]` in `config.client.toml` the way a person would. The apps' Settings sends one batch
+//! of block edits: each changes bindings in the block it writes for one context and device (the last block with exactly
+//! that context and device, or a new one at the end), or in a block it names by index (a binding the user wrote,
+//! edited where it is). Every edit applies to one parsed document, written once: a batch lands whole or not at all.
+//! Every other block, comment, and key stays as written. A block's
 //! `bindings` may be an inline table or a sub-table (`[keyboard.shortcuts.bindings]`). An inline table Settings writes
 //! to is laid out one binding per line (TOML 1.1), keeping the comments already between its lines:
 //!
@@ -40,37 +42,47 @@ pub enum BindingEdit {
 /// Which block an edit goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockTarget {
-    /// The last block with exactly that context and device and no `override`, or a new one at the end.
+    /// The last block with exactly that context and device, or a new one at the end.
     Last,
-    /// A new block at the end, so its bindings come after every block in the file.
-    New,
+    /// The block at this index in `[[keyboard.shortcuts]]`, as the app read the file; it must still have exactly that
+    /// context and device.
+    At(usize),
 }
 
-/// Applies `changes` to the block for `context` and `device` in the client file, checked as every reader will read it.
-pub fn edit_keymap(
-    paths: &Paths,
-    context: &[ContextName],
-    device: Option<BlockDevice>,
-    target: BlockTarget,
-    changes: &[BindingChange],
-) -> Result<(), EditError> {
+/// One block's changes in a batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockEdit {
+    pub context: Vec<ContextName>,
+    pub device: Option<BlockDevice>,
+    pub target: BlockTarget,
+    pub changes: Vec<BindingChange>,
+}
+
+/// Applies every edit, in order, to the client file in one write, checked as every reader will read it.
+pub fn edit_keymap(paths: &Paths, edits: &[BlockEdit]) -> Result<(), EditError> {
     let path = paths.global_files(Scope::Client).shared;
     write_document(
         &path,
-        &mut |doc: &mut DocumentMut| apply(doc, context, device, target, changes, &path),
+        &mut |doc: &mut DocumentMut| {
+            let mut changed = false;
+            for edit in edits {
+                changed |= apply(doc, edit, &path)?;
+            }
+            Ok(changed)
+        },
         &|text, path| super::file::WriteLevel::Client.validate_text(text, path),
     )
 }
 
-/// The edit on a parsed document; whether anything changed.
-fn apply(
-    doc: &mut DocumentMut,
-    context: &[ContextName],
-    device: Option<BlockDevice>,
-    target: BlockTarget,
-    changes: &[BindingChange],
-    path: &Path,
-) -> Result<bool, EditError> {
+/// One block edit on a parsed document; whether anything changed.
+fn apply(doc: &mut DocumentMut, edit: &BlockEdit, path: &Path) -> Result<bool, EditError> {
+    let BlockEdit {
+        context,
+        device,
+        target,
+        changes,
+    } = edit;
+    let (context, device) = (context.as_slice(), *device);
     let not_a_table = || EditError::NotATable {
         path: path.to_path_buf(),
         key: "keyboard.shortcuts".into(),
@@ -90,15 +102,22 @@ fn apply(
         .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
         .as_array_of_tables_mut()
         .ok_or_else(not_a_table)?;
-    let matching: Vec<usize> = blocks
-        .iter()
-        .enumerate()
-        .filter(|(_, block)| targets(block, context, device))
-        .map(|(index, _)| index)
-        .collect();
     let existing = match target {
-        BlockTarget::Last => matching.last().copied(),
-        BlockTarget::New => None,
+        BlockTarget::Last => blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| targets(block, context, device))
+            .map(|(index, _)| index)
+            .last(),
+        BlockTarget::At(index) => match blocks.get(*index) {
+            Some(block) if targets(block, context, device) => Some(*index),
+            Some(_) | None => {
+                return Err(EditError::KeymapBlockChanged {
+                    path: path.to_path_buf(),
+                    index: *index,
+                });
+            }
+        },
     };
     let index = match existing {
         Some(index) => index,
@@ -119,7 +138,7 @@ fn apply(
     Ok(changed)
 }
 
-/// Whether `block` is the one Settings writes for this context and device.
+/// Whether `block` has exactly this context and device.
 fn targets(block: &Table, context: &[ContextName], device: Option<BlockDevice>) -> bool {
     let block_context: Vec<&str> = match block.get("context") {
         None => Vec::new(),
@@ -129,10 +148,7 @@ fn targets(block: &Table, context: &[ContextName], device: Option<BlockDevice>) 
         },
     };
     let block_device = block.get("device").and_then(Item::as_str);
-    let overrides = block.get("override").and_then(Item::as_bool).unwrap_or(false);
-    block_context == context.iter().map(|c| c.as_str()).collect::<Vec<_>>()
-        && block_device == device.map(device_name)
-        && !overrides
+    block_context == context.iter().map(|c| c.as_str()).collect::<Vec<_>>() && block_device == device.map(device_name)
 }
 
 fn device_name(device: BlockDevice) -> &'static str {
@@ -337,6 +353,25 @@ mod tests {
 
     const OFF: BindingEdit = BindingEdit::Set(Binding::Every(KeyAction::Off));
 
+    /// One block edit alone.
+    fn edit(
+        paths: &Paths,
+        context: &[ContextName],
+        device: Option<BlockDevice>,
+        target: BlockTarget,
+        changes: &[BindingChange],
+    ) -> Result<(), EditError> {
+        edit_keymap(
+            paths,
+            &[BlockEdit {
+                context: context.to_vec(),
+                device,
+                target,
+                changes: changes.to_vec(),
+            }],
+        )
+    }
+
     fn kinds(pairs: &[(&str, &str)]) -> BindingEdit {
         use crate::config::model::keyboard::{ActionName, RowKind};
         BindingEdit::Set(Binding::PerKind(
@@ -365,7 +400,7 @@ mod tests {
             ContextName::parse("project_picker").unwrap(),
         ];
         // Settings worked out the new value: copy_absolute_path keeps projects, folders get toggle_folder.
-        edit_keymap(
+        edit(
             &paths,
             &projects,
             None,
@@ -386,7 +421,7 @@ mod tests {
              }\n"
         );
         // And back to a plain name.
-        edit_keymap(
+        edit(
             &paths,
             &projects,
             None,
@@ -408,7 +443,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         write(&paths, "");
-        let refused = edit_keymap(
+        let refused = edit(
             &paths,
             &list(),
             None,
@@ -439,7 +474,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         write(&paths, "# fonts\n[appearance]\ntheme = \"neon\"\n");
-        edit_keymap(
+        edit(
             &paths,
             &list(),
             Some(BlockDevice::Mac),
@@ -472,7 +507,7 @@ bindings = { j = \"app.select_next_session\" }   # vim
 
 [[keyboard.shortcuts]]
 context = [\"session_list\"]
-override = true
+device = \"mac\"
 bindings = { x = \"app.stop_session\" }
 
 [[keyboard.shortcuts]]
@@ -482,7 +517,7 @@ context = [\"session_list\"]
 \"command+shift+j\" = \"app.select_next_session\"
 ";
         write(&paths, before);
-        edit_keymap(
+        edit(
             &paths,
             &list(),
             None,
@@ -495,7 +530,7 @@ context = [\"session_list\"]
         )
         .unwrap();
         let text = file(&paths);
-        // The first block and the override block are untouched.
+        // The first block and the Mac's are untouched.
         assert!(
             text.contains("bindings = { j = \"app.select_next_session\" }   # vim"),
             "{text}"
@@ -508,7 +543,7 @@ context = [\"session_list\"]
         );
         assert!(text.contains("k = \"app.select_previous_session\""), "{text}");
         // Removing a key leaves the rest.
-        edit_keymap(
+        edit(
             &paths,
             &list(),
             None,
@@ -519,13 +554,84 @@ context = [\"session_list\"]
         let text = file(&paths);
         assert!(!text.contains("k = "), "{text}");
         assert!(text.contains("\"command+shift+j\""), "{text}");
-        // A new block goes after every block, even with a matching one before it.
-        edit_keymap(&paths, &list(), None, BlockTarget::New, &[change("x", OFF)]).unwrap();
+        // A block named by index is edited where it is, even with a later matching one.
+        edit(
+            &paths,
+            &list(),
+            None,
+            BlockTarget::At(0),
+            &[change("j", BindingEdit::Remove)],
+        )
+        .unwrap();
         let parsed: ClientFile = toml::from_str(&file(&paths)).unwrap();
-        assert_eq!(parsed.keyboard.shortcuts.len(), 4);
-        let last = parsed.keyboard.shortcuts.last().unwrap();
-        assert_eq!(last.bindings.len(), 1);
-        assert!(!last.overrides);
+        assert_eq!(parsed.keyboard.shortcuts.len(), 3);
+        assert!(parsed.keyboard.shortcuts[0].bindings.is_empty());
+        assert_eq!(parsed.keyboard.shortcuts[2].bindings.len(), 1);
+    }
+
+    #[test]
+    fn a_block_named_by_index_must_still_be_that_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let before = "[[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"mac\"\nbindings = { x = \"app.stop_session\" }\n";
+        write(&paths, before);
+        // Another device, and an index past the end.
+        for (device, index) in [(None, 0), (Some(BlockDevice::Mac), 1)] {
+            let refused = edit(
+                &paths,
+                &list(),
+                device,
+                BlockTarget::At(index),
+                &[change("x", BindingEdit::Remove)],
+            );
+            assert!(
+                matches!(refused, Err(EditError::KeymapBlockChanged { index: i, .. }) if i == index),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(file(&paths), before);
+    }
+
+    #[test]
+    fn a_batch_is_written_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let before = "[[keyboard.shortcuts]]\ncontext = [\"session_list\"]\nbindings = { x = \"app.stop_session\" }\n";
+        write(&paths, before);
+        let block = |target, device, changes: Vec<BindingChange>| BlockEdit {
+            context: list(),
+            device,
+            target,
+            changes,
+        };
+        // Two blocks in one write: the user's edited in place, the Mac's appended.
+        edit_keymap(
+            &paths,
+            &[
+                block(BlockTarget::At(0), None, vec![change("x", BindingEdit::Remove)]),
+                block(
+                    BlockTarget::Last,
+                    Some(BlockDevice::Mac),
+                    vec![change("x", action("app.rename_session"))],
+                ),
+            ],
+        )
+        .unwrap();
+        let parsed: ClientFile = toml::from_str(&file(&paths)).unwrap();
+        assert_eq!(parsed.keyboard.shortcuts.len(), 2);
+        assert!(parsed.keyboard.shortcuts[0].bindings.is_empty());
+        assert_eq!(parsed.keyboard.shortcuts[1].device, Some(BlockDevice::Mac));
+        // A later edit that fails leaves the earlier ones unwritten.
+        let now = file(&paths);
+        let refused = edit_keymap(
+            &paths,
+            &[
+                block(BlockTarget::At(0), None, vec![change("y", OFF)]),
+                block(BlockTarget::At(7), None, vec![change("z", OFF)]),
+            ],
+        );
+        assert!(refused.is_err());
+        assert_eq!(file(&paths), now);
     }
 
     #[test]
@@ -533,7 +639,7 @@ context = [\"session_list\"]
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         write(&paths, "[appearance]\ntheme = \"neon\"\n");
-        edit_keymap(
+        edit(
             &paths,
             &list(),
             Some(BlockDevice::Mac),
@@ -560,7 +666,7 @@ context = [\"session_list\"]
             &paths,
             "[[keyboard.shortcuts]]\nbindings = { \"option+command+n\" = false , \"command+p\" = false }\n",
         );
-        edit_keymap(
+        edit(
             &paths,
             &[],
             None,
@@ -581,7 +687,7 @@ context = [\"session_list\"]
              }\n"
         );
         // Removing a binding takes its line; the rest stay as they are.
-        edit_keymap(
+        edit(
             &paths,
             &[],
             None,
@@ -598,7 +704,7 @@ context = [\"session_list\"]
              }\n"
         );
         // Removing every binding leaves an empty table.
-        edit_keymap(
+        edit(
             &paths,
             &[],
             None,
@@ -626,7 +732,7 @@ bindings = {
 }
 ";
         write(&paths, before);
-        edit_keymap(
+        edit(
             &paths,
             &[],
             None,
@@ -656,7 +762,7 @@ bindings = {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         write(&paths, "[appearance]\ntheme = \"neon\"\n");
-        edit_keymap(
+        edit(
             &paths,
             &[],
             None,
@@ -674,7 +780,7 @@ bindings = {
         // An inline `keyboard` the edit can't extend: refused, the file as it was.
         let before = "keyboard = { shortcuts = 1 }\n";
         write(&paths, before);
-        let result = edit_keymap(
+        let result = edit(
             &paths,
             &[],
             None,

@@ -116,10 +116,13 @@ struct PitonSection<Rows: View, Advanced: View>: View {
         .pitonShape(.l, fill: theme.surface(level.next), border: outline)
     }
 
-    /// The panel's outline: none where it steps up from what it sits on; the hairline on the top step, where it can't.
-    private var outline: Color? {
+    /// The panel's outline: on the page, `section.border.color` (its own fill by default, so the panel reads by its
+    /// fill, as the system's grouped lists); a step further up, its own fill; on the top step, where it can't step up,
+    /// the hairline.
+    private var outline: Color {
         switch level {
-        case .base, .raised: nil
+        case .base: theme.color("section.border.color")
+        case .raised: theme.surface(level.next)
         case .overlay: theme.hairline
         }
     }
@@ -138,7 +141,7 @@ struct PitonSection<Rows: View, Advanced: View>: View {
             case .margin: theme.space.m
             case .underTitle(let leading): leading
             }
-        return PitonDivider()
+        return PitonDivider(weight: .separator)
             .padding(.leading, leading)
             .padding(.trailing, theme.space.m)
     }

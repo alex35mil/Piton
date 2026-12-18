@@ -29,16 +29,29 @@ struct WindowMenu: Identifiable {
         case above, below
     }
 
-    let id = UUID()
+    /// How it lines up with its control across: leading edges together (a select's options), or centered on it (a
+    /// bubble pointing at it).
+    enum Alignment {
+        case leading, centered
+    }
+
+    let id: UUID
     var anchor: CGRect
     var side: Side = .above
+    var alignment: Alignment = .leading
     let content: AnyView
     /// The keys it takes before the window's, when it has its own (a dialog stepping between pages).
     let keys: (any MenuKeys)?
 
-    init(anchor: CGRect, side: Side = .above, content: AnyView, keys: (any MenuKeys)? = nil) {
+    /// `id`: a menu's own, to show new content in a menu already open (a recorder's bubble as keys come); else new.
+    init(
+        id: UUID = UUID(), anchor: CGRect, side: Side = .above, alignment: Alignment = .leading, content: AnyView,
+        keys: (any MenuKeys)? = nil
+    ) {
+        self.id = id
         self.anchor = anchor
         self.side = side
+        self.alignment = alignment
         self.content = content
         self.keys = keys
     }
@@ -238,6 +251,8 @@ private struct WindowMenuLayer: View {
             Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
             menu.content
                 .environment(\.windowMenuRoom, room)
+                .environment(\.windowMenuAnchorX, menu.anchor.midX - window.minX - origin.x)
+                .environment(\.windowMenuSide, side)
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) {
                     $0.size
@@ -245,6 +260,9 @@ private struct WindowMenuLayer: View {
                     size = $0
                 }
                 .offset(x: origin.x, y: origin.y)
+                // Placed by its size: until that's measured it would show at the wrong side and jump.
+                .opacity(size == .zero ? 0 : 1)
+                .animation(nil, value: size)
         }
         .frame(width: window.width, height: window.height, alignment: .topLeading)
     }
@@ -252,10 +270,21 @@ private struct WindowMenuLayer: View {
     private let margin: CGFloat = 8
     private let gap: CGFloat = 6
 
+    /// The side it opens on: the one asked for; for a centered bubble, the other side when it doesn't fit there.
+    private var side: WindowMenu.Side {
+        switch (menu.alignment, menu.side) {
+        case (.leading, _): return menu.side
+        case (.centered, .above):
+            return menu.anchor.minY - window.minY - gap - margin >= size.height ? .above : .below
+        case (.centered, .below):
+            return window.maxY - menu.anchor.maxY - gap - margin >= size.height ? .below : .above
+        }
+    }
+
     /// The space for the menu on its side of the control, excluding the gap and window margin.
     private var room: CGFloat {
         let space =
-            switch menu.side {
+            switch side {
             case .above: menu.anchor.minY - window.minY
             case .below: window.maxY - menu.anchor.maxY
             }
@@ -264,9 +293,14 @@ private struct WindowMenuLayer: View {
 
     /// Where the menu's top-leading corner goes, in the window.
     private var origin: CGPoint {
-        let x = min(max(menu.anchor.minX - window.minX, margin), max(window.width - size.width - margin, margin))
+        let wanted =
+            switch menu.alignment {
+            case .leading: menu.anchor.minX - window.minX
+            case .centered: menu.anchor.midX - window.minX - size.width / 2
+            }
+        let x = min(max(wanted, margin), max(window.width - size.width - margin, margin))
         let y: CGFloat =
-            switch menu.side {
+            switch side {
             case .above: max(menu.anchor.minY - window.minY - size.height - gap, margin)
             case .below: min(menu.anchor.maxY - window.minY + gap, max(window.height - size.height - margin, margin))
             }

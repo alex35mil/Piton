@@ -45,7 +45,7 @@ extension SettingsSection {
 
 /// The sections this device lists: the host's, else the bundled list.
 @MainActor func settingsSections(_ store: Store?) -> [SettingsSectionInfo] {
-    store?.daemon?.settingsSections ?? SettingsSectionInfo.bundled
+    store?.daemon?.settingsSections ?? SettingsSectionInfo.bundled(for: ClientDevice.current)
 }
 
 /// A section's title, as the list names it.
@@ -78,10 +78,10 @@ extension PitonSection where Advanced == EmptyView {
     }
 }
 
-/// Settings' own window (the Mac's) or tab (the phone's) draws its selects' menus over itself, as the app's window does:
-/// the action handler RootView gives the app's window, made here for Settings alone. The iPad's settings mode is inside
-/// RootView and uses its window's.
-private struct SettingsMenus: ViewModifier {
+/// Settings' own window (the Mac's) or tab (the phone's) draws its selects' menus, its tooltips, and its dialogs over
+/// itself, as the app's window does: the action handler RootView gives the app's window, made here for Settings alone.
+/// The iPad's settings mode is inside RootView and uses its window's.
+private struct SettingsOverlays: ViewModifier {
     @State private var actions: ActionHandler
 
     init(store: Store) {
@@ -90,15 +90,18 @@ private struct SettingsMenus: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(actions)
             .windowMenu(actions.menu) { actions.menu = nil }
+            .windowTooltip(actions.tooltip)
+            .modalDialog(actions.dialog)
+            // Below the overlays, so what they draw (a menu's tooltips) has the handler too.
+            .environment(actions)
     }
 }
 
 extension View {
-    /// Settings' selects open their menus over this view (`SettingsMenus`).
-    fileprivate func settingsMenus(_ store: Store) -> some View {
-        modifier(SettingsMenus(store: store))
+    /// Settings' menus, tooltips, and dialogs open over this view (`SettingsOverlays`).
+    fileprivate func settingsOverlays(_ store: Store) -> some View {
+        modifier(SettingsOverlays(store: store))
     }
 }
 
@@ -266,7 +269,7 @@ struct SettingsPage: View {
         case (.theme, _):
             AppearanceSettings(store: store)
         case (.keyboard, _):
-            KeyboardSettings(store: store)
+            KeyboardSettings(store: store, subsection: $subsection)
         case (.logging, _):
             LoggingPage(store: store, subsection: $subsection, chips: chips)
         case (.workspace, .some):
@@ -304,10 +307,13 @@ struct SettingsPage: View {
                 []
             }
         // Sections without their own design yet show the daemon's subsections only once their view draws them.
+        // Keyboard's subsections are its contexts.
         switch section {
         case .general, .connection, .workspace, .sessions, .chats, .sandbox, .workers, .integrations, .pi, .logging:
             return own + placed + after
-        case .theme, .keyboard:
+        case .keyboard:
+            return KeyboardSettings.anchors(store?.device ?? .mac)
+        case .theme:
             return []
         }
     }
@@ -587,7 +593,7 @@ struct HostAddressSection: View {
             // Esc closes the window, as in System Settings. It arrives as the responder chain's cancel, so a field
             // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first.
             .onExitCommand { dismiss() }
-            .settingsMenus(store)
+            .settingsOverlays(store)
             .pitonTheme(store.theme)
         }
 
@@ -595,11 +601,12 @@ struct HostAddressSection: View {
             .mac(role: role, hostAddress: hostAddress, change: { role = nil })
         }
 
-        /// System Settings' window and sidebar widths (macOS 13 and later).
-        private static let width: CGFloat = 715
+        /// Wider than System Settings (715): a page's rows carry controls beside their labels (Keyboard's keycap fields
+        /// and row actions), and the page uses up to `PitonPage`'s readable width. The sidebar is System Settings'.
+        private static let width: CGFloat = 860
         private static let sidebarWidth: CGFloat = 215
         /// Tall enough for the sidebar's sections and a page's first subsections.
-        private static let minHeight: CGFloat = 640
+        private static let minHeight: CGFloat = 800
     }
 #endif
 
@@ -622,7 +629,7 @@ struct HostAddressSection: View {
 
         public var body: some View {
             NavigationStack(path: $path) { list }
-                .settingsMenus(store)
+                .settingsOverlays(store)
         }
 
         private var list: some View {

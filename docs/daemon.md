@@ -275,21 +275,20 @@ bindings = {
 [[keyboard.shortcuts]]
 device = "ipad"                           # mac, mobile, iphone, ipad; absent: every device
 bindings = {
-    "shift+command+n" = "new_session",
+    "shift+command+n" = "app.start_session",
 }
 
 [[keyboard.shortcuts]]
 context = ["session_list"]                # while focus is in the session list (on the Mac: no prompt box shown)
 bindings = {
-    x = "stop_session",
+    x = "app.stop_session",
 }
 
 [[keyboard.shortcuts]]
-context = ["conversation"]
-override = true                           # takes keys from other actions on purpose
+context = ["conversation"]                # in the conversation these keys run these actions; elsewhere, their own
 bindings = {
-    "command+j n" = "new_session",
-    "command+j s" = "stop_session",
+    "command+j n" = "app.start_session",
+    "command+j s" = "app.stop_session",
 }
 ```
 
@@ -305,8 +304,8 @@ The Limits widget shows only the windows reported for the current provider and a
 had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](https://chatgpt.com/settings/usage) instead.
 
 `[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (absent: the window), an
-optional `device`, an optional `override`, and `bindings` from a key sequence to an action, or `false` to turn the
-sequence off there. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
+optional `device`, and `bindings` from a key sequence to an action, or `false` to turn the sequence off there; any
+other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
 inside that, `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, and `command_palette`, and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
@@ -324,7 +323,7 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session`, `stop_session`, `clear_context` (an app's or project's chat that has a session; asks first),
+  `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (an app's or project's chat that has a session; asks first),
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_parent_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
@@ -370,10 +369,19 @@ separated by spaces. The deepest context wins, then the more specific device, th
 Where a field takes typing (the window, the conversation, a prompt box, a picker), a key without ⌘, ⌃, or ⌥ that
 types, edits, or closes isn't bound; ↩ and ⇥ are, and an arrow only for an action that gives it back when it can't
 run (the folder and tab actions, the prompt box's `prompt.edit_last_queued`). An unknown name,
-a chord that doesn't parse, or one sequence bound twice in a block fails the file. Conflicts and keys taken from
-another action without `override` are shown in Settings > Keyboard, which also edits the blocks: it writes `bindings`
-one per line, as above (a TOML 1.1 multi-line inline table), and lays out a one-line `bindings = { … }` that way the
-first time it changes it. A `[keyboard.shortcuts.bindings]` sub-table stays a sub-table; `docs/design.md`
+a chord that doesn't parse, or one sequence bound twice in a block fails the file.
+
+A key bound in a context over another action's key outside it (⌘J attaching images in `prompt`, opening the floating
+chat everywhere else) is how contexts work: Settings > Keyboard notes it on both actions and asks nothing. A conflict
+is two actions on one key in one context and device level (the later block wins), or a sequence that starts another
+(the deeper or later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
+action with Swap (the other action gets the default this key replaced) and Replace (the other action loses the key),
+and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (Esc cancels). Either
+way the result is written out, so a block needs no marker. Settings > Keyboard edits every block in one write: a
+binding you wrote is changed in its own block, and what's new goes in the last block with that context and the device
+scope it's editing (All Devices: no `device`; this device: `mac`, `iphone`, or `ipad`), appended when there's none. It
+writes `bindings` one per line, as above (a TOML 1.1 multi-line inline table), and lays out a one-line
+`bindings = { … }` that way the first time it changes it. A `[keyboard.shortcuts.bindings]` sub-table stays a sub-table; `docs/design.md`
 ("Keyboard and actions") has the defaults and the rules.
 
 A client setting is one value for every device, or a table of device sections: `default` (every device), `mac`,
@@ -440,7 +448,7 @@ differs, the built-in theme sets it a point smaller, in its `mac` section):
 The icons beside each follow it. Spacing stays on `font.body.size`. Set one as a number, or as an expression on the
 base (`"{font.body.size} * 1.1"`) to keep following it.
 
-Each corner style has its own sizes: `corner.round.{s,m,l}` (radii; 4, 4, 4 built in) and `corner.chamfer.{s,m,l}`
+Each corner style has its own sizes: `corner.round.{s,m,l}` (radii; 5, 5, 5 built in) and `corner.chamfer.{s,m,l}`
 (cuts; 6, 8, 9), for controls, overlays, and panels. A theme or an override sets either set, and switching
 `shape.corner` switches which applies. `corner.{s,m,l}` are the sizes in effect: they follow `shape.corner`, so
 reference them (`{corner.m}`) for a value that follows the style, as `row.radius` does. Nothing sets them; a theme

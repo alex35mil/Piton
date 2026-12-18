@@ -413,7 +413,7 @@ impl Daemon {
             sessions,
             logging: crate::logging::current_policy(),
             settings: app_settings.info(device),
-            settings_sections: crate::apps::settings_sections(),
+            settings_sections: crate::apps::settings_sections(device),
             keyboard_shortcuts: app_settings.keyboard_shortcuts.clone(),
             theme: app_settings.theme(device),
             settings_error: app_settings.error.clone(),
@@ -525,19 +525,14 @@ impl Daemon {
         Ok(())
     }
 
-    /// Changes bindings in the client file's keymap block for `context` and `device`, then rereads the files.
-    pub fn edit_keymap(
-        self: &Arc<Self>,
-        context: &[crate::config::ContextName],
-        device: Option<crate::config::BlockDevice>,
-        target: crate::config::BlockTarget,
-        changes: &[crate::config::BindingChange],
-    ) -> Result<(), crate::config::EditError> {
+    /// Changes bindings in the client file's keymap blocks, in one write, then rereads the files.
+    pub fn edit_keymap(self: &Arc<Self>, edits: &[crate::config::BlockEdit]) -> Result<(), crate::config::EditError> {
         let mut snapshot = lock(&self.app_settings);
-        crate::config::edit_keymap(&self.config().paths, context, device, target, changes)?;
+        crate::config::edit_keymap(&self.config().paths, edits)?;
         crate::log!(
-            "config: keyboard shortcuts changed from the apps ({} change(s))",
-            changes.len()
+            "config: keyboard shortcuts changed from the apps ({} change(s) in {} block(s))",
+            edits.iter().map(|edit| edit.changes.len()).sum::<usize>(),
+            edits.len()
         );
         self.reload_locked(&mut snapshot);
         Ok(())

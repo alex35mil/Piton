@@ -207,14 +207,25 @@ public struct SettingsSectionInfo: Codable, Sendable, Hashable, Identifiable {
         subsections.first { $0.title == title }?.caption
     }
 
-    /// The sections before any host has sent its own (a phone without an address): bundled with PitonKit as
-    /// `settings-sections.json`, which the daemon's tests write (`fixtures`), so it can't drift from the daemon's.
-    public static let bundled: [SettingsSectionInfo] = {
+    /// The sections `device` lists before any host has sent its own (a phone without an address): bundled with
+    /// PitonKit as `settings-sections.json`, each device's list, which the daemon's tests write (`fixtures`), so it
+    /// can't drift from the daemon's.
+    public static func bundled(for device: ClientDevice) -> [SettingsSectionInfo] {
+        bundledByDevice[device] ?? []
+    }
+
+    private static let bundledByDevice: [ClientDevice: [SettingsSectionInfo]] = {
         guard let url = Bundle.module.url(forResource: "settings-sections", withExtension: "json"),
             let data = try? Data(contentsOf: url),
-            let sections = try? JSONDecoder().decode([SettingsSectionInfo].self, from: data)
+            let byName = try? JSONDecoder().decode([String: [SettingsSectionInfo]].self, from: data)
         else { preconditionFailure("PitonKit's bundled settings-sections.json is missing or doesn't decode") }
-        return sections
+        return Dictionary(
+            uniqueKeysWithValues: ClientDevice.allCases.map { device in
+                guard let sections = byName[device.rawValue] else {
+                    preconditionFailure("PitonKit's bundled settings-sections.json has no \(device.rawValue) list")
+                }
+                return (device, sections)
+            })
     }()
 }
 

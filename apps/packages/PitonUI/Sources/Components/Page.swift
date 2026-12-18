@@ -19,17 +19,19 @@ struct PageAnchor: Hashable, Identifiable {
     let title: String
 }
 
-/// A settings page: a head Piton draws (its title, an optional lead, and optionally the subsections as chips that jump
-/// to each), over a scrolling column of sections on the base surface. The head gains a hairline once content scrolls
+/// A settings page: a head Piton draws (its title, an optional lead, optionally the subsections as chips that jump to
+/// each, and an optional accessory under them that stays while the page scrolls: a search and its filters), over a
+/// scrolling column of sections on the base surface. The head gains a hairline once content scrolls
 /// under it. `selection` names a subsection to scroll to; as the reader scrolls, the page sets it to the subsection at
 /// the top, so a sidebar highlights where the reader is. On iOS the navigation bar keeps only its back button: the page
 /// draws its own title.
-struct PitonPage<Content: View>: View {
+struct PitonPage<Content: View, Accessory: View>: View {
     let title: String
     var lead: String?
     var anchors: [PageAnchor]
     var selection: Binding<String?>?
     var chips: Bool
+    @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var content: () -> Content
     @State private var scrolled = false
     /// A scroll the page was asked for, while it runs: the subsections it passes aren't the reader's.
@@ -41,13 +43,15 @@ struct PitonPage<Content: View>: View {
 
     init(
         _ title: String, lead: String? = nil, anchors: [PageAnchor] = [], selection: Binding<String?>? = nil,
-        chips: Bool = false, @ViewBuilder content: @escaping () -> Content
+        chips: Bool = false, @ViewBuilder accessory: @escaping () -> Accessory,
+        @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.lead = lead
         self.anchors = anchors
         self.selection = selection
         self.chips = chips
+        self.accessory = accessory
         self.content = content
     }
 
@@ -103,8 +107,14 @@ struct PitonPage<Content: View>: View {
                 #if os(macOS)
                     // The window has no title bar: the title sits on the traffic lights' row, which drags the window.
                     WindowHeader {
-                        titleText
-                        Spacer(minLength: 0)
+                        // At the row's foot, so the lead under it reads with it.
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            HStack(spacing: 0) {
+                                titleText
+                                Spacer(minLength: 0)
+                            }
+                        }
                     }
                 #else
                     switch titlePlace {
@@ -132,6 +142,10 @@ struct PitonPage<Content: View>: View {
                         }
                     }
                     .padding(.top, theme.space.xs)
+                }
+                if Accessory.self != EmptyView.self {
+                    accessory()
+                        .padding(.top, theme.space.xs)
                 }
             }
             .frame(maxWidth: Self.maxWidth, alignment: .leading)
@@ -175,6 +189,17 @@ struct PitonPage<Content: View>: View {
     private static var maxWidth: CGFloat { 720 }
     /// How far below the page's top a subsection still counts as reached: its header's padding.
     private static var slack: CGFloat { 24 }
+}
+
+extension PitonPage where Accessory == EmptyView {
+    init(
+        _ title: String, lead: String? = nil, anchors: [PageAnchor] = [], selection: Binding<String?>? = nil,
+        chips: Bool = false, @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(
+            title, lead: lead, anchors: anchors, selection: selection, chips: chips, accessory: { EmptyView() },
+            content: content)
+    }
 }
 
 /// The page's scroll space: anchored sections report their top in it.

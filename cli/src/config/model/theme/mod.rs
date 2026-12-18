@@ -145,7 +145,6 @@ appearance = "light"
 "color.surface.base" = "#E8EBEE"
 "color.text.secondary" = "{color.ink} @ 0.66"
 "color.text.tertiary" = "{color.ink} @ 0.61"
-"field.border.color" = "{color.ink} @ 0.27"
 "field.focused.border.color" = "{color.accent.fg}"
 "color.accent.on-fill" = "#FFFFFF"
 "color.success.on-fill" = "#FFFFFF"
@@ -762,9 +761,9 @@ mod tests {
     fn the_corner_style_is_a_keyword() {
         let theme = resolved(&Catalog::built_in(), &Selection::default());
         assert_eq!(theme.tokens["shape.corner"], ValueWire::Keyword("round"));
-        assert_eq!(number(&theme, "corner.s"), 4.0);
-        assert_eq!(number(&theme, "corner.m"), 4.0);
-        assert_eq!(number(&theme, "corner.l"), 4.0);
+        assert_eq!(number(&theme, "corner.s"), 5.0);
+        assert_eq!(number(&theme, "corner.m"), 5.0);
+        assert_eq!(number(&theme, "corner.l"), 5.0);
         let tech = catalog(&[(
             "tech",
             "name = \"Tech\"\n[tokens]\n\"shape.corner\" = \"chamfer\"\n\"corner.chamfer.l\" = 10\n",
@@ -813,9 +812,9 @@ mod tests {
     fn corner_sizes_follow_the_style() {
         let builtin = resolved(&Catalog::built_in(), &Selection::default());
         for (key, value) in [
-            ("corner.round.s", 4.0),
-            ("corner.round.m", 4.0),
-            ("corner.round.l", 4.0),
+            ("corner.round.s", 5.0),
+            ("corner.round.m", 5.0),
+            ("corner.round.l", 5.0),
             ("corner.chamfer.s", 6.0),
             ("corner.chamfer.m", 8.0),
             ("corner.chamfer.l", 9.0),
@@ -865,7 +864,8 @@ mod tests {
         ));
     }
 
-    /// The built-in theme is today's look: Graphite's surfaces derive to the colors the apps had.
+    /// The built-in theme is today's look: Graphite's surfaces derive to these colors; raised is far enough from the
+    /// base to read without an outline.
     #[test]
     fn the_built_in_theme_is_graphite() {
         let theme = resolved(&Catalog::built_in(), &Selection::default());
@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(theme.light.id, "light");
         let colors = &theme.dark.colors;
         assert_eq!(colors["color.surface.base"], "#272B30");
-        assert_eq!(colors["color.surface.raised"], "#2D3238");
+        assert_eq!(colors["color.surface.raised"], "#2F343A");
         assert_eq!(colors["color.surface.overlay"], "#34393F");
         assert_eq!(colors["color.text.primary"], "#FFFFFFEB");
         assert_eq!(colors["color.border"], "#FFFFFF21");

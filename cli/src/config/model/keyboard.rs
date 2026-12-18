@@ -5,7 +5,6 @@
 //! [[keyboard.shortcuts]]
 //! context = ["session_list"]     # absent: anywhere in the window
 //! device = "ipad"                # absent: every device
-//! override = true                # takes keys from other actions on purpose
 //! bindings = {
 //!     j = "app.select_next_session",
 //!     "command+j u" = "app.stop_session",
@@ -25,7 +24,7 @@
 //! ```
 //!
 //! The apps own the defaults, precedence, and every rule that needs them (an action outside its context or kind,
-//! conflicts, overrides, reserved keys); this module checks the grammar and the names. PitonKit mirrors it
+//! conflicts, shadowing, reserved keys); this module checks the grammar and the names. PitonKit mirrors it
 //! (`Keyboard/`), and the `fixtures` test writes the names below for PitonKit to check against its own.
 
 use std::{fmt, str::FromStr};
@@ -827,9 +826,6 @@ pub struct KeymapBlock {
     /// The devices it applies to; `None`: every device.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<BlockDevice>,
-    /// Its bindings take keys from other actions on purpose: no warning.
-    #[serde(rename = "override", skip_serializing_if = "std::ops::Not::not")]
-    pub overrides: bool,
     /// In file order, keys canonical.
     pub bindings: IndexMap<String, Binding>,
 }
@@ -845,9 +841,6 @@ struct RawBlock {
     /// The devices the block applies to: `mac`, `mobile`, `iphone`, or `ipad`. Absent: every device.
     #[serde(default)]
     device: Option<BlockDevice>,
-    /// `true`: the bindings take keys from other actions on purpose, without a warning.
-    #[serde(default, rename = "override")]
-    overrides: bool,
     /// Key sequences to actions. A chord is modifiers (`control`, `option`, `shift`, `command`) and one key named by
     /// its US-layout position, joined by `+` (`command+k`, `shift+command+left_bracket`); a sequence is chords
     /// separated by spaces (`command+j n`).
@@ -917,7 +910,6 @@ impl TryFrom<RawBlock> for KeymapBlock {
         Ok(KeymapBlock {
             context: raw.context,
             device: raw.device,
-            overrides: raw.overrides,
             bindings,
         })
     }
@@ -1012,20 +1004,19 @@ mod tests {
     fn blocks_parse_with_every_field() {
         let file = parse(
             "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
-             [[keyboard.shortcuts]]\ncontext = [\"conversation\"]\ndevice = \"ipad\"\noverride = true\n\
+             [[keyboard.shortcuts]]\ncontext = [\"conversation\"]\ndevice = \"ipad\"\n\
              bindings = { \"Command+J u\" = \"app.stop_session\" }\n",
         )
         .unwrap();
         let blocks = file.keyboard.shortcuts;
         assert_eq!(blocks.len(), 2);
-        assert!(blocks[0].context.is_empty() && blocks[0].device.is_none() && !blocks[0].overrides);
+        assert!(blocks[0].context.is_empty() && blocks[0].device.is_none());
         assert_eq!(
             blocks[0].bindings.get("command+p"),
             Some(&Binding::Every(KeyAction::Off))
         );
         assert_eq!(blocks[1].context[0].as_str(), "conversation");
         assert_eq!(blocks[1].device, Some(BlockDevice::Ipad));
-        assert!(blocks[1].overrides);
         // The key reads back canonically.
         assert!(matches!(
             blocks[1].bindings.get("command+j u"),
@@ -1119,6 +1110,8 @@ mod tests {
             ),
             ("[[keyboard.shortcuts]]\nbindings = { \"command+k\" = true }\n", "true"),
             ("[[keyboard.shortcuts]]\nwhen = \"x\"\n", "when"),
+            // `override` is gone: a leftover is an unknown key like any other.
+            ("[[keyboard.shortcuts]]\noverride = true\n", "override"),
             (
                 "[[keyboard.shortcuts]]\nbindings = { \"command+shift+k\" = \"app.start_session\", \"shift+command+k\" = false }\n",
                 "twice",

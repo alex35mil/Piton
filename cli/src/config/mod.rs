@@ -78,7 +78,7 @@ pub use self::{
     write::{
         edit::{EditError, Placement},
         file::{ChangeReach, ConfigFile, KeyChange, KeyPath, WriteLevel, set_global},
-        keymap::{BindingChange, BindingEdit, BlockTarget, edit_keymap},
+        keymap::{BindingChange, BindingEdit, BlockEdit, BlockTarget, edit_keymap},
     },
 };
 

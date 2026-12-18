@@ -936,12 +936,10 @@ public final class Store {
     /// the user dismisses it.
     public var settingsProblem: SettingsProblem?
 
-    /// Changes bindings in the client file's keymap block for `context` and `device` (see `Request.keyboardEdit`).
-    public func editKeyboard(
-        context: KeymapContext, device: BlockDevice?, newBlock: Bool = false, changes: [KeymapChange]
-    ) async throws {
-        let state = try await require().editKeyboard(
-            context: Array(context.path.dropFirst()), device: device, newBlock: newBlock, changes: changes)
+    /// Changes bindings in the client file's keymap blocks in one write (see `Request.keyboardEdit`).
+    public func editKeyboard(_ edits: [KeymapBlockEdit]) async throws {
+        guard !edits.isEmpty else { return }
+        let state = try await require().editKeyboard(edits)
         daemon = state
         ClientPreferences().cache(state)
     }

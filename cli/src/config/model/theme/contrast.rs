@@ -31,8 +31,6 @@ const NON_TEXT: f64 = 3.0;
 /// Accepted below WCAG's 4.5: the role's color is shared by text, icons, and borders, and a status color bright enough
 /// for 4.5 on every surface reads as a different color.
 const ROLE_TEXT: f64 = 3.0;
-/// Accepted below WCAG's 3: a resting field's outline is quiet on purpose; its focus ring meets 3.
-const RESTING_BORDER: f64 = 1.75;
 
 /// Every pair the built-in palettes keep. Each surface a role or text color sits on is listed.
 pub const PAIRS: &[Pair] = &[
@@ -130,12 +128,6 @@ pub const PAIRS: &[Pair] = &[
         "row.selected.background",
         TEXT,
         "a selected row",
-    ),
-    pair(
-        "field.border.color",
-        "color.surface.base",
-        RESTING_BORDER,
-        "a field's outline",
     ),
     pair(
         "field.focused.border.color",

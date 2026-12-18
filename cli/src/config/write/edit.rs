@@ -37,6 +37,10 @@ pub enum EditError {
     Value { path: PathBuf, reason: String },
     #[error("{path} has no local file; its values are shared by every client")]
     NoLocalFile { path: PathBuf },
+    /// A keymap edit named a `[[keyboard.shortcuts]]` block by its index, and the file has no block there with the
+    /// context and device the edit expected: the file changed since the app read it.
+    #[error("{path}: shortcut block {index} isn't the one Settings showed; the file changed, try again")]
+    KeymapBlockChanged { path: PathBuf, index: usize },
 }
 
 impl FilePair {
