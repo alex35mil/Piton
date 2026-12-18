@@ -21,7 +21,7 @@ use crate::{
         WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep, workflow_entity::BranchRelation,
     },
     session::{
-        SessionKey,
+        Record, SessionKey,
         context::{Checks, PullState},
     },
 };
@@ -1480,8 +1480,22 @@ impl State {
         tx.view(&row)
     }
 
-    /// `session` takes `item` up (a session created for it), with the item's facts as last seen.
-    pub fn take_up_tracker_item(&self, session: SessionKey, item: &TrackerItem, at: u64) -> Result<()> {
+    /// Saves a new session's record and, when it was created for an item, has it take the item up (its first item),
+    /// in one transaction: no read finds the session without the item it was created for.
+    pub fn create_session(&self, record: &Record) -> Result<()> {
+        let tx = self.transaction()?;
+        // On the transaction's connection, so it's part of it.
+        self.put_session(record)?;
+        if let Some(item) = &record.item {
+            tx.put_tracker_item(item)?;
+            tx.take_up(record.key, &item.id, record.created_at)?;
+        }
+        tx.commit()
+    }
+
+    /// `session` takes `item` up, with the item's facts as last seen.
+    #[cfg(test)]
+    fn take_up_tracker_item(&self, session: SessionKey, item: &TrackerItem, at: u64) -> Result<()> {
         let tx = self.transaction()?;
         tx.put_tracker_item(item)?;
         tx.take_up(session, &item.id, at)?;
@@ -2352,6 +2366,44 @@ mod tests {
         state.delete_session(9).unwrap();
         assert!(taken(&state, 9).is_empty());
         assert_eq!(taken(&state, 8).len(), 3);
+    }
+
+    /// A new session is saved with the item it was created for as its first: a read finds both together.
+    #[test]
+    fn a_new_session_is_saved_with_its_first_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let record = |key, item| Record {
+            key,
+            owner: Default::default(),
+            project: SOURCE.into(),
+            runtime: crate::launch::SessionRuntime::Host,
+            reviewer: Default::default(),
+            gates: Default::default(),
+            started_by: Default::default(),
+            title: Some("Task".into()),
+            item,
+            placement: crate::session::Placement::Source {
+                lifecycle: crate::session::Lifecycle::Stopped {
+                    file: "/s.jsonl".into(),
+                },
+            },
+            created_at: 5,
+            updated_at: 5,
+            message_at: None,
+        };
+        state.create_session(&record(1, Some(item(1)))).unwrap();
+        state.create_session(&record(2, None)).unwrap();
+        assert_eq!(
+            state.sessions().unwrap().iter().map(|r| r.key).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(taken(&state, 1), ["github:o/r#1"]);
+        assert!(taken(&state, 2).is_empty());
+        assert_eq!(
+            state.current_tracker_items().unwrap().into_iter().collect::<Vec<_>>(),
+            [(1, item(1))]
+        );
     }
 
     /// An Epic with an umbrella, its started Task, a planned Task, and a parent Task with a subtask: each item's base

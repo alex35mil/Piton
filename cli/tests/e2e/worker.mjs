@@ -366,4 +366,40 @@ await runTests({
         assert.equal(rows(), "");
         c.close();
     },
+
+    // A session for a parent's child is in the parent's group from the first list that has it: it never starts loose.
+    async "a parent's child's new session is in the parent's group from its first list"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const ask = (request) => agentRequest(relay, token, request);
+        const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        const started = await ask({
+            type: "workflow_entity_started",
+            directory: join(ctx.source, ".piton/.local/epics/10-e"),
+            owner: { kind: "tracked", item: epic },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        assert.equal(started.type, "relations", JSON.stringify(started));
+        const planned = await ask({ type: "children_planned", parent: epic.id, children: [{ id: "github:o/r#11", reference: "#11", title: "Task 11" }] });
+        assert.equal(planned.type, "relations", JSON.stringify(planned));
+        await c.req("sessions.subscribe");
+        // Named by its ID alone, the item starts a session of its own without asking a tracker for its kind.
+        const from = c.lines.length;
+        const created = await c.req("session.create", {
+            target: { kind: "new_session", project: ctx.source, checkout: { kind: "new_worker" }, runtime: "host", item: { id: "github:o/r#11", title: "Task 11" } },
+            text: "hi",
+            title: "Task 11",
+        });
+        const key = created.session.key;
+        // The first list line since the request that has the session, whether it came before the reply or after.
+        const first = await c.wait((m) => c.lines.indexOf(m) >= from && m.type === "sessions" && m.sessions.some((s) => s.key === key));
+        const holds = (group) =>
+            group.children.some((child) => (child.kind === "session" ? child.session === key : holds(child.group)));
+        const group = first.groups.find((g) => g.parent.id === epic.id);
+        assert.ok(group && holds(group), `not in the Epic's group: ${JSON.stringify(first.groups)}`);
+        c.close();
+    },
 });

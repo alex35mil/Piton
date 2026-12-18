@@ -303,13 +303,6 @@ impl super::Daemon {
         let _ = self.list_changed.send(());
     }
 
-    /// A session was created for `item`: its first item.
-    pub(super) fn session_took_up(&self, session: SessionKey, item: &TrackerItem) {
-        if let Err(e) = lock(&self.state).take_up_tracker_item(session, item, now_ms()) {
-            crate::log!("session {session}: can't record its item {}: {e}", item.id);
-        }
-    }
-
     /// A worker was created: its row. A failed write is logged; the worker exists either way.
     pub(super) fn worker_created(&self, worker: &crate::project::WorkerInfo) {
         let row = WorkerRow {
