@@ -118,6 +118,23 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(ClientDevice.mac.owner(of: try chord("command+w")) == .standard("Close"))
 }
 
+/// macOS's default shortcuts aren't refused on the Mac: a user who freed ⌃↓ or ⌘Space binds it and it runs. iPhone and
+/// iPad still refuse the system's keys.
+@Test func macBindsWhatMacOSDefaultsUse() throws {
+    let file = [
+        wire([("control+down", .action("app.start_session")), ("command+space", .action("app.switch_session"))])
+    ]
+    let mac = Keymap(file: file, device: .mac)
+    #expect(mac.resolve(try seq("control+down"), on: window) == .action(.startSession))
+    #expect(mac.resolve(try seq("command+space"), on: window) == .action(.switchSession))
+    let iphone = Keymap(file: file, device: .iphone)
+    #expect(iphone.resolve(try seq("command+space"), on: window) == .unbound)
+    #expect(
+        iphone.resolved(on: window).contains {
+            $0.binding.sequence == (try? seq("command+space")) && $0.issues == [.systemKey]
+        })
+}
+
 @Test func theDaemonsBlocksDecode() throws {
     let url = try #require(Bundle.module.url(forResource: "daemon.json", withExtension: nil, subdirectory: "Fixtures"))
     let message = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: url))
@@ -381,10 +398,15 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         others(keymap.check(try seq("command+p"), for: .startSession, in: .app, scope: .allDevices))
             == [.openCommandPalette])
-    // ⌘E is a standard command's on the Mac only: a binding may take it over there too. ⌘Space is the system's.
+    // ⌘E is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
+    // the Mac (a key that reaches the recorder is free); ⌘Space and ⌃↓ are still the system's on iPhone and iPad.
     #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, scope: .allDevices) == .ok)
     #expect(
-        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .allDevices) == .systemKey(.mac))
+        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .device(.mac)) == .ok)
+    #expect(keymap.check(try seq("control+down"), for: .startSession, in: .app, scope: .device(.mac)) == .ok)
+    #expect(
+        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .allDevices)
+            == .systemKey(.iphone))
     // Text editing's keys stay the system's on iOS.
     #expect(
         keymap.check(try seq("command+c"), for: .startSession, in: .app, scope: .device(.iphone))

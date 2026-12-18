@@ -311,10 +311,12 @@ inside that, `inspector`, `picker` with each picker's own inside it: `session_pi
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
-On the Mac you may bind any key but the ones the system takes before the app (⌘Tab, ⌘Space, the screenshot keys, ⌃ +
-arrows). A key a standard command has (⌘C Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns
-which command it takes over, and removing your binding gives the key back. On iPhone and iPad the text-editing keys
-(⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
+On the Mac you may bind any key. A shortcut macOS or another app holds (⌘Tab, Spotlight, Mission Control, a
+launcher's hotkey) never reaches the app, so Settings can't record it and a binding on it doesn't fire; turn it off in
+System Settings › Keyboard › Keyboard Shortcuts (or the other app) to free the key. A key a standard command has (⌘C
+Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns which command it takes over, and removing your
+binding gives the key back. On iPhone and iPad ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and the text-editing keys (⌘Z,
+⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
 
 An action is named `<context>.<verb>_<object>`: the context it runs in, then what it does. It can be bound in its
 context or one inside it, never elsewhere: the file fails on `project_picker.toggle_folder` in a `tracker_picker` block,
