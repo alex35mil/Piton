@@ -238,11 +238,25 @@ struct ConversationView: View {
                         .onDisappear { frames.frames[entry.id] = nil }
                     }
                 }
-                // What waits for the agent, until it's delivered: editable, removable, switchable.
-                if let queue = model?.state?.queue, !queue.messages.isEmpty {
+                // What the user sent that the conversation doesn't show yet, where it will land (`PendingMessage`): the
+                // conversation's next message, sent while the agent was idle.
+                let pending = store.pending(for: session).map { ($0, unsent.status(of: $0)) }
+                ForEach(pending.filter { $0.0.message.place == .conversation }, id: \.0.id) { message, status in
+                    UserView(
+                        markdown: message.markdown, text: message.message.text, images: message.imageSources,
+                        timestamp: message.message.at, status: .pending(status), library: images,
+                        highlighter: CodeHighlighter(store))
+                }
+                // What waits for the agent, until it's delivered: editable, removable, switchable. After it, what the
+                // user sent while it worked, on its way into the queue.
+                let queued = pending.filter { $0.0.message.place == .queue }.map { (message: $0.0, status: $0.1) }
+                if let queue = model?.state?.queue ?? (queued.isEmpty ? nil : Queue()),
+                    !queue.messages.isEmpty || !queued.isEmpty
+                {
                     QueuedMessagesView(
-                        queue: queue, markdown: model?.queuedMarkdown ?? [:], session: session, images: images,
-                        highlighter: CodeHighlighter(store), change: { change($0) }, edit: { open($0) })
+                        queue: queue, markdown: model?.queuedMarkdown ?? [:], pending: queued, session: session,
+                        images: images, highlighter: CodeHighlighter(store), change: { change($0) },
+                        edit: { open($0) })
                 }
                 // Other agents' messages and children's notices, until the agent takes them: the cards they'll be, where
                 // they land (after the user's queued messages, which go first).
@@ -606,9 +620,54 @@ struct ConversationView: View {
         QueueActions(store: store, actions: actions, session: session, draft: draft, attachments: attachments)
     }
 
+    private var unsent: UnsentActions {
+        UnsentActions(store: store, session: session, draft: draft, attachments: attachments)
+    }
+
     private func open(_ message: QueuedMessage) { queue.open(message) }
 
     private func change(_ change: QueueChange) { queue.change(change) }
+}
+
+/// What a pending message's menu does with the prompt box (`PendingStatus`): Retry, Edit (taking it back into the box),
+/// and Delete, for a message the host can't have.
+@MainActor
+private struct UnsentActions {
+    let store: Store
+    let session: SessionKey
+    let draft: PromptDraft
+    let attachments: DraftImages
+
+    /// `message`'s status and menu. Edit only while the box holds nothing it would replace, and no queued message is
+    /// open in it.
+    func status(of message: PendingMessage) -> PendingStatus {
+        let editing = store.models[session]?.state?.queue.messages.contains { $0.state == .editing } ?? false
+        let empty = draft.text.isEmpty && attachments.isEmpty && !editing
+        return PendingStatus.of(
+            message, connected: store.link.isConnected, retry: { store.retry(message.id) },
+            edit: empty ? { takeBack(message.message) } : nil, delete: { delete(message.message) })
+    }
+
+    /// An unsent message back into the box (Edit): its text, and its images, still in the box's draft (on the host, or
+    /// waiting on this device). The box is empty: it's offered only then.
+    private func takeBack(_ message: Store.Outgoing) {
+        guard store.withdraw(message.id, for: .edit) != nil else { return }
+        if message.draft != nil {
+            attachments.follow(store.entry(session)?.draft?.images)
+            attachments.restore()
+        }
+        draft.edit(message.text)
+        let draft = draft
+        Task { await draft.commit() }
+    }
+
+    /// Drops an unsent message and its images (Delete). A box sent with images left its text on the host, for the host
+    /// to drop with the message: the box saves what it shows now (empty, or typed since), so the text doesn't come back.
+    private func delete(_ message: Store.Outgoing) {
+        guard store.withdraw(message.id, for: .delete) != nil, message.draft == draft.key else { return }
+        let draft = draft
+        Task { await draft.commit() }
+    }
 }
 
 /// A live session's prompt box: its text and images, sending, the queued message open in it, and its model controls.
@@ -640,10 +699,7 @@ private struct LiveBox: View {
                 // The queued message closest to the box: the last one shown that can still change.
                 editLast: model?.state?.queue.messages.last(where: \.changeable).map { message in
                     { queue.open(message) }
-                }),
-            unsent: UnsentMessages(
-                messages: store.outbox(for: session), edit: { message in takeBack(message) },
-                delete: { message in delete(message) })
+                })
         ) {
             // A live session's model is its state's: until that comes, nothing names it (no remembered name either: a
             // live session's choice isn't kept, so the project's default could name another model).
@@ -666,27 +722,6 @@ private struct LiveBox: View {
                 }
             }
         }
-    }
-
-    /// An unsent message back into the box (Edit): its text, and its images, still in the box's draft (on the host, or
-    /// waiting on this device). The box is empty: it's offered only then.
-    private func takeBack(_ message: Store.Outgoing) {
-        guard store.withdraw(message.id, for: .edit) != nil else { return }
-        if message.draft != nil {
-            attachments.follow(store.entry(session)?.draft?.images)
-            attachments.restore()
-        }
-        draft.edit(message.text)
-        let draft = draft
-        Task { await draft.commit() }
-    }
-
-    /// Drops an unsent message and its images (Delete). A box sent with images left its text on the host, for the host
-    /// to drop with the message: the box saves what it shows now (empty, or typed since), so the text doesn't come back.
-    private func delete(_ message: Store.Outgoing) {
-        guard store.withdraw(message.id, for: .delete) != nil, message.draft == draft.key else { return }
-        let draft = draft
-        Task { await draft.commit() }
     }
 
     /// The queued message open in the prompt box, as the state shows it.

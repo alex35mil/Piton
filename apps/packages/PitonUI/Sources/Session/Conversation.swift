@@ -17,8 +17,9 @@ struct EntryView: View {
         switch entry {
         case .user(let user):
             UserView(
-                markdown: user.markdown, text: user.text, refs: user.images, timestamp: user.item.timestamp,
-                delivery: user.item.delivery, session: session, images: images, highlighter: CodeHighlighter(store))
+                markdown: user.markdown, text: user.text, images: user.images.map { .session(session, $0.id) },
+                timestamp: user.item.timestamp, status: .sent(user.item.delivery), library: images,
+                highlighter: CodeHighlighter(store))
         case .assistant(let message):
             AssistantView(
                 timestamp: message.item.timestamp, markdown: message.markdown,
@@ -92,50 +93,97 @@ struct MessageHeader<Leading: View, Trailing: View>: View {
     }
 }
 
+/// The user's message: sent (the conversation's item), or pending (sent, and drawn where it will land until it does,
+/// `PendingMessage`). A pending one is the same card, dimmed, with where it stands after its time; its swap for the
+/// item moves nothing, since both lay out the same text, images, and header.
 struct UserView: View {
+    /// Where the message is.
+    enum Status {
+        /// In the conversation: how the queue delivered it, if it did.
+        case sent(Delivery?)
+        /// On its way: its status and its menu.
+        case pending(PendingStatus)
+    }
+
     @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
     /// The message's text as Markdown, each newline a line break; nil when it has none.
     let markdown: MarkdownDocument?
     /// Its text as typed: what its copy button copies.
     let text: String
-    let refs: [ImageRef]
+    let images: [ImageSource]
     let timestamp: Int64?
-    let delivery: Delivery?
-    let session: SessionKey
-    let images: ImageLibrary
+    let status: Status
+    let library: ImageLibrary
     let highlighter: CodeHighlighter
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MessageHeader(label: "You", color: theme.accent.fg, timestamp: timestamp) {
+            MessageHeader(label: "You", color: accent, timestamp: timestamp) {
                 EmptyView()
             } trailing: {
-                switch delivery {
-                case .steer?: PitonBadge("Steered", role: .accent)
-                case .followUp?: PitonBadge("Follow-up", role: .info)
-                case nil: EmptyView()
+                switch status {
+                case .sent(.steer?): PitonBadge("Steered", role: .accent)
+                case .sent(.followUp?): PitonBadge("Follow-up", role: .info)
+                case .sent(nil): EmptyView()
+                case .pending(let pending): pending.label
                 }
-                if !text.isEmpty {
-                    // In the card's top-right corner, revealed by the pointer over the card.
-                    Spacer(minLength: theme.space.s)
+                // In the card's top-right corner: the copy, revealed by the pointer over the card, or a pending one's menu.
+                Spacer(minLength: theme.space.s)
+                switch status {
+                case .pending(let pending) where pending.hasMenu:
+                    pending.menuButton
+                case .sent, .pending:
                     PitonCopyButton("Copy message", look: .faint, edges: [.trailing, .vertical], reveal: .onHover) {
                         text
                     }
+                    .opacity(text.isEmpty ? 0 : 1)
                 }
             }
             .cardHeading()
             if let markdown {
-                PitonMarkdown(document: markdown, highlighter: highlighter)
+                PitonMarkdown(document: markdown, highlighter: highlighter, tone: tone)
             }
-            if !refs.isEmpty {
-                ImageStrip(session: session, refs: refs, library: images)
+            if case .pending(let pending) = status, let reason = pending.refusal {
+                Text(reason).font(theme.typography.content(.footnote)).foregroundStyle(theme.danger.fg)
+            }
+            if !images.isEmpty {
+                ImageStrip(images: images, library: library)
             }
         }
-        // Tinted with the accent and marked at its edge, so it's told from the agent's unboxed messages at a glance.
-        .pitonCard(
-            border: theme.accent.fg.opacity(0.45), fill: theme.accent.fill.opacity(0.08), marker: theme.accent.fg
-        )
+        // Tinted with the accent and marked at its edge, so it's told from the agent's unboxed messages at a glance;
+        // quieter while it's on its way.
+        .pitonCard(border: accent.opacity(0.45), fill: theme.accent.fill.opacity(fill), marker: accent)
         .copyHoverArea()
+        .pitonContextMenu(menu)
+    }
+
+    private var accent: Color {
+        switch status {
+        case .sent: theme.accent.fg
+        case .pending: theme.dim
+        }
+    }
+
+    private var fill: Double {
+        switch status {
+        case .sent: 0.08
+        case .pending: 0.03
+        }
+    }
+
+    private var tone: MarkdownStyle.Tone {
+        switch status {
+        case .sent: .primary
+        case .pending: .pending
+        }
+    }
+
+    private var menu: [MenuEntry] {
+        switch status {
+        case .sent: []
+        case .pending(let pending): pending.closing(actions)
+        }
     }
 }
 

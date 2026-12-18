@@ -22,11 +22,13 @@ impl SessionTask {
         match op {
             QueueOp::Add { lane, text, images } => {
                 let images = self.queued_images(&images);
-                self.view.queue_mut().add(lane, text, images);
+                self.view.add_queued(lane, text, images);
                 self.queue_changed();
                 QueueResponse::Added
             }
             QueueOp::Next { boundary, ended } => {
+                // A command pi took during the run has had its chance to be added (`Arrivals::boundary`).
+                self.view.arrivals_mut().boundary(boundary);
                 let handover = self.view.queue_mut().next(boundary, ended);
                 self.queue_changed();
                 let handover = match handover {
