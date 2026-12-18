@@ -407,7 +407,11 @@ struct PitonTags<Tag: Identifiable>: View {
             .foregroundStyle(tint ?? theme.secondary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, theme.space.s)
-            .pitonShape(.m, fill: theme.base, border: .clear, borderWidth: 0)
+            // A step into the widget's card, as a field on a panel: relative to the surface, not the page's color.
+            .pitonShape(
+                .m, fill: theme.color("field.raised.background"),
+                border: theme.color("field.raised.border.color")
+            )
             .pitonTooltip(details)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title): \(details)")

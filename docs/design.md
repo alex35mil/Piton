@@ -1509,7 +1509,8 @@ title; a parent with no chat yet gets a header with its kind, title, and referen
 turning with a small rounded corner into that child's first line (a nested group's head, for a nested group); no
 frame, no fill. Each item of a group is a list row of its own (`GroupedSessions.lines`, `GroupLine`): indented by its
 depth, each row draws its slice of the hairlines (`GroupRails`), so a nested card has its own context menu, swipe
-actions, and selection, as a top-level card has. Groups mirror the work as a tree: a parent Task under an Epic is its own
+actions, and selection, as a top-level card has. A group's rows sit 4 pt apart, closer than the 8 pt between ordinary
+rows; its last row (`GroupLine.closesGroup`) is spaced from what follows as any other row. Groups mirror the work as a tree: a parent Task under an Epic is its own
 group nested in the Epic's, so every session appears once. The daemon decides the groups and sends them with the list
 (`groups`, `session/groups.rs`): from each project's work relations (`State::parents`: started Epics and parent Tasks
 with their children's items in plan order, planned and started) and the parents' chats; a session goes to its nearest
@@ -2491,11 +2492,12 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   a sentence around its keys ("Press ⌘ K / for a single key"; a combination, a sequence, ⌫ taking back a key).
   Keycaps are a step over the raised surface, without an outline, with tertiary text (`keycap.*` tokens), and a
   sequence's steps have a dim arrow between them, here and wherever shortcuts show; as in the system's grouped lists, a
-  settings panel, a field, and a keycap read by their fills: each one's outline token defaults to its own fill
-  (`section.border.color`, `field.border.color`, `field.raised.border.color`, `keycap.border.color`), so it shows
-  none until a theme sets a color. Fills are relative to what they sit on: a field on the page is a step up from it
-  (`field.background`), one on a raised panel a step down into it (`field.raised.background`). A panel's rows, and a
-  widget's, are split by the fainter `color.separator`, inset from both edges. A toggle
+  settings panel, a field, a keycap, a menu, and the palette or a picker read by their fills: each one's outline token
+  defaults to its own fill (`section.border.color`, `field.border.color`, `field.raised.border.color`,
+  `keycap.border.color`, `menu.border.color`, `overlay.border.color`), so it shows none until a theme sets a color.
+  Fills are relative to what they sit on: a field on the page is a step up from it (`field.background`), one on a
+  raised panel a step down into it (`field.raised.background`), as the Environment widget's boxes in their card. A
+  panel's rows, a widget's, a menu's groups, and a picker's footer are split by the fainter `color.separator`. A toggle
   in the bubble's top-right corner (`ellipsis.rectangle`) records ↩, Esc, ⌘W, and ⌫ as keys from then on, at any
   point in a sequence. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
   role's tint and the theme's shape (as the connection's status chip), over the stage's lower edge, so neither the

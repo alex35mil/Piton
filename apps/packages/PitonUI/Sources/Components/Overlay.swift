@@ -15,7 +15,10 @@ struct PitonOverlay<Content: View>: View {
                 .onTapGesture(perform: close)
             content()
                 .frame(maxWidth: theme.length("overlay.width"))
-                .pitonShape(.m, fill: theme.color("overlay.background"))
+                // Its outline is a theme token, its own fill by default: the surface reads by its fill and shadow.
+                .pitonShape(
+                    .m, fill: theme.color("overlay.background"), border: theme.color("overlay.border.color")
+                )
                 .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
                 .padding(.top, theme.length("overlay.offset"))
                 .padding(.horizontal, theme.space.l)

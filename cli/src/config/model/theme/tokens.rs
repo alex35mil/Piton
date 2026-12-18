@@ -959,6 +959,13 @@ pub static TOKENS: &[Token] = &[
         "The command palette's and a picker's background.",
     ),
     token(
+        "overlay.border.color",
+        Color,
+        "\"{overlay.background}\"",
+        "The command palette's and a picker's outline: its own fill by default, so it shows none; set a color to draw \
+         one.",
+    ),
+    token(
         "menu.background",
         Color,
         "\"lighten({color.surface.overlay}, 4%)\"",
@@ -968,8 +975,8 @@ pub static TOKENS: &[Token] = &[
         "menu.border.color",
         Color,
         "\"{menu.background}\"",
-        "A floating bubble's outline (the shortcut recorder): its own fill by default, so it shows none; set a color \
-         to draw one.",
+        "A menu's and a floating bubble's outline (a select's options, the shortcut recorder): its own fill by \
+         default, so it shows none; set a color to draw one.",
     ),
     token(
         "picker.rows.min",

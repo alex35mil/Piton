@@ -146,7 +146,7 @@ struct PitonMenuList: View {
                                 // A new group: a rule after the one before it, as far from the rows as their highlight is
                                 // from the menu's sides (`row.inset`), then its title.
                                 if index > 0, shown[index - 1].section != entry.section {
-                                    PitonDivider().padding(.vertical, theme.length("row.inset"))
+                                    PitonDivider(weight: .separator).padding(.vertical, theme.length("row.inset"))
                                 }
                                 if let section = entry.section, index == 0 || shown[index - 1].section != section {
                                     SectionLabel(section)
@@ -179,7 +179,7 @@ struct PitonMenuList: View {
                     }
                 }
                 if searchable {
-                    PitonDivider()
+                    PitonDivider(weight: .separator)
                     PitonSearchField(placeholder: "Search…", text: searchText, focus: $focus, equals: .field)
                         .onSubmit {
                             if shown.indices.contains(selected) { run(shown[selected]) }
@@ -344,7 +344,7 @@ private struct MenuSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(width: width)
-            .pitonShape(.m, fill: theme.color("menu.background"))
+            .pitonShape(.m, fill: theme.color("menu.background"), border: theme.color("menu.border.color"))
             .compositingGroup()
             .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
     }

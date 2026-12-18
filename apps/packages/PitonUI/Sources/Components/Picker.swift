@@ -82,7 +82,7 @@ struct PitonPicker: View {
             // The rule under the field is the progress line: it sweeps while the picker waits on the host.
             PitonProgressBar(active: model.busy)
             content
-            PitonDivider()
+            PitonDivider(weight: .separator)
             footer
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height

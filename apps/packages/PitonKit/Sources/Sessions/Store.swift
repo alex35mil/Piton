@@ -1950,6 +1950,18 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
 
     public var depth: Int { rails.count }
 
+    /// The last row of its outermost group: no group's rail runs on past it, so the next row is outside them all. The
+    /// list spaces it from what follows as any other row.
+    public var closesGroup: Bool {
+        !rails.isEmpty && !opensGroup
+            && rails.allSatisfy { rail in
+                switch rail {
+                case .turn, .none: true
+                case .through, .beside: false
+                }
+            }
+    }
+
     public var id: String {
         switch item {
         case .chat(_, let parent), .header(let parent): "group:\(parent.id)"

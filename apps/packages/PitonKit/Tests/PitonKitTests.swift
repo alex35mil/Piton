@@ -645,6 +645,8 @@ private let decoder = JSONDecoder()
             [], [.through], [.through], [.turn], [.none, .through], [.none, .turn],
         ])
     #expect(lines.map(\.opensGroup) == [true, false, false, true, false, false])
+    // Only the very last row closes the outer group: the next row is outside every group.
+    #expect(lines.map(\.closesGroup) == [false, false, false, false, false, true])
     // A nested group that isn't the last: the outer rail runs on beside its rows.
     let middle = GroupedSessions(
         parent: drawn.parent, chat: nil, children: [.group(nested), drawn.children[0]])
@@ -705,6 +707,7 @@ private let decoder = JSONDecoder()
     #expect(shown.map(\.id) == ["chat:2", "session:4", "session:1"])
     #expect(shown.map(\.rails) == [[], [.through], [.turn]])
     #expect(shown.map(\.opensGroup) == [true, false, false])
+    #expect(shown.map(\.closesGroup) == [false, false, true])
     let alone = threaded.chatLines { _ in false }
     #expect(alone.map(\.id) == ["chat:2"] && alone[0].opensGroup == false)
     #expect(later[0].chatLines { _ in true }.isEmpty, "no chat, no lines")
