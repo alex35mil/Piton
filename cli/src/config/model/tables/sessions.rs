@@ -48,8 +48,8 @@ pub struct SessionsTable {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct SessionPermissions {
-    /// A project's or an Epic's chat starting a session you asked for (`start_session`). A repository's committed
-    /// `"allow"` counts only once you trust it.
+    /// An agent starting a session you asked for (`start_session`): any session, or a project's or an Epic's chat. A
+    /// repository's committed `"allow"` counts only once you trust it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_by_agent: Option<PermissionMode>,
 }
@@ -59,7 +59,7 @@ impl SessionPermissions {
         *self == Self::default()
     }
 
-    /// Whether a chat's agent may start a session: unset asks.
+    /// Whether an agent may start a session: unset asks.
     pub fn start_by_agent(&self) -> PermissionMode {
         self.start_by_agent.unwrap_or(PermissionMode::Ask)
     }

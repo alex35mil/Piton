@@ -14,6 +14,8 @@ Registered only in a session piton's daemon launched.
   asks the user in the session: once, for this session, always (saves `"allow"`), or deny. The permissions extension
   leaves these tools alone, so `[tools.permissions]` rules don't apply to them and the user is never asked twice.
 - **Its own project only:** the session's source checkout and that source's workers.
+- **No session in it:** a created worker is an empty clone. To start work the user asked for, in its worker, the agent
+  uses `start_session` ([starts](../starts/)).
 - **Follow-ups:** protected files the sandbox can't write (on create, the new worker's that differ from the source's;
   on delete, the source's update), and, on delete, uncommitted or unpushed work ("Delete anyway", every time).
 - **Deleting the worker the session runs in** ends the session; the worker is still deleted.

@@ -1,17 +1,25 @@
-// Sessions a project's or parent's chat, or a thread, starts for the user. `start_session` starts work the user asked for: a tracker
-// item (the daemon decides its worker, first prompt, and base branch, and an Epic's item starts the Epic's own chat) or
-// a prompt, with the settings the user named. `request_start_permission` asks the user for this chat's permission up
-// front, so a chat the user tells to drive an Epic doesn't wait on them for each start. The daemon decides and asks
-// (`cli/src/agent/session_starts.rs`); the app's chat has no project and gets neither. A thread starts work and forgets
-// it, as the project's chat does.
+/**
+ * Starts Extension
+ *
+ * Sessions an agent starts for the user: a project's or a parent's chat, or any session of a project (a thread, or a
+ * session in a worker such as a Task's). `start_session` starts work the user asked for: a tracker item (the daemon
+ * decides its worker, first prompt, and base branch, and an Epic's item starts the Epic's own chat) or a prompt, with
+ * the settings the user named. `request_start_permission` asks the user for this agent's permission up front, so a chat
+ * the user tells to drive an Epic doesn't wait on them for each start. The daemon decides and asks
+ * (`cli/src/agent/session_starts.rs`). The app's chat has no project and gets neither, and outside a session piton's
+ * daemon launched nothing is registered. Only a parent's chat follows what it starts; every other agent starts work and
+ * forgets it.
+ */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
 import {
+    channel,
     requestStartPermission,
+    sessionFacts,
     startSession,
-    type ChatAgent,
+    type FactOwner,
     type SessionChannel,
     type StartOutcome,
     type StartRequest,
@@ -84,26 +92,31 @@ const SETTINGS = Type.Object({
     ),
 })
 
-/** Registers both tools in a project's or parent's chat and a thread; the app's chat gets neither. */
+/** Registers both tools when the session's owner starts sessions: every one but the app's chat, which has no project. */
 export function registerStartTools(
     pi: ExtensionAPI,
     session: SessionChannel,
-    agent: ChatAgent,
+    owner: FactOwner,
     api: StartApi = { start: startSession, permission: requestStartPermission },
 ): void {
-    switch (agent.kind) {
-        case "app":
-            return
-        case "project":
-        case "parent":
+    switch (owner.kind) {
+        case "standalone":
         case "thread":
             break
+        case "chat":
+            switch (owner.scope.kind) {
+                case "app":
+                    return
+                case "project":
+                case "parent":
+                    break
+            }
     }
     pi.registerTool({
         name: "start_session",
         label: "start session",
         description:
-            "Start a session for work the user asked you to start: a tracker item (by reference such as #12 or ENG-12, or a Linear Project's link), or a prompt for work with no item. Never start work the user didn't ask for. Piton decides the rest: the item's worker (an existing one or a new one), the first prompt, and the base branch; an Epic's item starts the Epic's own chat. Put in settings only what the user said (a profile or model, thinking, which gates wait for them); everything else is the project's default. The session starts in the background. piton's daemon asks the user unless their settings or an earlier answer allow it; if it isn't done, tell the user why and don't retry unless they ask. A limit_reached refusal means the chat's earlier Tasks are unfinished: start more as they finish.",
+            "Start a session for work the user asked you to start: a tracker item (by reference such as #12 or ENG-12, or a Linear Project's link), or a prompt for work with no item. Never start work the user didn't ask for. Piton decides the rest: the item's worker (an existing one or a new one), the first prompt, and the base branch; an Epic's item starts the Epic's own chat. Put in settings only what the user said (a profile or model, thinking, which gates wait for them); everything else is the project's default. The session starts in the background. piton's daemon asks the user unless their settings or an earlier answer allow it; if it isn't done, tell the user why and don't retry unless they ask. A limit_reached refusal means the Tasks you started earlier are unfinished: start more as they finish.",
         parameters: Type.Object({
             work: Type.Union(
                 [
@@ -134,16 +147,31 @@ export function registerStartTools(
         name: "request_start_permission",
         label: "request start permission",
         description:
-            'Ask the user now for this chat\'s permission to start sessions, when they ask you to start work over time without them ("drive this Epic", "start the rest as they finish"), so later starts don\'t wait for them. Not needed for a single start: start_session asks itself.',
+            'Ask the user now for your permission to start sessions, when they ask you to start work over time without them ("drive this Epic", "start the rest as they finish"), so later starts don\'t wait for them. Not needed for a single start: start_session asks itself.',
         parameters: Type.Object({
             reason: Type.String({ description: "What you'll start and why, in the user's terms" }),
         }),
         async execute(_id, params, signal) {
             const outcome = await api.permission(session, (params as { reason: string }).reason, signal)
-            return result(
-                outcome,
-                () => "Allowed: this chat starts the sessions the user asks for without asking again.",
-            )
+            return result(outcome, () => "Allowed: you start the sessions the user asks for without asking again.")
         },
     })
+}
+
+export default async function starts(pi: ExtensionAPI): Promise<void> {
+    const session = channel()
+    switch (session.kind) {
+        case "noSession":
+            return
+        case "session":
+            break
+    }
+    let owner: FactOwner
+    try {
+        owner = (await sessionFacts(session)).owner
+    } catch {
+        // The facts are every extension's; the permissions extension reports a failed read.
+        return
+    }
+    registerStartTools(pi, session, owner)
 }

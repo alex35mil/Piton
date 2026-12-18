@@ -47,7 +47,8 @@ pub struct RotatingChat {
     #[serde(skip_serializing_if = "Memory::is_empty")]
     pub memory: Memory,
     /// A project's chat only (the app's starts no sessions): how many unfinished Tasks it may have started at once
-    /// (`start_session`). A Task holds its place until it's In Review or done. Default: 3.
+    /// (`start_session`). Each of the project's sessions (a thread, or a session in a worker) has the same limit, with
+    /// its own count. A Task holds its place until it's In Review or done. Default: 3.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_running: Option<u32>,
 }

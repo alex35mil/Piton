@@ -1,5 +1,5 @@
 //! Who started a session: the user (the apps, the CLI), or an agent the user asked (`start_session`): a chat's or a
-//! thread's ([`Starter`]). A session an agent started counts toward that agent's limit while its Task is unfinished
+//! session's ([`Starter`]). A session an agent started counts toward that agent's limit while its Task is unfinished
 //! ([`holds_slot`]); the session list groups an itemless one a parent's chat started under that parent. See "Agents
 //! start sessions" in docs/design.md.
 
@@ -16,23 +16,23 @@ pub enum StartedBy {
     User,
     /// A chat's agent, through `start_session`.
     Chat { chat: crate::chat::ChatId },
-    /// A thread's agent, through `start_session`.
-    Thread { session: super::SessionKey },
+    /// A standalone session's agent (a thread, or a session in a worker), through `start_session`.
+    Session { session: super::SessionKey },
 }
 
-/// An agent that starts sessions: a chat (a project's or a parent's) or a thread. Its limit and the user's "for this
-/// chat" answer are its own.
+/// An agent that starts sessions: a chat (a project's or a parent's) or a standalone session (a thread, or a session in
+/// a worker). Its limit and the user's "for this chat" or "for this session" answer are its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Starter {
     Chat { chat: crate::chat::ChatId },
-    Thread { session: super::SessionKey },
+    Session { session: super::SessionKey },
 }
 
 impl From<Starter> for StartedBy {
     fn from(starter: Starter) -> Self {
         match starter {
             Starter::Chat { chat } => StartedBy::Chat { chat },
-            Starter::Thread { session } => StartedBy::Thread { session },
+            Starter::Session { session } => StartedBy::Session { session },
         }
     }
 }
@@ -107,8 +107,8 @@ mod tests {
             serde_json::json!({"kind": "chat", "chat": 3})
         );
         assert_eq!(
-            serde_json::to_value(StartedBy::from(Starter::Thread { session: 9 })).unwrap(),
-            serde_json::json!({"kind": "thread", "session": 9})
+            serde_json::to_value(StartedBy::from(Starter::Session { session: 9 })).unwrap(),
+            serde_json::json!({"kind": "session", "session": 9})
         );
     }
 }

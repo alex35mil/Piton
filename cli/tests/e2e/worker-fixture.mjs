@@ -124,10 +124,11 @@ export function viewClient(socketPath) {
         if (!reply.ok) throw new Error(`${type}: ${reply.error}`);
         return reply.data;
     };
-    /// The next worker dialog shown: its id and options.
-    c.dialog = async () => {
-        const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some((d) => d.id.startsWith("piton:worker:") && !c.answered?.has(d.id)));
-        return st.change.state.dialogs.find((d) => d.id.startsWith("piton:worker:") && !c.answered?.has(d.id));
+    /// The next dialog shown whose id starts with `prefix` (a worker question by default): its id and options.
+    c.dialog = async (prefix = "piton:worker:") => {
+        const shown = (d) => d.id.startsWith(prefix) && !c.answered?.has(d.id);
+        const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some(shown));
+        return st.change.state.dialogs.find(shown);
     };
     c.answered = new Set();
     c.answer = async (session, dialog, value) => {

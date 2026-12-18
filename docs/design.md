@@ -581,8 +581,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
 
 - **The record:** piton's session `key` (the identity everywhere: the list, watch, send, stop), its owner
   (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), who started it (`started_by`: `user`,
-  `chat {chat}` for a session a chat's agent started, or `thread {session}` for one a thread started, "Chats start
-  sessions" below), the project (its
+  `chat {chat}` for a session a chat's agent started, or `session {session}` for one a standalone session's agent (a
+  thread's, or a worker session's) started, "Agents start sessions" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
   and last changed, and its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart). Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
@@ -909,30 +909,32 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   it back to the list, as Restore does, so a chat never runs unlisted. Deleting the worker deletes its children's
   workers too (see `piton worker delete`): a child parent Task's chat moves to History with its own.
 
-**Chats start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a project's
-or a parent's chat, or a thread (`session::Starter`), starts work the user asked for. The chat extension's `start_session {work, instructions?,
-settings?}` sends `session_start` on the chat session's channel: `work` is `{kind: "item", item}` (a reference or
-link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is `{profile?,
-model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default: no agent
-request chooses it. The app's chat has no project and gets no tool, and a session in a worker none either
-(`not_a_starter`).
+**Agents start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a
+project's or a parent's chat, or any standalone session (a thread, or a session in a worker such as a Task's;
+`session::Starter::{Chat, Session}`), starts work the user asked for. The starts extension's `start_session {work,
+instructions?, settings?}` sends `session_start` on the agent session's channel: `work` is `{kind: "item", item}` (a
+reference or link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is
+`{profile?, model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default:
+no agent request chooses it. The app's chat has no project and gets no tool (`not_a_starter`).
 
 - **Resolved and checked first:** the item by the relations' record (the first prompt from its recorded kind), else
   the tracker's search (`item_not_found` otherwise); the profile or model (`settings`); where it runs (the item's
   worker, else a new one; a prompt, the project's default checkout); and the limit. Nothing is asked about a start
   that can't be made.
 - **Permission:** `[sessions.permissions] start_by_agent` (`ask` unset, `allow`, `deny`; nearest level wins; a
-  repository's committed `allow` only under trust). On `ask`, the chat's session asks (`Question::SessionStart`):
-  once, for this chat (kept by the daemon per chat until it restarts, so it outlives rotation), always in this project
-  or everywhere (saves `allow`), or deny. "For this chat" is per starter: a thread's is its own. `session_start_permission {reason}` asks the same question with no start
+  repository's committed `allow` only under trust). On `ask`, the agent's session asks (`Question::SessionStart`):
+  once, for this chat or for this session (kept by the daemon per starter until it restarts, so a chat's outlives
+  rotation), always in this project or everywhere (saves `allow`), or deny. `session_start_permission {reason}` asks
+  the same question with no start
   (no "once"), so the user grants driving up front. Only the wait for the answer is tied to the agent's connection.
-- **Created** through the route as `Caller::Agent {chat}`: the project is the chat's source (no roots check), the
-  session is standalone and listed, `started_by: chat {chat}`, and its gates are the starter's, not bounded by the
-  chat's own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
+- **Created** through the route as `Caller::Agent {starter}`: the project is the starter's project (no roots check),
+  the session is standalone and listed, `started_by: chat {chat}` or `session {session}`, and its gates are the
+  starter's choice, not bounded by its own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
   session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
-  the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports in its chat.
+  the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports to the user. Only a parent's
+  chat is a parent of what it starts; a session started by the project's chat or by another session has none.
 - **The limit:** a starter has at most its kind's `max_running` (`[chats.project]` for the project's chat and each
-  thread, `[chats.parent]`, 3) started Task sessions holding a slot; past it,
+  session, `[chats.parent]`, 3) started Task sessions holding a slot; past it,
   `limit_reached {max_running, running}`. A session for an item holds one while it isn't archived and its item's
   kept Status is before In Review (an unmapped one included); with no Status, while its entity has no pull request;
   with no entity, never (`holds_slot`). Prompts and parents don't count.
@@ -954,9 +956,9 @@ chat extension registers there:
 - **Memory:** the project's chat's (`memory_chat_of`): one memory, read and written by both. An entry a thread wrote
   cites the thread's file and turn; `chat.memory_source` finds it among the project's threads. `chat_state` answers
   the project's chat with `settings: {kind: "thread", memory}`: no stamps, carry-over, history, or safety net.
-- **Starts:** `start_session` as the project's chat: its own limit under `[chats.project] max_running` and its own
-  "for this chat" answer (`session::Starter::Thread`), recorded as `started_by: thread {session}`. What it starts has
-  no parent.
+- **Starts:** `start_session` as any session ("Agents start sessions"): its own limit under `[chats.project]
+  max_running` and its own "for this session" answer (`session::Starter::Session`), recorded as `started_by: session
+  {session}`. What it starts has no parent.
 - **Messages:** no parent, no children; it reaches the project's chat and any other agent of the project with
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
@@ -1025,7 +1027,7 @@ threads are no one's parent.
   relations record), saved when it was never opened, else the chat in the session's `started_by` when that chat is a
   parent's (`messages::StartedAs::Manager`); a parent's chat that another chat's agent started (`start_session`) has
   that chat as its parent when its item has none and the starter is a manager (`chats.started_by`, migration 14). What
-  the project's chat or a thread started has no parent. `child {item}` (a parent's chat only, `not_a_parent`
+  the project's chat or a standalone session started has no parent. `child {item}` (a parent's chat only, `not_a_parent`
   otherwise) is a child item of the chat's parent item, or the item of a session the chat started: its newest
   standalone session that isn't archived, or, for an Epic or parent Task, its chat. `child {session}` is such a
   session by key. `agent {agent}` is any agent of the sender's project by its global address (`AgentAddress`:
