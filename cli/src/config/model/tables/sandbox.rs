@@ -20,7 +20,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Merge, TableValue, is_grant_path, union};
-use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
+use crate::config::model::{
+    choice::{Choice, ChoiceOption, ListChoice},
+    grants::{GrantEntry, GrantFilter, Grants},
+};
 
 /// One file's `[sandbox]`, as written.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -112,6 +115,13 @@ pub enum FileAccess {
 }
 
 impl FileAccess {
+    /// Every access, described.
+    pub const CHOICES: [Choice; 3] = [
+        Choice::described("read", "Sessions can read and run it, not change it"),
+        Choice::described("write", "Sessions can read and change it"),
+        Choice::described("deny", "Sessions can't touch it, even where the profile allows"),
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             FileAccess::Read => "read",
@@ -127,6 +137,11 @@ impl FileAccess {
 pub enum Effect {
     Allow,
     Deny,
+}
+
+impl Effect {
+    /// Both effects: their names say it.
+    pub const CHOICES: [Choice; 2] = [Choice::plain("allow"), Choice::plain("deny")];
 }
 
 /// A path key as written: absolute, `~/…`, or `$VAR/…`; the path and everything below it. No wildcards.
@@ -724,6 +739,16 @@ impl Profile {
     #[cfg(test)]
     pub const ALL: [Profile; 3] = [Profile::Strict, Profile::Standard, Profile::Yolo];
 
+    /// Every profile, described.
+    pub const CHOICES: [Choice; 3] = [
+        Choice::described("strict", "Nothing beyond the base"),
+        Choice::described(
+            "standard",
+            "Git over SSH, the network, Unix sockets, local servers, Mach services",
+        ),
+        Choice::described("yolo", "Close to running on the host"),
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Profile::Strict => "strict",
@@ -797,6 +822,48 @@ impl Preset {
 
     /// Every preset's name, as written.
     pub const NAMES: [&'static str; 5] = ["mise", "rust", "node", "swift", "pi-claude-code"];
+
+    /// Every preset, described, with the options an entry of it may set: what Settings offers. In [`Preset::NAMES`]'s
+    /// order.
+    pub const CHOICES: [ListChoice; 5] = [
+        ListChoice {
+            choice: Choice::described(
+                "mise",
+                "mise's cache and install bookkeeping, never its installed tools",
+            ),
+            options: &[],
+        },
+        ListChoice {
+            choice: Choice::described("rust", "Cargo's registry and git checkouts, rustup's downloads"),
+            options: &[],
+        },
+        ListChoice {
+            choice: Choice::described("node", "npm, pnpm, bun, and Yarn caches"),
+            options: &[],
+        },
+        ListChoice {
+            choice: Choice::described("swift", "SwiftPM's caches, clang's module cache, Xcode's DerivedData"),
+            options: &[],
+        },
+        ListChoice {
+            choice: Choice::described(
+                "pi-claude-code",
+                "What Pi's Claude Code extension needs: its config folder, log cache, and local relay",
+            ),
+            options: &[ChoiceOption {
+                key: "login",
+                title: "Login",
+                values: &[
+                    Choice::described("token", "CLAUDE_CODE_OAUTH_TOKEN from claude setup-token"),
+                    Choice::described(
+                        "keychain",
+                        "A claude auth login in the keychain; opens the keychain to the sandbox",
+                    ),
+                ],
+                default: "token",
+            }],
+        },
+    ];
 
     pub fn name(&self) -> &'static str {
         match self {
@@ -1488,6 +1555,28 @@ mod tests {
             assert_eq!(parsed.presets, [claude(Some(login))]);
         }
         assert_eq!(ClaudeCodeOptions::default().login(), ClaudeLogin::Token);
+        // What Settings offers is what the file takes: every preset by name, each option's values parse, and the
+        // default is the parser's.
+        let names: Vec<&str> = Preset::CHOICES.iter().map(|c| c.choice.name).collect();
+        assert_eq!(names, Preset::NAMES);
+        for choice in Preset::CHOICES {
+            for option in choice.options {
+                for value in option.values {
+                    let text = format!(
+                        "presets = [{{ name = \"{}\", {} = \"{}\" }}]",
+                        choice.choice.name, option.key, value.name
+                    );
+                    let parsed = table(&text);
+                    assert!(parsed.presets[0].has_options(), "{text}");
+                }
+            }
+        }
+        assert_eq!(
+            Preset::CHOICES[4].option("login").map(|o| o.default),
+            Some(ClaudeCodeOptions::default().login().name())
+        );
+        let profiles: Vec<&str> = Profile::CHOICES.iter().map(|c| c.name).collect();
+        assert_eq!(profiles, Profile::ALL.map(Profile::name));
         for bad in [
             "presets = [\"git\"]",
             "presets = [\"apps\"]",

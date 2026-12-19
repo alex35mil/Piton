@@ -112,7 +112,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "ALTER TABLE chats ADD COLUMN child_events TEXT;
      DELETE FROM messages WHERE json_extract(sender, '$.kind') = 'piton' \
      OR json_extract(kind, '$.event.event') = 'ended';",
-    // 18: the model and thinking level a session runs with, as its pi last reported them (JSON
+    // 18: any standalone session starts sessions, not only a thread (`session::StartedBy::Session`): a session a thread
+    // started is recorded as started by that session.
+    "UPDATE sessions SET started_by = json_set(started_by, '$.kind', 'session') \
+     WHERE json_extract(started_by, '$.kind') = 'thread';",
+    // 19: the model and thinking level a session runs with, as its pi last reported them (JSON
     // `pi::models::SessionModel`; NULL until it reported one): every launch passes it.
     "ALTER TABLE sessions ADD COLUMN model TEXT;",
 ];
@@ -573,6 +577,50 @@ mod tests {
         assert_eq!(
             state.chat_subscriptions(4).unwrap(),
             crate::messages::events::Subscriptions::default()
+        );
+    }
+
+    /// A database at version 17 with a session a thread started: it's recorded as started by that session; the others
+    /// keep who started them.
+    #[test]
+    fn migrates_version_17_thread_starts_to_session_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..17] {
+            conn.execute_batch(migration).unwrap();
+        }
+        let insert = |key: u32, started_by: &str| {
+            format!(
+                "INSERT INTO sessions (key, project, runtime, title, placement, created_at, updated_at, started_by) \
+                 VALUES ({key}, '/p/app', 'sandbox', 't', \
+                 '{{\"kind\":\"source\",\"lifecycle\":{{\"state\":\"stopped\",\"file\":\"/s.jsonl\"}}}}', 1, 2, \
+                 '{started_by}');"
+            )
+        };
+        conn.execute_batch(&format!(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); {} {} {}",
+            insert(3, "{\"kind\":\"thread\",\"session\":9}"),
+            insert(4, "{\"kind\":\"chat\",\"chat\":2}"),
+            insert(5, "{\"kind\":\"user\"}"),
+        ))
+        .unwrap();
+        conn.pragma_update(None, "user_version", 17).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let mut sessions = state.sessions().unwrap();
+        sessions.sort_by_key(|s| s.key);
+        let started: Vec<_> = sessions.iter().map(|s| s.started_by).collect();
+        assert_eq!(
+            started,
+            [
+                crate::session::StartedBy::Session { session: 9 },
+                crate::session::StartedBy::Chat { chat: 2 },
+                crate::session::StartedBy::User,
+            ]
         );
     }
 

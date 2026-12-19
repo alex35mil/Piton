@@ -4,11 +4,14 @@ import SwiftUI
 /// The messages waiting for the agent, at the end of the conversation, drawn as pending: a "Queued · N" divider ("Paused ·
 /// N" after an abort), then each message with a dashed outline, no fill, and dimmed text, its lane badge the only color.
 /// Each has its actions in a menu (Edit, Send Now while the agent is idle, Switch, Remove); the one open in the prompt box
-/// shows `bubble.and.pencil` in the menu's place.
+/// shows `bubble.and.pencil` in the menu's place. After them, the messages the user sent while the agent worked that the
+/// queue doesn't show yet (`PendingMessage`): the cards they'll be, with a spinner while they go.
 struct QueuedMessagesView: View {
     let queue: Queue
     /// Each message's text as Markdown (`SessionModel.queuedMarkdown`).
     let markdown: [QueuedMessageID: MarkdownDocument]
+    /// The messages on their way into the queue, with their status and menu.
+    let pending: [(message: PendingMessage, status: PendingStatus)]
     let session: SessionKey
     let images: ImageLibrary
     let highlighter: CodeHighlighter
@@ -22,13 +25,27 @@ struct QueuedMessagesView: View {
     private var paused: Bool { queue.messages.contains { $0.state == .paused } }
 
     var body: some View {
-        QueueDivider(text: "\(paused ? "Paused" : "Queued") · \(queue.messages.count)", paused: paused)
+        let count = queue.messages.count + pending.count
+        QueueDivider(text: "\(paused ? "Paused" : "Queued") · \(count)", paused: paused)
         ForEach(queue.messages) { message in
             QueuedMessageView(
                 message: message, markdown: markdown[message.id], session: session, images: images,
                 highlighter: highlighter, change: change, edit: edit)
         }
+        ForEach(pending, id: \.message.id) { pending in
+            QueuedCard(
+                lane: pending.message.lane, markdown: pending.message.markdown, images: pending.message.imageSources,
+                library: images, highlighter: highlighter, refusal: pending.status.refusal,
+                menu: pending.status.closing(actions)
+            ) {
+                PendingLabel(status: pending.status)
+            } trailing: {
+                if pending.status.hasMenu { pending.status.menuButton }
+            }
+        }
     }
+
+    @Environment(ActionHandler.self) private var actions
 }
 
 /// "Queued · 2" and a rule to the column's edge.
@@ -45,26 +62,30 @@ private struct QueueDivider: View {
     }
 }
 
-private struct QueuedMessageView: View {
-    let message: QueuedMessage
+/// A message waiting for the agent, as its card draws it: its lane, where it stands, its menu, its text dimmed, and its
+/// images, in a dashed outline with no fill. A queued message and one on its way into the queue are the same card.
+private struct QueuedCard<Status: View, Trailing: View>: View {
+    let lane: Delivery
     let markdown: MarkdownDocument?
-    let session: SessionKey
-    let images: ImageLibrary
+    let images: [ImageSource]
+    let library: ImageLibrary
     let highlighter: CodeHighlighter
-    let change: (QueueChange) -> Void
-    let edit: (QueuedMessage) -> Void
-    @State private var frame: CGRect = .zero
+    /// Why the host refused it, under its text.
+    var refusal: String?
+    /// Its right-click menu (the Mac's).
+    let menu: [MenuEntry]
+    @ViewBuilder let status: Status
+    @ViewBuilder let trailing: Trailing
     @Environment(\.theme) private var theme
-    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: theme.space.s) {
-                switch message.lane {
+                switch lane {
                 case .steer: PitonBadge("Steer", role: .accent)
                 case .followUp: PitonBadge("Follow-up", role: .info)
                 }
-                Text(status).font(theme.typography.data(.label)).foregroundStyle(theme.dim).lineLimit(1)
+                status
                 Spacer(minLength: theme.space.s)
                 trailing
             }
@@ -72,10 +93,11 @@ private struct QueuedMessageView: View {
                 // Its Markdown as a sent message shows it, dimmed while it waits.
                 PitonMarkdown(document: markdown, highlighter: highlighter, tone: .pending)
             }
-            if !message.images.isEmpty {
-                ImageStrip(
-                    session: session, refs: message.images.map { ImageRef(id: $0.image, mimeType: $0.mimeType) },
-                    library: images)
+            if let refusal {
+                Text(refusal).font(theme.typography.content(.footnote)).foregroundStyle(theme.danger.fg)
+            }
+            if !images.isEmpty {
+                ImageStrip(images: images, library: library)
             }
         }
         .padding(theme.space.m)
@@ -89,8 +111,33 @@ private struct QueuedMessageView: View {
                     theme.color("queued.border.color"),
                     style: StrokeStyle(lineWidth: theme.borderWidth, dash: [dash, dash]))
         }
+        .pitonContextMenu(menu)
+    }
+}
+
+private struct QueuedMessageView: View {
+    let message: QueuedMessage
+    let markdown: MarkdownDocument?
+    let session: SessionKey
+    let images: ImageLibrary
+    let highlighter: CodeHighlighter
+    let change: (QueueChange) -> Void
+    let edit: (QueuedMessage) -> Void
+    @State private var frame: CGRect = .zero
+    @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        QueuedCard(
+            lane: message.lane, markdown: markdown,
+            images: message.images.map { .session(session, $0.image) }, library: images,
+            highlighter: highlighter, menu: message.changeable ? menuEntries : []
+        ) {
+            Text(status).font(theme.typography.data(.label)).foregroundStyle(theme.dim).lineLimit(1)
+        } trailing: {
+            trailing
+        }
         .opacity(message.state == .sending ? 0.6 : 1)
-        .pitonContextMenu(message.changeable ? menuEntries : [])
     }
 
     /// The menu's button, or, while the message is open in the prompt box, a plain indicator in its place.

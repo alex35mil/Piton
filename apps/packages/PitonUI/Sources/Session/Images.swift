@@ -261,20 +261,28 @@ extension ImageViewerModel {
     }
 }
 
-/// A message's images, under a count.
+/// A message's images, under a count: a sent one's (`.session`), or a pending one's, still in its box's draft (`.draft`),
+/// in the same fixed-size thumbnails.
 struct ImageStrip: View {
     @Environment(\.theme) private var theme
-    let session: SessionKey
-    let refs: [ImageRef]
+    let images: [ImageSource]
     let library: ImageLibrary
     @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
     @Environment(\.typography) private var typography
 
-    private var images: [ImageSource] { refs.map { .session(session, $0.id) } }
+    init(images: [ImageSource], library: ImageLibrary) {
+        self.images = images
+        self.library = library
+    }
+
+    /// A session's images, by their references in its view.
+    init(session: SessionKey, refs: [ImageRef], library: ImageLibrary) {
+        self.init(images: refs.map { .session(session, $0.id) }, library: library)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(refs.count == 1 ? "1 image" : "\(refs.count) images", systemImage: "photo.on.rectangle.angled")
+            Label(images.count == 1 ? "1 image" : "\(images.count) images", systemImage: "photo.on.rectangle.angled")
                 .font(typography.data(.caption))
                 .foregroundStyle(theme.dim)
             ScrollView(.horizontal, showsIndicators: false) {

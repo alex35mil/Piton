@@ -33,6 +33,14 @@ public enum JSON: Sendable, Hashable {
         }
     }
 
+    /// A non-negative integer (ids, sequence numbers).
+    public var uint64: UInt64? {
+        switch self {
+        case .integer(let i): UInt64(exactly: i)
+        case .null, .bool, .number, .string, .array, .object: nil
+        }
+    }
+
     public var array: [JSON]? {
         switch self {
         case .array(let items): items

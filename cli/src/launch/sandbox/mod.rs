@@ -27,7 +27,7 @@ pub use self::resolve::{ClaudeCode, ProfileChoice, SilenceSource, Silent};
 pub use self::rules::{Apps, Effect, Listen, Rule, ServiceGrant, Services, Target};
 pub use self::{
     apply::{Contained, Containment, POLICY_ENV, contained, containment, exec, inside, report_launched},
-    policy::{Provenance, Source, WRITE_ROOTS, agent_dir_runtime, nono_version},
+    policy::{Provenance, Source, Switch, SwitchBase, WRITE_ROOTS, agent_dir_runtime, nono_version, switch_base},
     resolve::{
         ClaudeCodeFolder, ClaudeCodeSockets, Facts, Resolution, Silenced, agent_dir, never_configuration, resolve,
         silenced,

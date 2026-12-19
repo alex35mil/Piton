@@ -265,15 +265,20 @@ public actor Connection {
             as: DaemonState.self)
     }
 
-    /// Changes bindings in the client file's keymap block for `context` and `device`; returns the new state.
+    /// Changes one entry of a per-entry setting in its file (see `Request.settingsEntry`); returns the new state.
     @discardableResult
-    public func editKeyboard(
-        context: [KeymapContext], device: BlockDevice?, newBlock: Bool, changes: [KeymapChange]
+    public func changeSettingEntry(
+        _ scope: SettingScope, _ key: String, entry: String, file: SettingPlacement, change: SettingEntryChange
     ) async throws -> DaemonState {
         try decode(
-            try await send(.keyboardEdit(context: context, device: device, newBlock: newBlock, changes: changes))[
-                "state"],
+            try await send(.settingsEntry(scope: scope, key: key, entry: entry, file: file, change: change))["state"],
             as: DaemonState.self)
+    }
+
+    /// Changes bindings in the client file's keymap blocks, in one write; returns the new state.
+    @discardableResult
+    public func editKeyboard(_ edits: [KeymapBlockEdit]) async throws -> DaemonState {
+        try decode(try await send(.keyboardEdit(edits))["state"], as: DaemonState.self)
     }
 
     /// Switches host logging until the policy expires or the daemon restarts; returns the new state.
@@ -361,9 +366,21 @@ public actor Connection {
     public func sendToChat(
         _ chat: ChatID, messageID: String, text: String, mode: SendMode = .prompt, draft: String? = nil
     ) async throws -> ChatSent {
-        try decode(
-            try await send(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft)),
-            as: ChatSent.self)
+        let reply = try await send(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft))
+        let sent = try decode(reply, as: ChatSent.self)
+        switch sent {
+        case .session(let session, _):
+            // A message to the chat's running session: its session's reply, with the point its state shows it at.
+            return .session(session, at: reply["sent"].flatMap(Self.point))
+        case .trustNeeded:
+            return sent
+        }
+    }
+
+    /// A `session.send` reply's point: the view and change whose state shows the message.
+    private static func point(_ reply: JSON) -> ResumePoint? {
+        guard let view = reply["view"]?.uint64, let seq = reply["seq"]?.uint64 else { return nil }
+        return ResumePoint(view: view, seq: seq)
     }
 
     /// Saves a prompt box's text under `key`: creates, saves, or (empty) deletes the draft. The draft as the host keeps
@@ -578,7 +595,7 @@ public actor Connection {
         draft: String? = nil
     ) async throws -> SentMessage {
         let reply = try await send(.sessionSend(session, messageID: id, text: text, mode: mode, draft: draft))
-        guard reply["disposition"]?.string == "edited" else { return .delivered }
+        guard reply["disposition"]?.string == "edited" else { return .delivered(at: Self.point(reply)) }
         let box = reply["draft"]
         return .edited(box: box == nil || box == .null ? nil : try decode(box, as: Draft.self))
     }

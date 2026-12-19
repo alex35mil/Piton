@@ -1,16 +1,22 @@
 //! The settings list the apps show and change: keys of the global tier's files (configuration). One catalog says, for
 //! each key, which file it lives in (its scope), its type, whether a change applies to the next launch or needs a
 //! restart, whether the apps may change it, and where Settings shows it: its section, subsection, and title. Reads and
-//! writes go through [`crate::config`]; this module only describes the list.
+//! writes go through [`crate::config`]; this module only describes the list. A value the files merge entry by entry (a
+//! map, the presets, `workers.skip`) is listed and changed one entry at a time: [`entries`].
+
+mod entries;
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+pub use self::entries::{EffectiveOption, OptionSource, Overridden};
+pub use self::entries::{EntryEdit, EntryInfo, EntryRequest, validate_entry, write_entry};
 use crate::config::{
-    DaemonConfig, Device, DeviceSection, EditError, GlobalConfig, KeyChange, Paths, PerDevice, Placement, Resolved,
-    Scope, Sharing,
+    Choice, DaemonConfig, Device, DeviceSection, EditError, GlobalConfig, KeyChange, ListChoice, Paths, PerDevice,
+    Placement, Resolved, Scope, Sharing,
 };
 
 /// When a changed value takes effect.
@@ -29,7 +35,11 @@ pub enum Applies {
 pub enum ValueType {
     Bool,
     Text,
-    TextList,
+    /// A list of text; how the files combine it is `merge`'s (not sent: the setting's location says it).
+    TextList {
+        #[serde(skip)]
+        merge: Merge,
+    },
     /// A whole number from `min` to `max`, changed `step` at a time; `unit` after it (`pt`, `%`).
     Integer {
         min: i64,
@@ -43,21 +53,52 @@ pub enum ValueType {
         never: bool,
     },
     Choice {
-        options: &'static [&'static str],
+        options: &'static [Choice],
     },
-    /// Several of the listed options.
+    /// Several of the listed choices, each once, each its name or a table with its name and its options. Merged entry by
+    /// entry (option by option for the same choice).
     ChoiceList {
-        options: &'static [&'static str],
+        choices: &'static [ListChoice],
     },
-    /// A table of keys (paths, hosts, names) to one of the listed values: one row per entry.
+    /// A table of keys (paths, hosts, names) to one of the listed values: one row per entry. Merged entry by entry.
     Map {
-        values: &'static [&'static str],
+        values: &'static [Choice],
+        /// An example key, for an empty key field.
+        placeholder: &'static str,
     },
     /// The session's widgets: a list of the listed names, each once, each its name or a table with its `name` and
     /// options (`extended`).
     SessionWidgets {
         names: &'static [&'static str],
     },
+}
+
+/// How the global pair (`config.toml` and `config.local.toml`) combines a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Merge {
+    /// The nearer file's list replaces the other's.
+    Whole,
+    /// Items from both files are kept.
+    PerEntry,
+}
+
+impl ValueType {
+    /// How the files combine a value of this type: whole (the nearer file's), or entry by entry, in a map or list.
+    pub fn shape(self) -> Option<crate::config::EntryShape> {
+        match self {
+            ValueType::Map { .. } => Some(crate::config::EntryShape::Map),
+            ValueType::ChoiceList { .. } | ValueType::TextList { merge: Merge::PerEntry } => {
+                Some(crate::config::EntryShape::List)
+            }
+            Bool
+            | Text
+            | ValueType::TextList { merge: Merge::Whole }
+            | ValueType::Integer { .. }
+            | ValueType::Duration { .. }
+            | ValueType::Choice { .. }
+            | ValueType::SessionWidgets { .. } => None,
+        }
+    }
 }
 
 /// The sections of Settings, in the order it lists them. Each setting belongs to one; the apps draw each section's
@@ -135,6 +176,31 @@ impl Section {
     }
 }
 
+impl Section {
+    /// Whether `device` lists it. Keyboard isn't the iPhone's: shortcuts are recorded on a hardware keyboard, which
+    /// an iPhone rarely has; its shortcuts still apply there, set from the Mac or an iPad.
+    pub fn shows_on(self, device: crate::config::Device) -> bool {
+        match (self, device) {
+            (Section::Keyboard, crate::config::Device::Iphone) => false,
+            (Section::Keyboard, crate::config::Device::Mac | crate::config::Device::Ipad)
+            | (
+                Section::General
+                | Section::Connection
+                | Section::Theme
+                | Section::Workspace
+                | Section::Sessions
+                | Section::Chats
+                | Section::Sandbox
+                | Section::Workers
+                | Section::Integrations
+                | Section::Pi
+                | Section::Logging,
+                _,
+            ) => true,
+        }
+    }
+}
+
 impl Group {
     pub fn title(self) -> &'static str {
         match self {
@@ -165,10 +231,11 @@ pub struct SubsectionInfo {
     pub caption: String,
 }
 
-/// Every section, in order.
-pub fn sections() -> Vec<SectionInfo> {
+/// The sections `device` lists, in order.
+pub fn sections(device: crate::config::Device) -> Vec<SectionInfo> {
     Section::ALL
         .iter()
+        .filter(|&&section| section.shows_on(device))
         .map(|&section| SectionInfo {
             section,
             group: section.group(),
@@ -190,7 +257,7 @@ fn subsections(section: Section) -> Vec<SubsectionInfo> {
     titles
         .into_iter()
         .map(|title| {
-            let entries: Vec<&Entry> = CATALOG
+            let entries: Vec<&CatalogEntry> = CATALOG
                 .iter()
                 .filter(|entry| entry.place.section == section && entry.place.subsection == title)
                 .collect();
@@ -203,7 +270,7 @@ fn subsections(section: Section) -> Vec<SubsectionInfo> {
 }
 
 /// Where `entries` live: their file, then the table they share, else their keys.
-fn caption(entries: &[&Entry]) -> String {
+fn caption(entries: &[&CatalogEntry]) -> String {
     let mut files: Vec<&str> = entries.iter().map(|entry| entry.scope.shared_name()).collect();
     files.dedup();
     let keys: Vec<crate::config::KeyPath> = entries.iter().map(|entry| catalog_key(entry.key)).collect();
@@ -217,7 +284,7 @@ fn caption(entries: &[&Entry]) -> String {
                 ValueType::Map { .. } => key.parts(),
                 Bool
                 | Text
-                | TextList
+                | ValueType::TextList { .. }
                 | ValueType::Integer { .. }
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
@@ -267,7 +334,7 @@ impl Place {
 }
 
 #[derive(Debug)]
-pub struct Entry {
+pub struct CatalogEntry {
     /// The key as written in its file (`stop.kill_after` is `[stop] kill_after`).
     pub key: &'static str,
     /// The file family it lives in.
@@ -286,7 +353,7 @@ pub struct Entry {
     default: fn(&DaemonConfig) -> Value,
 }
 
-const fn entry_of(
+const fn catalog_entry_of(
     scope: Scope,
     key: &'static str,
     place: Place,
@@ -294,8 +361,8 @@ const fn entry_of(
     value_type: ValueType,
     applies: Applies,
     default: fn(&DaemonConfig) -> Value,
-) -> Entry {
-    Entry {
+) -> CatalogEntry {
+    CatalogEntry {
         key,
         scope,
         value_type,
@@ -315,12 +382,12 @@ const fn host(
     value_type: ValueType,
     applies: Applies,
     default: fn(&DaemonConfig) -> Value,
-) -> Entry {
-    entry_of(Scope::Host, key, place, title, value_type, applies, default)
+) -> CatalogEntry {
+    catalog_entry_of(Scope::Host, key, place, title, value_type, applies, default)
 }
 
-const fn client(key: &'static str, place: Place, title: &'static str, value_type: ValueType) -> Entry {
-    entry_of(Scope::Client, key, place, title, value_type, Applies::Live, null)
+const fn client(key: &'static str, place: Place, title: &'static str, value_type: ValueType) -> CatalogEntry {
+    catalog_entry_of(Scope::Client, key, place, title, value_type, Applies::Live, null)
 }
 
 const fn project(
@@ -329,14 +396,14 @@ const fn project(
     title: &'static str,
     value_type: ValueType,
     default: fn(&DaemonConfig) -> Value,
-) -> Entry {
-    entry_of(Scope::Project, key, place, title, value_type, Applies::Live, default)
+) -> CatalogEntry {
+    catalog_entry_of(Scope::Project, key, place, title, value_type, Applies::Live, default)
 }
 
-impl Entry {
+impl CatalogEntry {
     /// The same entry with a line under its title.
-    const fn described(self, description: &'static str) -> Entry {
-        Entry {
+    const fn described(self, description: &'static str) -> CatalogEntry {
+        CatalogEntry {
             description: Some(description),
             ..self
         }
@@ -352,7 +419,10 @@ fn null(_: &DaemonConfig) -> Value {
 }
 
 use Applies::{Live, Restart};
-use ValueType::{Bool, Text, TextList};
+use ValueType::{Bool, Text};
+
+/// A list the nearer file replaces whole.
+const TEXT_LIST: ValueType = ValueType::TextList { merge: Merge::Whole };
 
 /// A port.
 const PORT: ValueType = ValueType::Integer {
@@ -385,10 +455,13 @@ const COLUMN_WIDTH: ValueType = ValueType::Integer {
 
 const DURATION: ValueType = ValueType::Duration { never: false };
 
-/// The values of `[sandbox.filesystem]`.
-const FILE_ACCESS: &[&str] = &["read", "write", "deny"];
-/// The values of every other `[sandbox]` map.
-const EFFECTS: &[&str] = &["allow", "deny"];
+/// A `[sandbox]` map of keys to `allow` or `deny`, with an example key for an empty field.
+const fn effect_map(placeholder: &'static str) -> ValueType {
+    ValueType::Map {
+        values: &crate::config::Effect::CHOICES,
+        placeholder,
+    }
+}
 
 fn empty_map(_: &DaemonConfig) -> Value {
     json!({})
@@ -400,7 +473,7 @@ use Section::{Connection, General, Integrations, Logging, Pi, Sandbox, Sessions,
 
 /// Every setting the apps show, in the order Settings lists them: by section, then by subsection in the order each
 /// first appears, then as listed.
-pub static CATALOG: &[Entry] = &[
+pub static CATALOG: &[CatalogEntry] = &[
     // General
     host("keep_awake", at(General, "Power"), "Keep Mac Awake", Bool, Live, |c| {
         json!(c.keep_awake)
@@ -447,20 +520,20 @@ pub static CATALOG: &[Entry] = &[
         "integrations.tailscale.command",
         at(Connection, "Remote Access").advanced(),
         "Command",
-        TextList,
+        TEXT_LIST,
         Restart,
         |c| json!(c.integrations.tailscale.command),
     ),
     // Theme
     // Unset (`null`): the built-in theme, the system's appearance, the theme's palettes and fonts.
     client("appearance.theme", at(Theme, "Colors"), "Theme", Text),
-    entry_of(
+    catalog_entry_of(
         Scope::Client,
         "appearance.mode",
         at(Theme, "Colors"),
         "Mode",
         ValueType::Choice {
-            options: &["system", "light", "dark"],
+            options: &Choice::plain_all(["system", "light", "dark"]),
         },
         Live,
         |_| json!("system"),
@@ -476,7 +549,7 @@ pub static CATALOG: &[Entry] = &[
         at(Theme, "Shape"),
         "Corners",
         ValueType::Choice {
-            options: &crate::config::CornerStyle::NAMES,
+            options: &Choice::plain_all(crate::config::CornerStyle::NAMES),
         },
     ),
     client(CORNER_ROUND_S, at(Theme, "Shape").advanced(), "Round Controls", CORNER),
@@ -507,7 +580,7 @@ pub static CATALOG: &[Entry] = &[
         at(Workspace, "Session List"),
         "Cards",
         ValueType::Choice {
-            options: &crate::config::SessionCards::NAMES,
+            options: &Choice::plain_all(crate::config::SessionCards::NAMES),
         },
     )
     .described("How much a session list card shows"),
@@ -589,13 +662,13 @@ pub static CATALOG: &[Entry] = &[
         waits,
     )
     .described("Merge, Done, and cleanup"),
-    host("roots", at(Sessions, "Projects"), "Folders", TextList, Live, empty)
+    host("roots", at(Sessions, "Projects"), "Folders", TEXT_LIST, Live, empty)
         .described("Where the apps browse and start sessions"),
     host(
         "favorites",
         at(Sessions, "Projects"),
         "Favorites",
-        TextList,
+        TEXT_LIST,
         Live,
         empty,
     )
@@ -610,7 +683,7 @@ pub static CATALOG: &[Entry] = &[
     )
     .described("How long an approval waits for you; then the action doesn't happen"),
     // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
-    Entry {
+    CatalogEntry {
         editable: false,
         ..project(TITLES, at(Sessions, "Models"), "Title Model", Text, null)
     },
@@ -620,75 +693,90 @@ pub static CATALOG: &[Entry] = &[
         at(Sandbox, "Profile"),
         "Profile",
         ValueType::Choice {
-            options: &["strict", "standard", "yolo"],
+            options: &crate::config::Profile::CHOICES,
         },
         |_| json!("standard"),
-    ),
+    )
+    .described("The built-in entries the sandbox starts from"),
     project(
         "sandbox.presets",
         at(Sandbox, "Profile"),
         "Presets",
         ValueType::ChoiceList {
-            options: &crate::config::Preset::NAMES,
+            choices: &crate::config::Preset::CHOICES,
         },
         empty,
-    ),
-    // Unset (`null`): the profile's value.
+    )
+    .described("What a toolchain needs beyond the profile: its caches and state"),
+    // Unset: what the global profile and presets give it (`project_value`).
     project(
         "sandbox.allow_tcp_listening",
         at(Sandbox, "Profile").advanced(),
         "TCP Listening",
         Bool,
         null,
-    ),
+    )
+    .described("Dev servers and test daemons; reachable on every address, your network's too"),
     project(
         "sandbox.allow_git_control_files",
         at(Sandbox, "Profile").advanced(),
         "Git Control Files",
         Bool,
         null,
-    ),
+    )
+    .described("Write Git's hooks and configuration, which Git on the host runs"),
     project(
         "sandbox.allow_launching_apps",
         at(Sandbox, "Profile").advanced(),
         "Launching Apps",
         Bool,
         null,
-    ),
+    )
+    .described("Open files, apps, and links, and script other apps; what macOS starts runs outside the sandbox"),
     project(
         "sandbox.filesystem",
         at(Sandbox, "Filesystem"),
         "Paths",
-        ValueType::Map { values: FILE_ACCESS },
+        ValueType::Map {
+            values: &crate::config::FileAccess::CHOICES,
+            placeholder: "~/Library/Caches/tool",
+        },
         empty_map,
-    ),
+    )
+    .described("Each rule gives one file or folder an access level; a deeper path's rule wins over its folder's"),
     project(
         "sandbox.network.connections",
         at(Sandbox, "Network"),
         "Connections",
-        ValueType::Map { values: EFFECTS },
+        effect_map("github.com"),
         empty_map,
-    ),
+    )
+    .described("Each rule allows or blocks one host or port; Piton asks about hosts no rule covers"),
     project(
         "sandbox.network.unix_socket_connections",
         at(Sandbox, "Network").advanced(),
         "Unix Sockets",
-        ValueType::Map { values: EFFECTS },
+        effect_map("$SSH_AUTH_SOCK"),
         empty_map,
-    ),
+    )
+    .described("Each rule allows or blocks connecting to one socket, or the sockets in a folder"),
     project(
         "sandbox.network.unix_socket_bindings",
         at(Sandbox, "Network").advanced(),
         "Socket Bindings",
-        ValueType::Map { values: EFFECTS },
+        effect_map("~/project/run"),
         empty_map,
-    ),
+    )
+    .described("Each rule allows or blocks creating sockets in one folder"),
     project(
         "sandbox.macos.services",
         at(Sandbox, "macOS Services"),
         "Services",
-        ValueType::Map { values: EFFECTS },
+        effect_map("com.example.agent"),
         empty_map,
+    )
+    .described(
+        "Each rule allows or blocks one macOS service, or a prefix (com.example.*); a service can drive its app",
     ),
     // Not `sandbox.silence`: its entries are tables (`{ target, process }`), edited in the file; a notice names each.
     // Workers
@@ -716,8 +804,14 @@ pub static CATALOG: &[Entry] = &[
         ask,
     )
     .described("A worker's .pi/ or .piton/ would change"),
-    project("workers.skip", at(Workers, "Copying"), "Skip", TextList, empty)
-        .described("Paths not copied into a new worker"),
+    project(
+        "workers.skip",
+        at(Workers, "Copying"),
+        "Skip",
+        ValueType::TextList { merge: Merge::PerEntry },
+        empty,
+    )
+    .described("Paths not copied into a new worker"),
     // Integrations
     host(
         "integrations.mise.enabled",
@@ -732,7 +826,7 @@ pub static CATALOG: &[Entry] = &[
         "integrations.mise.command",
         at(Integrations, "mise").advanced(),
         "Command",
-        TextList,
+        TEXT_LIST,
         Restart,
         |c| json!(c.integrations.mise.command),
     ),
@@ -749,15 +843,15 @@ pub static CATALOG: &[Entry] = &[
         "integrations.fnox.command",
         at(Integrations, "fnox").advanced(),
         "Command",
-        TextList,
+        TEXT_LIST,
         Restart,
         |c| json!(c.integrations.fnox.command),
     ),
     // Pi
-    host("pi.command", at(Pi, "Command"), "Command", TextList, Live, |c| {
+    host("pi.command", at(Pi, "Command"), "Command", TEXT_LIST, Live, |c| {
         json!(c.pi.command)
     }),
-    host("pi.args", at(Pi, "Command"), "Arguments", TextList, Live, |c| {
+    host("pi.args", at(Pi, "Command"), "Arguments", TEXT_LIST, Live, |c| {
         json!(c.pi.args)
     })
     .described("Added after --mode rpc"),
@@ -794,7 +888,7 @@ pub static CATALOG: &[Entry] = &[
         at(Logging, "Host"),
         "Default Level",
         ValueType::Choice {
-            options: &["info", "debug"],
+            options: &Choice::plain_all(["info", "debug"]),
         },
         Live,
         |c| json!(c.logging.mode),
@@ -808,7 +902,7 @@ pub static CATALOG: &[Entry] = &[
         Restart,
         |c| json!(c.log),
     ),
-    Entry {
+    CatalogEntry {
         editable: false,
         ..host("socket", at(Logging, "Host").advanced(), "Socket", Text, Restart, |c| {
             json!(c.socket)
@@ -839,7 +933,7 @@ pub const SESSION_WIDGETS: &str = "session.widgets";
 
 /// A `[workers.permissions]` key: unset asks.
 const WORKER_PERMISSION: ValueType = ValueType::Choice {
-    options: &["ask", "allow", "deny"],
+    options: &Choice::plain_all(["ask", "allow", "deny"]),
 };
 
 fn ask(_: &DaemonConfig) -> Value {
@@ -856,7 +950,7 @@ fn no_wait(_: &DaemonConfig) -> Value {
 }
 
 /// The entry for `key` in `scope`.
-pub fn entry(scope: Scope, key: &str) -> Option<&'static Entry> {
+pub fn catalog_entry(scope: Scope, key: &str) -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|entry| entry.scope == scope && entry.key == key)
 }
 
@@ -895,6 +989,9 @@ pub enum Location {
         sections: BTreeMap<DeviceSection, Value>,
         section: Option<DeviceSection>,
     },
+    /// A value the files merge entry by entry: each entry of each file, in key order, the local file's before the
+    /// shared one's for the same entry.
+    Entries { entries: Vec<EntryInfo> },
 }
 
 /// When a change takes effect, and for a restart-only key whether it changed since the daemon started.
@@ -914,6 +1011,8 @@ pub struct Snapshot {
     /// Values as the files set them (a client setting with its device sections), else the default.
     values: BTreeMap<Id, Value>,
     placements: BTreeMap<Id, Option<Sharing>>,
+    /// Each per-entry setting's entries, per file.
+    entries: BTreeMap<Id, Vec<EntryInfo>>,
     /// Restart-only values the daemon started with.
     started: BTreeMap<Id, Value>,
     /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key; a `socket` a release build
@@ -936,6 +1035,7 @@ impl Snapshot {
         let mut snapshot = Self {
             values: BTreeMap::new(),
             placements: BTreeMap::new(),
+            entries: BTreeMap::new(),
             started: BTreeMap::new(),
             warnings: integration_warnings(integrations),
             keyboard_shortcuts: Vec::new(),
@@ -1019,6 +1119,9 @@ impl Snapshot {
                             },
                             key => placements.of(key),
                         };
+                        if let Some(shape) = entry.value_type.shape() {
+                            self.entries.insert(id, entries::read(paths, entry, shape, &current));
+                        }
                         self.values.insert(id, current);
                         self.placements.insert(id, origin);
                     }
@@ -1027,17 +1130,6 @@ impl Snapshot {
             }
         }
         self.error = (!errors.is_empty()).then(|| errors.join("; "));
-    }
-
-    /// Refuses a change to a value the apps show read-only because the file gives it options.
-    pub fn check_editable(&self, change: &Change) -> Result<(), SetError> {
-        let current = self.values.get(&(change.scope, change.key));
-        match (entry(change.scope, change.key), current) {
-            (Some(entry), Some(value)) if has_options(entry.value_type, value) => {
-                Err(SetError::NotEditable { key: entry.key })
-            }
-            (Some(_) | None, _) => Ok(()),
-        }
     }
 
     /// The theme `device` draws with: the selection and overrides resolved against the themes. When it can't be
@@ -1064,14 +1156,20 @@ impl Snapshot {
             .map(|entry| {
                 let id = (entry.scope, entry.key);
                 let written = self.values.get(&id).cloned().unwrap_or(Value::Null);
-                let (value, location) = match entry.scope {
-                    Scope::Host | Scope::Project => (
+                let (value, location) = match (entry.scope, self.entries.get(&id)) {
+                    (Scope::Host | Scope::Project, Some(entries)) => (
+                        written,
+                        Location::Entries {
+                            entries: entries.clone(),
+                        },
+                    ),
+                    (Scope::Host | Scope::Project, None) => (
                         written,
                         Location::File {
                             placement: self.placements.get(&id).copied().flatten(),
                         },
                     ),
-                    Scope::Client => resolve_client(&written, device),
+                    (Scope::Client, Some(_) | None) => resolve_client(&written, device),
                 };
                 let applies = match entry.applies {
                     Live => AppliesInfo::Live,
@@ -1085,7 +1183,7 @@ impl Snapshot {
                     location,
                     value_type: entry.value_type,
                     applies,
-                    editable: entry.editable && !has_options(entry.value_type, &value),
+                    editable: entry.editable,
                     place: entry.place,
                     title: entry.title,
                     description: entry.description,
@@ -1202,8 +1300,38 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
     let titles = defaults.choice.titles;
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
+    let mut sandbox_value = file_value(&sandbox);
+    // An unset switch shows what sessions get: the profile's, or a preset's that opens it.
+    let profile = sandbox.profile.unwrap_or_default();
+    for (key, set, switch) in [
+        (
+            "allow_tcp_listening",
+            sandbox.allow_tcp_listening,
+            crate::launch::sandbox::Switch::TcpListening,
+        ),
+        (
+            "allow_git_control_files",
+            sandbox.allow_git_control_files,
+            crate::launch::sandbox::Switch::GitControlFiles,
+        ),
+        (
+            "allow_launching_apps",
+            sandbox.allow_launching_apps,
+            crate::launch::sandbox::Switch::LaunchingApps,
+        ),
+    ] {
+        let value = set.unwrap_or_else(|| {
+            match crate::launch::sandbox::switch_base(switch, profile, &sandbox.presets, |p| p) {
+                crate::launch::sandbox::SwitchBase::Profile | crate::launch::sandbox::SwitchBase::Preset(_) => true,
+                crate::launch::sandbox::SwitchBase::Closed => false,
+            }
+        });
+        if let Some(map) = sandbox_value.as_object_mut() {
+            map.insert(key.into(), json!(value));
+        }
+    }
     Ok(json!({
-        "sandbox": file_value(&sandbox),
+        "sandbox": sandbox_value,
         "workers": file_value(&workers),
         "sessions": {"defaults": {"models": {"titles": titles}, "gates": defaults.gates}},
     }))
@@ -1230,8 +1358,14 @@ pub enum SetError {
     NoSection { key: &'static str },
     #[error("{key} isn't a client setting: it has no device sections")]
     NotPerDevice { key: &'static str },
+    #[error("{key} is changed one entry at a time, in the file that holds it")]
+    PerEntry { key: &'static str },
+    #[error("{key} is set whole: it has no entries")]
+    Whole { key: &'static str },
     #[error(transparent)]
     Edit(#[from] EditError),
+    #[error(transparent)]
+    Entry(#[from] crate::config::EntryError),
 }
 
 /// A validated change to a global file.
@@ -1266,20 +1400,28 @@ pub struct Destination {
 /// it), and the destination fits the scope: `local` only for a host or project setting, a `section` always and only
 /// for a client one.
 pub fn validate(scope: Scope, key: &str, value: &Value, destination: Destination) -> Result<Change, SetError> {
-    let entry = entry(scope, key).ok_or_else(|| SetError::Unknown {
+    let entry = catalog_entry(scope, key).ok_or_else(|| SetError::Unknown {
         scope,
         key: key.to_string(),
     })?;
     if !entry.editable {
         return Err(SetError::NotEditable { key: entry.key });
     }
-    let value = match value {
-        Value::Null => None,
-        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
+    let value = match (value, entry.value_type.shape()) {
+        (Value::Null, _) => None,
+        // A whole value would put both files' entries in one: each entry is changed in its own file.
+        (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_), Some(_)) => {
+            return Err(SetError::PerEntry { key: entry.key });
+        }
+        (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_), None) => {
             Some(check_type(entry, value)?)
         }
     };
     let target = match (scope, destination.local, destination.section) {
+        // Cleared, a per-entry setting leaves both files.
+        (Scope::Host | Scope::Project, None, None) if entry.value_type.shape().is_some() => {
+            Target::File(Placement::Move(Sharing::Shared))
+        }
         (Scope::Host | Scope::Project, _, Some(_)) => return Err(SetError::NotPerDevice { key: entry.key }),
         (Scope::Host | Scope::Project, None, None) => Target::File(Placement::Current),
         (Scope::Host | Scope::Project, Some(true), None) => Target::File(Placement::Move(Sharing::Local)),
@@ -1304,30 +1446,13 @@ fn catalog_key(key: &str) -> crate::config::KeyPath {
     crate::config::KeyPath::parse(key).expect("catalog keys are TOML keys")
 }
 
-/// A choice list with an entry that isn't a name, such as
-/// `presets = [{ name = "pi-claude-code", login = "keychain" }]`: the apps' list control can't show the options, so the
-/// value is edited in the file. The session's widgets have their own control, options included.
-fn has_options(value_type: ValueType, value: &Value) -> bool {
-    match value_type {
-        ValueType::ChoiceList { .. } => value.as_array().is_some_and(|items| items.iter().any(Value::is_object)),
-        Bool
-        | Text
-        | TextList
-        | ValueType::Integer { .. }
-        | ValueType::Duration { .. }
-        | ValueType::Choice { .. }
-        | ValueType::Map { .. }
-        | ValueType::SessionWidgets { .. } => false,
-    }
-}
-
 /// The value has the entry's type, so the apps' controls and the file agree; it's returned in the file's form (the
 /// session's widgets as the file writes them: a widget with no option set by its name).
-fn check_type(entry: &Entry, value: &Value) -> Result<Value, SetError> {
+fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
     let (ok, expected) = match entry.value_type {
         Bool => (value.is_boolean(), "true or false"),
         Text => (value.is_string(), "a string"),
-        TextList => (
+        ValueType::TextList { .. } => (
             value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "a list of strings",
         ),
@@ -1350,24 +1475,15 @@ fn check_type(entry: &Entry, value: &Value) -> Result<Value, SetError> {
             "a duration like \"10s\", or \"never\"",
         ),
         ValueType::Choice { options } => (
-            value.as_str().is_some_and(|choice| options.contains(&choice)),
+            value
+                .as_str()
+                .is_some_and(|choice| options.iter().any(|o| o.name == choice)),
             "one of the listed choices",
         ),
-        ValueType::ChoiceList { options } => (
-            value.as_array().is_some_and(|items| {
-                items
-                    .iter()
-                    .all(|item| item.as_str().is_some_and(|c| options.contains(&c)))
-            }),
-            "a list of the listed choices",
-        ),
-        ValueType::Map { values } => (
-            value.as_object().is_some_and(|map| {
-                map.iter()
-                    .all(|(key, v)| !key.is_empty() && v.as_str().is_some_and(|v| values.contains(&v)))
-            }),
-            "a table of keys to the listed values",
-        ),
+        // Changed one entry at a time (`entries::check`); `validate` refuses a whole value first.
+        ValueType::ChoiceList { .. } | ValueType::Map { .. } => {
+            return Err(SetError::PerEntry { key: entry.key });
+        }
         ValueType::SessionWidgets { .. } => {
             return <crate::config::SessionWidgets as serde::Deserialize>::deserialize(value)
                 .map(|widgets| file_value(&widgets))
@@ -1448,6 +1564,7 @@ mod tests {
         match &setting.location {
             Location::File { placement } => *placement,
             Location::Devices { .. } => panic!("{} is a client setting", setting.key),
+            Location::Entries { .. } => panic!("{} is set per entry", setting.key),
         }
     }
 
@@ -1516,8 +1633,63 @@ mod tests {
         let count = keys.len();
         keys.dedup();
         assert_eq!(keys.len(), count, "a key is listed twice");
-        let listed: Vec<_> = sections().iter().map(|info| info.section).collect();
+        let listed: Vec<_> = sections(crate::config::Device::Mac)
+            .iter()
+            .map(|info| info.section)
+            .collect();
         assert_eq!(listed, Section::ALL);
+        // The iPhone lists every section but Keyboard; the iPad all of them.
+        let iphone: Vec<_> = sections(crate::config::Device::Iphone)
+            .iter()
+            .map(|info| info.section)
+            .collect();
+        assert_eq!(
+            iphone,
+            Section::ALL
+                .iter()
+                .copied()
+                .filter(|&section| section != Section::Keyboard)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(sections(crate::config::Device::Ipad).len(), Section::ALL.len());
+    }
+
+    /// Each list's merge rule is how the files combine it: with a different item in each file of the pair, a whole
+    /// list shows only the local one, a per-entry list both. (Maps and presets are per entry by type.)
+    #[test]
+    fn list_merge_rules_match_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        for entry in CATALOG {
+            let ValueType::TextList { merge } = entry.value_type else {
+                continue;
+            };
+            let pair = paths.global_files(entry.scope);
+            let local = pair.local.clone().unwrap();
+            let item = |name: &str| match entry.key {
+                "workers.skip" => name.to_string(),
+                _ => format!("~/{name}"),
+            };
+            // `a.b.c = ["x"]` as a dotted key at the top of the file.
+            let line = |name: &str| format!("{} = [\"{}\"]\n", catalog_key(entry.key), item(name));
+            std::fs::write(&pair.shared, line("shared")).unwrap();
+            std::fs::write(&local, line("local")).unwrap();
+            let shown = info(
+                &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
+                entry.scope,
+                entry.key,
+            )
+            .value
+            .clone();
+            let expected = match merge {
+                Merge::Whole => json!([item("local")]),
+                Merge::PerEntry => json!([item("shared"), item("local")]),
+            };
+            assert_eq!(shown, expected, "{}", entry.key);
+            let _ = std::fs::remove_file(&pair.shared);
+            let _ = std::fs::remove_file(&local);
+        }
     }
 
     #[test]
@@ -1531,21 +1703,32 @@ mod tests {
             // Not the default, so reading it back proves the file's value reached the list.
             let default = (entry.default)(&defaults);
             let sample = match entry.value_type {
-                ValueType::ChoiceList { options } => json!([options[0]]),
+                ValueType::ChoiceList { choices } => json!([choices[0].choice.name]),
                 ValueType::SessionWidgets { names } => json!([{ "name": names[0], "extended": true }, names[1]]),
-                Bool => json!(default != json!(true)),
+                // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
+                Bool => {
+                    let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
+                    let unset = info(
+                        &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
+                        entry.scope,
+                        entry.key,
+                    )
+                    .value
+                    .clone();
+                    json!(unset != json!(true))
+                }
                 Text => json!("/x"),
                 // `workers.skip` takes relative paths.
-                TextList if entry.key == "workers.skip" => json!(["x"]),
-                TextList => json!(["~/x"]),
+                ValueType::TextList { .. } if entry.key == "workers.skip" => json!(["x"]),
+                ValueType::TextList { .. } => json!(["~/x"]),
                 // Keys by table: a host, a Mach service, or a path.
-                ValueType::Map { values } if entry.key == "sandbox.network.connections" => {
-                    json!({ "github.com:22": values[0] })
+                ValueType::Map { values, .. } if entry.key == "sandbox.network.connections" => {
+                    json!({ "github.com:22": values[0].name })
                 }
-                ValueType::Map { values } if entry.key == "sandbox.macos.services" => {
-                    json!({ "com.example.agent": values[0] })
+                ValueType::Map { values, .. } if entry.key == "sandbox.macos.services" => {
+                    json!({ "com.example.agent": values[0].name })
                 }
-                ValueType::Map { values } => json!({ "~/x": values[0] }),
+                ValueType::Map { values, .. } => json!({ "~/x": values[0].name }),
                 // In its range: the file's check refuses the others.
                 // In its range, not the default: one past the default (a zone's danger stays above its warning), or
                 // the range's start when there's no default.
@@ -1556,14 +1739,52 @@ mod tests {
                     json!(
                         options
                             .iter()
-                            .find(|option| json!(option) != default)
-                            .unwrap_or(&options[0])
+                            .map(|option| option.name)
+                            .find(|name| json!(name) != default)
+                            .unwrap_or(options[0].name)
                     )
                 }
             };
+            let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
+            // A per-entry value is written one entry at a time.
+            if let Some(shape) = entry.value_type.shape() {
+                let items: Vec<(String, Value)> = match shape {
+                    crate::config::EntryShape::Map => sample
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                    crate::config::EntryShape::List => sample
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| (v.as_str().unwrap().to_string(), v.clone()))
+                        .collect(),
+                };
+                for (name, value) in items {
+                    let edit = validate_entry(EntryRequest {
+                        scope: entry.scope,
+                        key: entry.key.into(),
+                        entry: name,
+                        file: Sharing::Shared,
+                        change: entries::EntryChangeRequest::Set { value },
+                    })
+                    .unwrap_or_else(|e| panic!("{}: {e}", entry.key));
+                    write_entry(&paths, &edit).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
+                }
+                let snapshot = Snapshot::new(&paths, &no_tools());
+                assert_eq!(snapshot.error, None, "{}", entry.key);
+                assert_eq!(
+                    info(&snapshot.info(Device::Mac), entry.scope, entry.key).value,
+                    sample,
+                    "{}",
+                    entry.key
+                );
+                continue;
+            }
             // `check_type` is what `validate` uses; calling it directly covers the non-editable `socket` too.
             check_type(entry, &sample).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
-            let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
             let target = match entry.scope {
                 Scope::Host | Scope::Project => Target::File(Placement::Current),
                 Scope::Client => Target::Section {
@@ -1589,43 +1810,110 @@ mod tests {
         }
     }
 
-    /// A map is written whole as its table, its keys quoted; a value outside the list, or a key the file refuses, is
-    /// refused, leaving the file as it was; clearing it (`null`) removes the table.
+    /// A map's entries are listed per file, local before shared for the same key, which is overridden. Each change
+    /// writes one entry of one file; a whole value is refused, a value outside the list or a key the file refuses is
+    /// refused leaving the files as they were, and `null` clears both files.
     #[test]
-    fn maps_are_set_refused_or_cleared() {
+    fn map_entries_keep_their_file() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
-        let set = |value: Value| -> Result<SettingInfo, SetError> {
-            let change = validate(Scope::Project, "sandbox.filesystem", &value, file(None))?;
-            write(&paths, &change)?;
-            let snapshot = Snapshot::new(&paths, &no_tools());
-            assert_eq!(snapshot.error, None);
-            Ok(info(&snapshot.info(Device::Mac), Scope::Project, "sandbox.filesystem").clone())
-        };
-        let map = json!({ "~/.cache/x": "write", "~/secrets": "deny" });
-        let on = set(map.clone()).unwrap();
-        assert_eq!(on.value, map);
-        assert_eq!(placement(&on), Some(Sharing::Shared));
-        let text = std::fs::read_to_string(paths.global.join("config.toml")).unwrap();
-        assert!(text.contains("\"~/.cache/x\" = \"write\""), "{text}");
-        assert!(matches!(
-            set(json!({ "~/x": "allow" })),
-            Err(SetError::WrongType { .. })
-        ));
-        assert!(set(json!({ "relative": "write" })).is_err(), "the file's own check");
-        assert_eq!(
-            info(
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let shared = paths.global.join("config.toml");
+        let local = paths.global.join("config.local.toml");
+        std::fs::write(
+            &shared,
+            "[sandbox.filesystem]\n\"~/a\" = \"read\"\n\"~/b\" = \"write\"\n",
+        )
+        .unwrap();
+        std::fs::write(&local, "[sandbox.filesystem]\n\"~/a\" = \"write\"\n").unwrap();
+        let listed = || {
+            let setting = info(
                 &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
                 Scope::Project,
-                "sandbox.filesystem"
+                "sandbox.filesystem",
             )
-            .value,
-            map,
-            "left as it was"
+            .clone();
+            match setting.location {
+                Location::Entries { entries } => (setting.value, entries),
+                Location::File { .. } | Location::Devices { .. } => panic!("a map is per entry"),
+            }
+        };
+        let (value, entries) = listed();
+        assert_eq!(value, json!({ "~/a": "write", "~/b": "write" }));
+        let rows: Vec<_> = entries
+            .iter()
+            .map(|e| (e.entry.as_str(), e.value.clone(), e.placement, e.overridden.clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("~/a", json!("write"), Sharing::Local, Overridden::No),
+                ("~/a", json!("read"), Sharing::Shared, Overridden::Whole),
+                ("~/b", json!("write"), Sharing::Shared, Overridden::No),
+            ]
         );
-        let off = set(Value::Null).unwrap();
-        assert_eq!(off.value, json!({}));
-        assert_eq!(placement(&off), None, "no file sets it");
+
+        let change = |entry: &str, file, change| -> Result<(), SetError> {
+            let edit = validate_entry(EntryRequest {
+                scope: Scope::Project,
+                key: "sandbox.filesystem".into(),
+                entry: entry.into(),
+                file,
+                change,
+            })?;
+            write_entry(&paths, &edit)
+        };
+        let shared_before = std::fs::read_to_string(&shared).unwrap();
+        change("~/a", Sharing::Local, entries::EntryChangeRequest::Remove).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&shared).unwrap(),
+            shared_before,
+            "the shared file is left alone"
+        );
+        assert_eq!(
+            listed().0,
+            json!({ "~/a": "read", "~/b": "write" }),
+            "the shared entry is back in effect"
+        );
+
+        change("~/b", Sharing::Shared, entries::EntryChangeRequest::Move).unwrap();
+        assert!(!std::fs::read_to_string(&shared).unwrap().contains("~/b"));
+        assert!(std::fs::read_to_string(&local).unwrap().contains("\"~/b\" = \"write\""));
+
+        assert!(matches!(
+            change(
+                "~/x",
+                Sharing::Shared,
+                entries::EntryChangeRequest::Set { value: json!("allow") }
+            ),
+            Err(SetError::WrongType { .. })
+        ));
+        let before = listed();
+        assert!(
+            change(
+                "relative",
+                Sharing::Shared,
+                entries::EntryChangeRequest::Set { value: json!("write") }
+            )
+            .is_err(),
+            "the file's own check"
+        );
+        assert_eq!(listed(), before, "left as it was");
+
+        assert!(matches!(
+            validate(
+                Scope::Project,
+                "sandbox.filesystem",
+                &json!({ "~/x": "read" }),
+                file(None)
+            ),
+            Err(SetError::PerEntry { .. })
+        ));
+        let clear = validate(Scope::Project, "sandbox.filesystem", &Value::Null, file(None)).unwrap();
+        write(&paths, &clear).unwrap();
+        let (value, entries) = listed();
+        assert_eq!(value, json!({}));
+        assert!(entries.is_empty(), "both files cleared");
     }
 
     #[test]
@@ -1796,7 +2084,7 @@ mod tests {
             let setting = info(&snapshot.info(device), Scope::Client, key).clone();
             match setting.location {
                 Location::Devices { sections, section } => (setting.value, sections, section),
-                Location::File { .. } => panic!("a client setting"),
+                Location::File { .. } | Location::Entries { .. } => panic!("a client setting"),
             }
         };
         let (value, sections, in_effect) = seen(Device::Mac);
@@ -1951,7 +2239,7 @@ mod tests {
             crate::config::theme_value::ValueWire::Keyword("round")
         );
         assert_eq!(theme.tokens["corner.chamfer.l"], number(12.0));
-        assert_eq!(theme.tokens["corner.l"], number(4.0), "round: the chamfer's size waits");
+        assert_eq!(theme.tokens["corner.l"], number(5.0), "round: the chamfer's size waits");
         write(
             &paths,
             &validate(Scope::Client, CORNER_STYLE, &json!("chamfer"), every).unwrap(),
@@ -1969,36 +2257,127 @@ mod tests {
         ));
     }
 
-    /// Presets with options are edited in the file: the apps' list control would drop the options.
+    /// A preset in both files is one preset, its options from the nearer file that sets each: the local entry's Token
+    /// overrides the shared Keychain, and a plain local name leaves the shared option in effect. Presets with options
+    /// stay editable.
     #[test]
-    fn presets_with_options_are_read_only() {
+    fn preset_options_merge_option_by_option() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        std::fs::write(
+            paths.global.join("config.toml"),
+            "[sandbox]\npresets = [\"rust\", { name = \"pi-claude-code\", login = \"keychain\" }]\n",
+        )
+        .unwrap();
+        let set_local = |value: Value| {
+            let edit = validate_entry(EntryRequest {
+                scope: Scope::Project,
+                key: "sandbox.presets".into(),
+                entry: "pi-claude-code".into(),
+                file: Sharing::Local,
+                change: entries::EntryChangeRequest::Set { value },
+            })
+            .unwrap();
+            write_entry(&paths, &edit).unwrap();
+            let shown = info(
+                &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
+                Scope::Project,
+                "sandbox.presets",
+            )
+            .clone();
+            assert!(shown.editable);
+            match shown.location {
+                Location::Entries { entries } => entries,
+                Location::File { .. } | Location::Devices { .. } => panic!("presets are per entry"),
+            }
+        };
+        let login = |e: &EntryInfo| (e.options[0].value.clone(), e.options[0].source);
+
+        // A plain name in the local file: the shared Keychain stays in effect, nothing is overridden.
+        let entries = set_local(json!("pi-claude-code"));
+        let claude: Vec<_> = entries.iter().filter(|e| e.entry == "pi-claude-code").collect();
+        assert_eq!(claude.len(), 2);
+        assert_eq!(claude[0].placement, Sharing::Local);
+        assert_eq!(login(claude[0]), ("keychain".into(), OptionSource::Shared));
+        assert_eq!(claude[0].options[0].set, None);
+        assert_eq!(claude[1].overridden, Overridden::No);
+
+        // An explicit Token overrides it, and the shared entry's option says so.
+        let entries = set_local(json!({ "name": "pi-claude-code", "login": "token" }));
+        let claude: Vec<_> = entries.iter().filter(|e| e.entry == "pi-claude-code").collect();
+        assert_eq!(login(claude[0]), ("token".into(), OptionSource::Local));
+        assert_eq!(
+            claude[1].overridden,
+            Overridden::Options {
+                keys: vec!["login".into()]
+            }
+        );
+        let shown = info(
+            &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
+            Scope::Project,
+            "sandbox.presets",
+        )
+        .clone();
+        assert_eq!(
+            shown.value,
+            json!(["rust", { "name": "pi-claude-code", "login": "token" }])
+        );
+
+        // An option outside its values, an unknown option, or another preset's name is refused.
+        for value in [
+            json!({ "name": "pi-claude-code", "login": "password" }),
+            json!({ "name": "pi-claude-code", "shell": "zsh" }),
+            json!("rust"),
+        ] {
+            let refused = validate_entry(EntryRequest {
+                scope: Scope::Project,
+                key: "sandbox.presets".into(),
+                entry: "pi-claude-code".into(),
+                file: Sharing::Local,
+                change: entries::EntryChangeRequest::Set { value: value.clone() },
+            });
+            assert!(matches!(refused, Err(SetError::WrongType { .. })), "{value}");
+        }
+    }
+
+    /// An unset switch shows what sessions get: the profile's value, or on when a preset opens it.
+    #[test]
+    fn unset_switches_show_the_profile_and_presets() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
         let config = paths.global.join("config.toml");
-        std::fs::write(&config, "[sandbox]\npresets = [\"rust\", \"pi-claude-code\"]\n").unwrap();
-        let mut snapshot = Snapshot::new(&paths, &no_tools());
-        let presets = |s: &Snapshot| info(&s.info(Device::Mac), Scope::Project, "sandbox.presets").clone();
-        assert!(presets(&snapshot).editable);
-        let change = validate(Scope::Project, "sandbox.presets", &json!(["rust", "swift"]), file(None)).unwrap();
-        assert!(snapshot.check_editable(&change).is_ok());
-
+        let shown = |key: &str| {
+            let list = Snapshot::new(&paths, &no_tools()).info(Device::Mac);
+            let setting = info(&list, Scope::Project, key).clone();
+            let placed = placement(&setting);
+            (setting.value, placed)
+        };
+        assert_eq!(
+            shown("sandbox.allow_tcp_listening"),
+            (json!(true), None),
+            "standard listens"
+        );
+        assert_eq!(shown("sandbox.allow_launching_apps"), (json!(false), None));
+        std::fs::write(&config, "[sandbox]\nprofile = \"strict\"\n").unwrap();
+        assert_eq!(shown("sandbox.allow_tcp_listening"), (json!(false), None));
         std::fs::write(
             &config,
-            "[sandbox]\npresets = [\"rust\", { name = \"pi-claude-code\", login = \"keychain\" }]\n",
+            "[sandbox]\nprofile = \"strict\"\npresets = [\"pi-claude-code\"]\n",
         )
         .unwrap();
-        snapshot.reload(&paths);
-        let shown = presets(&snapshot);
-        assert!(!shown.editable);
         assert_eq!(
-            shown.value,
-            json!(["rust", {"login": "keychain", "name": "pi-claude-code"}])
+            shown("sandbox.allow_tcp_listening"),
+            (json!(true), None),
+            "the preset opens it"
         );
-        assert!(matches!(
-            snapshot.check_editable(&change),
-            Err(SetError::NotEditable { .. })
-        ));
+        std::fs::write(&config, "[sandbox]\nprofile = \"yolo\"\nallow_launching_apps = false\n").unwrap();
+        assert_eq!(shown("sandbox.allow_git_control_files"), (json!(true), None));
+        assert_eq!(
+            shown("sandbox.allow_launching_apps"),
+            (json!(false), Some(Sharing::Shared))
+        );
     }
 
     #[test]

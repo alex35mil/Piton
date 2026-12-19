@@ -567,10 +567,10 @@ pub enum Request {
     Queue { op: super::queue::QueueOp },
     /// A chat session's extension: its chat's state, history, and memory (`chats.rs`).
     Chat { op: super::chats::ChatOp },
-    /// A project's or a parent's chat starts a session the user asked for (`session_starts.rs`), as
-    /// `[sessions.permissions] start_by_agent` says.
+    /// An agent (a project's or a parent's chat, or a standalone session) starts a session the user asked for
+    /// (`session_starts.rs`), as `[sessions.permissions] start_by_agent` says.
     SessionStart(crate::daemon::StartRequest),
-    /// A project's or a parent's chat asks for its permission to start sessions before it needs it.
+    /// An agent asks for its permission to start sessions before it needs it.
     SessionStartPermission(super::session_starts::PermissionRequest),
     /// The agent sends a message to its parent or a child, or answers a question it got (`messages.rs`).
     MessageSend(super::messages::MessageSend),

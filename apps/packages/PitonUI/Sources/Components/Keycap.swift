@@ -6,6 +6,8 @@ import SwiftUI
 struct PitonKeycap: View {
     let sequence: KeySequence
     @Environment(\.theme) private var theme
+    /// On an overlay (a picker, a menu, the palette), which is lighter, a keycap takes its overlay tokens.
+    @Environment(\.surfaceLevel) private var level
 
     init(_ sequence: KeySequence) {
         self.sequence = sequence
@@ -17,18 +19,22 @@ struct PitonKeycap: View {
 
     var body: some View {
         HStack(spacing: theme.space.xs) {
-            ForEach(Array(sequence.chords.enumerated()), id: \.offset) { _, chord in
+            ForEach(Array(sequence.chords.enumerated()), id: \.offset) { index, chord in
+                if index > 0 {
+                    // Then: a dim arrow between a sequence's steps.
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: (theme.typography.sizes[.caption] ?? 11) * 0.75, weight: .semibold))
+                        .foregroundStyle(theme.dim.opacity(0.7))
+                }
                 HStack(spacing: 2) {
                     ForEach(Array(Self.caps(chord).enumerated()), id: \.offset) { _, cap in
+                        // Square: as wide as tall, the symbol centered; a word (Esc, Space, F12) widens it.
                         Text(cap)
                             .font(theme.typography.data(.caption))
-                            .foregroundStyle(theme.color("keycap.text.color"))
-                            .frame(minWidth: theme.typography.sizes[.caption].map { $0 * 1.4 })
-                            .padding(.horizontal, theme.length("keycap.padding.horizontal"))
-                            .padding(.vertical, 1)
-                            .pitonShape(
-                                .s, fill: theme.color("keycap.background"),
-                                border: theme.color("keycap.border.color"))
+                            .foregroundStyle(text)
+                            .padding(.horizontal, cap.count > 1 ? theme.length("keycap.padding.horizontal") : 0)
+                            .frame(minWidth: side, minHeight: side)
+                            .pitonShape(.s, fill: fill, border: border)
                     }
                 }
             }
@@ -37,9 +43,35 @@ struct PitonKeycap: View {
         .accessibilityLabel(KeyEquivalents.display(sequence))
     }
 
+    private var fill: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.background")
+        case .overlay: theme.color("keycap.overlay.background")
+        }
+    }
+
+    /// Its outline: none on an overlay. Its fill there is translucent, so stroking the edge with the same color drew it
+    /// twice and showed a ring; clear draws nothing.
+    private var border: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.border.color")
+        case .overlay: .clear
+        }
+    }
+
+    private var text: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.text.color")
+        case .overlay: theme.color("keycap.overlay.text.color")
+        }
+    }
+
+    /// A keycap's side: the caption's line with room around it.
+    private var side: CGFloat { (theme.typography.sizes[.caption] ?? 11) * 1.75 }
+
     /// A chord's caps: each modifier, then the key.
     @MainActor
-    private static func caps(_ chord: KeyChord) -> [String] {
+    static func caps(_ chord: KeyChord) -> [String] {
         let display = KeyEquivalents.display(chord)
         let modifiers = chord.modifiers.sorted().map(\.symbol)
         let key = String(display.dropFirst(modifiers.joined().count))

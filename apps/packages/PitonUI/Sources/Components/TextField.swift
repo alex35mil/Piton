@@ -182,14 +182,34 @@ extension View {
 private struct FieldSurface: ViewModifier {
     let focused: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.surfaceLevel) private var level
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, theme.length("field.padding.horizontal"))
             .padding(.vertical, theme.length("field.padding.vertical"))
+            // Relative to what it's on: a step up from the page, a step down into a raised panel, so a field (and the
+            // keycaps in it) reads on any surface. Its resting outline is its own fill unless a theme sets one.
             .pitonShape(
-                .s, fill: theme.color("field.background"),
-                border: focused ? theme.color("field.focused.border.color") : theme.color("field.border.color"),
-                borderWidth: focused ? theme.length("field.focused.border.width") : nil)
+                .s, fill: fill,
+                border: focused ? theme.color("field.focused.border.color") : border,
+                borderWidth: focused ? theme.length("field.focused.border.width") : nil
+            )
+            // What's inside sits a step above the field: a keycap's fill reads against it.
+            .environment(\.surfaceLevel, .base)
+    }
+
+    private var fill: Color {
+        switch level {
+        case .base: theme.color("field.background")
+        case .raised, .overlay: theme.color("field.raised.background")
+        }
+    }
+
+    private var border: Color {
+        switch level {
+        case .base: theme.color("field.border.color")
+        case .raised, .overlay: theme.color("field.raised.border.color")
+        }
     }
 }

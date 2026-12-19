@@ -45,7 +45,7 @@ extension SettingsSection {
 
 /// The sections this device lists: the host's, else the bundled list.
 @MainActor func settingsSections(_ store: Store?) -> [SettingsSectionInfo] {
-    store?.daemon?.settingsSections ?? SettingsSectionInfo.bundled
+    store?.daemon?.settingsSections ?? SettingsSectionInfo.bundled(for: ClientDevice.current)
 }
 
 /// A section's title, as the list names it.
@@ -78,10 +78,10 @@ extension PitonSection where Advanced == EmptyView {
     }
 }
 
-/// Settings' own window (the Mac's) or tab (the phone's) draws its selects' menus over itself, as the app's window does:
-/// the action handler RootView gives the app's window, made here for Settings alone. The iPad's settings mode is inside
-/// RootView and uses its window's.
-private struct SettingsMenus: ViewModifier {
+/// Settings' own window (the Mac's) or tab (the phone's) draws its selects' menus, its tooltips, and its dialogs over
+/// itself, as the app's window does: the action handler RootView gives the app's window, made here for Settings alone.
+/// The iPad's settings mode is inside RootView and uses its window's.
+private struct SettingsOverlays: ViewModifier {
     @State private var actions: ActionHandler
 
     init(store: Store) {
@@ -90,15 +90,18 @@ private struct SettingsMenus: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(actions)
             .windowMenu(actions.menu) { actions.menu = nil }
+            .windowTooltip(actions.tooltip)
+            .modalDialog(actions.dialog)
+            // Below the overlays, so what they draw (a menu's tooltips) has the handler too.
+            .environment(actions)
     }
 }
 
 extension View {
-    /// Settings' selects open their menus over this view (`SettingsMenus`).
-    fileprivate func settingsMenus(_ store: Store) -> some View {
-        modifier(SettingsMenus(store: store))
+    /// Settings' menus, tooltips, and dialogs open over this view (`SettingsOverlays`).
+    fileprivate func settingsOverlays(_ store: Store) -> some View {
+        modifier(SettingsOverlays(store: store))
     }
 }
 
@@ -266,7 +269,7 @@ struct SettingsPage: View {
         case (.theme, _):
             AppearanceSettings(store: store)
         case (.keyboard, _):
-            KeyboardSettings(store: store)
+            KeyboardSettings(store: store, subsection: $subsection)
         case (.logging, _):
             LoggingPage(store: store, subsection: $subsection, chips: chips)
         case (.workspace, .some):
@@ -304,10 +307,13 @@ struct SettingsPage: View {
                 []
             }
         // Sections without their own design yet show the daemon's subsections only once their view draws them.
+        // Keyboard's subsections are its contexts.
         switch section {
         case .general, .connection, .workspace, .sessions, .chats, .sandbox, .workers, .integrations, .pi, .logging:
             return own + placed + after
-        case .theme, .keyboard:
+        case .keyboard:
+            return KeyboardSettings.anchors(store?.device ?? .mac)
+        case .theme:
             return []
         }
     }
@@ -585,9 +591,12 @@ struct HostAddressSection: View {
             .frame(width: Self.width)
             .frame(minHeight: Self.minHeight)
             // Esc closes the window, as in System Settings. It arrives as the responder chain's cancel, so a field
-            // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first.
+            // or open menu that handles Esc itself (clearing a search, closing a picker) gets it first. A key that
+            // reaches no focused view never becomes the chain's cancel (a list editor's draft field that took focus,
+            // then went away), so the window's own key monitor closes it too (`SettingsEscape`).
             .onExitCommand { dismiss() }
-            .settingsMenus(store)
+            .background(SettingsEscape { dismiss() })
+            .settingsOverlays(store)
             .pitonTheme(store.theme)
         }
 
@@ -595,11 +604,63 @@ struct HostAddressSection: View {
             .mac(role: role, hostAddress: hostAddress, change: { role = nil })
         }
 
-        /// System Settings' window and sidebar widths (macOS 13 and later).
-        private static let width: CGFloat = 715
+        /// Wider than System Settings (715): a page's rows carry controls beside their labels (Keyboard's keycap fields
+        /// and row actions), and the page uses up to `PitonPage`'s readable width. The sidebar is System Settings'.
+        private static let width: CGFloat = 860
         private static let sidebarWidth: CGFloat = 215
         /// Tall enough for the sidebar's sections and a page's first subsections.
-        private static let minHeight: CGFloat = 640
+        private static let minHeight: CGFloat = 800
+    }
+
+    /// Esc closing the Settings window when nothing in it takes the key: no view has focus (a draft field that had it
+    /// went away), so `onExitCommand` never sees it. It runs after the focused view and any open menu (the window's
+    /// menu monitor and the views come first), and only when the key isn't handled: a field's own Esc still wins.
+    private struct SettingsEscape: NSViewRepresentable {
+        let close: () -> Void
+        /// The window's menus and dialogs (`SettingsOverlays`): Esc closes the topmost of them before the window.
+        @Environment(ActionHandler.self) private var actions
+
+        func makeNSView(context: Context) -> EscapeView {
+            let view = EscapeView()
+            view.close = close
+            view.modals = actions.modals
+            return view
+        }
+
+        func updateNSView(_ view: EscapeView, context: Context) {
+            view.close = close
+            view.modals = actions.modals
+        }
+
+        final class EscapeView: NSView {
+            var close: (() -> Void)?
+            var modals: ModalStack?
+            private var monitor: Any?
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                guard let window else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
+                    // Esc with no modifiers, in this window, while nothing in it holds focus: the window's own key.
+                    guard let self, let window, event.window === window, event.keyCode == 53,
+                        event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+                        window.firstResponder === window || window.firstResponder == nil
+                    else { return event }
+                    MainActor.assumeIsolated {
+                        if self.modals?.closeTop() != true { self.close?() }
+                    }
+                    return nil
+                }
+            }
+
+            override func removeFromSuperview() {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                super.removeFromSuperview()
+            }
+        }
     }
 #endif
 
@@ -622,7 +683,7 @@ struct HostAddressSection: View {
 
         public var body: some View {
             NavigationStack(path: $path) { list }
-                .settingsMenus(store)
+                .settingsOverlays(store)
         }
 
         private var list: some View {

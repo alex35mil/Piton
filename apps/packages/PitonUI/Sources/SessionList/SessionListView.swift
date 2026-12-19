@@ -232,25 +232,25 @@ struct SessionListView: View {
         case .chat(let chat, _):
             chatRow(chat)
                 .groupRails(line)
-                .listRowStyle(tight: true)
+                .listRowStyle(ListRowSpacing(line))
         case .projectChat(let chat):
             // Alone, it keeps the spacing it has as the project's first row.
             if line.opensGroup {
                 chatRow(chat)
                     .groupRails(line)
-                    .listRowStyle(tight: true)
+                    .listRowStyle(ListRowSpacing(line))
             } else {
                 chatRow(chat).listRowStyle()
             }
         case .header(let parent):
             ParentHeader(parent: parent)
                 .groupRails(line)
-                .listRowStyle(tight: true)
+                .listRowStyle(ListRowSpacing(line))
                 .selectionDisabled()
         case .session(let session):
             card(session)
                 .groupRails(line)
-                .listRowStyle(tight: true)
+                .listRowStyle(ListRowSpacing(line))
                 .swipeActions(edge: .trailing) { stopAction(session) }
         }
     }
@@ -343,9 +343,15 @@ extension View {
     }
 
     /// A row on the grid: no system background or separator, inset from the column's edges and the rows around it (in
-    /// the native list, its row insets; in the Mac's stack, its padding). `tight`: a group's row, closer to the next one.
-    fileprivate func listRowStyle(tight: Bool = false) -> some View {
-        let insets = EdgeInsets(top: tight ? 3 : 4, leading: 12, bottom: tight ? 0 : 4, trailing: 12)
+    /// the native list, its row insets; in the Mac's stack, its padding). Between ordinary rows, 8 pt (4 each side);
+    /// inside a group, 4 pt (its rows hold together); after a group's last row, 8 pt again.
+    fileprivate func listRowStyle(_ spacing: ListRowSpacing = .row) -> some View {
+        let insets =
+            switch spacing {
+            case .row: EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
+            case .inGroup: EdgeInsets(top: 4, leading: 12, bottom: 0, trailing: 12)
+            case .closingGroup: EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
+            }
         #if os(macOS)
             return padding(insets)
         #else
@@ -355,6 +361,16 @@ extension View {
                 .listRowSeparator(.hidden)
                 .listRowInsets(insets)
         #endif
+    }
+}
+
+/// How a session list row is spaced from the next: an ordinary row, a row inside a group (closer to the next, which is
+/// its group's too), or a group's last row (spaced as an ordinary row from what follows).
+enum ListRowSpacing {
+    case row, inGroup, closingGroup
+
+    init(_ line: GroupLine) {
+        self = line.closesGroup ? .closingGroup : .inGroup
     }
 }
 

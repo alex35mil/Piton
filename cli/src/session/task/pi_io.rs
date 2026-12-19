@@ -131,8 +131,13 @@ impl SessionTask {
         }
         let queued = self.view.queue_mut().messages().len();
         let doing = self.view.run_activity();
+        let arriving = self.view.arrivals_mut().ids();
         let changes = self.view.apply(&kind, &record);
+        // The item a send landed as goes first, then the state that no longer lists it as arriving.
         self.broadcast(changes);
+        if self.view.arrivals_mut().ids() != arriving {
+            self.publish_view_state();
+        }
         if self.view.run_activity() != doing {
             // What the run is doing changed (thinking, writing, a tool): the state says it.
             self.publish_view_state();
@@ -196,6 +201,13 @@ impl SessionTask {
         };
         if is_response && let Some(next) = self.prompts.answered(&id) {
             self.write_to_pi(&next);
+        }
+        // Any prompt pi started a run with or queued: a run may be active before its `agent_start` arrives.
+        if is_response
+            && record.get("command").and_then(Value::as_str) == Some("prompt")
+            && matches!(Answer::of(&view_result(&record)), Answer::Started)
+        {
+            self.view.arrivals_mut().run_started();
         }
         let pending = if is_response { self.pending.remove(&id) } else { None };
         let route = match pending {

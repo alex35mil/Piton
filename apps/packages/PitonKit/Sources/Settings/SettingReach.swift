@@ -61,6 +61,11 @@ public struct SettingReach: Equatable, Sendable {
 
     public init(_ setting: Setting, on device: ClientDevice) {
         switch setting.location {
+        // Each entry has its own file (`SettingEntries`): the setting as a whole has nothing to move.
+        case .entries:
+            elsewhere = []
+            current = .unset
+            options = []
         case .file(let placement):
             elsewhere = []
             switch placement {

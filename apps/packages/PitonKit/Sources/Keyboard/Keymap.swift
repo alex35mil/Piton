@@ -161,28 +161,19 @@ public struct KeymapBlock: Sendable, Hashable {
     /// The context path its bindings apply in, below `app`; empty: the window.
     public var context: [KeymapContext]
     public var device: BlockDevice?
-    /// Its bindings take keys from other actions on purpose: no warning.
-    public var overrides: Bool
     /// In file order; a key bound per kind is one binding per kind.
     public var bindings: [KeymapBinding]
 
-    public init(
-        context: [KeymapContext] = [], device: BlockDevice? = nil, overrides: Bool = false,
-        bindings: [KeymapBinding]
-    ) {
+    public init(context: [KeymapContext] = [], device: BlockDevice? = nil, bindings: [KeymapBinding]) {
         self.context = context
         self.device = device
-        self.overrides = overrides
         self.bindings = bindings
     }
 
     /// A block of plain values, each expanded as the file's would be (`KeyValue.scoped`).
-    public init(
-        context: [KeymapContext] = [], device: BlockDevice? = nil, overrides: Bool = false,
-        values: [(KeySequence, KeyValue)]
-    ) {
+    public init(context: [KeymapContext] = [], device: BlockDevice? = nil, values: [(KeySequence, KeyValue)]) {
         self.init(
-            context: context, device: device, overrides: overrides,
+            context: context, device: device,
             bindings: values.flatMap { sequence, value in
                 value.scoped.map { KeymapBinding(sequence, $0.1, scope: $0.0) }
             })
@@ -210,7 +201,6 @@ public struct KeymapBlock: Sendable, Hashable {
 public struct KeymapBlockWire: Codable, Sendable, Hashable {
     public let context: [String]
     public let device: String?
-    public let overrides: Bool
     /// Sorted by key: a block can't bind one sequence twice, so order inside it never decides anything.
     public let bindings: [(String, BindingWire)]
 
@@ -228,13 +218,11 @@ public struct KeymapBlockWire: Codable, Sendable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case context, device, bindings
-        case overrides = "override"
     }
 
-    public init(context: [String], device: String?, overrides: Bool, bindings: [(String, BindingWire)]) {
+    public init(context: [String], device: String?, bindings: [(String, BindingWire)]) {
         self.context = context
         self.device = device
-        self.overrides = overrides
         self.bindings = bindings.sorted { $0.0 < $1.0 }
     }
 
@@ -242,7 +230,6 @@ public struct KeymapBlockWire: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         context = try c.decodeIfPresent([String].self, forKey: .context) ?? []
         device = try c.decodeIfPresent(String.self, forKey: .device)
-        overrides = try c.decodeIfPresent(Bool.self, forKey: .overrides) ?? false
         let raw = try c.decodeIfPresent([String: JSON].self, forKey: .bindings) ?? [:]
         let fail = { (key: String) in
             DecodingError.dataCorruptedError(
@@ -271,7 +258,6 @@ public struct KeymapBlockWire: Codable, Sendable, Hashable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         if !context.isEmpty { try c.encode(context, forKey: .context) }
         try c.encodeIfPresent(device, forKey: .device)
-        if overrides { try c.encode(true, forKey: .overrides) }
         var object: [String: JSON] = [:]
         for (key, value) in bindings {
             switch value {
@@ -291,14 +277,13 @@ public struct KeymapBlockWire: Codable, Sendable, Hashable {
     }
 
     public static func == (a: KeymapBlockWire, b: KeymapBlockWire) -> Bool {
-        a.context == b.context && a.device == b.device && a.overrides == b.overrides
+        a.context == b.context && a.device == b.device
             && a.bindings.map(\.0) == b.bindings.map(\.0) && a.bindings.map(\.1) == b.bindings.map(\.1)
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(context)
         hasher.combine(device)
-        hasher.combine(overrides)
         for (key, value) in bindings {
             hasher.combine(key)
             hasher.combine(value)
@@ -356,7 +341,7 @@ public struct KeymapBlockWire: Codable, Sendable, Hashable {
                 if !parsed.isEmpty { values.append((sequence, .perKind(parsed))) }
             }
         }
-        return (KeymapBlock(context: context, device: device, overrides: overrides, values: values), unknown)
+        return (KeymapBlock(context: context, device: device, values: values), unknown)
     }
 }
 
@@ -396,14 +381,12 @@ public enum KeymapIssue: Sendable, Hashable {
     case fieldKey(FieldUse)
     /// It's also the prefix of another binding active with it (or the other way round), and this one lost. Not bound.
     case prefixClash(KeySequence)
-    /// It takes a sequence an earlier layer binds to `action`, and its block doesn't say `override = true`. Bound.
-    case unmarkedOverride(AppAction)
 
     /// Whether the binding is still in effect.
     public var keepsBinding: Bool {
         switch self {
         case .outsideContext, .systemKey, .fieldKey, .prefixClash: false
-        case .takesStandard, .unmarkedOverride: true
+        case .takesStandard: true
         }
     }
 }
@@ -573,7 +556,12 @@ public struct Keymap: Sendable, Hashable {
     /// sequence: the winner by context depth, then device specificity, then layer order. Bindings with an issue that
     /// removes them are left out; a winning `false` is kept (it's `.off`).
     public func active(on path: [KeymapContext], kind: PickerRowKind? = nil) -> [ActiveBinding] {
-        resolved(on: path).compactMap { entry in
+        Self.active(resolved(on: path), kind: kind)
+    }
+
+    /// `active` from a path's resolved entries, for a caller that resolves each path once.
+    static func active(_ entries: [Entry], kind: PickerRowKind?) -> [ActiveBinding] {
+        entries.compactMap { entry in
             entry.issues.allSatisfy(\.keepsBinding) && entry.binding.scope.covers(kind) ? entry.binding : nil
         }
         .winnersBySequence()
@@ -672,20 +660,6 @@ public struct Keymap: Sendable, Hashable {
                 winners[slot] = nil
             }
         }
-        // Overrides: a user binding taking a sequence that an earlier layer binds, for the same rows, to another action.
-        func overrideIssue(_ winner: Candidate) -> KeymapIssue? {
-            guard case .file = winner.binding.source, !winner.binding.block.overrides,
-                case .action(let action) = winner.binding.binding
-            else { return nil }
-            let earlier = candidates.filter { other in
-                other.binding.sequence == winner.binding.sequence && meet(other.binding.scope, winner.binding.scope)
-                    && wins(winner, other) && Self.ownIssues(other.binding, device: device).isEmpty
-            }
-            guard let taken = earlier.max(by: { wins($1, $0) }), case .action(let other) = taken.binding.binding,
-                other != action
-            else { return nil }
-            return .unmarkedOverride(other)
-        }
         // Prefix clashes: a sequence active with a longer one it starts, for rows they share. The deeper or later one
         // keeps it.
         var lost: [Slot: KeySequence] = [:]
@@ -703,7 +677,6 @@ public struct Keymap: Sendable, Hashable {
             if let other = lost[Slot(sequence: winner.binding.sequence, scope: winner.binding.scope)] {
                 issues.append(.prefixClash(other))
             }
-            if let issue = overrideIssue(winner) { issues.append(issue) }
             return (winner.order, Entry(binding: winner.binding, issues: issues))
         }
         entries += refused.map { ($0.0.order, Entry(binding: $0.0.binding, issues: $0.1)) }

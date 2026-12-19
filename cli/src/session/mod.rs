@@ -2,6 +2,7 @@
 //! drives (questions, commands, the network gate, lifts, the view, the replay state that neither `get_state` nor
 //! `get_entries` contains).
 
+mod arrivals;
 pub mod attachments;
 mod commands;
 mod compaction;
@@ -73,6 +74,7 @@ pub fn file_items(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> 
     View::file_items(key, file, first_id)
 }
 use self::{
+    arrivals::Answer,
     prompts::PromptQueue,
     questions::{
         Ended, PendingChange, PendingDelete, PendingLift, PendingRename, PendingWrite, Question, Questions, Showing,

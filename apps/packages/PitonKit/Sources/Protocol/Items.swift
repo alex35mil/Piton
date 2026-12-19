@@ -275,8 +275,16 @@ public struct UserItem: Codable, Sendable, Hashable {
     public let content: JSON
     /// How it was queued, when the core saw it delivered from the queue (it can't tell after pi or the daemon restarts).
     public let delivery: Delivery?
+    /// The client's id of the send that started it (`session.send`'s `message_id`), when the core saw it land: a
+    /// pending message (`PendingMessage`) leaves when it shows.
+    public let messageID: String?
 
     public var blocks: [ContentBlock] { ContentBlock.blocks(of: content) }
+
+    enum CodingKeys: String, CodingKey {
+        case id, timestamp, content, delivery
+        case messageID = "message_id"
+    }
 }
 
 public struct AssistantItem: Codable, Sendable, Hashable {

@@ -423,10 +423,14 @@ impl Daemon {
         }
     }
 
-    /// Saves a new record and tells the apps. A session of the user's saves its project's chat too, so the list has it.
+    /// Saves a new record, with its first item when it was created for one, and tells the apps: no list has the session
+    /// without its item, so a parent's child is in the parent's group from its first list. A session of the user's saves
+    /// its project's chat too, so the list has it.
     fn insert(&self, record: &Record) -> Result<()> {
         let mut records = lock(&self.records.records);
-        lock(&self.state).put_session(record)?;
+        lock(&self.state)
+            .create_session(record)
+            .map_err(|e| RouteError::State { message: e.to_string() })?;
         records.insert(record.key, record.clone());
         drop(records);
         match record.owner {
@@ -747,9 +751,6 @@ impl Daemon {
         };
         let held = self.records.lock_of(key).lock_owned().await;
         self.insert(&record)?;
-        if let Some(item) = &record.item {
-            self.session_took_up(key, item);
-        }
         self.attach_draft(&draft, key)?;
         // A project the user started a session in; a chat's own session is no such start.
         match record.owner {

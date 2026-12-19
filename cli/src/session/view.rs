@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 
 pub use super::tool_call::ToolStatus;
 use super::{
+    arrivals::Arrivals,
     compaction::{ActiveCompaction, CompactionTokens, Compactions},
     entries,
     file_change::{Before, FileChange},
@@ -129,6 +130,9 @@ pub enum Item {
         /// How it was queued, when it came from the queue and this view saw it delivered.
         #[serde(skip_serializing_if = "Option::is_none")]
         delivery: Option<Lane>,
+        /// The client's id of the send that started it (`session.send`'s `message_id`), when this view saw it land.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message_id: Option<String>,
     },
     Assistant {
         id: ItemId,
@@ -387,6 +391,10 @@ pub struct ViewState {
     pub dialogs: Vec<Value>,
     /// Pending Piton questions, typed (`agent/question.rs`): answered with `session.decide`.
     pub questions: Vec<Value>,
+    /// Native clients' sends pi has or is preparing that the view doesn't show yet, by their `message_id`, oldest first
+    /// (`arrivals.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub arriving: Vec<String>,
     /// The run pi is working on, from its `agent_start` until it settles.
     pub run: Option<ActiveRun>,
     /// The compaction pi is running, from its `compaction_start` until its `compaction_end`.
@@ -454,12 +462,13 @@ impl Conversation {
     }
 }
 
-/// A user message this view saw delivered from the queue: matched again to its item by time and text (as the user typed
-/// it) when the list is rebuilt.
-struct Delivered {
+/// What this view saw of a live user message that pi doesn't persist: how the queue delivered it, and the client's send it
+/// was. Matched again to its item by time and text (as the user typed it) when the list is rebuilt.
+struct SeenUser {
     timestamp: Option<i64>,
     text: String,
-    delivery: Lane,
+    delivery: Option<Lane>,
+    message_id: Option<String>,
 }
 
 /// A run line this view added: put back after a rebuild where its run ended.
@@ -596,7 +605,9 @@ pub struct View {
     verbs: Verbs,
     run: Run,
     /// What this view saw of the current conversation that pi doesn't persist.
-    delivered: Vec<Delivered>,
+    seen_users: Vec<SeenUser>,
+    /// Native clients' sends on their way into the view.
+    arrivals: Arrivals,
     run_lines: Vec<RunLine>,
     /// Lines of runs that settled while a rebuild held the records.
     held_lines: Vec<RunLine>,
@@ -676,7 +687,8 @@ impl View {
             startup_notice: None,
             verbs: Verbs::default(),
             run: Run::Idle,
-            delivered: Vec::new(),
+            seen_users: Vec::new(),
+            arrivals: Arrivals::default(),
             run_lines: Vec::new(),
             held_lines: Vec::new(),
             compactions: Compactions::default(),
@@ -692,7 +704,8 @@ impl View {
     /// The conversation was replaced (switch, new session, fork, clone): what this view saw of the old one goes, so it
     /// never lands in another conversation, or a copy of this one.
     pub fn forget_conversation(&mut self) {
-        self.delivered.clear();
+        self.seen_users.clear();
+        self.arrivals.clear();
         self.run_lines.clear();
         self.held_lines.clear();
         self.compactions.forget_conversation();
@@ -703,6 +716,22 @@ impl View {
     #[cfg(test)]
     pub fn seq(&self) -> u64 {
         self.seq
+    }
+
+    /// Where the view is now, as a client's copy names it: a `session.send` reply's point.
+    pub fn point(&self) -> Value {
+        json!({"view": self.id, "seq": self.seq})
+    }
+
+    /// Native clients' sends on their way into the view. A change shows once the state is published.
+    pub fn arrivals_mut(&mut self) -> &mut Arrivals {
+        &mut self.arrivals
+    }
+
+    /// The queue extension added a message: queued with `text`, tagged with the send it was when one matches.
+    pub fn add_queued(&mut self, lane: Lane, text: String, images: Vec<super::queue::QueuedImage>) {
+        let message_id = self.arrivals.queued_landed(&text);
+        self.queue.add(lane, text, images, message_id);
     }
 
     /// The first user message's text, shortened: the session's title in lists.
@@ -956,6 +985,7 @@ impl View {
             messages: self.waiting_messages.clone(),
             dialogs: input.dialogs,
             questions: input.questions,
+            arriving: self.arrivals.ids(),
             run: self.run.active_verb().map(|verb| ActiveRun {
                 verb: verb.to_string(),
                 doing: self.run_activity(),
@@ -1311,7 +1341,10 @@ impl View {
     /// message. When the run settles with a line, returns it to add (also kept for rebuilds).
     fn follow_run(&mut self, kind: &str, record: &Map<String, Value>) -> Option<RunLine> {
         match kind {
-            "agent_start" => self.run.start(&self.verbs, std::time::Instant::now()),
+            "agent_start" => {
+                self.arrivals.run_started();
+                self.run.start(&self.verbs, std::time::Instant::now());
+            }
             "message_end" => {
                 let message = record.get("message").and_then(Value::as_object)?;
                 if message.get("role").and_then(Value::as_str) == Some("assistant") {
@@ -1329,13 +1362,15 @@ impl View {
                     .conversation
                     .typed(&text_of(message.get("content").unwrap_or(&Value::Null)));
                 let delivery = self.queue.delivered(&text)?;
-                self.delivered.push(Delivered {
+                self.seen_users.push(SeenUser {
                     timestamp: message.get("timestamp").and_then(Value::as_i64),
                     text,
-                    delivery,
+                    delivery: Some(delivery),
+                    message_id: None,
                 });
             }
             "agent_settled" => {
+                self.arrivals.settled();
                 let aborted = record.get("aborted").and_then(Value::as_bool) == Some(true);
                 let settled = self.run.settle(aborted, std::time::Instant::now())?;
                 return Some(RunLine {
@@ -1373,13 +1408,29 @@ impl View {
         self.push(item)
     }
 
-    /// How the user message with `timestamp` and `content` was queued, when this view saw pi deliver it.
-    fn delivery_of(&self, timestamp: Option<i64>, content: &Value) -> Option<Lane> {
+    /// What this view saw live of the user message with `timestamp` and `content` (as the user typed it).
+    fn seen_user(&self, timestamp: Option<i64>, content: &Value) -> Option<&SeenUser> {
         let text = text_of(content);
-        self.delivered
+        self.seen_users
             .iter()
             .find(|d| d.timestamp == timestamp && d.text == text)
-            .map(|d| d.delivery)
+    }
+
+    /// A live user message pi didn't take from the queue: the client's send it was, when one is on its way, kept for
+    /// rebuilds.
+    fn land_user(&mut self, timestamp: Option<i64>, content: &Value) {
+        if self.seen_user(timestamp, content).is_some() {
+            return;
+        }
+        let text = text_of(content);
+        if let Some(message_id) = self.arrivals.item_landed(&text) {
+            self.seen_users.push(SeenUser {
+                timestamp,
+                text,
+                delivery: None,
+                message_id: Some(message_id),
+            });
+        }
     }
 
     fn next(&mut self) -> ItemId {
@@ -1643,12 +1694,19 @@ impl View {
                 let content = self
                     .conversation
                     .typed_content(message.get("content").cloned().unwrap_or(Value::Null));
-                let delivery = self.delivery_of(timestamp, &content);
+                if live {
+                    self.land_user(timestamp, &content);
+                }
+                let (delivery, message_id) = match self.seen_user(timestamp, &content) {
+                    Some(seen) => (seen.delivery, seen.message_id.clone()),
+                    None => (None, None),
+                };
                 vec![self.push(Item::User {
                     id,
                     timestamp,
                     content,
                     delivery,
+                    message_id,
                 })]
             }
             "assistant" => {
@@ -2296,7 +2354,7 @@ mod tests {
 
     /// Queues `text` in `lane`, as the extension's `add` does.
     fn queued(view: &mut View, lane: Lane, text: &str) {
-        view.queue_mut().add(lane, text.into(), Vec::new());
+        view.queue_mut().add(lane, text.into(), Vec::new(), None);
     }
 
     /// The hand-off at `boundary`, as the extension's `next` asks for it.
@@ -2473,6 +2531,44 @@ mod tests {
             vec![Value::Null, json!("steer"), json!("follow_up"), Value::Null]
         );
         assert!(view.queue_mut().messages().is_empty());
+    }
+
+    /// A client's send is listed as arriving until the view shows it: as the user item it starts (kept through a
+    /// rebuild), or as the queue entry the extension adds during a run.
+    #[test]
+    fn a_send_is_tagged_where_it_lands() {
+        use super::super::arrivals::Answer;
+        let mut view = View::new(1);
+        view.arrivals_mut().written("m1".into(), "hi".into());
+        assert_eq!(state_now(&mut view).unwrap().arriving, ["m1"]);
+        view.arrivals_mut().answered("m1", Answer::Started);
+        apply_all(
+            &mut view,
+            vec![json!({"type":"agent_start"}), user_start("hi", 1), user_end("hi", 1)],
+        );
+        assert!(state_now(&mut view).unwrap().arriving.is_empty());
+        let tagged = |view: &View| -> Vec<Value> {
+            view.snapshot(50)["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["type"] == "user")
+                .map(|i| i["message_id"].clone())
+                .collect()
+        };
+        assert_eq!(tagged(&view), [json!("m1")]);
+
+        view.arrivals_mut().written("m2".into(), "later".into());
+        view.arrivals_mut().answered("m2", Answer::Handled);
+        view.add_queued(Lane::FollowUp, "later".into(), Vec::new());
+        let state = state_now(&mut view).unwrap();
+        assert!(state.arriving.is_empty());
+        assert_eq!(state.queue.messages[0].message_id.as_deref(), Some("m2"));
+
+        let message = json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"hi"}],"timestamp":1}});
+        view.begin_reset();
+        view.finish_reset(&entries(vec![message]), &[]);
+        assert_eq!(tagged(&view), [json!("m1")], "rebuilt");
     }
 
     /// A queued message shows in the state until it's delivered.
@@ -3355,7 +3451,7 @@ mod tests {
         let run = std::iter::once(json!({"type":"agent_start"})).chain(turn);
         // Queued in the daemon's queue and handed over at the turn's end; and a follow-up with an image, waiting.
         view.queue_mut()
-            .add(super::super::queue::Lane::Steer, "also this".into(), Vec::new());
+            .add(super::super::queue::Lane::Steer, "also this".into(), Vec::new(), None);
         let image = view.next_image_id();
         view.queue_mut().add(
             super::super::queue::Lane::FollowUp,
@@ -3365,6 +3461,7 @@ mod tests {
                 mime_type: "image/png".into(),
                 data: "AAAA".into(),
             }],
+            None,
         );
         view.queue_mut().next(
             super::super::queue::Boundary::TurnEnd,
@@ -3583,6 +3680,7 @@ mod tests {
                             timestamp: Some(1_793_340_000_000),
                             content: json!("remember solarized"),
                             delivery: None,
+                            message_id: None,
                         },
                         Item::Rotation {
                             id: chat_base(1) - 1,
@@ -4113,7 +4211,10 @@ mod tests {
                         default: crate::logging::Mode::Info,
                     },
                     settings: {
-                        use crate::apps::{AppliesInfo, SettingInfo, SettingLocation, SettingPlace, SettingsSection, ValueType};
+                        use crate::apps::{
+                            AppliesInfo, SettingEffectiveOption, SettingEntryInfo, SettingInfo, SettingLocation, SettingOptionSource,
+                            SettingOverridden, SettingPlace, SettingsSection, ValueType,
+                        };
                         use crate::config::{DeviceSection, Scope, Sharing};
                         let setting = |scope, key, value, placement, value_type, applies, editable| SettingInfo {
                             key,
@@ -4130,13 +4231,19 @@ mod tests {
                         };
                         vec![
                             setting(Scope::Host, "keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
-                            setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList, AppliesInfo::Live, true),
+                            setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole }, AppliesInfo::Live, true),
                             setting(
                                 Scope::Host,
                                 "debugging.log_level",
                                 json!("info"),
                                 None,
-                                ValueType::Choice { options: &["info", "debug"] },
+                                ValueType::Choice {
+                                    options: {
+                                        const LEVELS: [crate::config::Choice; 2] =
+                                            [crate::config::Choice::plain("info"), crate::config::Choice::described("debug", "Every request")];
+                                        &LEVELS
+                                    },
+                                },
                                 AppliesInfo::Live,
                                 true,
                             ),
@@ -4169,7 +4276,86 @@ mod tests {
                                 },
                                 ..setting(Scope::Client, "appearance.dark_palette", json!("midnight"), None, ValueType::Text, AppliesInfo::Live, true)
                             },
-                            setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList, AppliesInfo::Live, true),
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![SettingEntryInfo {
+                                        entry: ".build".into(),
+                                        value: json!(".build"),
+                                        placement: Sharing::Shared,
+                                        overridden: SettingOverridden::No,
+                                        options: Vec::new(),
+                                    }],
+                                },
+                                ..setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList { merge: crate::apps::SettingMerge::PerEntry }, AppliesInfo::Live, true)
+                            },
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![
+                                        SettingEntryInfo {
+                                            entry: "~/x".into(),
+                                            value: json!("write"),
+                                            placement: Sharing::Local,
+                                            overridden: SettingOverridden::No,
+                                            options: Vec::new(),
+                                        },
+                                        SettingEntryInfo {
+                                            entry: "~/x".into(),
+                                            value: json!("read"),
+                                            placement: Sharing::Shared,
+                                            overridden: SettingOverridden::Whole,
+                                            options: Vec::new(),
+                                        },
+                                    ],
+                                },
+                                ..setting(
+                                    Scope::Project,
+                                    "sandbox.filesystem",
+                                    json!({ "~/x": "write" }),
+                                    None,
+                                    ValueType::Map { values: &crate::config::FileAccess::CHOICES, placeholder: "~/path" },
+                                    AppliesInfo::Live,
+                                    true,
+                                )
+                            },
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![
+                                        SettingEntryInfo {
+                                            entry: "pi-claude-code".into(),
+                                            value: json!({ "name": "pi-claude-code", "login": "token" }),
+                                            placement: Sharing::Local,
+                                            overridden: SettingOverridden::No,
+                                            options: vec![SettingEffectiveOption {
+                                                key: "login",
+                                                set: Some("token".into()),
+                                                value: "token".into(),
+                                                source: SettingOptionSource::Local,
+                                            }],
+                                        },
+                                        SettingEntryInfo {
+                                            entry: "pi-claude-code".into(),
+                                            value: json!({ "name": "pi-claude-code", "login": "keychain" }),
+                                            placement: Sharing::Shared,
+                                            overridden: SettingOverridden::Options { keys: vec!["login".into()] },
+                                            options: vec![SettingEffectiveOption {
+                                                key: "login",
+                                                set: Some("keychain".into()),
+                                                value: "token".into(),
+                                                source: SettingOptionSource::Local,
+                                            }],
+                                        },
+                                    ],
+                                },
+                                ..setting(
+                                    Scope::Project,
+                                    "sandbox.presets",
+                                    json!([{ "name": "pi-claude-code", "login": "token" }]),
+                                    None,
+                                    ValueType::ChoiceList { choices: &crate::config::Preset::CHOICES },
+                                    AppliesInfo::Live,
+                                    true,
+                                )
+                            },
                             SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
                                 place: SettingPlace { section: SettingsSection::Connection, subsection: "Remote Access", advanced: false },
@@ -4184,11 +4370,11 @@ mod tests {
                             },
                         ]
                     },
-                    settings_sections: crate::apps::settings_sections(),
+                    settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
-                         [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\noverride = true\n\
+                         [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\n\
                          bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\" }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\n\
                          bindings = { return = { project = \"project_picker.choose_project\", folder = false } }\n",
@@ -4357,9 +4543,15 @@ mod tests {
         .unwrap();
         let bundled = [
             ("built-in-theme.json", serde_json::to_string_pretty(&theme).unwrap()),
+            // Each device's list: the sections a device shows before any host has sent its own.
             (
                 "settings-sections.json",
-                serde_json::to_string_pretty(&crate::apps::settings_sections()).unwrap(),
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "mac": crate::apps::settings_sections(crate::config::Device::Mac),
+                    "iphone": crate::apps::settings_sections(crate::config::Device::Iphone),
+                    "ipad": crate::apps::settings_sections(crate::config::Device::Ipad),
+                }))
+                .unwrap(),
             ),
         ];
         for (name, content) in bundled {

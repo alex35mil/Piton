@@ -5,8 +5,10 @@ import SwiftUI
 struct MenuEntry: Identifiable {
     let id: String
     let title: String
-    /// A second line under the title (a model's `provider/id`); searched with it.
+    /// A second line under the title (a model's `provider/id`), in the data font; searched with it.
     var subtitle: String?
+    /// What it does, in words, under the title: wraps rather than truncates; searched too.
+    var description: String?
     var systemImage: String?
     var shortcut: KeySequence?
     var role: Role = .quiet
@@ -16,12 +18,16 @@ struct MenuEntry: Identifiable {
     let run: () -> Void
 
     /// What a search matches: the title, and the subtitle after it.
-    var searched: String { subtitle.map { "\(title) \($0)" } ?? title }
+    var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
 extension EnvironmentValues {
     /// Height available beside a menu's anchor, including its header and search. A change resizes the list in place.
     @Entry var windowMenuRoom: CGFloat = .infinity
+    /// Where the anchor's middle is from a window menu's leading edge: a bubble points its arrow there.
+    @Entry var windowMenuAnchorX: CGFloat? = nil
+    /// Which side of its control a window menu opened on: a bubble's arrow points the other way.
+    @Entry var windowMenuSide: WindowMenu.Side = .above
 }
 
 /// The keys an open menu takes before the window's (its keymap, Esc and ⌘W closing it): a menu with keys of its own,
@@ -136,13 +142,15 @@ struct PitonMenuList: View {
                     }
                 }
                 ScrollViewReader { proxy in
-                    FittedScroll(min: 0, max: listMax) {
+                    FittedScroll(min: 0, max: listMax, indicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                                 // A new group: a rule after the one before it, as far from the rows as their highlight is
                                 // from the menu's sides (`row.inset`), then its title.
                                 if index > 0, shown[index - 1].section != entry.section {
-                                    PitonDivider().padding(.vertical, theme.length("row.inset"))
+                                    PitonDivider(weight: .separator)
+                                        .padding(.vertical, theme.length("row.inset"))
+                                        .padding(.horizontal, theme.length("row.inset"))
                                 }
                                 if let section = entry.section, index == 0 || shown[index - 1].section != section {
                                     SectionLabel(section)
@@ -175,7 +183,8 @@ struct PitonMenuList: View {
                     }
                 }
                 if searchable {
-                    PitonDivider()
+                    PitonDivider(weight: .separator)
+                        .padding(.horizontal, theme.length("row.inset"))
                     PitonSearchField(placeholder: "Search…", text: searchText, focus: $focus, equals: .field)
                         .onSubmit {
                             if shown.indices.contains(selected) { run(shown[selected]) }
@@ -248,7 +257,10 @@ struct PitonMenuList: View {
 
     /// One entry as a row: its title, symbol, keycap, and check, in its role's color.
     private func row(_ entry: MenuEntry, selected: Bool) -> some View {
-        PitonRow(entry.title, subtitle: entry.subtitle, systemImage: entry.systemImage, selected: selected) {
+        PitonRow(
+            entry.title, subtitle: entry.subtitle, description: entry.description, systemImage: entry.systemImage,
+            selected: selected
+        ) {
             if let shortcut = entry.shortcut { PitonKeycap(shortcut) }
             if entry.chosen { MenuCheck() }
         }
@@ -339,8 +351,9 @@ private struct MenuSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.surfaceLevel, .overlay)
             .frame(width: width)
-            .pitonShape(.m, fill: theme.color("menu.background"))
+            .pitonShape(.m, fill: theme.color("menu.background"), border: theme.color("menu.border.color"))
             .compositingGroup()
             .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
     }

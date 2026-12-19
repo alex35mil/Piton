@@ -38,19 +38,18 @@ pub enum ViewRequest {
         #[serde(default)]
         section: Option<crate::config::DeviceSection>,
     },
-    /// Change bindings in the client file's block for `context` and `device` (the last with exactly those and no
-    /// `override`, or a new one; with `new_block`, always a new one at the end): each change sets a sequence to an
-    /// action, to `false`, or removes it (`null`). Replies with the new daemon state.
+    /// Change one entry of a setting the global pair merges entry by entry (a `[sandbox]` map, `presets`,
+    /// `workers.skip`), in the file `file` names only: `{kind: "set", value}` (a map key's value, or the list item:
+    /// its name or a table with its name and options), `{kind: "rename", to}`, `{kind: "remove"}`, or `{kind: "move"}`
+    /// (to the other file). Replies with the new daemon state.
+    #[serde(rename = "settings.entry")]
+    SettingsEntry(crate::apps::SettingEntryRequest),
+    /// Change bindings in the client file's `[[keyboard.shortcuts]]` blocks, in one write: every edit lands, or none.
+    /// Each edit names its block's `context` and `device`, and which block: `"last"` (the last with exactly those, or
+    /// a new one at the end) or `{"at": index}` (that block, which must still have exactly those). Each change sets a
+    /// sequence to an action, to `false`, or removes it (`null`). Replies with the new daemon state.
     #[serde(rename = "keyboard.edit")]
-    KeyboardEdit {
-        #[serde(default)]
-        context: Vec<crate::config::ContextName>,
-        #[serde(default)]
-        device: Option<crate::config::BlockDevice>,
-        #[serde(default)]
-        new_block: bool,
-        changes: Vec<KeyboardChangeWire>,
-    },
+    KeyboardEdit { edits: Vec<KeyboardBlockEditWire> },
     /// Switch host logging until the policy expires or the daemon restarts (`[debugging] log_level` in `config.host.toml`
     /// is the default).
     #[serde(rename = "daemon.logging")]
@@ -417,6 +416,39 @@ pub enum TrustDecisionWire {
     Declined,
 }
 
+/// One block's changes in `keyboard.edit`.
+#[derive(Debug, Deserialize)]
+pub struct KeyboardBlockEditWire {
+    #[serde(default)]
+    pub context: Vec<crate::config::ContextName>,
+    #[serde(default)]
+    pub device: Option<crate::config::BlockDevice>,
+    pub block: KeyboardBlockWire,
+    pub changes: Vec<KeyboardChangeWire>,
+}
+
+/// Which block a `keyboard.edit` entry changes.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardBlockWire {
+    Last,
+    At(usize),
+}
+
+impl From<KeyboardBlockEditWire> for crate::config::BlockEdit {
+    fn from(wire: KeyboardBlockEditWire) -> Self {
+        crate::config::BlockEdit {
+            context: wire.context,
+            device: wire.device,
+            target: match wire.block {
+                KeyboardBlockWire::Last => crate::config::BlockTarget::Last,
+                KeyboardBlockWire::At(index) => crate::config::BlockTarget::At(index),
+            },
+            changes: wire.changes.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// One change of `keyboard.edit`: `binding` is the key's whole new value, as the file takes it (an action's name,
 /// `false`, or an object of row kinds), or `null` (remove the key).
 #[derive(Debug, Deserialize)]
@@ -571,26 +603,36 @@ mod tests {
 
     #[test]
     fn keyboard_edits_carry_names_false_tables_of_kinds_and_removals() {
-        use crate::config::{Binding, BindingChange, BindingEdit};
+        use crate::config::{Binding, BindingEdit, BlockEdit, BlockTarget};
         let request = parse(serde_json::json!({
-            "id": 1, "type": "keyboard.edit", "context": ["picker", "project_picker"],
-            "changes": [
-                {"sequence": "return", "binding": {"project": "project_picker.choose_project", "folder": false}},
-                {"sequence": "command+c", "binding": "project_picker.copy_absolute_path"},
-                {"sequence": "command+x", "binding": false},
-                {"sequence": "command+y", "binding": null},
+            "id": 1, "type": "keyboard.edit", "edits": [
+                {
+                    "context": ["picker", "project_picker"], "block": "last",
+                    "changes": [
+                        {"sequence": "return", "binding": {"project": "project_picker.choose_project", "folder": false}},
+                        {"sequence": "command+c", "binding": "project_picker.copy_absolute_path"},
+                        {"sequence": "command+x", "binding": false},
+                        {"sequence": "command+y", "binding": null},
+                    ]
+                },
+                {"device": "mac", "block": {"at": 3}, "changes": []},
             ]
         }));
-        let ViewRequest::KeyboardEdit { changes, .. } = request else {
+        let ViewRequest::KeyboardEdit { edits } = request else {
             panic!("{request:?}");
         };
-        let changes: Vec<BindingChange> = changes.into_iter().map(Into::into).collect();
+        let edits: Vec<BlockEdit> = edits.into_iter().map(Into::into).collect();
+        assert_eq!(edits[0].target, BlockTarget::Last);
+        assert_eq!(edits[1].target, BlockTarget::At(3));
+        assert_eq!(edits[1].device, Some(crate::config::BlockDevice::Mac));
+        let changes = &edits[0].changes;
         assert!(matches!(&changes[0].value, BindingEdit::Set(Binding::PerKind(kinds)) if kinds.len() == 2));
         assert!(matches!(&changes[1].value, BindingEdit::Set(Binding::Every(_))));
         assert!(matches!(&changes[2].value, BindingEdit::Set(Binding::Every(_))));
         assert!(matches!(&changes[3].value, BindingEdit::Remove));
         let bad = serde_json::from_value::<ViewEnvelope>(serde_json::json!({
-            "id": 2, "type": "keyboard.edit", "changes": [{"sequence": "return", "binding": "fly"}]
+            "id": 2, "type": "keyboard.edit",
+            "edits": [{"block": "last", "changes": [{"sequence": "return", "binding": "fly"}]}]
         }));
         assert!(bad.is_err());
     }

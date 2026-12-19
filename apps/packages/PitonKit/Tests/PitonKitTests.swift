@@ -425,7 +425,8 @@ private let decoder = JSONDecoder()
     #expect(theme.theme == "piton")
     #expect(theme.dark.id == "graphite" && theme.light.id == "light")
     #expect(theme.tokens["shape.corner"] == .name("round"))
-    #expect(theme.tokens["row.radius"] == .number(2))
+    // Half the overlay's 5 pt corner: the rows' inset leaves no room for a concentric one.
+    #expect(theme.tokens["row.radius"] == .number(2.5))
     #expect(theme.dark.colors["row.selected.background"] == "#FFFFFF14")
 }
 
@@ -441,7 +442,9 @@ private let decoder = JSONDecoder()
     let roots = try #require(state.setting(.host, "roots"))
     #expect(roots.location == .file(placement: .shared))
     #expect(roots.valueType == .textList && roots.value == .array([.string("~/Projects")]))
-    #expect(state.setting(.host, "debugging.log_level")?.valueType == .choice(options: ["info", "debug"]))
+    #expect(
+        state.setting(.host, "debugging.log_level")?.valueType
+            == .choice(options: [SettingChoice("info"), SettingChoice("debug", description: "Every request")]))
     #expect(state.setting(.host, "debugging.log_level")?.placement == nil)
     #expect(state.setting(.host, "approval_timeout")?.valueType == .duration(never: true))
     #expect(state.setting(.host, "approval_timeout")?.value == .string("never"))
@@ -470,6 +473,14 @@ private let decoder = JSONDecoder()
     #expect(state.theme.themes.map(\.id) == ["neon", "piton"])
     #expect(ThemeColor(hex: "#FFFFFF21")?.alpha == 33.0 / 255)
     #expect(state.setting(.project, "workers.skip")?.value == .array([.string(".build")]))
+    // Per-entry settings list each file's entries: a key in both files is two, the shared one overridden.
+    let filesystem = try #require(state.setting(.project, "sandbox.filesystem").flatMap(SettingEntries.init))
+    #expect(filesystem.rows.map(\.placement) == [.local, .shared])
+    #expect(filesystem.rows.map(\.isOverridden) == [false, true])
+    let presets = try #require(state.setting(.project, "sandbox.presets").flatMap(SettingEntries.init))
+    #expect(presets.rows[1].overridden == .options(["login"]))
+    #expect(presets.rows[0].choice?.options.first?.values.map(\.name) == ["token", "keychain"])
+    #expect(presets.available.map(\.name) == ["mise", "rust", "node", "swift"])
     // An integration enabled but not installed carries its warning; other settings have none.
     #expect(state.setting(.host, "integrations.tailscale.enabled")?.warning?.contains("tailscale") == true)
     #expect(state.setting(.host, "keep_awake")?.warning == nil)
@@ -480,7 +491,12 @@ private let decoder = JSONDecoder()
     #expect(port.place.advanced && port.description == nil)
     #expect(state.settingsSections.map(\.section) == SettingsSection.allCases)
     #expect(state.settingsSections.first?.group == .app && state.settingsSections.last?.group == .system)
-    #expect(state.settingsSections == SettingsSectionInfo.bundled)
+    // The fixture's state is the Mac's; the bundled lists are each device's: the iPhone has no Keyboard section.
+    #expect(state.settingsSections == SettingsSectionInfo.bundled(for: .mac))
+    #expect(SettingsSectionInfo.bundled(for: .ipad) == state.settingsSections)
+    #expect(
+        SettingsSectionInfo.bundled(for: .iphone).map(\.section)
+            == SettingsSection.allCases.filter { $0 != .keyboard })
     // Each subsection's caption says where its settings live; whole numbers carry their range.
     let connection = try #require(state.settingsSections.first { $0.section == .connection })
     #expect(connection.caption("Remote Access") == "config.host.toml › [integrations.tailscale]")
@@ -639,6 +655,8 @@ private let decoder = JSONDecoder()
             [], [.through], [.through], [.turn], [.none, .through], [.none, .turn],
         ])
     #expect(lines.map(\.opensGroup) == [true, false, false, true, false, false])
+    // Only the very last row closes the outer group: the next row is outside every group.
+    #expect(lines.map(\.closesGroup) == [false, false, false, false, false, true])
     // A nested group that isn't the last: the outer rail runs on beside its rows.
     let middle = GroupedSessions(
         parent: drawn.parent, chat: nil, children: [.group(nested), drawn.children[0]])
@@ -699,6 +717,7 @@ private let decoder = JSONDecoder()
     #expect(shown.map(\.id) == ["chat:2", "session:4", "session:1"])
     #expect(shown.map(\.rails) == [[], [.through], [.turn]])
     #expect(shown.map(\.opensGroup) == [true, false, false])
+    #expect(shown.map(\.closesGroup) == [false, false, true])
     let alone = threaded.chatLines { _ in false }
     #expect(alone.map(\.id) == ["chat:2"] && alone[0].opensGroup == false)
     #expect(later[0].chatLines { _ in true }.isEmpty, "no chat, no lines")

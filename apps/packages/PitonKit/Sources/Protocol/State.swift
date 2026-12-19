@@ -25,10 +25,12 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
     public let state: QueuedState
     /// Whether Send Now applies (the core decides: the agent is idle, and it's waiting or kept after an abort).
     public let sendable: Bool
+    /// The client's id of the send it came from (`session.send`'s `message_id`), when the core saw it land here.
+    public let messageID: String?
 
     public init(
         id: QueuedMessageID, lane: Delivery, text: String, images: [QueuedImage] = [], state: QueuedState,
-        sendable: Bool = false
+        sendable: Bool = false, messageID: String? = nil
     ) {
         self.id = id
         self.lane = lane
@@ -36,6 +38,12 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
         self.images = images
         self.state = state
         self.sendable = sendable
+        self.messageID = messageID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, lane, text, images, state, sendable
+        case messageID = "message_id"
     }
 
     /// Whether the user can change it: waiting or kept after an abort.
@@ -73,8 +81,9 @@ public enum QueueChange: Sendable, Hashable {
 
 /// What a sent message became.
 public enum SentMessage: Sendable, Equatable {
-    /// pi has it (a prompt, a steer, or a follow-up the queue holds).
-    case delivered
+    /// pi has it (a prompt, a steer, or a follow-up the queue holds). `at` is the view's point whose state shows it
+    /// (`ViewState.arriving`, or the item or queue entry tagged with its id); nil from a daemon that doesn't say.
+    case delivered(at: ResumePoint?)
     /// The prompt box held a queued message: it was saved as edited, and the box gets back what it had (nil: empty).
     case edited(box: Draft?)
 }
@@ -134,9 +143,12 @@ public struct ViewState: Codable, Sendable, Hashable {
     public let run: ActiveRun?
     /// The compaction pi is running, from its start until it ends.
     public let compaction: ActiveCompaction?
+    /// Messages this or another client sent that pi has or is preparing and the view doesn't show yet, by their
+    /// `message_id`: a pending message waits while it's listed.
+    public let arriving: [String]
 
     enum CodingKeys: String, CodingKey {
-        case status, workspace, runtime, title, model, queue, messages, dialogs, questions, run, compaction
+        case status, workspace, runtime, title, model, queue, messages, dialogs, questions, run, compaction, arriving
         case sessionID = "session_id"
         case sessionFile = "session_file"
         case sessionName = "session_name"
@@ -161,6 +173,8 @@ public struct ViewState: Codable, Sendable, Hashable {
         questions = try c.decode([Question].self, forKey: .questions)
         run = try c.decodeIfPresent(ActiveRun.self, forKey: .run)
         compaction = try c.decodeIfPresent(ActiveCompaction.self, forKey: .compaction)
+        // The daemon leaves it out when nothing is on its way.
+        arriving = try c.decodeIfPresent([String].self, forKey: .arriving) ?? []
     }
 }
 

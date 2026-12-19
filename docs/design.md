@@ -581,8 +581,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
 
 - **The record:** piton's session `key` (the identity everywhere: the list, watch, send, stop), its owner
   (`standalone`, or `chat {chat}`: a chat's internal session, "Chats" below), who started it (`started_by`: `user`,
-  `chat {chat}` for a session a chat's agent started, or `thread {session}` for one a thread started, "Chats start
-  sessions" below), the project (its
+  `chat {chat}` for a session a chat's agent started, or `session {session}` for one a standalone session's agent (a
+  thread's, or a worker session's) started, "Agents start sessions" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
   and last changed, its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart), and the model and thinking level it runs with (`model`, as its pi last reported them: see Models).
@@ -801,7 +801,7 @@ The `view` protocol's requests:
   Task is refused (`not_a_parent`).
 - `chat.send {chat, message_id, text, mode?, draft?}`: the first message creates the session (`{session}`, or
   `{trust_needed}`); later ones resume a stopped session, rotate after the gap (only before a prompt to an idle
-  session), and send with `mode` as in `session.send` (`{session, sent}`). The apps send every message of a chat's
+  session), and send with `mode` as in `session.send` (`{session, sent}`, `sent` that send's reply, with its point). The apps send every message of a chat's
   session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
 - `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
@@ -916,30 +916,32 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   it back to the list, as Restore does, so a chat never runs unlisted. Deleting the worker deletes its children's
   workers too (see `piton worker delete`): a child parent Task's chat moves to History with its own.
 
-**Chats start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a project's
-or a parent's chat, or a thread (`session::Starter`), starts work the user asked for. The chat extension's `start_session {work, instructions?,
-settings?}` sends `session_start` on the chat session's channel: `work` is `{kind: "item", item}` (a reference or
-link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is `{profile?,
-model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default: no agent
-request chooses it. The app's chat has no project and gets no tool, and a session in a worker none either
-(`not_a_starter`).
+**Agents start sessions** (`daemon/session_starts.rs`, `agent/session_starts.rs`, `session/started_by.rs`): a
+project's or a parent's chat, or any standalone session (a thread, or a session in a worker such as a Task's;
+`session::Starter::{Chat, Session}`), starts work the user asked for. The starts extension's `start_session {work,
+instructions?, settings?}` sends `session_start` on the agent session's channel: `work` is `{kind: "item", item}` (a
+reference or link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is
+`{profile?, model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default:
+no agent request chooses it. The app's chat has no project and gets no tool (`not_a_starter`).
 
 - **Resolved and checked first:** the item by the relations' record (the first prompt from its recorded kind), else
   the tracker's search (`item_not_found` otherwise); the profile or model (`settings`); where it runs (the item's
   worker, else a new one; a prompt, the project's default checkout); and the limit. Nothing is asked about a start
   that can't be made.
 - **Permission:** `[sessions.permissions] start_by_agent` (`ask` unset, `allow`, `deny`; nearest level wins; a
-  repository's committed `allow` only under trust). On `ask`, the chat's session asks (`Question::SessionStart`):
-  once, for this chat (kept by the daemon per chat until it restarts, so it outlives rotation), always in this project
-  or everywhere (saves `allow`), or deny. "For this chat" is per starter: a thread's is its own. `session_start_permission {reason}` asks the same question with no start
+  repository's committed `allow` only under trust). On `ask`, the agent's session asks (`Question::SessionStart`):
+  once, for this chat or for this session (kept by the daemon per starter until it restarts, so a chat's outlives
+  rotation), always in this project or everywhere (saves `allow`), or deny. `session_start_permission {reason}` asks
+  the same question with no start
   (no "once"), so the user grants driving up front. Only the wait for the answer is tied to the agent's connection.
-- **Created** through the route as `Caller::Agent {chat}`: the project is the chat's source (no roots check), the
-  session is standalone and listed, `started_by: chat {chat}`, and its gates are the starter's, not bounded by the
-  chat's own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
+- **Created** through the route as `Caller::Agent {starter}`: the project is the starter's project (no roots check),
+  the session is standalone and listed, `started_by: chat {chat}` or `session {session}`, and its gates are the
+  starter's choice, not bounded by its own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
   session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
-  the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports in its chat.
+  the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports to the user. Only a parent's
+  chat is a parent of what it starts; a session started by the project's chat or by another session has none.
 - **The limit:** a starter has at most its kind's `max_running` (`[chats.project]` for the project's chat and each
-  thread, `[chats.parent]`, 3) started Task sessions holding a slot; past it,
+  session, `[chats.parent]`, 3) started Task sessions holding a slot; past it,
   `limit_reached {max_running, running}`. A session for an item holds one while it isn't archived and its item's
   kept Status is before In Review (an unmapped one included); with no Status, while its entity has no pull request;
   with no entity, never (`holds_slot`). Prompts and parents don't count.
@@ -961,9 +963,9 @@ chat extension registers there:
 - **Memory:** the project's chat's (`memory_chat_of`): one memory, read and written by both. An entry a thread wrote
   cites the thread's file and turn; `chat.memory_source` finds it among the project's threads. `chat_state` answers
   the project's chat with `settings: {kind: "thread", memory}`: no stamps, carry-over, history, or safety net.
-- **Starts:** `start_session` as the project's chat: its own limit under `[chats.project] max_running` and its own
-  "for this chat" answer (`session::Starter::Thread`), recorded as `started_by: thread {session}`. What it starts has
-  no parent.
+- **Starts:** `start_session` as any session ("Agents start sessions"): its own limit under `[chats.project]
+  max_running` and its own "for this session" answer (`session::Starter::Session`), recorded as `started_by: session
+  {session}`. What it starts has no parent.
 - **Messages:** no parent, no children; it reaches the project's chat and any other agent of the project with
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
@@ -1032,7 +1034,7 @@ threads are no one's parent.
   relations record), saved when it was never opened, else the chat in the session's `started_by` when that chat is a
   parent's (`messages::StartedAs::Manager`); a parent's chat that another chat's agent started (`start_session`) has
   that chat as its parent when its item has none and the starter is a manager (`chats.started_by`, migration 14). What
-  the project's chat or a thread started has no parent. `child {item}` (a parent's chat only, `not_a_parent`
+  the project's chat or a standalone session started has no parent. `child {item}` (a parent's chat only, `not_a_parent`
   otherwise) is a child item of the chat's parent item, or the item of a session the chat started: its newest
   standalone session that isn't archived, or, for an Epic or parent Task, its chat. `child {session}` is such a
   session by key. `agent {agent}` is any agent of the sender's project by its global address (`AgentAddress`:
@@ -1251,9 +1253,10 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 `switch_session`/`new_session`/`fork`/`clone` and successful compactions, and kept current from the event stream.
 
 - **Items** (flat list, conversation order, each with a daemon-assigned `id`):
-  - `user {content, delivery?}`: pi's content (string or blocks). `delivery` (`steer`, `follow_up`) says how a message
-    from the queue ("The queue") was sent: the view tags the user message that starts after a hand-off with its lane.
-    pi persists no such mark, so it's there only for messages this view saw delivered.
+  - `user {content, delivery?, message_id?}`: pi's content (string or blocks). `delivery` (`steer`, `follow_up`) says
+    how a message from the queue ("The queue") was sent: the view tags the user message that starts after a hand-off
+    with its lane. `message_id` is the client's id of the `session.send` that started it ("Sent messages"). pi persists
+    neither, so they're there only for messages this view saw live (kept through rebuilds of the same conversation).
   - `assistant {content, streaming, stop_reason, error, model}`: pi's content blocks (`text`, `thinking`, `toolCall`).
   - `tool {call_id, message, name, kind, view?, status, preview, truncated, started_at?, duration_ms?, summary?,
     actions}`: one per tool call, `message` = the assistant item that made it. `preview` is the output's text tail (40 lines, 4 KB);
@@ -1323,7 +1326,7 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 - **State:** `status` (`idle`, `working`, `needs_input`, `stopping`), workspace, runtime, session id/file/name, `title`
   (name, else the first line of the first user message), `model` (`{provider, id, name, thinking}`: the levels it
   supports), `thinking_level`, `queue` (`{messages: [{id, lane: steer|follow_up, text, images: [{image, mime_type}],
-  state: waiting|paused|editing|sending, sendable}]}`, `sendable` when Send Now applies (the agent idle, the message waiting or paused), see "The queue"; images come by `session.image`), `run` (`{verb, doing?}`, the active verb while a run works,
+  state: waiting|paused|editing|sending, sendable, message_id?}]}`, `sendable` when Send Now applies (the agent idle, the message waiting or paused), `message_id` the `session.send` it came from, see "The queue"; images come by `session.image`), `arriving` (the `message_id`s of sends pi has or is preparing that the view doesn't show yet; left out when none, see "Sent messages"), `run` (`{verb, doing?}`, the active verb while a run works,
   the same on every client, and what it's doing now: `{type: thinking}`, `{type: writing}`, or `{type: tool, name}`,
   from the newest running call, else the streaming message's newest block), `compaction` (`{reason: manual|threshold|overflow}`, from pi's `compaction_start` until
   its `compaction_end`: the apps show it at the history's end, over the run's verb, since pi refuses a manual
@@ -1375,7 +1378,8 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   it as it was. Either way the box gets back what it had, and when the agent is idle what's next goes at once, as it
   would have when the run ended. One message at a time per session.
 - **Each message's state:** `waiting`, `paused`, `editing`, or `sending` (handed over, until its user message starts;
-  that message's item says how it was queued, `delivery`). A change to one that's gone or with pi is refused with a
+  that message's item says how it was queued, `delivery`). A message a native client sent carries that send's
+  `message_id` ("Sent messages"). A change to one that's gone or with pi is refused with a
   code: `already_sent`, `sending`, `being_edited`, `other_editing`.
 - **Attached clients (pi.nvim)** get the queue as pi's `queue_update` records, made by the daemon whenever it changes
   and kept in the replay; pi's own `queue_update`s are dropped. Their `clear_queue` is answered by the daemon with
@@ -1384,6 +1388,27 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   own doesn't. An extension's queued custom messages (`sendMessage` with `deliverAs`) still go through pi's queue.
 - **Other agents' messages** wait in the state database, not here, and go at a boundary where the user's queue has
   nothing to hand over ("Messages between agents").
+
+#### Sent messages
+
+A client draws a sent message where it will land, until the view shows it there, so nothing moves when it arrives
+("Lost replies" for the outbox). pi answers `prompt` before the events it causes, and the queue extension's `add`
+reaches the daemon in no set order with that answer (`docs/pi-findings.md`), so the `session.send` reply alone can't say
+whether the view shows the message yet. The session tracks each send from the moment it writes it to pi
+(`cli/src/session/arrivals.rs`):
+
+- It **lands** at the first live user message, or the first queue `add`, whose text matches it (the same text, the text
+  with pi's image hints after a blank line, or any text for a `/` command, which pi expands). That user item or queue
+  entry carries its `message_id`.
+- Until then the state lists it in `arriving`. It leaves without landing when pi refuses it, when pi answers `handled`
+  while no run may be active (an extension command ran), when the run it started settles without it, or, answered
+  `handled` during a run (taken by the queue extension, or a command), at the queue's second turn or run-end boundary
+  after it, or the settled one. A run may be active from pi's `started` answer to any prompt, before its `agent_start`
+  arrives. A conversation change forgets them.
+- The `session.send` reply carries the view's point (`view`, `seq`) once the state shows the send (arriving, or
+  landed). A client keeps the message until its view has its tagged item or queue entry, or reached that point without
+  listing it, or is another view. The view's changes can reach the client before the reply: a message its view shows
+  is never drawn as pending, even while it waits for its reply.
 
 ### The `view` protocol
 
@@ -1404,8 +1429,9 @@ arrive out of request order.
 | --- | --- |
 | `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
-| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; or, for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` and `choice_list` with `options`, `map` with `values`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `settings_error` |
+| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.skip`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`; a choice or a value is `{name, description?}`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section |
+| `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "rename", to}` (a map key or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
 | `workspaces.tree` | `{roots, truncated}`; see "Workspace roots" |
 | `tracker.issues {workspace, list: "priority" \| "recent"}` | `{state: "workflows_off", path}`, `{state: "no_tracker", reason: "absent" \| "disabled", path?}`, or `{state: "ready", provider?, items, problems?}`, items (`id`, `reference?`, `title`, `url`, `kind` (`epic`, `task`, `pull_request`, `unclassified`), `status` (`{state: "set", name, lifecycle?}` or `{state: "unset"}`), `priority?`, `created_at`, `prompt`); see "Tracker issues" and "Projects". `workspace` is checked as for `session.create` |
@@ -1440,7 +1466,7 @@ arrive out of request order.
 | `session.file_review {session, dialog}` | `{path, language?, diff}`: a pending file review's diff, highlighted. `diff` is `{kind: "files", lines}` (each `{kind: "same", old, new, runs}`, `{kind: "removed", old, runs}`, `{kind: "added", new, runs}`, or `{kind: "gap", lines}`) or `{kind: "hunks", hunks: [{removed, added}]}`, each side `{lines}`. Refused when the dialog isn't pending or isn't a file review. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as `session.file_review`: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
 | `code.highlight {language?, code}` | `{language?, lines}`: `code` as lines of runs `{text, meaning?}`; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
-| `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"). `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
+| `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"), and what it becomes carries it (see "Sent messages"). The reply adds `view` and `seq`: the view's point whose state shows the message. `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
 | `session.abort {session}` | `{}` |
 | `queue.remove {session, message}`, `queue.switch {session, message}`, `queue.send {session, message}` | `{}`, or `{refused: {code}, message}` when it can't (`already_sent`, `sending`, `being_edited`). Switch moves it to the other lane's end; send sends it now, only while the agent is idle (a run of its own, which releases what an abort kept); while it works it's refused (`agent_working`), since the message goes at its boundary anyway. See "The queue" |
 | `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | `{draft}`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes); `null` when empty. `{refused: {code}, message}` as above, or `other_editing` |
@@ -1493,7 +1519,8 @@ title; a parent with no chat yet gets a header with its kind, title, and referen
 turning with a small rounded corner into that child's first line (a nested group's head, for a nested group); no
 frame, no fill. Each item of a group is a list row of its own (`GroupedSessions.lines`, `GroupLine`): indented by its
 depth, each row draws its slice of the hairlines (`GroupRails`), so a nested card has its own context menu, swipe
-actions, and selection, as a top-level card has. Groups mirror the work as a tree: a parent Task under an Epic is its own
+actions, and selection, as a top-level card has. A group's rows sit 4 pt apart, closer than the 8 pt between ordinary
+rows; its last row (`GroupLine.closesGroup`) is spaced from what follows as any other row. Groups mirror the work as a tree: a parent Task under an Epic is its own
 group nested in the Epic's, so every session appears once. The daemon decides the groups and sends them with the list
 (`groups`, `session/groups.rs`): from each project's work relations (`State::parents`: started Epics and parent Tasks
 with their children's items in plan order, planned and started) and the parents' chats; a session goes to its nearest
@@ -1956,12 +1983,15 @@ tap on the line), and "Connected" shows for 2 s after a problem. A tap on the ch
 attempt and its error, when the next try is, what waits on this device, and Reconnect now (`wake(.user)`). A Mac host's
 words name its daemon ("Daemon not running · retrying in 8 s"), and it never shows no network.
 
-A box shows its session's unsent messages (not the queue: those the host has) in a tray at its top, "Not sent" while
-the link is down, "Sending" while it goes, or refused with the reason; once the host has one, it shows in the
-conversation. Edit takes one back into the empty box, with its images (still in its draft), and Delete drops it with
-them; both only for a message the host can't have: never written to a connection (recorded on the device before each
-write), or refused. One whose send went out and whose reply was lost goes again. A box's refusals and "Updated from
-another device" float just above it, over the conversation, instead of in its controls row.
+A sent message shows at once where it will land in the conversation, as the card it becomes, dimmed: the next user
+message when the agent was idle as it was sent, else the next card under "Queued". Its header has a spinner while it
+goes, "Not sent" while the link is down, or "Refused" with the reason under its text. It stays, also after the host
+took it, until the conversation shows the item or queue entry it became ("Sent messages"), which takes its place with
+no change in height. Its menu (and the Mac's right-click) has Edit, which takes it back into the empty box with its
+images (still in its draft), Delete, which drops it with them, and Retry for a refused one: Edit and Delete only for a
+message the host can't have, never written to a connection (recorded on the device before each write), or refused. One
+whose send went out and whose reply was lost says it may have reached the agent, and goes again. A box's refusals and
+"Updated from another device" float just above it, over the conversation, instead of in its controls row.
 
 What the host hasn't confirmed is one queue in the store (`Sessions/UnsentWork.swift`), in the order the user made it:
 messages, images added to or removed from a box, and a box's text (the last save of each). It's delivered oldest
@@ -2146,7 +2176,9 @@ with each setting, and the ordered section list with each section's group and it
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
 and sections are **App:** General, Connection, Theme, Workspace, Keyboard; **Agents:** Sessions, Chats, Sandbox,
-Workers; **System:** Integrations, Pi, Logging. Every section shows on every device, and any client can change the
+Workers; **System:** Integrations, Pi, Logging. Every section shows on every device but Keyboard, which the iPhone
+leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
+bundles each device's list for before a host answers), and any client can change the
 host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a
 device's host address), and a section without its own design yet shows its settings as generic rows by subsection.
 
@@ -2160,8 +2192,26 @@ applies (`SettingReach`). A host or project setting is Shared (globe, the file d
 values other devices set, each removable. A setting no file sets offers no move. Keyboard edits its whole keymap for
 all devices or this one.
 
+Lists and maps are edited as rows (`PitonListEditor`, `PitonMapEditor`): a header row with the setting's title and Add
+at its trailing end, then the entries on a panel of their own under it, each with its remove button. Add, Remove, and
+Keyboard's Reset are one row action (`PitonRowAction`: a dim filled square symbol that fills its square, no hover
+effect; Add `plus.square.fill`, Remove `xmark.square.fill`, Reset `arrow.counterclockwise.square.fill`, a draft's
+Confirm `checkmark.square.fill`). A map row edits its key in place and chooses its value from a select whose
+options say what each does; a new rule is drafted whole (its key and its value) and saved only when committed, so
+nothing is written with a value the user didn't choose. A select opens on the side of its control with more room. A value the global `config.toml` and `config.local.toml` merge entry by entry (the
+`[sandbox]` maps, `presets`, `workers.skip`) has a row per entry and file, each with its own Shared or Local scope, and
+every change writes only that entry, in the file that holds it (`settings.entry`), so one file's entries are never
+copied into the other and a removed entry doesn't stay in effect from the other file. A key in both files is two rows,
+together: the local one in effect, the shared one muted as overridden. A preset in both files is one preset whose
+options come from the nearer file that sets each, so a row's option select shows what it sets or the value in effect
+("Not Set: Keychain from Shared"), and only the options the local row sets mark the shared row's as overridden. Add
+Preset opens a searchable menu of the presets in neither file, each described by the daemon with its options. A list
+the files replace whole (`roots`, `pi.args`) keeps its one scope and saves the whole list. An unset sandbox switch shows
+what sessions get from the global profile and presets (the same decision a launch makes), not off. Settings edits the
+global files only; a project's own files aren't edited from it.
+
 Only the container differs. The Mac has a Settings window (⌘,, also in the menu bar item) that follows System
-Settings' geometry: a fixed width (715 pt, sidebar 215 pt) and resizable height, and Esc closes it, after anything
+Settings' sidebar (215 pt) in a wider fixed width (860 pt, for rows with controls beside their labels) and a resizable height from 800 pt, and Esc closes it, after anything
 inside that uses Esc first (a search field, an open select). Its sidebar lists the sections under their groups, the
 selected one with its subsections under it: a click scrolls the page there, scrolling moves the highlight, and ↑ ↓
 move between sections. The phone has a Settings tab next to Sessions: the sections as rows under their groups, each
@@ -2293,7 +2343,7 @@ and controls `control.<part or state>.<property>`
   (the original near-black #0B0C0E / #111316 / #171A1D), both dark, and Light: near-black ink #14171A on a cool gray
   canvas #E8EBEE with lighter panels, the accent and status colors deepened to about 5:1 against the canvas (cyan
   #006E86), white text on an accent fill, and no glow on status dots. With no choice the apps follow the system:
-  Light, or Graphite. Its corners are rounded: 4 pt on controls, overlays, and panels (`chamfer` brings back
+  Light, or Graphite. Its corners are rounded: 5 pt on controls, overlays, and panels (`chamfer` brings back
   the cut-corner look, cut 6, 8, and 9 pt).
 - **Choosing** (`config.client.toml` `[appearance]`, each per device): `theme`, `mode` (`system`, `light`, `dark`),
   and `light_palette` / `dark_palette` (unset: the theme's default). A theme with palettes of one appearance only uses
@@ -2368,7 +2418,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **The keymap is blocks.** `Keymap.defaults` is one list of blocks in Swift; the user's `[[keyboard.shortcuts]]`
   blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) follow it. A block
   has an optional `context` (an array of names, matching when each is on the focus path in order; absent: the
-  window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), an optional `override = true`, and `bindings`
+  window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), and `bindings`
   from a key sequence to an action's name or `false` (off), or, where rows come in kinds, a table from kind to either.
   A plain name of a row action binds the kinds it has. Several keys may run one action. Conditions beyond
   context and device (Zed's expressions) will be block fields.
@@ -2376,7 +2426,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
-  current project ⇧⌘N and ⌃⇧N, Stop Session ⇧⌘⌫ (the active session: the
+  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
   one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
   Piton's Chat ⇧⌘J, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Parent's Chat have no key:
   the chat's menu and the palette run them, and the app's chat binds Parent's Chat when the user asks); in
@@ -2408,23 +2458,31 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Sequences:** a prefix waits without a timeout, with "⌘J …" at the bottom of the window; Esc, a key that matches
   nothing, or a focus change cancels, and that key is dropped (`SequenceMatcher`).
 - **Dispatch:** on the Mac a key monitor per window asks the keymap first and lets only unbound keys through to the
-  menus and the focused view, so a context's `false` or override always wins over a menu's shortcut. On iOS the
+  menus and the focused view, so a context's `false` or its own binding always wins over a menu's shortcut. On iOS the
   window registers hidden shortcuts for the active first chords (a plain key only while its context has focus), and
   while a sequence is pending an invisible view takes first responder so typing can't reach the composer.
 - **Issues,** shown in Settings: a binding outside its action's context or kinds, one whose first chord is the system's,
   a first key a focused field uses (`FieldUse`: one without ⌘, ⌃, or ⌥ that types, edits (⌫, ⌦, ⇧↩), moves (the
   arrows, Home, End, Page keys), or closes (Esc), in a context that holds text; ↩, ⇥, and function keys are free, and
   a key that moves, edits, or closes may go to an action that gives it back when it can't run), or a sequence that's
-  both bound and the prefix of another active binding isn't bound. Settings says which of them it is. A user binding that takes a key an earlier layer gives another
-  action still applies, with a warning unless its block says `override = true`.
-- **Who owns a chord** (`ClientDevice.owner(of:)`): the system's (⌘Tab, ⌘Space, screenshots, ⌃ + arrows on the Mac)
-  reach no app, so a binding on one isn't bound. The standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
+  both bound and the prefix of another active binding isn't bound. Settings says which of them it is.
+- **Conflicts and shadowing** (`KeymapShortcuts`): a conflict is two actions on one sequence in one context and device
+  level, at least one the user's (the later block wins), or a sequence that starts another (the deeper or later one
+  is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
+  binding in a context over another action's sequence outside it is shadowing, which is what contexts are for (the
+  floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
+  default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
+  checks every path and kind).
+- **Who owns a chord** (`ClientDevice.owner(of:)`): on the Mac no chord is the system's. A shortcut macOS or another
+  app holds (⌘Tab, Spotlight, screenshots, Mission Control, a launcher's hotkey) never reaches the app, so the
+  recorder can't catch it; a key that reaches the recorder is free, whatever macOS's defaults are, and is saved. The
+  standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
   the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
   sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
   removing it gives the key back. Open Gates' default, ⇧⌘G, takes Find Previous (Piton has no Find). The window's
   own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
-  iOS, where the window's shortcuts are registered with the system, text editing's keys stay the system's. Shortcuts
-  the user defined in System Settings aren't read.
+  iOS, where the window's shortcuts are registered with the system, ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and text
+  editing's keys stay the system's, so a binding on one isn't bound. System Settings' shortcuts aren't read.
 - **Command palette** (⌘P; a toolbar button on iOS): a picker over what can run on the focus path it was opened
   from, each action a row with every shortcut it has there as keycaps; ↩ (`command_palette.run_command`) runs it.
 - **Pickers** (`PitonPicker`, its state `PickerModel` in PitonKit): a search field over sectioned two-line rows,
@@ -2448,17 +2506,53 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   joins the same way.
 - **Menus** show each action's first single-chord shortcut on the focused path, recomputed as focus moves; on iPadOS
   they're what the ⌘-hold overlay lists. The palette and Settings show sequences too.
-- **Settings > Keyboard:** each action with its shortcuts as fields, grouped by context, with their issues, and an
-  empty field to add one. "Applies to" picks the devices edits target. Click a field and type: each key is a chord,
-  and a short pause saves the sequence (Esc cancels, ⌫ removes); the app's shortcuts are suspended meanwhile. A new
-  shortcut is checked for every device the target covers: a conflict (the same sequence, or a prefix of it either way,
-  for another action in an overlapping context) is refused, naming the other action. Removing (×) deletes the key
-  from Settings' own block, or writes `false` in the binding's own context for devices at least as specific as its
-  block's, so the `false` wins. Reset (↺) removes the action's keys and `false`s from Settings' blocks. A row action's
-  key is written for its kinds: Settings works out the key's whole new value (keeping the other kinds' entries, a
-  plain name when that alone says it), and a shortcut bound for one of several kinds says which. Edits go through `keyboard.edit`, which changes
-  the last block with exactly that context and device and no `override` (or appends one) and leaves the user's other
-  blocks and comments as written.
+- **Settings > Keyboard** (`KeyboardSettings`, `KeyboardRow`; the Mac's and the iPad's): one list of every action on this device, grouped by
+  context (the page's subsections), under a head of two rows: the search, then the filter chips (All, Conflicts
+  with a count, Changed) at the start and the scope switch (All Devices, or This Mac, iPad, or iPhone) at the end. The search (`KeymapSearch`) takes name words and
+  key terms: modifier words (`cmd`, `shift`, `opt`, `alt`, `ctrl`), `enter`, `esc`, symbols (`⇧⌘`, `⌘R`), and a key
+  named right after one (`opt w`); every name word must be in the title and, with key terms, one shortcut must have
+  them all. Each shortcut is a field at the row's trailing edge with + to add one on the last line, and one row action
+  by its state (`ShortcutState`, against `Keymap.defaults`): an untouched default × (turns it off), a turned-off
+  default an empty field and ↺, one the user added ×, a changed default (one added beside a turned-off default of the
+  same action and context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
+  Reset's tooltip names the default. A click on a field or + opens a bubble above it, centered, with an arrow pointing
+  at it (below when there's no room above), as Raycast's recorder (`PitonShortcutRecorder`, its keys
+  `ShortcutRecorder`): a stage with the keys typed as large keycaps (up to three chords in a sequence) and one line on
+  what they'd do when that's worth saying; before any key, the stage cycles through examples that teach the rules, each
+  a sentence around its keys ("Press ⌘ K / for a single key"; a combination, a sequence, ⌫ taking back a key).
+  Keycaps are a step over the raised surface, without an outline, with tertiary text (`keycap.*` tokens); on an
+  overlay (a picker's footer, a menu, the palette), which is lighter, a tint of the foreground with secondary text
+  (`keycap.overlay.background`, `keycap.overlay.text.color`), so they stay visible there; and a
+  sequence's steps have a dim arrow between them, here and wherever shortcuts show; as in the system's grouped lists, a
+  settings panel, a field, a keycap, a menu, and the palette or a picker read by their fills: each one's outline token
+  defaults to its own fill (`section.border.color`, `field.border.color`, `field.raised.border.color`,
+  `keycap.border.color`, `menu.border.color`, `overlay.border.color`), so it shows none until a theme sets a color.
+  Fills are relative to what they sit on: a field on the page is a step up from it (`field.background`), one on a
+  raised panel a step down into it (`field.raised.background`), as the Environment widget's boxes in their card. A
+  panel's rows, a widget's, a menu's groups, and a picker's footer are split by the fainter `color.separator`. A toggle
+  in the bubble's top-right corner (`ellipsis.rectangle`) records ↩, Esc, ⌘W, and ⌫ as keys from then on, at any
+  point in a sequence. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
+  role's tint and the theme's shape (as the connection's status chip), over the stage's lower edge, so neither the
+  keys nor the bubble move. The bubble is 360 pt wide and widens only when its footer or that message needs more; a
+  line short of both edges, as a widget's, separates its footer; its outline is
+  `menu.border.color`, its own fill by default. The footer has the context over the action's name on the left, and on the right
+  "Cancel Esc" first, then what the keys do ("Save ↩", "Swap ⌘↩", "Replace ⌥↩"); the bubble's controls, and the rows' × and ↺ (neutral; a changed default's ↺ says how to
+  delete it instead), show a fill under the pointer. The field keeps its shortcut until the bubble saves, and the app's shortcuts are suspended
+  meanwhile. ↩ saves, Esc and ⌘W cancel, as does a click outside, and a plain ⌫ takes back the last key (⌫ with a
+  modifier is a key; deleting a shortcut is the row's ×). A key the system or a focused field takes is refused in the bubble, saying
+  why. A key another action has in that context, or a sequence one starts, turns the bubble into the question: Swap
+  (⌘↩, offered with one other action, a shortcut being replaced, and no new conflict for the other action) or Replace
+  (⌥↩). Another action's key only outside the context is shadowing: the bubble notes it, and ↩ saves. While the toggle
+  is on, the footer's buttons save and close. Reset asks in a dialog when its
+  default is another action's now. A conflict in the file shows on its keys and under the winning row, with Swap
+  (when the winner is a changed default) and Replace. Every operation is planned in PitonKit (`KeymapEditor`) as
+  assignments (a sequence at a context, for some kinds, runs an action, nothing, or what the defaults give), each one
+  removing the sequence from the user's blocks at exactly that context within the scope and, when that's not enough,
+  writing it in the last block with that context and the scope's device. The plan is simulated and checked on every
+  device the scope covers before it's sent, and the conflict it resolves must be gone. `keyboard.edit` takes the
+  plan's block edits, each to `last` (that block, appended when there's none) or `{at: index}` (a block the user wrote,
+  which must still have that context and device, else the edit fails and Settings asks to try again), applied in one
+  write that leaves every other block and comment as written.
 
 The independent collector uses Apple's paired-device file service, not Piton's WebSocket: it can retrieve logs of a
 failed Piton connection when CoreDevice can still reach the phone. At Info it makes no device calls. It
@@ -2716,7 +2810,7 @@ app leaves the foreground (iOS, in a background task) or quits (the Mac app wait
 main thread, and the newest always wins. Answered entries leave the file, and an empty queue removes the folder. A
 file that doesn't decode or has another version is moved aside with its images, and the app starts with none. There's
 no host check: session keys are never reused, so a kept message for a session the host doesn't have is refused and
-stays in its box's tray, not sent, for Retry or Delete.
+stays in its conversation, refused, for Retry or Delete.
 
 #### A new or second Mac
 

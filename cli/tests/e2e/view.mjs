@@ -1934,6 +1934,48 @@ const tests = {
         },
     },
 
+    "a send is tagged with its message_id where it lands: its user item, or its queue entry": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            await c.req("sessions.subscribe");
+            const key = await settled(c, ctx.ws);
+            const state = () => c.model(key).state;
+            const tagged = (id) => c.model(key).items.some((i) => i.type === "user" && i.message_id === id);
+
+            // Idle: it starts a run, and its user item carries its id. The reply's point is the view's, and the state the
+            // client has at that point shows the send: arriving, or landed.
+            const first = await c.req("session.send", { session: key, message_id: "t-run", text: "slow 60" });
+            const snapshot = c.lines.find((m) => m.type === "snapshot" && m.session === key);
+            assert.equal(first.view, snapshot.view, JSON.stringify(first));
+            await c.wait(() => c.lines.some((m) => m.session === key && m.seq === first.seq));
+            const upTo = c.lines.filter((m) => m.session === key && (m.type !== "change" || m.seq <= first.seq));
+            const shown = upTo.some((m) => m.type === "change" && m.change.item?.message_id === "t-run");
+            const stateAt = upTo.findLast((m) => m.type === "snapshot" || m.change?.op === "state");
+            const arriving = (stateAt.state ?? stateAt.change.state).arriving ?? [];
+            assert.ok(shown || arriving.includes("t-run"), JSON.stringify({ first, arriving }));
+            await c.wait(() => tagged("t-run"), 20000);
+            await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+
+            // During the run: queued, and its queue entry carries its id; nothing is left arriving.
+            await c.req("session.send", { session: key, message_id: "t-queued", text: "later", mode: "follow_up" });
+            await c.wait(() => state()?.queue?.messages?.some((m) => m.message_id === "t-queued"));
+            await c.wait(() => (state()?.arriving ?? []).length === 0);
+            // Delivered from the queue: the hand-off's item isn't the send's (the queue entry was).
+            await c.wait(() => state()?.status === "idle" && (state()?.queue?.messages ?? []).length === 0, 30000);
+
+            // Two sends back to back: the second is taken by the queue extension before the first's run is seen to
+            // start, and still lands as its queue entry, never dropped meanwhile.
+            const a = c.req("session.send", { session: key, message_id: "t-a", text: "slow 60" });
+            const b = c.req("session.send", { session: key, message_id: "t-b", text: "second" });
+            await Promise.all([a, b]);
+            await c.wait(() => tagged("t-a"), 20000);
+            await c.wait(() => tagged("t-b") || state()?.queue?.messages?.some((m) => m.message_id === "t-b"), 20000);
+            await c.wait(() => state()?.status === "idle" && (state()?.arriving ?? []).length === 0, 30000);
+            c.close();
+        },
+    },
+
     "workspaces: without roots, the apps can't browse or start sessions": {
         setup: { roots: false },
         async run(ctx) {

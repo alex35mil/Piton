@@ -32,16 +32,6 @@ struct QueueEditing {
     let cancel: () -> Void
 }
 
-/// A live session's messages the host doesn't have yet, shown in its box (`UnsentTray`): Edit takes one back into the
-/// box, Delete drops it.
-struct UnsentMessages {
-    let messages: [Store.Outgoing]
-    let edit: (Store.Outgoing) -> Void
-    let delete: (Store.Outgoing) -> Void
-
-    static var none: UnsentMessages { UnsentMessages(messages: [], edit: { _ in }, delete: { _ in }) }
-}
-
 /// What a box says over the conversation, just above it.
 enum BoxNote: Equatable {
     /// The host or the box refused a change (an image, the text).
@@ -105,7 +95,6 @@ struct PromptBox<Leading: View>: View {
     let placeholder: String
     var state: PromptState = .enabled
     let send: PromptSend
-    var unsent: UnsentMessages = .none
     @ViewBuilder let leading: () -> Leading
     /// The note the user closed: hidden until another one shows.
     @State private var closedNote: BoxNote?
@@ -134,7 +123,7 @@ struct PromptBox<Leading: View>: View {
 
     init(
         store: Store, draft: PromptDraft, images: DraftImages, placeholder: String, state: PromptState = .enabled,
-        send: PromptSend, unsent: UnsentMessages = .none, @ViewBuilder leading: @escaping () -> Leading
+        send: PromptSend, @ViewBuilder leading: @escaping () -> Leading
     ) {
         self.store = store
         self.draft = draft
@@ -142,19 +131,12 @@ struct PromptBox<Leading: View>: View {
         self.placeholder = placeholder
         self.state = state
         self.send = send
-        self.unsent = unsent
         self.leading = leading
         _library = State(initialValue: ImageLibrary(store: store))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.length("prompt.gap")) {
-            if !unsent.messages.isEmpty {
-                UnsentTray(
-                    store: store, messages: unsent.messages, edit: takesBack ? unsent.edit : nil,
-                    delete: unsent.delete)
-                PitonDivider()
-            }
             if case .live(_, _, _, let editing?, _) = send {
                 EditingBar(editing: editing)
             }
@@ -415,15 +397,6 @@ struct PromptBox<Leading: View>: View {
                         if !Task.isCancelled { closedNote = note }
                     }
                 }
-        }
-    }
-
-    /// An unsent message can come back into the box (Edit) only while it holds nothing that it would replace.
-    private var takesBack: Bool {
-        guard state == .enabled, draft.text.isEmpty, images.isEmpty else { return false }
-        switch send {
-        case .live(_, _, _, nil, _): return true
-        case .live, .first: return false
         }
     }
 

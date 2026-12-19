@@ -166,7 +166,7 @@ impl Daemon {
     }
 
     /// Session `key`'s parent's chat: its item's parent entity's (saved when it has none yet), else the parent's chat
-    /// that started it. The project's chat and threads are no one's parent.
+    /// that started it. The project's chat and standalone sessions are no one's parent.
     fn parent_of(&self, key: SessionKey) -> Result<Recipient, MessageRefusal> {
         let record = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
         let (item, started_by) = match record.owner {
@@ -191,7 +191,7 @@ impl Daemon {
         };
         let starter = match started_by {
             session::StartedBy::User => messages::StartedAs::User,
-            session::StartedBy::Thread { .. } => messages::StartedAs::Agent,
+            session::StartedBy::Session { .. } => messages::StartedAs::Agent,
             session::StartedBy::Chat { chat } => match self.chat(chat).map(|c| c.scope) {
                 Ok(ChatScope::Parent { .. }) => messages::StartedAs::Manager { chat },
                 Ok(ChatScope::App | ChatScope::Project { .. }) => messages::StartedAs::Agent,

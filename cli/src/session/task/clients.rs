@@ -141,7 +141,9 @@ impl SessionTask {
                     None => {}
                 }
                 // The box held a queued message: it's saved as edited, in its place and lane, whichever key sent it.
-                if let Some(data) = self.send_edited(&text, &images) {
+                if let Some(mut data) = self.send_edited(&text, &images) {
+                    // The state with the edit is published: the reply's point has it.
+                    with_point(&mut data, self.view.point());
                     self.remember_sent(message, Sent::Accepted(data.clone()));
                     let _ = reply.send(Ok(data));
                     return;
@@ -153,11 +155,14 @@ impl SessionTask {
                     SendMode::Prompt | SendMode::FollowUp => "followUp",
                     SendMode::Steer => "steer",
                 };
-                let mut rpc = json!({"type": "prompt", "message": text, "streamingBehavior": behavior});
+                let mut rpc = json!({"type": "prompt", "message": text.clone(), "streamingBehavior": behavior});
                 if !images.is_empty() {
                     rpc["images"] = Value::Array(images);
                 }
                 self.user_sent();
+                // On its way into the view until it shows there (`arrivals.rs`); the state lists it before any reply.
+                self.view.arrivals_mut().written(message.clone(), text);
+                self.publish_view_state();
                 self.remember_sent(message.clone(), Sent::Waiting(vec![reply]));
                 let command = command_type(rpc.as_object().expect("an object"));
                 (rpc, Pending::Send { command, message })
@@ -248,8 +253,16 @@ impl SessionTask {
         }
     }
 
-    /// pi answered a native client's message: reply to every send of it, and remember an accepted one for repeats.
-    pub(super) fn answer_sent(&mut self, message: &str, result: Result<Value, String>) {
+    /// pi answered a native client's message: reply to every send of it, and remember an accepted one for repeats. The
+    /// state that answer leaves (the send still arriving, or gone) is published first, and the reply carries its point,
+    /// so a client whose copy reached it knows whether the message still comes.
+    pub(super) fn answer_sent(&mut self, message: &str, mut result: Result<Value, String>) {
+        if self.view.arrivals_mut().answered(message, Answer::of(&result)) {
+            self.publish_view_state();
+        }
+        if let Ok(data) = &mut result {
+            with_point(data, self.view.point());
+        }
         let waiting = match self.sent.remove(message) {
             Some(Sent::Waiting(replies)) => replies,
             Some(Sent::Accepted(_)) | None => Vec::new(),
@@ -362,5 +375,12 @@ impl SessionTask {
         for tx in self.clients.values() {
             let _ = tx.send(Frame::Record(record.clone()));
         }
+    }
+}
+
+/// A `session.send` reply's data with the view's point (`view`, `seq`) added: the state at that point shows the send.
+fn with_point(data: &mut Value, point: Value) {
+    if let (Value::Object(data), Value::Object(point)) = (data, point) {
+        data.extend(point);
     }
 }

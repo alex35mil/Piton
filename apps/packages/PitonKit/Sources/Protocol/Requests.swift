@@ -11,9 +11,12 @@ public enum Request: Sendable, Hashable {
     /// Changes one setting of `scope`; `value: .null` returns it to the default (for a client setting, removes the
     /// section). `target` is a file for host and project settings, a device section for client ones.
     case settingsSet(scope: SettingScope, key: String, value: JSON, target: SettingTarget)
-    /// Changes bindings in the client file's block for `context` and `device` (the last with exactly those and no
-    /// `override`, or a new one; with `newBlock`, always a new one at the end).
-    case keyboardEdit(context: [KeymapContext], device: BlockDevice?, newBlock: Bool, changes: [KeymapChange])
+    /// Changes one entry of a per-entry setting (a map, the presets, `workers.skip`), in the file `file` names only.
+    case settingsEntry(
+        scope: SettingScope, key: String, entry: String, file: SettingPlacement, change: SettingEntryChange)
+    /// Changes bindings in the client file's keymap blocks, in one write: each edit to the last block with its context
+    /// and device (appended when there's none), or to the block at an index.
+    case keyboardEdit([KeymapBlockEdit])
     /// Switches host logging until the policy expires or the daemon restarts.
     case daemonLogging(LoggingPolicy)
     /// Every project under the daemon's roots, in their folders.
@@ -130,7 +133,8 @@ public enum Request: Sendable, Hashable {
     var hasLargeReply: Bool {
         switch self {
         case .sessionImage, .draftImage: true
-        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .keyboardEdit, .daemonLogging,
+        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
+            .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
@@ -167,27 +171,53 @@ public enum Request: Sendable, Hashable {
             case .file(let local): if let local { fields["local"] = .bool(local) }
             case .section(let section): fields["section"] = .string(section.rawValue)
             }
-        case .keyboardEdit(let context, let device, let newBlock, let changes):
+        case .settingsEntry(let scope, let key, let entry, let file, let change):
+            fields["type"] = .string("settings.entry")
+            fields["scope"] = .string(scope.rawValue)
+            fields["key"] = .string(key)
+            fields["entry"] = .string(entry)
+            fields["file"] = .string(file.rawValue)
+            fields["change"] =
+                switch change {
+                case .set(let value): .object(["kind": .string("set"), "value": value])
+                case .rename(let to): .object(["kind": .string("rename"), "to": .string(to)])
+                case .remove: .object(["kind": .string("remove")])
+                case .move: .object(["kind": .string("move")])
+                }
+        case .keyboardEdit(let edits):
             fields["type"] = .string("keyboard.edit")
-            fields["context"] = .array(context.map { .string($0.rawValue) })
-            if let device { fields["device"] = .string(device.rawValue) }
-            if newBlock { fields["new_block"] = .bool(true) }
-            fields["changes"] = .array(
-                changes.map { change in
+            fields["edits"] = .array(
+                edits.map { edit in
                     func json(_ action: KeyAction) -> JSON {
                         switch action {
                         case .action(let action): .string(action.rawValue)
                         case .off: .bool(false)
                         }
                     }
-                    let binding: JSON =
-                        switch change.value {
-                        case .some(.every(let action)): json(action)
-                        case .some(.perKind(let kinds)):
-                            .object(Dictionary(uniqueKeysWithValues: kinds.map { ($0.key.rawValue, json($0.value)) }))
-                        case nil: .null
-                        }
-                    return .object(["sequence": .string(change.sequence.description), "binding": binding])
+                    var object: [String: JSON] = [
+                        "context": .array(edit.context.map { .string($0.rawValue) }),
+                        "block": {
+                            switch edit.target {
+                            case .last: .string("last")
+                            case .at(let index): .object(["at": .integer(Int64(index))])
+                            }
+                        }(),
+                        "changes": .array(
+                            edit.changes.map { change in
+                                let binding: JSON =
+                                    switch change.value {
+                                    case .some(.every(let action)): json(action)
+                                    case .some(.perKind(let kinds)):
+                                        .object(
+                                            Dictionary(
+                                                uniqueKeysWithValues: kinds.map { ($0.key.rawValue, json($0.value)) }))
+                                    case nil: .null
+                                    }
+                                return .object(["sequence": .string(change.sequence.description), "binding": binding])
+                            }),
+                    ]
+                    if let device = edit.device { object["device"] = .string(device.rawValue) }
+                    return .object(object)
                 })
         case .daemonLogging(let policy):
             fields["type"] = .string("daemon.logging")

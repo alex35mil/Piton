@@ -225,7 +225,9 @@ public struct MemoryExchange: Codable, Sendable, Hashable {
 
 /// What `chat.send` answers: the session it went to, or the project's trust question first (the first message only).
 public enum ChatSent: Decodable, Sendable, Hashable {
-    case session(SessionKey)
+    /// `at` is the point of the session's view whose state shows the message (`SentMessage.delivered`); nil when the
+    /// message created the chat's session (its first prompt, not a send).
+    case session(SessionKey, at: ResumePoint?)
     case trustNeeded(TrustNeeded)
 
     private enum Keys: String, CodingKey {
@@ -238,7 +240,7 @@ public enum ChatSent: Decodable, Sendable, Hashable {
         if let needed = try c.decodeIfPresent(TrustNeeded.self, forKey: .trustNeeded) {
             self = .trustNeeded(needed)
         } else {
-            self = .session(try c.decode(SessionKey.self, forKey: .session))
+            self = .session(try c.decode(SessionKey.self, forKey: .session), at: nil)
         }
     }
 }

@@ -175,6 +175,9 @@ impl Held {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedMessage {
     pub id: MessageId,
+    /// The client's id of the send it came from (`session.send`'s `message_id`), when the view saw that send land here
+    /// (`super::arrivals`).
+    pub message_id: Option<String>,
     pub lane: Lane,
     pub text: String,
     pub images: Vec<QueuedImage>,
@@ -266,14 +269,16 @@ pub struct MessageQueue {
 }
 
 impl MessageQueue {
-    /// A message pi would have queued: `images` are its images, each with the id the view serves it under. A new message
-    /// is a send: it resumes what an abort kept.
-    pub fn add(&mut self, lane: Lane, text: String, images: Vec<QueuedImage>) -> MessageId {
+    /// A message pi would have queued: `images` are its images, each with the id the view serves it under, and
+    /// `message_id` the client's send it came from, when the view knows it. A new message is a send: it resumes what an
+    /// abort kept.
+    pub fn add(&mut self, lane: Lane, text: String, images: Vec<QueuedImage>, message_id: Option<String>) -> MessageId {
         self.resume();
         self.next_id += 1;
         let id = self.next_id;
         self.messages.push(QueuedMessage {
             id,
+            message_id,
             lane,
             text,
             images,
@@ -546,12 +551,7 @@ impl MessageQueue {
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let matches = text == merged
-            || text
-                .strip_prefix(merged.as_str())
-                .is_some_and(|rest| rest.starts_with("\n\n"))
-            || merged.starts_with('/');
-        if !matches {
+        if !matches_sent(&merged, text) {
             return None;
         }
         let lane = first.lane;
@@ -586,6 +586,7 @@ impl MessageQueue {
                 .iter()
                 .map(|m| QueueEntry {
                     id: m.id,
+                    message_id: m.message_id.clone(),
                     lane: m.lane,
                     text: m.text.clone(),
                     images: m
@@ -621,6 +622,16 @@ impl MessageQueue {
     }
 }
 
+/// Whether pi's user message `delivered` (as the user typed it) is the message sent as `sent`: the same text, the text
+/// followed by pi's image hints after a blank line, or anything for a `/` command, which pi expands.
+pub fn matches_sent(sent: &str, delivered: &str) -> bool {
+    delivered == sent
+        || delivered
+            .strip_prefix(sent)
+            .is_some_and(|rest| rest.starts_with("\n\n"))
+        || sent.starts_with('/')
+}
+
 /// An edit's images as `QueuedImage`s: one the message already had (the same data) keeps its id; a new one gets one from
 /// `image_id`.
 fn images_of(blocks: &[Value], kept: &[QueuedImage], mut image_id: impl FnMut() -> ImageId) -> Vec<QueuedImage> {
@@ -651,6 +662,9 @@ pub struct QueueState {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueEntry {
     pub id: MessageId,
+    /// The client's id of the send it came from (`QueuedMessage::message_id`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
     pub lane: Lane,
     pub text: String,
     pub images: Vec<QueueImage>,
@@ -687,7 +701,7 @@ mod tests {
     fn queue(messages: &[(Lane, &str)]) -> MessageQueue {
         let mut q = MessageQueue::default();
         for (lane, text) in messages {
-            q.add(*lane, text.to_string(), Vec::new());
+            q.add(*lane, text.to_string(), Vec::new(), None);
         }
         q
     }
@@ -775,8 +789,8 @@ mod tests {
             mime_type: "image/png".into(),
             data: format!("d{id}"),
         };
-        q.add(Lane::Steer, "a".into(), vec![image(1)]);
-        q.add(Lane::Steer, String::new(), vec![image(2)]);
+        q.add(Lane::Steer, "a".into(), vec![image(1)], None);
+        q.add(Lane::Steer, String::new(), vec![image(2)], None);
         let handed = q.next(Boundary::TurnEnd, Ended::Normally).unwrap();
         assert_eq!(handed.content.text, "a", "an image-only steer adds no text");
         let data: Vec<&str> = handed
@@ -866,7 +880,7 @@ mod tests {
         let mut q = queue(&[(Lane::FollowUp, "f"), (Lane::FollowUp, "g")]);
         q.next(Boundary::Settled, Ended::Aborted);
         // Queued after the abort (the user sent while a new run works).
-        q.add(Lane::FollowUp, "later".into(), Vec::new());
+        q.add(Lane::FollowUp, "later".into(), Vec::new(), None);
         assert!(listed(&q).iter().all(|(_, _, state)| *state == EntryState::Waiting));
         assert_eq!(text(q.next(Boundary::AgentEnd, Ended::Normally)).as_deref(), Some("f"));
         // A prompt sent while idle (not queued): its send resumes them too.
@@ -941,12 +955,12 @@ mod tests {
         );
         q.delivered("two!\n\nthree");
         // Edited to nothing: removed.
-        let four = q.add(Lane::FollowUp, "four".into(), Vec::new());
+        let four = q.add(Lane::FollowUp, "four".into(), Vec::new(), None);
         q.edit(four, content("")).unwrap();
         q.send(content("  "), || 1);
         assert!(q.messages().is_empty());
         // Cancelled: unchanged, in place.
-        let five = q.add(Lane::FollowUp, "five".into(), Vec::new());
+        let five = q.add(Lane::FollowUp, "five".into(), Vec::new(), None);
         q.edit(five, content("")).unwrap();
         assert_eq!(q.cancel_edit(), Ok(content("")));
         assert_eq!(q.cancel_edit(), Err(QueueError::NotEditing));
@@ -1009,7 +1023,7 @@ mod tests {
             mime_type: "image/png".into(),
             data: "old".into(),
         };
-        let id = q.add(Lane::Steer, "a".into(), vec![image.clone()]);
+        let id = q.add(Lane::Steer, "a".into(), vec![image.clone()], None);
         q.edit(id, content("")).unwrap();
         let blocks = vec![
             image.for_pi(),

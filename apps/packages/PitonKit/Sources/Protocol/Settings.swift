@@ -121,8 +121,11 @@ public enum SettingLocation: Codable, Sendable, Hashable {
     /// A client setting: every section the client file sets, and the one in effect on this device (nil: none applies,
     /// the default does).
     case devices(sections: [DeviceSection: JSON], section: DeviceSection?)
+    /// A value the shared and local files merge entry by entry (a map, the presets, `workers.skip`): each entry of each
+    /// file, the local one before the shared one for the same entry.
+    case entries([SettingEntry])
 
-    enum CodingKeys: String, CodingKey { case kind, placement, sections, section }
+    enum CodingKeys: String, CodingKey { case kind, placement, sections, section, entries }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -139,6 +142,7 @@ public enum SettingLocation: Codable, Sendable, Hashable {
                 sections[section] = value
             }
             self = .devices(sections: sections, section: try c.decodeIfPresent(DeviceSection.self, forKey: .section))
+        case "entries": self = .entries(try c.decode([SettingEntry].self, forKey: .entries))
         case let other:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind, in: c, debugDescription: "unknown setting location \(other)")
@@ -156,7 +160,161 @@ public enum SettingLocation: Codable, Sendable, Hashable {
             try c.encode(
                 Dictionary(uniqueKeysWithValues: sections.map { ($0.key.rawValue, $0.value) }), forKey: .sections)
             try c.encode(section, forKey: .section)
+        case .entries(let entries):
+            try c.encode("entries", forKey: .kind)
+            try c.encode(entries, forKey: .entries)
         }
+    }
+}
+
+/// What happens to one entry of a per-entry setting, in its file.
+public enum SettingEntryChange: Sendable, Hashable {
+    /// Set a map key's value, or the list item (its name, or a table with its name and options); a new entry is added.
+    case set(JSON)
+    /// Rename a map key or a text list's item, keeping its value and place.
+    case rename(String)
+    case remove
+    /// Move it to the other file of the pair.
+    case move
+}
+
+/// One entry of a per-entry setting, in one file.
+public struct SettingEntry: Codable, Sendable, Hashable {
+    /// The map key, or the list item's name.
+    public let entry: String
+    /// As the file writes it: a map's value, or the list item (its name, or a table with its name and options).
+    public let value: JSON
+    public let placement: SettingPlacement
+    public let overridden: SettingOverridden
+    /// A list item's options, each with the value in effect and where it comes from.
+    public let options: [SettingEffectiveOption]
+
+    enum CodingKeys: String, CodingKey { case entry, value, placement, overridden, options }
+
+    public init(
+        entry: String, value: JSON, placement: SettingPlacement, overridden: SettingOverridden = .no,
+        options: [SettingEffectiveOption] = []
+    ) {
+        self.entry = entry
+        self.value = value
+        self.placement = placement
+        self.overridden = overridden
+        self.options = options
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        entry = try c.decode(String.self, forKey: .entry)
+        value = try c.decode(JSON.self, forKey: .value)
+        placement = try c.decode(SettingPlacement.self, forKey: .placement)
+        overridden = try c.decode(SettingOverridden.self, forKey: .overridden)
+        options = try c.decodeIfPresent([SettingEffectiveOption].self, forKey: .options) ?? []
+    }
+}
+
+/// Whether the local file's entry overrides a shared one.
+public enum SettingOverridden: Codable, Sendable, Hashable {
+    case no
+    /// The local file sets the same entry: this one isn't in effect.
+    case whole
+    /// The local entry of the same item sets these options.
+    case options([String])
+
+    enum CodingKeys: String, CodingKey { case kind, keys }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "no": self = .no
+        case "whole": self = .whole
+        case "options": self = .options(try c.decode([String].self, forKey: .keys))
+        case let other:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind, in: c, debugDescription: "unknown override \(other)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .no: try c.encode("no", forKey: .kind)
+        case .whole: try c.encode("whole", forKey: .kind)
+        case .options(let keys):
+            try c.encode("options", forKey: .kind)
+            try c.encode(keys, forKey: .keys)
+        }
+    }
+}
+
+/// One option of a list item, as sessions get it.
+public struct SettingEffectiveOption: Codable, Sendable, Hashable {
+    public let key: String
+    /// What this entry sets, if it does.
+    public let set: String?
+    /// The value in effect.
+    public let value: String
+    public let source: Source
+
+    /// Where the value in effect comes from.
+    public enum Source: String, Codable, Sendable, Hashable {
+        case shared, local
+        case `default`
+    }
+
+    public init(key: String, set: String?, value: String, source: Source) {
+        self.key = key
+        self.set = set
+        self.value = value
+        self.source = source
+    }
+}
+
+/// One value a setting takes, as written, and what it does.
+public struct SettingChoice: Codable, Sendable, Hashable {
+    public let name: String
+    public let description: String?
+
+    public init(_ name: String, description: String? = nil) {
+        self.name = name
+        self.description = description
+    }
+}
+
+/// One item a list of choices may hold (a preset), with the options an entry of it may set.
+public struct SettingListChoice: Codable, Sendable, Hashable {
+    public let name: String
+    public let description: String?
+    public let options: [SettingChoiceOption]
+
+    enum CodingKeys: String, CodingKey { case name, description, options }
+
+    public init(_ name: String, description: String? = nil, options: [SettingChoiceOption] = []) {
+        self.name = name
+        self.description = description
+        self.options = options
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        options = try c.decodeIfPresent([SettingChoiceOption].self, forKey: .options) ?? []
+    }
+}
+
+/// An option an item of a list may set in its table (`{ name = "pi-claude-code", login = "keychain" }`).
+public struct SettingChoiceOption: Codable, Sendable, Hashable {
+    public let key: String
+    public let title: String
+    public let values: [SettingChoice]
+    /// The value when no file sets it.
+    public let `default`: String
+
+    public init(key: String, title: String, values: [SettingChoice], default: String) {
+        self.key = key
+        self.title = title
+        self.values = values
+        self.default = `default`
     }
 }
 
@@ -207,14 +365,25 @@ public struct SettingsSectionInfo: Codable, Sendable, Hashable, Identifiable {
         subsections.first { $0.title == title }?.caption
     }
 
-    /// The sections before any host has sent its own (a phone without an address): bundled with PitonKit as
-    /// `settings-sections.json`, which the daemon's tests write (`fixtures`), so it can't drift from the daemon's.
-    public static let bundled: [SettingsSectionInfo] = {
+    /// The sections `device` lists before any host has sent its own (a phone without an address): bundled with
+    /// PitonKit as `settings-sections.json`, each device's list, which the daemon's tests write (`fixtures`), so it
+    /// can't drift from the daemon's.
+    public static func bundled(for device: ClientDevice) -> [SettingsSectionInfo] {
+        bundledByDevice[device] ?? []
+    }
+
+    private static let bundledByDevice: [ClientDevice: [SettingsSectionInfo]] = {
         guard let url = Bundle.module.url(forResource: "settings-sections", withExtension: "json"),
             let data = try? Data(contentsOf: url),
-            let sections = try? JSONDecoder().decode([SettingsSectionInfo].self, from: data)
+            let byName = try? JSONDecoder().decode([String: [SettingsSectionInfo]].self, from: data)
         else { preconditionFailure("PitonKit's bundled settings-sections.json is missing or doesn't decode") }
-        return sections
+        return Dictionary(
+            uniqueKeysWithValues: ClientDevice.allCases.map { device in
+                guard let sections = byName[device.rawValue] else {
+                    preconditionFailure("PitonKit's bundled settings-sections.json has no \(device.rawValue) list")
+                }
+                return (device, sections)
+            })
     }()
 }
 
@@ -277,11 +446,12 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
         case valueType = "value_type"
     }
 
-    /// The file of its pair a host or project setting is in; nil for a client setting, or when no file sets it.
+    /// The file of its pair a host or project setting is in; nil for a client setting, a per-entry setting (each entry
+    /// has its own), or when no file sets it.
     public var placement: SettingPlacement? {
         switch location {
         case .file(let placement): placement
-        case .devices: nil
+        case .devices, .entries: nil
         }
     }
 }
@@ -296,21 +466,25 @@ public enum SettingPlacement: String, Codable, Sendable {
 public enum SettingValueType: Codable, Sendable, Hashable {
     case bool
     case text
+    /// A list of text. Whether the files merge it whole or per entry is the setting's location's to say.
     case textList
     /// A whole number from `min` to `max`, changed `step` at a time; `unit` after it (`pt`, `%`).
     case integer(min: Int, max: Int, step: Int, unit: String?)
     /// A length of time as text (`"10s"`); `"never"` too when `never`.
     case duration(never: Bool)
-    case choice(options: [String])
-    /// Several of the listed options.
-    case choiceList(options: [String])
-    /// A table of keys (paths, hosts, names) to one of the listed values: one row per entry.
-    case map(values: [String])
+    case choice(options: [SettingChoice])
+    /// Several of the listed choices, each once, each its name or a table with its name and options. Per entry.
+    case choiceList(choices: [SettingListChoice])
+    /// A table of keys (paths, hosts, names) to one of the listed values: one row per entry. Per entry. `placeholder`
+    /// names the forms a key takes.
+    case map(values: [SettingChoice], placeholder: String)
     /// The session's widgets: a list of the listed names, each once, each its name or a table with its `name` and
     /// options. Settings > Appearance edits it with its own control.
     case sessionWidgets(names: [String])
 
-    enum CodingKeys: String, CodingKey { case kind, options, values, never, names, min, max, step, unit }
+    enum CodingKeys: String, CodingKey {
+        case kind, options, choices, values, placeholder, never, names, min, max, step, unit
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -323,9 +497,12 @@ public enum SettingValueType: Codable, Sendable, Hashable {
                 min: try c.decode(Int.self, forKey: .min), max: try c.decode(Int.self, forKey: .max),
                 step: try c.decode(Int.self, forKey: .step), unit: try c.decodeIfPresent(String.self, forKey: .unit))
         case "duration": self = .duration(never: try c.decode(Bool.self, forKey: .never))
-        case "choice": self = .choice(options: try c.decode([String].self, forKey: .options))
-        case "choice_list": self = .choiceList(options: try c.decode([String].self, forKey: .options))
-        case "map": self = .map(values: try c.decode([String].self, forKey: .values))
+        case "choice": self = .choice(options: try c.decode([SettingChoice].self, forKey: .options))
+        case "choice_list": self = .choiceList(choices: try c.decode([SettingListChoice].self, forKey: .choices))
+        case "map":
+            self = .map(
+                values: try c.decode([SettingChoice].self, forKey: .values),
+                placeholder: try c.decode(String.self, forKey: .placeholder))
         case "session_widgets": self = .sessionWidgets(names: try c.decode([String].self, forKey: .names))
         case let other:
             throw DecodingError.dataCorruptedError(
@@ -351,12 +528,13 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         case .choice(let options):
             try c.encode("choice", forKey: .kind)
             try c.encode(options, forKey: .options)
-        case .choiceList(let options):
+        case .choiceList(let choices):
             try c.encode("choice_list", forKey: .kind)
-            try c.encode(options, forKey: .options)
-        case .map(let values):
+            try c.encode(choices, forKey: .choices)
+        case .map(let values, let placeholder):
             try c.encode("map", forKey: .kind)
             try c.encode(values, forKey: .values)
+            try c.encode(placeholder, forKey: .placeholder)
         case .sessionWidgets(let names):
             try c.encode("session_widgets", forKey: .kind)
             try c.encode(names, forKey: .names)
