@@ -105,6 +105,8 @@ extension EnvironmentValues {
             let table: ConversationTable
             private var shown: (session: SessionKey, view: ViewID?)?
             private var context: RowContext?
+            /// The shown session's kept rows: where the list leaves its place when it shows another.
+            private var kept: SessionRows?
             private var command: Int?
             private var hasMore: Bool?
             private var store: Store?
@@ -148,17 +150,18 @@ extension EnvironmentValues {
             /// A session (or a new view of it) to show: its kept rows and place, its saved spot, or its end.
             private func show(_ list: MacConversationList) {
                 // What the list leaves behind: its place, for a return.
-                if let old = shown {
-                    let rows = list.cache.rows(for: old.session, view: old.view)
+                if let rows = kept {
                     rows.following = table.position.keeps == .end
                     rows.place = rows.following ? nil : table.place()
                 }
                 shown = (list.session, list.view)
                 hasMore = nil
-                let context = RowContext(store: list.store, session: list.session, images: list.images)
-                self.context = context
+                let rows = list.cache.rows(for: list.session, view: list.view) {
+                    RowContext(store: list.store, session: list.session, images: list.images)
+                }
+                kept = rows
+                context = rows.context
                 refresh(list)
-                let rows = list.cache.rows(for: list.session, view: list.view)
                 let start: ConversationPosition.Start
                 if let place = rows.place, !rows.following {
                     start = .place(place)
@@ -170,7 +173,7 @@ extension EnvironmentValues {
                 } else {
                     start = .end
                 }
-                table.show(session: rows, context: context, rows: list.rows, start: start)
+                table.show(session: rows, rows: list.rows, start: start)
             }
 
             private func loadEarlier(_ session: SessionKey) {

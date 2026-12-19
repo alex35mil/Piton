@@ -232,6 +232,15 @@ struct ConversationView: View {
                 case .scrolled(let y): listScrolled = y
                 }
             }
+            // Until the snapshot comes, the spinner (or why the watch failed) in the column; while older history loads, a
+            // spinner over the list's top.
+            .overlay { snapshotWait }
+            .overlay(alignment: .top) {
+                switch listPosition?.history {
+                case .loading?: earlierLoading
+                case .none?, .available?, .failed?, nil: EmptyView()
+                }
+            }
             .overlay(alignment: .bottom) {
                 box.onGeometryChange(for: CGFloat.self) {
                     $0.size.height
@@ -263,6 +272,27 @@ struct ConversationView: View {
         #else
             scroll.offersBottom
         #endif
+    }
+
+    /// Until the snapshot comes, the spinner, centered in the column like the box (the conversation spans the whole
+    /// area, whose center isn't the column's); a watch that failed has no snapshot coming: its reason instead.
+    @ViewBuilder private var snapshotWait: some View {
+        if model == nil {
+            Group {
+                if let failure = store.watchFailures[session] {
+                    PitonBanner(failure, role: .danger, style: .row)
+                } else {
+                    PitonSpinner(.standalone, tone: .accent, label: "Loading")
+                }
+            }
+            .inConversationColumn()
+        }
+    }
+
+    /// Older history on its way: a spinner over the conversation's top, so it doesn't push the content.
+    private var earlierLoading: some View {
+        PitonSpinner(.inline, tone: .accent, label: "Loading earlier messages").padding(.top, theme.space.s)
+            .inConversationColumn()
     }
 
     /// The ↓ button: to the end, following again.
@@ -455,27 +485,12 @@ struct ConversationView: View {
         .opacity(scroll.shows ? 1 : 0)
         // Until the snapshot comes, the spinner shows over the hidden conversation, centered in the column like the box: the
         // scroll view spans the whole area, whose center isn't the column's.
-        .overlay {
-            if model == nil {
-                // A watch that failed has no snapshot coming: its reason instead of the spinner.
-                Group {
-                    if let failure = store.watchFailures[session] {
-                        PitonBanner(failure, role: .danger, style: .row)
-                    } else {
-                        PitonSpinner(.standalone, tone: .accent, label: "Loading")
-                    }
-                }
-                .inConversationColumn()
-            }
-        }
+        .overlay { snapshotWait }
         // While older history loads, a spinner over the conversation's top: an overlay, so it doesn't push the content.
         .overlay(alignment: .top) {
             switch scroll.history {
-            case .loading:
-                PitonSpinner(.inline, tone: .accent, label: "Loading earlier messages").padding(.top, theme.space.s)
-                    .inConversationColumn()
-            case .none, .available, .failed:
-                EmptyView()
+            case .loading: earlierLoading
+            case .none, .available, .failed: EmptyView()
             }
         }
         // The user's own scroll (a wheel, a trackpad, a drag, its momentum): only they move it meanwhile, and where it

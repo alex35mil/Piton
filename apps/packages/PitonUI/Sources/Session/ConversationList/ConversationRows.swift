@@ -57,22 +57,36 @@ extension ConversationRow {
     }
 }
 
-/// What the list keeps for one session while the store keeps its model: its rows' heights by width, and where it was.
-/// One view of a session (a run): a new view's item ids start again, so it starts anew.
+/// What the list keeps for one session while the store keeps its model: its rows' state (what's open, fetched outputs),
+/// their heights by width in one style, and where it was. One view of a session (a run): a new view's item ids start
+/// again, so it starts anew.
 @MainActor
 final class SessionRows {
     let session: SessionKey
     let view: ViewID?
+    /// The rows' own state: kept with their heights, since an open fold is part of its row's height.
+    let context: RowContext
     /// Each row's height at a width, and the row it was measured for: a row that changed is measured again.
     private var heights: [RowID: (row: ConversationRow, width: CGFloat, height: CGFloat)] = [:]
+    /// The style the heights were measured in.
+    private var style: RowStyle?
     /// Where the list was when it last showed this session: following (nil), or reading at a place.
     var place: ReadingSpot?
     /// Whether the list was following when it last showed this session.
     var following = true
 
-    init(session: SessionKey, view: ViewID?) {
+    init(session: SessionKey, view: ViewID?, context: RowContext) {
         self.session = session
         self.view = view
+        self.context = context
+    }
+
+    /// The style the rows draw in now: heights measured in another (the theme or its fonts changed while the session
+    /// was away, or now) are forgotten.
+    func use(_ style: RowStyle) {
+        guard style !== self.style else { return }
+        self.style = style
+        heights = [:]
     }
 
     /// `row`'s height at `width`, when it was measured for this row at this width.
@@ -93,12 +107,8 @@ final class SessionRows {
             total += kept.height
             count += 1
         }
-        return count > 0 ? total / CGFloat(count) : 120
-    }
-
-    /// Forgets every height: the theme or its fonts changed.
-    func forgetHeights() {
-        heights = [:]
+        // Whole points, as measured heights are: row tops stay whole, so a place restores to the point.
+        return count > 0 ? (total / CGFloat(count)).rounded() : 120
     }
 
     /// Forgets one row's height: what it draws changed without the row changing (a diagram switched to its source).
@@ -117,10 +127,11 @@ final class ConversationRowCache {
 
     init() {}
 
-    /// `session`'s rows for `view`: the kept ones, or new ones when there are none or they're of another view.
-    func rows(for session: SessionKey, view: ViewID?) -> SessionRows {
+    /// `session`'s rows for `view`: the kept ones, or new ones in a new `context` when there are none or they're of
+    /// another view.
+    func rows(for session: SessionKey, view: ViewID?, context: () -> RowContext) -> SessionRows {
         if let kept = sessions[session], kept.view == view || view == nil { return kept }
-        let rows = SessionRows(session: session, view: view)
+        let rows = SessionRows(session: session, view: view, context: context())
         sessions[session] = rows
         return rows
     }

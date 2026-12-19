@@ -68,12 +68,11 @@
         // MARK: Showing a session
 
         /// Shows `session`'s `rows` in `context`, starting as `start` says (its kept place, a saved spot, or its end).
-        func show(
-            session: SessionRows, context: RowContext, rows: [ConversationRow], start: ConversationPosition.Start
-        ) {
+        func show(session: SessionRows, rows: [ConversationRow], start: ConversationPosition.Start) {
             self.session = session
-            layouts = RowLayouts(context: context, style: style)
-            context.changed = { [weak self] id in self?.remeasure(id) }
+            session.use(style)
+            layouts = RowLayouts(context: session.context, style: style)
+            session.context.changed = { [weak self] id in self?.remeasure(id) }
             self.rows = rows
             reindex()
             let (position, action) = ConversationPosition.starting(start)
@@ -97,8 +96,12 @@
             layouts?.prune(keeping: Set(index.keys))
             if sameIDs {
                 guard !changed.isEmpty else { return }
-                for row in changed where isVisible(row) { _ = height(row) }
+                let visible = IndexSet(changed.filter(isVisible))
+                for row in visible { _ = height(row) }
                 noteHeights(changed)
+                // The rows on screen draw their new content; the others draw it when they come into view.
+                let drawn = IndexSet(visible.filter { table.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil })
+                if !drawn.isEmpty { table.reloadData(forRowIndexes: drawn, columnIndexes: [0]) }
             } else {
                 measureTail()
                 if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
@@ -113,7 +116,7 @@
             let kept = keeping()
             self.style = style
             layouts?.restyle(style)
-            session?.forgetHeights()
+            session?.use(style)
             measureTail()
             table.reloadData()
             restore(kept)
@@ -136,7 +139,7 @@
             let widthChanged = column.width != self.column.width || column.leading != self.column.leading
             let insetChanged = bottomInset != self.bottomInset
             guard widthChanged || insetChanged else { return }
-            let kept = keepingForInset(old: self.bottomInset)
+            let kept = keepingForInset(bottomInset - self.bottomInset)
             self.column = column
             self.bottomInset = bottomInset
             scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
@@ -197,6 +200,8 @@
         @objc private func boundsChanged() {
             let clip = clip.bounds
             scrolledFromTop?(clip.minY)
+            // Near the top, by the user's scroll or a move the list made for the keyboard: older history is asked for.
+            if clip.minY < clip.height { handle(.nearTop) }
             guard !moving else { return }
             // Rows coming into view (and a screen past) get their heights, the place kept.
             let missing = IndexSet(
@@ -207,7 +212,6 @@
                 noteHeights(missing)
                 restore(kept)
             }
-            if clip.minY < clip.height { handle(.nearTop) }
         }
 
         /// The width the rows were last measured at: the list is made before it has a frame (a return rebuilds the
@@ -329,10 +333,13 @@
             }
         }
 
-        /// While reading, a change of the prompt box's room keeps the content at the visible bottom where it was: the
-        /// place moves by as much as the room changed.
-        private func keepingForInset(old: CGFloat) -> Kept? {
-            keeping()
+        /// While reading, a change of `growth` in the prompt box's room keeps the content at the visible bottom where it
+        /// was: the place moves by as much as the room changed.
+        private func keepingForInset(_ growth: CGFloat) -> Kept? {
+            switch keeping() {
+            case .place(let place)?: .place(ReadingSpot(entry: place.entry, offset: place.offset + growth))
+            case let kept: kept
+            }
         }
 
         private func restore(_ kept: Kept?) {

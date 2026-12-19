@@ -26,6 +26,14 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     view, `InspectorFrame` every kind shares, and each kind's content), `Chats/` (a chat's sidebar row and its
     parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
+  - `Session/ConversationList/`: the conversation history as a native list. `ConversationList` (the SwiftUI view
+    `SessionView` hosts), `ConversationRows` (a session's rows and what's kept for it), the row layout shared by every
+    platform (`RowNode`: a row's tree of parts and how it's placed; `RowBuilder`: each row kind's tree and the rows'
+    state, `RowContext`; `RowLayout`: a row laid out at a width; `RowStyle`: the theme's fonts and colors for rows),
+    then one folder per platform for the list and its row views (`Mac/`). A new row kind is a case in `RowBuilder`
+    from parts `RowNode` has; a new kind of part goes in `RowNode` and in each platform's row view.
+  - `Components/Native/`: the native components the conversation's rows draw with (AppKit and UIKit), named as their
+    SwiftUI counterparts with a `Native` prefix.
   - `Shared/`: views several features use that aren't components.
 - **Mermaid** and **ElkSwift** (`apps/packages/Mermaid/`, `apps/packages/ElkSwift/`): vendored code, each with its
   `LICENSE` and `NOTICES.md` shipped as resources. Mermaid (beautiful-mermaid-swift) is owned: change it as needed,

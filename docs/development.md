@@ -195,8 +195,9 @@ change that breaks them fails `apps:test:unit` before anyone runs the bench.
 For the two return phases it also prints how long a return took to show the conversation current, the instructions
 retired meanwhile, and how many points short of where it settled the conversation first showed (`returning`: from the
 resume reaching the fake daemon until the app's model has the last change; `switching`: from the key back until the
-conversation is drawn, the median of the five). SwiftUI's opacity, which hides an opening conversation, shows on no
-AppKit view or layer, so "drawn" is read from the window's pixels: light text on the dark canvas.
+conversation is drawn, the median of the five). "Drawn" is read from the window's pixels (light text on the dark
+canvas), not from the views: the Mac's native list shows at its end in the pass it's laid out, but what reaches the
+screen is what counts.
 
 For `loading` it also prints how far what was shown moved as a page landed, the largest of every page and run: the
 window's pixel rows before and after, matched at the offset where they agree best. A move out of view counts as the

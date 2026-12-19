@@ -1611,7 +1611,39 @@ as the box grows or shrinks, it shrinks or grows. The conversation's cards and t
 conversation column (`inConversationColumn`, below), so their edges line up. Every
 surface's outline is drawn inside its edge (`pitonShape` uses `strokeBorder`): centered on the edge, the outer half of
 a translucent outline sat outside the fill, and a card's outline showed through it under the box.
-One state decides who moves the conversation (`ConversationScroll`), and the view applies its commands to one scroll position:
+On the Mac the conversation history is a native list (`ConversationList`, an `NSTableView` in `ConversationTable`)
+whose rows are native too: AppKit views over TextKit 2 text, built from native components themed by the same tokens
+(`Components/Native/`). The rest of the screen (the box, the heading, the panels) stays SwiftUI. It replaced a SwiftUI
+`ScrollView` and `LazyVStack`, whose end was an estimate for the rows it hadn't drawn: a return with new content could
+settle at that estimate with nothing laid out there, a blank conversation no scroll command recovered (#791). The
+list owns its rows' heights instead:
+
+- **Heights without views:** each row is a tree of parts (text, lines of labels, cards, boxes, scroll boxes, images,
+  rules, buttons; `RowNode`), built from its entry (`RowBuilder`) and placed at the column's width (`RowPlacer`):
+  text measured with TextKit 2 as its view lays it out, a line of labels as tall as a label draws. The row view only
+  draws the placed parts, so a row is as tall as it draws (`RowLayoutTests`). A streaming message measures only its
+  changed pieces.
+- **Kept per session:** each shown session's heights by width, its rows' state (open folds, a diagram showing its
+  source, a fetched full output, a diff) and its place are kept per window while the store keeps its model
+  (`ConversationRowCache`, pruned with `Store.shown`). A new view of a session (another run) starts anew. A theme or
+  font change remeasures in the new style, the place kept.
+- **Opening and returning:** the list measures from its last row up until two screens are real, then shows at its
+  end in the same pass: no hidden wait. Until the snapshot comes, the spinner shows in the column. A return shows
+  the kept heights and place at once; a catch-up that lands after measures what changed and keeps the end or the place.
+- **Position:** `ConversationPosition` (PitonKit) decides who moves it, over real heights: `following` its end,
+  `scrolling` while the user's scroll moves it (only the user's: a wheel, a trackpad, the scroll bar, momentum),
+  `reading` at a place, an entry and the visible top's offset into it (`ReadingSpot`), and `opening` while earlier
+  pages load toward a saved spot whose item isn't loaded (shown at the end meanwhile, up to 10 pages). A user's scroll
+  or a move coming to rest at the end follows; elsewhere it reads.
+- **The place holds:** rows above the place that change height (measured as they come into view, older history
+  landing, a fold opening) move the offset by as much in the same pass, so what shows doesn't move; a width change
+  remeasures around the place first; the box growing keeps the content at its bottom edge.
+- **Older history** is asked for once the visible top is within a screen of the content's top, by the user's scroll or
+  a keyboard move, with a spinner over the top while it loads.
+- **Keyboard:** by a line or 15, to the first or last response of the latest turn, or to the bottom, as before.
+
+On iOS the conversation is still SwiftUI's, until the second part of #791 moves it to a UIKit list. There, one state
+decides who moves the conversation (`ConversationScroll`), and the view applies its commands to one scroll position:
 
 - **Opening:** a session opened for the first time is hidden while it settles at its end (the snapshot arriving, items
   measuring themselves), and shows once its geometry has rested 300 ms, already at the end: it no longer visibly

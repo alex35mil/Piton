@@ -27,6 +27,13 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   presentation (a sheet, a popover) is fine; what's drawn in it is Piton's. Where iOS shows a navigation bar, a
   screen's title goes through `barTitle` (`Shared/NavigationTitle.swift`): left-aligned on the iPad, as each screen
   chose on the iPhone. The iPad's settings pages put their title there too (`PageTitlePlace.navigationBar`).
+- **The conversation history is native.** On the Mac it's an AppKit list of AppKit rows (`Session/ConversationList/`),
+  laid out without views so the list owns its heights (`.agents/rules/apps-structure.md`). Its rows use the native
+  components in `Components/Native/` (`NativeSurface`, `NativeBadge`, `NativeBanner`, `NativeImageStrip`,
+  `NativeOutlineButton`), drawn from the same theme tokens as their SwiftUI counterparts and rebuilt when the theme
+  changes, and the components that are already native (`TextKitView`, the code and diagram blocks, the spinner's and
+  edge light's views, `WindowMenu` with `PitonMenuList`). A row that needs a component the native set lacks gets it
+  there first, matching the SwiftUI one; never a SwiftUI view hosted in a row.
 - **Missing a component? Build it first.** When a screen needs something the library doesn't have, add the component
   (or extend one) in `Components/`, themed by tokens, then use it. Never inline a one-off look in the screen.
 - **Touching a screen moves it on.** A change to a screen that still uses default chrome moves the part it touches onto
