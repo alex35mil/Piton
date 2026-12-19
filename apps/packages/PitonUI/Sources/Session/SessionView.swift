@@ -143,6 +143,14 @@ struct ConversationView: View {
     /// The prompt box's top, in global coordinates (0 until measured): a drag from the history that reaches it hides the
     /// on-screen keyboard.
     @State private var boxTop: CGFloat = 0
+    #if os(macOS)
+        /// The Mac's conversation is the native list (`ConversationList`): where it is, the last command given it, how
+        /// far it's scrolled from its top, and the prompt box's height, which the list leaves room for at its bottom.
+        @State private var listPosition: ConversationPosition?
+        @State private var listCommand: ConversationListCommand?
+        @State private var listScrolled: CGFloat = 0
+        @State private var boxHeight: CGFloat = 0
+    #endif
     @Environment(ActionHandler.self) private var actions
     @Environment(\.typography) private var typography
     #if os(iOS)
@@ -191,11 +199,10 @@ struct ConversationView: View {
         // visible part ends at the box's top and shrinks as the box grows. Following, the conversation stays at its end;
         // scrolled up, it keeps its bottom edge where it was, so what was just above the box stays just above it
         // (`ConversationScroll`; checked in an AppKit probe with the box as an inset).
-        conversation
-            .safeAreaInset(edge: .bottom, spacing: 0) { box }
+        history
             .background(GridBackground())
             // How far it's scrolled from its top, for the fade under the Mac's heading (`DetailHeading`).
-            .preference(key: ScrolledFromTopKey.self, value: scroll.metrics?.position ?? 0)
+            .preference(key: ScrolledFromTopKey.self, value: scrolledFromTop)
             // Its bindings while focus is in it.
             .keymapContext(.conversation)
             // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
@@ -210,6 +217,79 @@ struct ConversationView: View {
         // Watching is driven by the selection in RootView, not by this view's lifecycle: on iPhone the split view
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.
     }
+
+    /// The conversation with the prompt box over its bottom. The Mac's is the native list, under the box: the box's
+    /// height is the room the list leaves at its bottom. iOS's is the SwiftUI conversation, the box a safe-area inset.
+    @ViewBuilder private var history: some View {
+        #if os(macOS)
+            ConversationList(
+                store: store, session: session, bottomInset: boxHeight, command: listCommand
+            ) { report in
+                switch report {
+                case .position(let position): listMoved(position)
+                case .scrolled(let y): listScrolled = y
+                }
+            }
+            .overlay(alignment: .bottom) {
+                box.onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    boxHeight = $0
+                }
+            }
+            .onChange(of: store.outbox(for: session).count) { old, new in
+                if new > old { command(.follow) }
+            }
+        #else
+            conversation
+                .safeAreaInset(edge: .bottom, spacing: 0) { box }
+        #endif
+    }
+
+    private var scrolledFromTop: CGFloat {
+        #if os(macOS)
+            listScrolled
+        #else
+            scroll.metrics?.position ?? 0
+        #endif
+    }
+
+    /// Whether the ↓ button shows: while the user reads away from the end.
+    private var offersBottom: Bool {
+        #if os(macOS)
+            listPosition?.offersBottom ?? false
+        #else
+            scroll.offersBottom
+        #endif
+    }
+
+    /// The ↓ button: to the end, following again.
+    private func followAgain() {
+        #if os(macOS)
+            command(.follow)
+        #else
+            handle(.follow)
+        #endif
+    }
+
+    #if os(macOS)
+        private func command(_ event: ConversationPosition.Event) {
+            listCommand = ConversationListCommand(event: event, count: (listCommand?.count ?? 0) + 1)
+        }
+
+        /// The list's mode changed: the ↓ button follows it, and the session keeps where it was left reading.
+        private func listMoved(_ position: ConversationPosition) {
+            listPosition = position
+            switch position.saving {
+            case .unchanged: break
+            case .following: store.readingSpots[session] = nil
+            case .reading(let place):
+                guard let view = model?.resumePoint?.view else { return }
+                let saved = SavedSpot(view: view, spot: place)
+                if store.readingSpots[session] != saved { store.readingSpots[session] = saved }
+            }
+        }
+    #endif
 
     private var conversation: some View {
         ScrollView {
@@ -412,7 +492,6 @@ struct ConversationView: View {
         // On iOS, a tap on the history, or a drag from it that reaches the box, hides the on-screen keyboard (not with a
         // hardware keyboard).
         .dismissesKeyboard(below: boxTop)
-        .animation(.easeInOut(duration: 0.15), value: scroll.offersBottom)
         // Opening goes to its target (hidden until it settles), and sending a message follows the conversation.
         .onAppear { handle(.appear) }
         .onChange(of: store.outbox(for: session).count) { old, new in
@@ -517,12 +596,16 @@ struct ConversationView: View {
             case .lastResponse: model?.entries.latestResponses.last.map(ConversationMove.reveal)
             }
         guard let move else { return }
-        let top: CGFloat? =
-            switch move {
-            case .reveal(let id): frames.frames[id]?.minY
-            case .by, .bottom: nil
-            }
-        handle(.move(move, entryTop: top))
+        #if os(macOS)
+            command(.move(move))
+        #else
+            let top: CGFloat? =
+                switch move {
+                case .reveal(let id): frames.frames[id]?.minY
+                case .by, .bottom: nil
+                }
+            handle(.move(move, entryTop: top))
+        #endif
     }
 
     /// The conversation's content coordinate space.
@@ -558,15 +641,16 @@ struct ConversationView: View {
                 // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
                 // overlay of the box, so it takes no room.
                 .overlay(alignment: bottomButton.alignment) {
-                    if scroll.offersBottom {
+                    if offersBottom {
                         let pad = theme.length("prompt.padding")
-                        Button("Scroll to Bottom", systemImage: "arrow.down") { handle(.follow) }
+                        Button("Scroll to Bottom", systemImage: "arrow.down") { followAgain() }
                             .buttonStyle(PromptControl(kind: .floatingIcon))
                             .pitonTooltip("Scroll to the bottom", tap: .containerTaps)
                             .offset(x: bottomButton.inset(pad), y: -(theme.length("prompt.control.height") + pad))
                             .transition(.opacity)
                     }
                 }
+                .animation(.easeInOut(duration: 0.15), value: offersBottom)
         }
         .padding(.horizontal, theme.space.l)
         // Lined up with the conversation's cards: the same column in the same area.

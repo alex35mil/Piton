@@ -28,31 +28,43 @@ struct PitonMarkdown: View {
             linkColor: theme.platformColor("color.accent.fg"))
     }
 
-    /// Code blocks and diagrams are drawn natively in the text: a view made once per block, given the block's new code
-    /// as it streams. A diagram is laid out when its block is built (its height is the layout's), once per source and
-    /// look, and shows its drawing or, switched in its header, its source; one that can't be drawn is a code block
-    /// with the reason after its language.
     private func embeds() -> MarkdownEmbeds {
+        let shown = $sources
+        return MarkdownEmbeds.blocks(
+            theme: theme, typography: typography, highlighter: highlighter, openInspector: openInspector,
+            showingSource: sources
+        ) { source, page in
+            switch page {
+            case .drawing: shown.wrappedValue.remove(source)
+            case .source: shown.wrappedValue.insert(source)
+            }
+        }
+    }
+}
+
+extension MarkdownEmbeds {
+    /// A message's code blocks and diagrams, drawn natively in its text: a view made once per block, given the block's
+    /// new code as it streams. A diagram is laid out when its block is built (its height is the layout's), once per
+    /// source and look, and shows its drawing or, switched in its header, its source (`showingSource`, changed through
+    /// `show`); one that can't be drawn is a code block with the reason after its language. Every view that draws a
+    /// message's text uses these: `PitonMarkdown` and the conversation's native rows.
+    @MainActor
+    static func blocks(
+        theme: Theme, typography: Typography, highlighter: CodeHighlighter, openInspector: OpenInspector,
+        showingSource: Set<String>, show: @escaping @MainActor (_ source: String, MarkdownDiagram.Page) -> Void
+    ) -> MarkdownEmbeds {
         let look = CodeBlockLook.cached(theme: theme, typography: typography)
         let diagrams = DiagramLook.cached(theme: theme, typography: typography)
-        let shown = $sources
-        let showing = sources
-        return MarkdownEmbeds(id: "markdown", sources: showing) { [highlighter, openInspector] embed in
+        return MarkdownEmbeds(id: "markdown", sources: showingSource) { embed in
             switch embed {
             case .code(let block):
-                return Self.code(block, note: nil, look: look, highlighter: highlighter)
+                return code(block, note: nil, look: look, highlighter: highlighter)
             case .diagram(let diagram):
                 switch diagrams.diagram(diagram.source) {
                 case .drawn(let drawn):
-                    let page: MarkdownDiagram.Page = showing.contains(diagram.source) ? .source : .drawing
+                    let page: MarkdownDiagram.Page = showingSource.contains(diagram.source) ? .source : .drawing
                     let actions = DiagramBlockView.Actions(
-                        open: openInspector,
-                        show: { page in
-                            switch page {
-                            case .drawing: shown.wrappedValue.remove(diagram.source)
-                            case .source: shown.wrappedValue.insert(diagram.source)
-                            }
-                        })
+                        open: openInspector, show: { page in show(diagram.source, page) })
                     let content = EmbeddedBlock.Content.native(
                         make: {
                             DiagramBlockView(
@@ -66,7 +78,7 @@ struct PitonMarkdown: View {
                         })
                     return (content, DiagramBlockView.height(diagram, drawn: drawn, page: page, look: look))
                 case .failed(let failure):
-                    return Self.code(
+                    return code(
                         MarkdownCode(language: "mermaid", code: diagram.source, closed: true), note: failure.note,
                         look: look, highlighter: highlighter)
                 }

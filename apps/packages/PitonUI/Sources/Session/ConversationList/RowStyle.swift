@@ -1,0 +1,140 @@
+import CoreText
+import Foundation
+import PitonKit
+
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
+
+/// What the conversation's native rows draw with, from the theme, built once per theme: the same fonts, colors, and
+/// spacing tokens the SwiftUI rows read (`Theme`, `Typography`), as platform values. A theme or font change makes a new
+/// one, and the list measures its rows again.
+@MainActor
+final class RowStyle {
+    let theme: Theme
+    let typography: Typography
+    let markdown: MarkdownStyle
+    let pendingMarkdown: MarkdownStyle
+    let code: CodeBlockLook
+
+    /// The fonts the rows' lines use, and each one's line height.
+    let label, caption, footnote, data, callout: PlatformFont
+    let labelLine, captionLine, footnoteLine, dataLine, calloutLine: CGFloat
+
+    let text, secondary, dim, accent, onAccent: PlatformColor
+    let raised, base, hairline: PlatformColor
+
+    let space: Spacing
+    /// The room between entries (`ConversationView.entrySpacing`).
+    let spacing: CGFloat
+    let lineSpacing: CGFloat
+    let tracking: CGFloat
+    let borderWidth: CGFloat
+    let markerWidth: CGFloat
+    /// A card's corners (`.l`), a banner's and badge's (`.s`).
+    let cardCorner: CGFloat
+    let smallCorner: CGFloat
+    let cornerStyle: CornerStyle
+    let tintOpacity: Double
+    let glow: Double
+
+    init(theme: Theme, typography: Typography) {
+        self.theme = theme
+        self.typography = typography
+        markdown = MarkdownStyle.cached(theme: theme, typography: typography, tone: .primary)
+        pendingMarkdown = MarkdownStyle.cached(theme: theme, typography: typography, tone: .pending)
+        code = CodeBlockLook.cached(theme: theme, typography: typography)
+        label = typography.platformData(.label)
+        caption = typography.platformData(.caption)
+        footnote = typography.platformContent(.footnote)
+        data = typography.platformData(.footnote)
+        callout = typography.platformContent(.callout)
+        labelLine = Self.lineHeight(label)
+        captionLine = Self.lineHeight(caption)
+        footnoteLine = Self.lineHeight(footnote)
+        dataLine = Self.lineHeight(data)
+        calloutLine = Self.lineHeight(callout)
+        text = theme.platformColor("color.text.primary")
+        secondary = theme.platformColor("color.text.secondary")
+        dim = theme.platformColor("color.text.tertiary")
+        accent = theme.platformColor("color.accent.fg")
+        onAccent = theme.platformColor("color.accent.on-fill")
+        raised = theme.platformColor("color.surface.raised")
+        base = theme.platformColor("color.surface.base")
+        hairline = theme.platformColor("color.border")
+        space = theme.space
+        spacing = ConversationView.entrySpacing
+        lineSpacing = theme.lineSpacing
+        tracking = theme.labelTracking
+        borderWidth = theme.borderWidth
+        markerWidth = theme.markerWidth
+        cardCorner = theme.corner(.l)
+        smallCorner = theme.corner(.s)
+        cornerStyle = theme.cornerStyle
+        tintOpacity = theme.number("tint.opacity")
+        glow = theme.glow
+    }
+
+    /// A role's foreground color.
+    func color(_ role: Role) -> PlatformColor {
+        switch role {
+        case .accent: theme.platformColor("color.accent.fg")
+        case .success: theme.platformColor("color.success.fg")
+        case .info: theme.platformColor("color.info.fg")
+        case .warning: theme.platformColor("color.warning.fg")
+        case .danger: theme.platformColor("color.danger.fg")
+        case .quiet: secondary
+        }
+    }
+
+    /// A role's tint, behind a badge or a banner (`Role.tint`).
+    func tint(_ role: Role) -> PlatformColor {
+        color(role).withAlphaComponent(tintOpacity)
+    }
+
+    /// A section label's text: uppercase, in the label font, tracked (`SectionLabel`).
+    func sectionLabel(_ text: String, color: PlatformColor? = nil) -> NSAttributedString {
+        NSAttributedString(
+            string: text.uppercased(),
+            attributes: [.font: label, .foregroundColor: color ?? dim, .kern: tracking])
+    }
+
+    /// A line of text in `font` and `color`.
+    func line(_ text: String, font: PlatformFont, color: PlatformColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+    }
+
+    /// The height `text` takes `width` wide, at most `lines` lines.
+    func height(of text: NSAttributedString, width: CGFloat, lines: Int = 0) -> CGFloat {
+        guard text.length > 0, width > 0 else { return 0 }
+        let rect = text.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        let height = ceil(rect.height)
+        guard lines > 0, let font = text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont else {
+            return height
+        }
+        return min(height, ceil(Self.lineHeight(font) * CGFloat(lines)))
+    }
+
+    /// The width `text` takes on one line.
+    func width(of text: NSAttributedString) -> CGFloat {
+        ceil(text.size().width)
+    }
+
+    static func lineHeight(_ font: PlatformFont) -> CGFloat {
+        ceil(font.ascender - font.descender + font.leading)
+    }
+
+    private static var last: RowStyle?
+
+    /// The style for a theme, built once while the theme stays.
+    static func cached(theme: Theme, typography: Typography) -> RowStyle {
+        if let last, last.theme == theme, last.typography == typography { return last }
+        let style = RowStyle(theme: theme, typography: typography)
+        last = style
+        return style
+    }
+}

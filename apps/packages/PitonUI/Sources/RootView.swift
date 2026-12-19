@@ -23,6 +23,8 @@ public struct RootView: View {
     @State private var viewer: ImageViewerModel
     /// Each shown session's images, kept while the store keeps its model.
     @State private var images: ImageLibraries
+    /// Each shown session's conversation rows (their heights and the list's place), kept while the store keeps its model.
+    @State private var conversationRows = ConversationRowCache()
     /// The window's width: the conversation column is centered on it (`SessionLayout`).
     @State private var windowWidth: CGFloat = 0
 
@@ -251,7 +253,11 @@ public struct RootView: View {
         #endif
         .environment(viewer)
         .environment(\.imageLibraries, images)
-        .onChange(of: store.shown) { _, shown in images.prune(keeping: shown) }
+        .environment(\.conversationRows, conversationRows)
+        .onChange(of: store.shown) { _, shown in
+            images.prune(keeping: shown)
+            conversationRows.prune(keeping: shown)
+        }
         .environment(actions)
         .focusedSceneValue(\.actionHandler, actions)
         // Every key goes through the keymap first.

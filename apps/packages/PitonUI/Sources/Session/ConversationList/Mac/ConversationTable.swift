@@ -1,0 +1,472 @@
+#if os(macOS)
+    import AppKit
+    import PitonKit
+    import SwiftUI
+
+    /// The Mac's conversation list: an `NSTableView` whose row heights the list owns. Each row's height comes from its
+    /// layout (`RowLayouts`), computed without a view and kept per session and width (`SessionRows`), so its end is
+    /// real: it opens at the end by measuring from the last row up before it shows, and keeps its place as an entry and
+    /// an offset into it. Rows that change height above the place move the offset by as much in the same pass, so what
+    /// shows doesn't move. Who moves it is `ConversationPosition`'s.
+    @MainActor
+    final class ConversationTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        let scroll = ConversationScrollView()
+        let table = NSTableView()
+        private(set) var rows: [ConversationRow] = []
+        private var index: [RowID: Int] = [:]
+        private var session: SessionRows?
+        private(set) var position = ConversationPosition.starting(.end).0
+        private var style: RowStyle
+        private var layouts: RowLayouts!
+        /// The column: where the rows' content starts across the list, and how wide it is.
+        private var column = ConversationColumn.unbounded
+        private var bottomInset: CGFloat = 0
+        /// The list moving itself: its own scrolls aren't the user's.
+        private var moving = false
+        /// What the list reports back to its owner: the position's mode changed (the ↓ button, the reading spot), the
+        /// list asks for older history, or how far it's scrolled from its top (the heading's fade).
+        var changed: (@MainActor (ConversationPosition) -> Void)?
+        var loadEarlier: (@MainActor () -> Void)?
+        var scrolledFromTop: (@MainActor (CGFloat) -> Void)?
+        /// Each row's code blocks and diagrams: the window's highlighter and Inspector.
+        var embeds: (@MainActor (RowID) -> MarkdownEmbeds)?
+        var linkColor: PlatformColor
+
+        init(style: RowStyle) {
+            self.style = style
+            linkColor = style.accent
+            super.init()
+            layouts = RowLayouts { [weak self] id in
+                self?.embeds?(id)
+                    ?? MarkdownEmbeds(id: "markdown", sources: []) { _ in
+                        (.native(make: { NSView() }, update: { _ in true }), 0)
+                    }
+            }
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rows"))
+            column.resizingMask = .autoresizingMask
+            table.addTableColumn(column)
+            table.headerView = nil
+            table.style = .plain
+            table.intercellSpacing = .zero
+            table.backgroundColor = .clear
+            table.selectionHighlightStyle = .none
+            table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+            table.usesAutomaticRowHeights = false
+            table.focusRingType = .none
+            table.dataSource = self
+            table.delegate = self
+            scroll.documentView = table
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = false
+            scroll.hasHorizontalScroller = false
+            scroll.automaticallyAdjustsContentInsets = false
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification,
+                object: scroll.contentView)
+            scroll.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scroll)
+            scroll.phases = { [weak self] phase in self?.userPhase(phase) }
+        }
+
+        // MARK: Showing a session
+
+        /// Shows `session`'s `rows`, starting as `start` says (its kept place, a saved spot, or its end).
+        func show(session: SessionRows, rows: [ConversationRow], start: ConversationPosition.Start) {
+            self.session = session
+            self.rows = rows
+            reindex()
+            let (position, action) = ConversationPosition.starting(start)
+            self.position = position
+            measuredWidth = width
+            measureAround(action)
+            table.reloadData()
+            perform(action)
+            changed?(position)
+        }
+
+        /// The rows changed (the model, the pending and queued messages): rows that changed or arrived are measured
+        /// again, and the list keeps its end or its place.
+        func update(rows new: [ConversationRow]) {
+            guard new != rows else { return }
+            let kept = keeping()
+            let sameIDs = new.map(\.id) == rows.map(\.id)
+            let changed = sameIDs ? IndexSet(new.indices.filter { new[$0] != rows[$0] }) : IndexSet()
+            rows = new
+            reindex()
+            layouts.prune(keeping: Set(index.keys))
+            if sameIDs {
+                guard !changed.isEmpty else { return }
+                for row in changed where isVisible(row) { _ = height(row) }
+                noteHeights(changed)
+            } else {
+                measureTail()
+                if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
+                table.reloadData()
+            }
+            restore(kept)
+        }
+
+        /// The theme or its fonts changed: every row is measured again at the new style, keeping the place.
+        func restyle(_ style: RowStyle) {
+            guard style !== self.style else { return }
+            let kept = keeping()
+            self.style = style
+            linkColor = style.accent
+            session?.forgetHeights()
+            measureTail()
+            table.reloadData()
+            restore(kept)
+        }
+
+        /// The style the rows draw with now.
+        var currentStyle: RowStyle { style }
+
+        /// One row's content changed without its row changing (a diagram switched to its source): it's measured and
+        /// drawn again, the place kept.
+        func remeasure(_ id: RowID) {
+            guard let row = index[id] else { return }
+            session?.forgetHeight(of: id)
+            let kept = keeping()
+            _ = height(row)
+            noteHeights([row])
+            table.reloadData(forRowIndexes: [row], columnIndexes: [0])
+            restore(kept)
+        }
+
+        /// The column moved or changed width, or the prompt box's room changed.
+        func place(column: ConversationColumn, bottomInset: CGFloat) {
+            let widthChanged = column.width != self.column.width || column.leading != self.column.leading
+            let insetChanged = bottomInset != self.bottomInset
+            guard widthChanged || insetChanged else { return }
+            let kept = keepingForInset(old: self.bottomInset)
+            self.column = column
+            self.bottomInset = bottomInset
+            scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+            if widthChanged { remeasureForWidth(kept) }
+            restore(kept)
+        }
+
+        // MARK: Events
+
+        /// The ↓ button, a sent message, or a keyboard move.
+        func handle(_ event: ConversationPosition.Event) {
+            let before = position
+            let action = position.handle(event)
+            if let action { perform(action) }
+            if position != before { changed?(position) }
+        }
+
+        private func perform(_ action: ConversationPosition.Action) {
+            switch action {
+            case .toEnd:
+                measureTail()
+                scrollTo(furthest)
+            case .toPlace(let place):
+                guard let row = index[.entry(place.entry)] else {
+                    scrollTo(furthest)
+                    return
+                }
+                measure(around: row)
+                scrollTo(table.rect(ofRow: row).minY + place.offset)
+                land()
+            case .by(let points):
+                let target = clip.bounds.minY + points
+                // The rows the move brings into view, measured before it lands there.
+                measure(from: max(target - clip.bounds.height, 0), to: target + clip.bounds.height * 2)
+                scrollTo(target)
+                land()
+            case .loadEarlier:
+                loadEarlier?()
+            }
+        }
+
+        /// A move the list made came to rest: where it landed decides the mode.
+        private func land() {
+            handle(.landed(atEnd: atEnd, place: place()))
+        }
+
+        // MARK: The user's scroll
+
+        private func userPhase(_ phase: ConversationScrollView.Phase) {
+            switch phase {
+            case .began:
+                handle(.userScrolling)
+            case .ended:
+                handle(.userIdle(atEnd: atEnd, place: place()))
+            }
+        }
+
+        @objc private func boundsChanged() {
+            let clip = clip.bounds
+            scrolledFromTop?(clip.minY)
+            guard !moving else { return }
+            // Rows coming into view (and a screen past) get their heights, the place kept.
+            let missing = IndexSet(
+                visibleRows(margin: clip.height).filter { session?.height(of: rows[$0], width: width) == nil })
+            if !missing.isEmpty {
+                let kept = keeping()
+                for row in missing { _ = height(row) }
+                noteHeights(missing)
+                restore(kept)
+            }
+            if clip.minY < clip.height { handle(.nearTop) }
+        }
+
+        /// The width the rows were last measured at: the list is made before it has a frame (a return rebuilds the
+        /// conversation's view), so its first real frame changes it.
+        private var measuredWidth: CGFloat = 0
+
+        @objc private func frameChanged() {
+            // The window resized, or the list got its first frame: a new width measures the rows around the end or the
+            // place again before anything shows; a new height only keeps the end or the place.
+            let kept = keeping()
+            if width != measuredWidth { remeasureForWidth(kept) }
+            restore(kept)
+        }
+
+        /// The rows around what the list keeps, measured at the current width, and the table told their heights.
+        private func remeasureForWidth(_ kept: Kept?) {
+            guard clip.bounds.width > 0 else { return }
+            measuredWidth = width
+            measureTail()
+            if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
+            table.reloadData()
+        }
+
+        // MARK: Heights
+
+        private var clip: NSClipView { scroll.contentView }
+        private var width: CGFloat { max(min(clip.bounds.width - column.leading, column.width) - style.space.l * 2, 1) }
+
+        /// `row`'s height at the list's width: the kept one, else laid out now and kept.
+        private func height(_ row: Int) -> CGFloat {
+            let item = rows[row]
+            if let kept = session?.height(of: item, width: width) { return kept }
+            let height = layouts.layout(item, width: width, style: style).height
+            session?.keep(height, of: item, width: width)
+            return height
+        }
+
+        /// The rows from the end up until two screens are measured: the end is exact, whatever the rows above it
+        /// estimate.
+        private func measureTail() {
+            var total: CGFloat = 0
+            for row in rows.indices.reversed() {
+                total += height(row) + style.spacing
+                if total > clip.bounds.height * 2 + bottomInset { break }
+            }
+        }
+
+        /// The rows around `row`, two screens each way: a place there lands among real heights.
+        private func measure(around row: Int) {
+            var above: CGFloat = 0
+            var index = row
+            while index > 0, above < clip.bounds.height * 2 {
+                index -= 1
+                above += height(index)
+            }
+            var below: CGFloat = 0
+            index = row
+            while index < rows.count, below < clip.bounds.height * 2 {
+                below += height(index)
+                index += 1
+            }
+        }
+
+        private func measureAround(_ action: ConversationPosition.Action) {
+            switch action {
+            case .toPlace(let place): if let row = index[.entry(place.entry)] { measure(around: row) }
+            case .toEnd, .by, .loadEarlier: measureTail()
+            }
+        }
+
+        /// The rows between content `top` and `bottom`, by the table's current heights.
+        private func measure(from top: CGFloat, to bottom: CGFloat) {
+            let range = table.rows(in: NSRect(x: 0, y: top, width: 1, height: max(bottom - top, 1)))
+            guard range.length > 0 else { return }
+            let changed = IndexSet(
+                (range.location..<range.location + range.length).filter {
+                    session?.height(of: rows[$0], width: width) == nil
+                })
+            for row in changed { _ = height(row) }
+            if !changed.isEmpty { noteHeights(changed) }
+        }
+
+        private func visibleRows(margin: CGFloat) -> Range<Int> {
+            let rect = clip.bounds.insetBy(dx: 0, dy: -margin)
+            let range = table.rows(in: rect)
+            return range.location..<(range.location + range.length)
+        }
+
+        private func isVisible(_ row: Int) -> Bool {
+            visibleRows(margin: clip.bounds.height).contains(row)
+        }
+
+        private func noteHeights(_ rows: IndexSet) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                table.noteHeightOfRows(withIndexesChanged: rows)
+            }
+        }
+
+        private func reindex() {
+            index = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        // MARK: Place
+
+        /// What a change keeps: the end while following, else the visible top's entry and offset.
+        private enum Kept {
+            case end
+            case place(ReadingSpot)
+        }
+
+        private func keeping() -> Kept? {
+            switch position.keeps {
+            case .end: return .end
+            case .top: return place().map(Kept.place)
+            }
+        }
+
+        /// While reading, a change of the prompt box's room keeps the content at the visible bottom where it was: the
+        /// place moves by as much as the room changed.
+        private func keepingForInset(old: CGFloat) -> Kept? {
+            keeping()
+        }
+
+        private func restore(_ kept: Kept?) {
+            table.tile()
+            switch kept {
+            case .end?: scrollTo(furthest)
+            case .place(let place)?:
+                guard let row = index[.entry(place.entry)] else { return }
+                scrollTo(table.rect(ofRow: row).minY + place.offset)
+            case nil: break
+            }
+        }
+
+        /// The entry at the visible top and how far into it, the gap above an entry counting as its.
+        func place() -> ReadingSpot? {
+            let top = clip.bounds.minY
+            let row = table.row(at: NSPoint(x: 1, y: max(top, 0)))
+            guard rows.indices.contains(row) else { return nil }
+            switch rows[row] {
+            case .entry(let entry, _):
+                return ReadingSpot(entry: entry.id, offset: top - table.rect(ofRow: row).minY)
+            case .tail, .end:
+                // Past the entries: the last entry's place.
+                guard let last = rows.lastIndex(where: { if case .entry = $0 { true } else { false } }),
+                    case .entry(let entry, _) = rows[last]
+                else { return nil }
+                return ReadingSpot(entry: entry.id, offset: top - table.rect(ofRow: last).minY)
+            }
+        }
+
+        private var furthest: CGFloat {
+            max(table.frame.height + bottomInset - clip.bounds.height, 0)
+        }
+
+        private var atEnd: Bool {
+            furthest - clip.bounds.minY < 2
+        }
+
+        private func scrollTo(_ y: CGFloat) {
+            moving = true
+            defer { moving = false }
+            table.tile()
+            let top = min(max(y, 0), furthest)
+            clip.scroll(to: NSPoint(x: 0, y: top))
+            scroll.reflectScrolledClipView(clip)
+            scrolledFromTop?(top)
+        }
+
+        // MARK: Table
+
+        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            let item = rows[row]
+            let spacing: CGFloat =
+                switch item {
+                case .end: 0
+                case .entry, .tail: style.spacing
+                }
+            let height = session?.height(of: item, width: width) ?? session?.estimate(width: width) ?? 120
+            return max(height + spacing, 1)
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            let item = rows[row]
+            let view =
+                tableView.makeView(withIdentifier: Self.cell, owner: nil) as? MessageRowView ?? MessageRowView()
+            view.identifier = Self.cell
+            let layout = layouts.layout(item, width: width, style: style)
+            if session?.height(of: item, width: width) != layout.height {
+                // A row first drawn at an estimate: its height now, kept; the list notes it once this pass is done.
+                session?.keep(layout.height, of: item, width: width)
+                let rows = IndexSet(integer: row)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    let kept = keeping()
+                    noteHeights(rows)
+                    restore(kept)
+                }
+            }
+            view.show(
+                item, layout: layout, leading: column.leading + style.space.l, style: style,
+                source: source(of: item), linkColor: linkColor)
+            return view
+        }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+        private static let cell = NSUserInterfaceItemIdentifier("message")
+
+        /// A row's text, as its layout measured it.
+        private func source(of row: ConversationRow) -> MarkdownText? {
+            switch row {
+            case .entry(.assistant(let message), _):
+                message.markdown.map { layouts.source($0, tone: .primary, row: row.id, style: style) }
+            case .entry(.user(let user), _):
+                user.markdown.map { layouts.source($0, tone: .primary, row: row.id, style: style) }
+            case .entry, .tail, .end: nil
+            }
+        }
+    }
+
+    /// The conversation's scroll view: it reports the user's scroll gestures (a wheel, a trackpad, its momentum, the
+    /// scroll bar), which only the user makes.
+    final class ConversationScrollView: NSScrollView {
+        enum Phase {
+            case began, ended
+        }
+
+        var phases: ((Phase) -> Void)?
+        private var scrolling = false
+        private var idle: DispatchWorkItem?
+
+        override func scrollWheel(with event: NSEvent) {
+            super.scrollWheel(with: event)
+            if !scrolling {
+                scrolling = true
+                phases?(.began)
+            }
+            // A gesture ends when its momentum does; a mouse wheel's clicks have no phases, so a pause ends them.
+            idle?.cancel()
+            let ended =
+                event.momentumPhase == .ended || event.momentumPhase == .cancelled
+                || (event.phase == .ended && event.momentumPhase == [])
+            let work = DispatchWorkItem { [weak self] in self?.end() }
+            idle = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + (ended ? 0.05 : 0.25), execute: work)
+        }
+
+        private func end() {
+            guard scrolling else { return }
+            scrolling = false
+            phases?(.ended)
+        }
+    }
+#endif
