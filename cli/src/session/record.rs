@@ -57,6 +57,9 @@ pub struct Record {
     /// Unix milliseconds of its conversation's newest message, as its live pi last reported it; `None` until it has one.
     /// Kept here so a restart or a stop doesn't lose when the conversation last moved.
     pub message_at: Option<u64>,
+    /// The model and thinking level it runs with, as its live pi last reported them; `None` until its pi reported one.
+    /// Every launch passes it, so pi never picks another (docs/pi-findings.md, "Resuming a session's model").
+    pub model: Option<crate::pi::models::SessionModel>,
 }
 
 impl Record {
@@ -332,6 +335,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             message_at: None,
+            model: None,
         }
     }
 

@@ -116,6 +116,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // started is recorded as started by that session.
     "UPDATE sessions SET started_by = json_set(started_by, '$.kind', 'session') \
      WHERE json_extract(started_by, '$.kind') = 'thread';",
+    // 19: the model and thinking level a session runs with, as its pi last reported them (JSON
+    // `pi::models::SessionModel`; NULL until it reported one): every launch passes it.
+    "ALTER TABLE sessions ADD COLUMN model TEXT;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

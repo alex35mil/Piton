@@ -932,8 +932,17 @@ impl Daemon {
         name: Option<String>,
     ) -> Result<SessionHandle, LaunchError> {
         let launch = self.prepare_session(workspace, runtime).await?;
-        // A first run launches with its choice. A resume keeps the model its file last used, except a chat's: its
-        // sessions run with the chat's models, which the user may have changed while it was stopped.
+        // Every launch names the model, so pi never picks one: on a resume, pi restores its file's model only when that
+        // provider counts as logged in at that moment, and otherwise silently takes another (docs/pi-findings.md,
+        // "Resuming a session's model"). A first run launches with its choice; a resume of a chat's session with the
+        // chat's models, which the user may have changed while it was stopped. What they leave unset is the session's
+        // own model as its pi last reported it, else (a session from before the record kept it) its file's last
+        // explicit choice.
+        let kept = match (self.records.get(key).and_then(|record| record.model), run) {
+            (Some(model), _) => model.main(),
+            (None, session::Run::Resume { file }) => crate::pi::sessions::selection(file),
+            (None, session::Run::First { .. }) => crate::pi::models::MainModel::default(),
+        };
         let chosen = match run {
             session::Run::First { choice, .. } => Some((**choice).clone()),
             session::Run::Resume { .. } => self.resumed_chat_models(key),
@@ -951,7 +960,8 @@ impl Daemon {
                 thinking: choice.thinking,
             },
             None => crate::pi::models::MainModel::default(),
-        };
+        }
+        .or(kept);
         let session = match run.file() {
             Some(file) => SessionArg::Resume(file.clone(), main),
             None => SessionArg::New(main),

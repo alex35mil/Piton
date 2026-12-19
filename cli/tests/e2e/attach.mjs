@@ -4,7 +4,7 @@
 // Host mode (sandboxes don't nest, so a sandboxed session can't start a sandboxed pi); mise and the login-shell
 // environment are off.
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
@@ -18,13 +18,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const queueExt = join(root, "../pi/extensions/queue/index.ts");
 
-/// `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
+/// `options.queue` loads the pi package's queue extension: the daemon holds the session's queue. `options.models` is pi's
+/// `models.json` providers.
 function setup(options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-e2e-")));
     const ws = join(dir, "ws");
     const agent = join(dir, "agent");
     mkdirSync(join(ws, ".git"), { recursive: true });
     mkdirSync(agent);
+    if (options.models) writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: options.models }));
     const socket = join(dir, "piton.sock");
     const config = writeConfig(dir, {
         daemon: {
@@ -115,6 +117,22 @@ async function pitonCli(ctx, args) {
 async function ls(ctx) {
     const { out } = await pitonCli(ctx, ["ls", "--json"]);
     return JSON.parse(out);
+}
+
+/// pi's state, asked again until `pred` holds: the session sets its model in the background.
+async function stateUntil(c, pred, what) {
+    let state;
+    for (let i = 0; i < 200; i++) {
+        const reply = await c.call({ type: "get_state" }, 60000);
+        state = reply.data;
+        if (reply.success && pred(state)) return state;
+        await sleep(100);
+    }
+    throw new Error(`${what}: model ${JSON.stringify(state?.model?.id)}, thinking ${state?.thinkingLevel}`);
+}
+
+function writeModels(ctx, providers) {
+    writeFileSync(join(ctx.agent, "models.json"), JSON.stringify({ providers }));
 }
 
 /// A session started in the workspace, then joined: the attached client and the session's state.
@@ -373,6 +391,58 @@ const tests = {
         assert.equal(st.data.sessionFile, state.data.sessionFile, "the same conversation");
         assert.deepEqual((await ls(ctx)).map((s) => s.key), [key]);
         await b.close();
+    },
+
+    async "a session keeps its model across a new conversation, a cycle, and a daemon restart"(ctx, daemon) {
+        const { c: a } = await joined(ctx, "a");
+        // The daemon's pi arguments name faux-1: a resume that passed nothing would come back on it.
+        assert.equal((await a.call({ type: "set_model", provider: "faux", modelId: "faux-2" })).success, true);
+        assert.equal((await a.call({ type: "set_thinking_level", level: "high" })).success, true);
+        // pi starts a new conversation on its launch's model; the session sets its own back.
+        assert.equal((await a.call({ type: "new_session" })).success, true);
+        const kept = await stateUntil(a, (s) => s.model?.id === "faux-2" && s.thinkingLevel === "high", "after new_session");
+        assert.equal(kept.model.provider, "faux");
+        // A cycle is the session's choice too.
+        const cycled = await a.call({ type: "cycle_model" });
+        assert.equal(cycled.success, true, cycled.error);
+        const chosen = (await a.call({ type: "get_state" })).data;
+        assert.notEqual(`${chosen.model.provider}/${chosen.model.id}`, "faux/faux-2");
+        await sleep(300);
+        daemon.kill("SIGTERM");
+        await a.exited;
+        await daemon.exited;
+        ctx.daemon = await startDaemon(ctx);
+        const b = attach(ctx, "b");
+        const resumed = await stateUntil(
+            b,
+            (s) => s.model?.provider === chosen.model.provider && s.model?.id === chosen.model.id,
+            "after the restart",
+        );
+        assert.equal(resumed.thinkingLevel, chosen.thinkingLevel);
+        await b.close();
+    },
+
+    "a session whose provider lost its credentials resumes on its model and fails visibly": {
+        setup: { models: { keyed: { baseUrl: "http://127.0.0.1:1", api: "openai-completions", apiKey: "fixture", models: [{ id: "m" }] } } },
+        async run(ctx, daemon) {
+            const { c: a } = await joined(ctx, "a");
+            assert.equal((await a.call({ type: "set_model", provider: "keyed", modelId: "m" })).success, true);
+            await stateUntil(a, (s) => s.model?.provider === "keyed", "on the keyed provider");
+            await sleep(300);
+            daemon.kill("SIGTERM");
+            await a.exited;
+            await daemon.exited;
+            // Its key is gone while the daemon is down: pi would restore another model, were it left to pick.
+            writeModels(ctx, { keyed: { baseUrl: "http://127.0.0.1:1", api: "openai-completions", apiKey: "$PITON_TEST_MISSING_KEY", models: [{ id: "m" }] } });
+            ctx.daemon = await startDaemon(ctx);
+            const b = attach(ctx, "b");
+            const resumed = await stateUntil(b, (s) => s.model !== undefined, "resumed");
+            assert.deepEqual([resumed.model.provider, resumed.model.id], ["keyed", "m"], "never another model");
+            const refused = await b.call({ type: "prompt", message: "hi" });
+            assert.equal(refused.success, false);
+            assert.match(refused.error, /No API key found for keyed/);
+            await b.close();
+        },
     },
 
     async "daemon not running: attach fails fast"(ctx, daemon) {

@@ -584,8 +584,9 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `chat {chat}` for a session a chat's agent started, or `session {session}` for one a standalone session's agent (a
   thread's, or a worker session's) started, "Agents start sessions" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
-  and last changed, and its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
-  a restart). Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
+  and last changed, its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
+  a restart), and the model and thinking level it runs with (`model`, as its pi last reported them: see Models).
+  Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
   largest saved one. A project has any number of sessions, in its source checkout and in each of its workers, at once.
   A session exists from its submit on: until then its prompt is a draft (below).
 - **The kind** (`SessionKind`, `Record::kind`, the list entry's `kind`) is derived, never stored: a chat's session is
@@ -636,8 +637,14 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `choice` goes with the first run (`Run::First`, or a pending worker until it's created) to its launch.
 - **Models** (`pi/models.rs`): a first run's `choice` (`{model?, thinking?, reviewer, titles?}`)
   launches pi with `--provider provider --model id` and `--thinking level`, also on the file a failed first run's pi
-  saved (pi takes `--model` over the file's own); a stopped session's resume passes neither and keeps its file's. A
-  failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
+  saved (pi takes `--model` over the file's own). A session keeps the model it runs with for its whole life: its
+  record holds the model and thinking level its pi last reported (`get_state`, read after every command that can
+  change them and after each settled run), and every resume passes them, so pi never picks another (left to itself,
+  pi restores a file's model only when that provider counts as logged in at that moment: docs/pi-findings.md,
+  "Resuming a session's model"). A model that isn't available fails visibly: its prompt is refused. A record from
+  before it kept a model resumes with its file's last explicit choice. pi starts a replaced conversation
+  (`new_session`, `switch_session`, `fork`, `clone`) on its launch's model, so the session task sets the session's
+  model and level on it again. A failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
   still alive after refusing the first prompt, the retry applies model and thinking by RPC first. A live
   session takes a complete choice with `session.choose` too (the apps send every pick and profile this way): its pi
   takes Main's model, then its level (pi's `set_model` and `set_thinking_level`, which record the change in the
@@ -806,8 +813,8 @@ The `view` protocol's requests:
   session takes them from its next turn (through `session.choose`); otherwise the next session the chat starts
   launches with them, and a stopped one resumes with them (`--model` and `--thinking`, which win over the model its
   file last used), whoever resumes it: a message, another agent's message, a daemon restart. A `session.choose` on a
-  chat's session is the chat's choice too. pi starts a rotation's new conversation at its own default model, so after
-  each rotation the daemon sets the chat's models on its pi again. A chat's entry and `chat.open` carry its `models`
+  chat's session is the chat's choice too. pi starts a rotation's new conversation on its launch's model, so its
+  session task sets the session's model and level on it again, as after any replacement (see Models). A chat's entry and `chat.open` carry its `models`
   (its own, else `[sessions.defaults] models` from its scope's configuration: the global file for the app's chat).
   `models.list {chat}` lists them: its live session's pi's, else where it runs (the app's folder, the project, a
   parent's worker, or the project before it has one). An agent's start of a parent's unused chat keeps the models it

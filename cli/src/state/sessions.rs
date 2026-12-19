@@ -31,7 +31,7 @@ pub struct RecentProject {
     pub last_used: u64,
 }
 
-const COLUMNS: &str = "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer, owner, gates, started_by";
+const COLUMNS: &str = "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer, owner, gates, started_by, model";
 
 impl State {
     fn encoding(&self, reason: String) -> StateError {
@@ -51,10 +51,10 @@ impl State {
         self.conn()
             .execute(
                 &format!(
-                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
                      ON CONFLICT (key) DO UPDATE SET project = ?2, runtime = ?3, title = ?4, item = ?5, placement = ?6, \
                      created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10, owner = ?11, gates = ?12, \
-                     started_by = ?13"
+                     started_by = ?13, model = ?14"
                 ),
                 params![
                     record.key as i64,
@@ -70,6 +70,7 @@ impl State {
                     self.json(&record.owner)?,
                     self.json(&record.gates)?,
                     self.json(&record.started_by)?,
+                    record.model.as_ref().map(|m| self.json(m)).transpose()?,
                 ],
             )
             .map_err(|source| sqlite(self.path(), source))?;
@@ -244,6 +245,11 @@ impl State {
             created_at: row.created_at as u64,
             updated_at: row.updated_at as u64,
             message_at: row.message_at.map(|t| t as u64),
+            model: row
+                .model
+                .map(|model| serde_json::from_str(&model))
+                .transpose()
+                .map_err(|e| self.encoding(format!("session model: {e}")))?,
         })
     }
 }
@@ -270,6 +276,7 @@ struct Row {
     owner: String,
     gates: String,
     started_by: String,
+    model: Option<String>,
 }
 
 impl Row {
@@ -287,6 +294,7 @@ impl Row {
             reviewer: row.get(9)?,
             owner: row.get(10)?,
             gates: row.get(11)?,
+            model: row.get(13)?,
             started_by: row.get(12)?,
         })
     }
@@ -332,6 +340,7 @@ mod tests {
             created_at: 5,
             updated_at: 6,
             message_at: None,
+            model: None,
         }
     }
 
@@ -388,8 +397,12 @@ mod tests {
             .enumerate()
             .map(|(key, placement)| record(key as SessionKey + 1, placement))
             .map(|mut record| {
-                // Some with their conversation's last message time, some without.
+                // Some with their conversation's last message time and their model, some without.
                 record.message_at = (record.key % 2 == 0).then_some(1_700_000_000_000 + record.key);
+                record.model = (record.key % 2 == 0).then(|| crate::pi::models::SessionModel {
+                    model: crate::pi::models::ModelRef::new("claude-code", "claude-opus-5-5"),
+                    thinking: crate::pi::models::ThinkingLevel::High,
+                });
                 record
             })
             .collect();

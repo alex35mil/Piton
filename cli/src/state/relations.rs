@@ -2391,6 +2391,7 @@ mod tests {
             created_at: 5,
             updated_at: 5,
             message_at: None,
+            model: None,
         };
         state.create_session(&record(1, Some(item(1)))).unwrap();
         state.create_session(&record(2, None)).unwrap();
