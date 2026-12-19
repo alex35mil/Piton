@@ -112,6 +112,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "ALTER TABLE chats ADD COLUMN child_events TEXT;
      DELETE FROM messages WHERE json_extract(sender, '$.kind') = 'piton' \
      OR json_extract(kind, '$.event.event') = 'ended';",
+    // 18: the model and thinking level a session runs with, as its pi last reported them (JSON
+    // `pi::models::SessionModel`; NULL until it reported one): every launch passes it.
+    "ALTER TABLE sessions ADD COLUMN model TEXT;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

@@ -1015,6 +1015,16 @@ impl View {
         self.model.as_ref().map(|model| model.provider.as_str())
     }
 
+    /// The model and thinking level pi runs with, once its `get_state` said them; the level follows
+    /// `thinking_level_changed` too.
+    pub fn session_model(&self) -> Option<crate::pi::models::SessionModel> {
+        let model = self.model.as_ref()?;
+        Some(crate::pi::models::SessionModel {
+            model: crate::pi::models::ModelRef::new(&model.provider, &model.id),
+            thinking: self.thinking_level?,
+        })
+    }
+
     /// From a `get_state` response.
     pub fn on_state_data(&mut self, data: &Map<String, Value>) {
         self.session_name = str_field(data, "sessionName");
@@ -3432,6 +3442,7 @@ mod tests {
                 created_at: 1,
                 updated_at: 2,
                 message_at: None,
+                model: None,
             };
             let worker = |name: &str, lifecycle| Placement::Worker {
                 worker: WorkerPlacement::Active {

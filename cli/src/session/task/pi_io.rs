@@ -225,7 +225,10 @@ impl SessionTask {
                     let _ = tx.send(Frame::Record(Value::Object(record).to_string().into()));
                 }
             }
-            Some(Pending::Internal(command)) if is_response => self.after_response(command.kind(), &record),
+            Some(Pending::Internal(command)) if is_response => {
+                self.after_response(command.kind(), &record);
+                self.restore_answered(&command, &record);
+            }
             Some(Pending::View { command, reply }) if is_response => {
                 self.after_response(&command, &record);
                 let result = match command.as_str() {
@@ -324,15 +327,53 @@ impl SessionTask {
                 // rebuild the view.
                 self.replay.forget_conversation();
                 self.view.forget_conversation();
+                // pi starts the new conversation on the model it was launched with, not the one the session had
+                // (docs/pi-findings.md, "Resuming a session's model"): set the session's back, the model first, as
+                // the view had it before this `get_state`.
+                if let Some(model) = self.restoring.clone().or_else(|| self.view.session_model()) {
+                    self.internal(Internal::SetModel(model.model.clone()));
+                    self.restoring = Some(model);
+                }
                 self.internal(Internal::State);
                 self.internal(Internal::Entries);
                 // Another conversation: its window use and the context's facts are read again.
                 self.context_moved();
             }
             // pi emits no event for its own name change, or a model change, over RPC: read it back. (A thinking change
-            // emits `thinking_level_changed`, but a model change clamps the level without one.)
-            "set_session_name" | "set_model" | "set_thinking_level" => self.internal(Internal::State),
+            // emits `thinking_level_changed`, but a model change clamps the level without one.) The session's model is
+            // what the record keeps, so every command that can change it is followed by a read.
+            "set_session_name" | "set_model" | "set_thinking_level" | "cycle_model" | "cycle_thinking_level" => {
+                self.internal(Internal::State)
+            }
             _ => {}
+        }
+    }
+}
+
+impl SessionTask {
+    /// pi answered a step of setting the session's model back after a replacement: the level follows the model (pi
+    /// processes commands concurrently, and a model change resets the level), and the session's model is pi's again
+    /// once both are set. A refusal ends it visibly, with a notice in the conversation.
+    fn restore_answered(&mut self, command: &Internal, record: &Map<String, Value>) {
+        let Some(model) = self.restoring.clone() else {
+            return;
+        };
+        match (command, view_result(record)) {
+            (Internal::SetModel(_), Ok(_)) => self.internal(Internal::SetThinking(model.thinking)),
+            // `after_response` read pi's state again: it has the restored model and level now.
+            (Internal::SetThinking(_), Ok(_)) => self.restoring = None,
+            (Internal::SetModel(_) | Internal::SetThinking(_), Err(error)) => {
+                self.restoring = None;
+                let key = lock(&self.shared).key;
+                crate::log!("session {key}: can't set its model back after a new conversation: {error}");
+                let changes = self.view.add_notice(format!(
+                    "pi started this conversation on another model and couldn't switch back to {}: {error}",
+                    model.model.pattern()
+                ));
+                self.broadcast(changes);
+                self.internal(Internal::State);
+            }
+            (Internal::State | Internal::Entries | Internal::SessionStats, Ok(_) | Err(_)) => {}
         }
     }
 }

@@ -624,6 +624,37 @@ faux extension, whose `faux-2` reasons), and in pi's source (`dist/core/agent-se
   `findInitialModel` from `dist/core/model-resolver.js` (not exported from the package): re-run its test after an
   upgrade.
 
+## Resuming a session's model
+
+Verified with pi 1.10.0 (2026-12-18), in pi's source (`dist/core/sdk.js` `createAgentSession`, `dist/main.js`,
+`dist/core/agent-session-runtime.js`), with a probe (the faux extension and a `models.json` provider without a key), and
+by the model tests in `cli/tests/e2e/attach.mjs` (#789):
+
+- **Without `--model`, a resume may silently use another model.** pi restores the branch's selection (its last
+  `model_change`, or the last physical assistant response) only when `modelRuntime.hasConfiguredAuth(provider)` holds
+  at that moment. Otherwise `findInitialModel` takes the settings' default when its provider is configured, then the
+  first available model. The only trace is a stderr warning, `Could not restore model X. Using Y`; the file gets
+  nothing. `hasConfiguredAuth` reads a snapshot an async availability pass fills (pi-claude-code's check runs
+  `claude auth status`), so a provider that's logged in can still lose this race when many sessions start at once.
+- **With `--provider` and `--model`, the model holds.** `resolveCliModel` matches every model, logged in or not. A
+  model whose provider has no credentials stays the session's model, and its first prompt fails visibly:
+  `No API key found for <provider>`. The prompt path also awaits `checkAuth`, so a slow readiness check doesn't fail
+  a prompt that would succeed.
+- **Replacements take the launch's model.** pi builds a new conversation (`new_session`, `switch_session`, `fork`,
+  `clone`) with its startup arguments: with `--model`, it starts on that model, not on the one the session switched
+  to. Without it, a switched file restores its own model, subject to the same auth check. `set_model` and
+  `set_thinking_level` right after the replacement's response apply to the new conversation; pi handles RPC commands
+  concurrently, so the level is sent once `set_model` answered (a model change resets it).
+- **Assistant messages name the model that answered.** After a fallback turn, the file's last assistant message names
+  the fallback model, which `getBranchSelection` prefers to an earlier `model_change`. A file's explicit choice is its
+  current branch's last `model_change` and `thinking_level_change` alone (`pi::sessions::selection`).
+- **`cycle_model` and `cycle_thinking_level`** change the model or level like `set_model`; `cycle_model` emits no
+  RPC event either.
+
+Piton keeps each session's model and thinking level in its record as its pi last reported them (`get_state`, read
+after every command that can change them and after each settled run) and passes them at every launch. After a
+replacement, the session task sets them on pi again.
+
 ## Not yet verified
 
 - Automatic compaction during a run (between turns) and its interaction with replay.

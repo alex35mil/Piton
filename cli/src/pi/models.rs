@@ -215,14 +215,40 @@ impl ModelChoice {
     }
 }
 
+/// The model and thinking level a session runs with, as its pi last reported them (`get_state`): kept in its record so
+/// every launch passes it and pi never picks another (docs/pi-findings.md, "Resuming a session's model").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionModel {
+    pub model: ModelRef,
+    pub thinking: ThinkingLevel,
+}
+
+impl SessionModel {
+    /// What a launch passes for it.
+    pub fn main(&self) -> MainModel {
+        MainModel {
+            model: Some(self.model.clone()),
+            thinking: Some(self.thinking),
+        }
+    }
+}
+
 /// What goes on pi's command line after resolving a configured selection.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MainModel {
     pub model: Option<ModelRef>,
     pub thinking: Option<ThinkingLevel>,
 }
 
 impl MainModel {
+    /// This choice, with what it leaves unset taken from `other`.
+    pub fn or(self, other: MainModel) -> MainModel {
+        MainModel {
+            model: self.model.or(other.model),
+            thinking: self.thinking.or(other.thinking),
+        }
+    }
+
     /// pi's arguments for the choice: `--model` and `--thinking`, each only when chosen.
     pub fn args(&self) -> Vec<String> {
         let mut args = Vec::new();
@@ -516,6 +542,27 @@ mod tests {
             thinking: Some(ThinkingLevel::Off),
         };
         assert_eq!(thinking.args(), ["--thinking", "off"]);
+    }
+
+    #[test]
+    fn a_choice_takes_what_it_leaves_unset_from_the_sessions_model() {
+        let kept = SessionModel {
+            model: ModelRef::new("claude-code", "claude-opus-5-5"),
+            thinking: ThinkingLevel::High,
+        };
+        assert_eq!(MainModel::default().or(kept.main()), kept.main());
+        let chat = MainModel {
+            model: Some(ModelRef::new("faux", "faux-2")),
+            thinking: None,
+        };
+        assert_eq!(
+            chat.or(kept.main()),
+            MainModel {
+                model: Some(ModelRef::new("faux", "faux-2")),
+                thinking: Some(ThinkingLevel::High),
+            }
+        );
+        assert_eq!(MainModel::default().or(MainModel::default()), MainModel::default());
     }
 
     #[test]

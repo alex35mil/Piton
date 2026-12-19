@@ -578,6 +578,11 @@ reviewer = "openai-codex/gpt-6.3-astra:xhigh"
 titles = "claude-code/haiku:off"
 ```
 
+These choose a new session's models. After that, a session keeps the model and thinking level it runs with, as you
+last set them, through stops, daemon restarts, and new conversations. If that model becomes unavailable (its provider
+is logged out, for example), the session stays on it and its next prompt fails with pi's error. Pick another model
+for the session to continue.
+
 ### Gates
 
 Gates are the workflow's approval points: `plan` (a Task's plan approval), `submit` (commit, push, pull request), and

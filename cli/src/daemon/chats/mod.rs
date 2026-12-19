@@ -639,8 +639,8 @@ impl Daemon {
                     lock(&self.state).put_chat(&now)?;
                     let _ = self.list_changed.send(());
                 }
+                // The session task set its model back on the new conversation, as after any replacement.
                 crate::log!("chat {}: rotated ({})", chat.id, reason.as_str());
-                self.apply_chat_models(&now, handle).await;
                 return Ok(());
             }
             if tokio::time::timeout_at(deadline, changed.recv()).await.is_err() {
@@ -650,23 +650,11 @@ impl Daemon {
     }
 
     /// The models a chat's session resumes with: the chat's, whoever resumes it (a message, another agent's message, a
-    /// daemon restart). `None` for a session that isn't a chat's: it keeps the model its file last used.
+    /// daemon restart). `None` for a session that isn't a chat's: it resumes with its own (`Record::model`).
     pub(in crate::daemon) fn resumed_chat_models(&self, key: SessionKey) -> Option<crate::pi::models::ModelChoice> {
         match self.records.get(key)?.owner {
             Owner::Chat { chat } => self.chat(chat).ok().map(|chat| self.chat_models(&chat)),
             Owner::Standalone => None,
-        }
-    }
-
-    /// The chat's models on its session's pi: a new conversation (a rotation's) starts at pi's own default model. A
-    /// failure is logged: the conversation goes on with pi's model.
-    async fn apply_chat_models(&self, chat: &Chat, handle: &session::SessionHandle) {
-        let Some(record) = chat.session.and_then(|key| self.records.get(key)) else {
-            return;
-        };
-        let choice = self.chat_models(chat);
-        if let Err(e) = self.apply_main(&record, handle, &choice).await {
-            crate::log!("chat {}: can't set its models on its session: {e}", chat.id);
         }
     }
 

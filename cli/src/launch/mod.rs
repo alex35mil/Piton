@@ -71,9 +71,8 @@ pub enum LaunchError {
     Model(#[from] crate::pi::providers::LookupError),
 }
 
-/// Which session pi starts with: a new one, or a saved one. A first run's model and thinking level (`New`, or `Resume`
-/// of the file a failed first run's pi saved) are passed as chosen; pi takes `--model` over the file's own. A stopped
-/// session's resume passes none and keeps the file's.
+/// Which session pi starts with: a new one, or a saved one, with the model and thinking level the session runs with
+/// (`Daemon::launch_in` decides them); pi takes `--model` over the file's own, so it never picks another on a resume.
 #[derive(Debug, Clone)]
 pub enum SessionArg {
     New(crate::pi::models::MainModel),
@@ -961,16 +960,16 @@ mod tests {
         assert_eq!(started.env, env);
     }
 
-    /// A new session's chosen model and thinking level follow the user's arguments; a resume keeps its file's own.
+    /// A launch's model and thinking level follow the user's arguments, on a new session and a resume alike.
     #[test]
-    fn a_new_session_starts_with_its_choice() {
+    fn a_launch_passes_the_sessions_model() {
         let config = DaemonConfig::for_tests();
         let package = package::PackageLoad::for_tests("/p", false);
         let choice = crate::pi::models::MainModel {
             model: Some(crate::pi::models::ModelRef::new("anthropic", "claude-sonnet-4")),
             thinking: Some(crate::pi::models::ThinkingLevel::Low),
         };
-        let argv = command_line(&config, &SessionArg::New(choice), false, &package);
+        let argv = command_line(&config, &SessionArg::New(choice.clone()), false, &package);
         assert_eq!(
             argv[argv.len() - 6..],
             [
@@ -984,11 +983,23 @@ mod tests {
         );
         let resumed = command_line(
             &config,
-            &SessionArg::Resume("/s.jsonl".into(), Default::default()),
+            &SessionArg::Resume("/s.jsonl".into(), choice.clone()),
             false,
             &package,
         );
-        assert!(!resumed.iter().any(|a| a == "--model" || a == "--thinking"));
+        assert_eq!(
+            resumed[resumed.len() - 8..],
+            [
+                "--session",
+                "/s.jsonl",
+                "--provider",
+                "anthropic",
+                "--model",
+                "claude-sonnet-4",
+                "--thinking",
+                "low"
+            ]
+        );
     }
 
     #[test]

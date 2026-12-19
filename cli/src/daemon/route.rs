@@ -743,6 +743,7 @@ impl Daemon {
             created_at: now,
             updated_at: now,
             message_at: None,
+            model: None,
         };
         let held = self.records.lock_of(key).lock_owned().await;
         self.insert(&record)?;
@@ -1000,6 +1001,7 @@ impl Daemon {
             created_at: now,
             updated_at: now,
             message_at: None,
+            model: None,
         };
         let key = record.key;
         self.insert(&record)?;
@@ -1248,7 +1250,9 @@ impl Daemon {
         Ok(())
     }
 
-    /// pi's session file or name changed in a session's live pi: the record follows.
+    /// pi's session file, name, or model changed in a session's live pi: the record follows. The model is only ever
+    /// one pi was launched with or told to use (every launch passes the record's), so the record keeps the session's
+    /// own choice.
     pub(super) fn pi_identity(&self, key: SessionKey, identity: Identity) {
         if let Some(file) = identity.file
             && let Some(record) = self.records.get(key)
@@ -1286,6 +1290,17 @@ impl Daemon {
             match saved {
                 Ok(_) | Err(RouteError::Unknown { .. }) => {}
                 Err(e) => crate::log!("session {key}: can't save its last message's time: {e}"),
+            }
+        }
+        if let Some(model) = identity.model {
+            let saved = self.update(key, |record| {
+                let changed = record.model.as_ref() != Some(&model);
+                record.model = Some(model);
+                changed
+            });
+            match saved {
+                Ok(_) | Err(RouteError::Unknown { .. }) => {}
+                Err(e) => crate::log!("session {key}: can't save its model: {e}"),
             }
         }
     }
@@ -1861,6 +1876,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             message_at: None,
+            model: None,
         };
         let records = Records::default();
         for record in [
