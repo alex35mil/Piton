@@ -19,9 +19,14 @@ final class RowStyle {
     let pendingMarkdown: MarkdownStyle
     let code: CodeBlockLook
 
-    /// The fonts the rows' lines use, and each one's line height.
-    let label, caption, footnote, data, callout: PlatformFont
-    let labelLine, captionLine, footnoteLine, dataLine, calloutLine: CGFloat
+    /// The fonts the rows' lines use, and each one's line height. `dataCaption`: the code voice at the caption size (a
+    /// call's path, a run's line); `output`: tool output's (`conversationCode(.output)`); `dataCallout`: a tool's name in
+    /// its card.
+    let label, caption, footnote, data, callout, dataCallout, output: PlatformFont
+    let labelLine, captionLine, footnoteLine, dataLine, calloutLine, dataCalloutLine, outputLine: CGFloat
+    /// A glyph button's square (`control.icon.size`) and its symbol (`control.icon.glyph`).
+    let glyph: CGFloat
+    let glyphSymbol: CGFloat
 
     let text, secondary, dim, accent, onAccent: PlatformColor
     let raised, base, hairline: PlatformColor
@@ -51,6 +56,12 @@ final class RowStyle {
         footnote = typography.platformContent(.footnote)
         data = typography.platformData(.footnote)
         callout = typography.platformContent(.callout)
+        dataCallout = typography.platformData(.callout)
+        output = typography.platformData(.conversationCode(.output))
+        dataCalloutLine = Self.lineHeight(dataCallout)
+        outputLine = Self.lineHeight(output)
+        glyph = theme.control.iconSize
+        glyphSymbol = theme.control.iconGlyph
         labelLine = Self.lineHeight(label)
         captionLine = Self.lineHeight(caption)
         footnoteLine = Self.lineHeight(footnote)
@@ -124,8 +135,10 @@ final class RowStyle {
         ceil(text.size().width)
     }
 
+    /// One line's height in `font`, as a label (`NSTextField`, SwiftUI's `Text`) takes it: its ascender rounded, its
+    /// descender rounded up. TextKit's line is up to a point shorter at some sizes; a line of labels is a label's height.
     static func lineHeight(_ font: PlatformFont) -> CGFloat {
-        ceil(font.ascender - font.descender + font.leading)
+        font.ascender.rounded() + ceil(-font.descender) + ceil(font.leading)
     }
 
     private static var last: RowStyle?

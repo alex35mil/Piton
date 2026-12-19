@@ -10,24 +10,30 @@ import SwiftUI
 struct ConversationList: View {
     let store: Store
     let session: SessionKey
+    /// The session's images, kept while the store keeps the session.
+    let images: ImageLibrary
     /// The room the prompt box covers at the bottom.
     let bottomInset: CGFloat
     /// The ↓ button and the keyboard's moves: each new value is handled once.
     let command: ConversationListCommand?
+    /// The queue's and pending messages' actions, as the prompt box keeps them.
+    let queue: QueueRowActions
     let report: (ConversationListReport) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @Environment(\.conversationColumn) private var column
     @Environment(\.openInspector) private var openInspector
     @Environment(\.conversationRows) private var cache
+    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
         #if os(macOS)
             MacConversationList(
-                store: store, session: session, rows: rows, view: store.models[session]?.resumePoint?.view,
-                hasMore: store.models[session]?.hasMore, style: RowStyle.cached(theme: theme, typography: typography),
-                column: column, bottomInset: bottomInset, command: command, cache: cache ?? ConversationRowCache(),
-                openInspector: openInspector, report: report)
+                store: store, session: session, images: images, rows: rows,
+                view: store.models[session]?.resumePoint?.view, hasMore: store.models[session]?.hasMore,
+                style: RowStyle.cached(theme: theme, typography: typography), column: column,
+                bottomInset: bottomInset, command: command, cache: cache ?? ConversationRowCache(),
+                actions: actions, openInspector: openInspector, queue: queue, report: report)
         #else
             EmptyView()
         #endif
@@ -38,8 +44,8 @@ struct ConversationList: View {
         let model = store.models[session]
         let pending = store.pending(for: session)
         let tail = TailContent(
-            pending: pending, queue: model?.state?.queue.messages ?? [], waiting: model?.state?.messages ?? [],
-            run: model?.state?.run, compaction: model?.state?.compaction)
+            pending: pending, queue: model?.state?.queue.messages ?? [], queueMarkdown: model?.queuedMarkdown ?? [:],
+            waiting: model?.state?.messages ?? [], run: model?.state?.run, compaction: model?.state?.compaction)
         return ConversationRow.rows(
             entries: model?.entries ?? [], turnCopies: model?.turnCopies ?? [:], tail: tail)
     }
@@ -70,6 +76,7 @@ extension EnvironmentValues {
     private struct MacConversationList: NSViewRepresentable {
         let store: Store
         let session: SessionKey
+        let images: ImageLibrary
         let rows: [ConversationRow]
         let view: ViewID?
         let hasMore: Bool?
@@ -78,7 +85,9 @@ extension EnvironmentValues {
         let bottomInset: CGFloat
         let command: ConversationListCommand?
         let cache: ConversationRowCache
+        let actions: ActionHandler
         let openInspector: OpenInspector
+        let queue: QueueRowActions
         let report: (ConversationListReport) -> Void
 
         func makeCoordinator() -> Coordinator { Coordinator(style: style) }
@@ -88,48 +97,35 @@ extension EnvironmentValues {
         }
 
         func updateNSView(_ view: ConversationScrollView, context: Context) {
-            let coordinator = context.coordinator
-            coordinator.update(self)
+            context.coordinator.update(self)
         }
 
         @MainActor
         final class Coordinator {
             let table: ConversationTable
             private var shown: (session: SessionKey, view: ViewID?)?
+            private var context: RowContext?
             private var command: Int?
             private var hasMore: Bool?
             private var store: Store?
-            /// The diagrams showing their source, by row.
-            private var sources: [RowID: Set<String>] = [:]
             private var report: ((ConversationListReport) -> Void)?
-            private var openInspector = OpenInspector.none
-            private var highlighter: CodeHighlighter?
 
             init(style: RowStyle) {
                 table = ConversationTable(style: style)
                 table.changed = { [weak self] position in self?.report?(.position(position)) }
                 table.scrolledFromTop = { [weak self] y in self?.report?(.scrolled(y)) }
-                table.embeds = { [weak self] id in
-                    self?.embeds(id)
-                        ?? MarkdownEmbeds(id: "markdown", sources: []) { _ in
-                            (.native(make: { NSView() }, update: { _ in true }), 0)
-                        }
-                }
             }
 
             func update(_ list: MacConversationList) {
                 report = list.report
-                openInspector = list.openInspector
-                if store !== list.store {
-                    store = list.store
-                    highlighter = CodeHighlighter(list.store)
-                }
+                store = list.store
                 table.loadEarlier = { [weak self] in self?.loadEarlier(list.session) }
                 table.restyle(list.style)
                 table.place(column: list.column, bottomInset: list.bottomInset)
                 if shown?.session != list.session || shown?.view != list.view {
                     show(list)
                 } else {
+                    refresh(list)
                     table.update(rows: list.rows)
                 }
                 if list.hasMore != hasMore, let more = list.hasMore {
@@ -142,16 +138,26 @@ extension EnvironmentValues {
                 }
             }
 
+            /// The window's and the session's actions, as they are now.
+            private func refresh(_ list: MacConversationList) {
+                context?.actions = list.actions
+                context?.openInspector = list.openInspector
+                context?.queue = list.queue
+            }
+
             /// A session (or a new view of it) to show: its kept rows and place, its saved spot, or its end.
             private func show(_ list: MacConversationList) {
                 // What the list leaves behind: its place, for a return.
-                if let old = shown, let rows = shownRows(old.session, view: old.view, cache: list.cache) {
+                if let old = shown {
+                    let rows = list.cache.rows(for: old.session, view: old.view)
                     rows.following = table.position.keeps == .end
                     rows.place = rows.following ? nil : table.place()
                 }
                 shown = (list.session, list.view)
                 hasMore = nil
-                sources = [:]
+                let context = RowContext(store: list.store, session: list.session, images: list.images)
+                self.context = context
+                refresh(list)
                 let rows = list.cache.rows(for: list.session, view: list.view)
                 let start: ConversationPosition.Start
                 if let place = rows.place, !rows.following {
@@ -164,11 +170,7 @@ extension EnvironmentValues {
                 } else {
                     start = .end
                 }
-                table.show(session: rows, rows: list.rows, start: start)
-            }
-
-            private func shownRows(_ session: SessionKey, view: ViewID?, cache: ConversationRowCache) -> SessionRows? {
-                cache.rows(for: session, view: view)
+                table.show(session: rows, context: context, rows: list.rows, start: start)
             }
 
             private func loadEarlier(_ session: SessionKey) {
@@ -180,28 +182,6 @@ extension EnvironmentValues {
                     if let saved = table.position.searching, let model = store.models[session] {
                         table.handle(.located(model.locate(saved)))
                     }
-                }
-            }
-
-            /// A row's code blocks and diagrams: a diagram switched to its source is that row's, and its height changes.
-            private func embeds(_ id: RowID) -> MarkdownEmbeds {
-                guard let highlighter, let style = Optional(table.currentStyle) else {
-                    return MarkdownEmbeds(id: "markdown", sources: []) { _ in
-                        (.native(make: { NSView() }, update: { _ in true }), 0)
-                    }
-                }
-                return MarkdownEmbeds.blocks(
-                    theme: style.theme, typography: style.typography, highlighter: highlighter,
-                    openInspector: openInspector, showingSource: sources[id] ?? []
-                ) { [weak self] source, page in
-                    guard let self else { return }
-                    var shown = sources[id] ?? []
-                    switch page {
-                    case .drawing: shown.remove(source)
-                    case .source: shown.insert(source)
-                    }
-                    sources[id] = shown
-                    table.remeasure(id)
                 }
             }
         }

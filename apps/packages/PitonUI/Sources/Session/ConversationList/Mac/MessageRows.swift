@@ -3,257 +3,807 @@
     import PitonKit
     import SwiftUI
 
-    /// A row of the Mac's conversation list: an `NSTableCellView` that draws its row from its layout (`RowLayout`), the
-    /// same layout its height came from. One class draws every kind; its parts show or hide by kind, and a reused row
-    /// takes another row's content.
+    /// A row of the Mac's conversation list: it draws its row's placed parts (`PlacedPart`), the same placement its
+    /// height came from. Each part keeps its view by its id, so a row whose content changes (a message streaming, a block
+    /// expanding) updates its views in place; a reused row takes another row's parts.
     @MainActor
     final class MessageRowView: NSTableCellView {
         override var isFlipped: Bool { true }
 
-        private let surface = NativeSurface()
-        private let robot = CAShapeLayer()
-        private let header = NSTextField(labelWithString: "")
-        private let time = NSTextField(labelWithString: "")
-        private let badge = NSTextField(labelWithString: "")
-        private let badgeSurface = NativeSurface()
-        private let line = NSTextField(labelWithString: "")
-        private let bannerSurface = NativeSurface()
-        private let bannerIcon = NSImageView()
-        private let bannerText = NSTextField(wrappingLabelWithString: "")
-        private var text: TextKitView?
-        private var state = TextState<MarkdownText>()
+        private let surfaces = Pool<NativeSurface>()
+        private let texts = Pool<RowTextView>()
+        private let lines = Pool<RowLineView>()
+        private let scrolls = Pool<RowScrollView>()
+        private let images = Pool<RowImagesView>()
+        private let buttons = Pool<RowButton>()
+        private let tooltips = Pool<RowTooltipArea>()
+        private let lights = Pool<EdgeLightView>()
+        private let menus = Pool<RowMenuArea>()
         private(set) var row: ConversationRow?
-        /// Where the row's content starts across the list: the column's leading edge plus its inset.
-        private var leading: CGFloat = 0
+        /// Whether the pointer is over a card: its hover-revealed copy buttons show.
+        private var hovering: Set<String> = []
+        private var tracking: NSTrackingArea?
+        private var cards: [(id: String, frame: CGRect, hover: Bool)] = []
+        private var context: RowContext?
 
         init() {
             super.init(frame: .zero)
             wantsLayer = true
-            guard let layer else { return }
-            surface.install(in: layer)
-            badgeSurface.install(in: layer)
-            bannerSurface.install(in: layer)
-            layer.addSublayer(robot)
-            for field in [header, time, badge, line] {
-                field.isHidden = true
-                field.lineBreakMode = .byTruncatingTail
-                field.maximumNumberOfLines = 1
-                field.drawsBackground = false
-                field.isBordered = false
-                addSubview(field)
-            }
-            bannerText.isHidden = true
-            bannerText.isSelectable = true
-            bannerText.drawsBackground = false
-            addSubview(bannerText)
-            bannerIcon.isHidden = true
-            addSubview(bannerIcon)
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        /// Draws `row` from `layout`, its content `leading` from the row's left edge.
+        /// Draws `row`'s `parts`, `leading` from the row's left edge.
         func show(
-            _ row: ConversationRow, layout: RowLayout, leading: CGFloat, style: RowStyle, source: MarkdownText?,
-            linkColor: PlatformColor
+            _ row: ConversationRow, parts: [PlacedPart], leading: CGFloat, style: RowStyle, context: RowContext
         ) {
             self.row = row
-            self.leading = leading
-            let at = { (rect: CGRect) in rect.offsetBy(dx: leading, dy: 0) }
+            self.context = context
+            let start = (surfaces, texts, lines, scrolls, images, buttons, tooltips, lights, menus)
+            start.0.begin()
+            start.1.begin()
+            start.2.begin()
+            start.3.begin()
+            start.4.begin()
+            start.5.begin()
+            start.6.begin()
+            start.7.begin()
+            start.8.begin()
+            cards = []
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            switch row {
-            case .entry(.user, _):
-                let accent = style.accent
-                surface.show(
-                    layout.card.map(at), corner: .l, style: style, fill: accent.withAlphaComponent(0.08),
-                    border: accent.withAlphaComponent(0.45), marker: layout.marker.map(at), markerColor: accent)
-            case .entry(.assistant, _), .entry(.run, _), .entry(.notice, _), .end:
-                surface.show(nil, corner: .l, style: style, fill: style.raised, border: nil)
-            case .entry(.tools, _), .entry(.summary, _), .entry(.other, _), .entry(.rotation, _),
-                .entry(.carryOver, _), .entry(.agentMessage, _), .tail:
-                surface.show(layout.card.map(at), corner: .l, style: style, fill: style.raised, border: nil)
-            }
-            showHeader(row, layout: layout, at: at, style: style)
-            showLine(row, layout: layout, at: at, style: style)
-            showBanner(row, layout: layout, at: at, style: style)
-            showText(source, layout: layout, at: at, style: style, linkColor: linkColor)
+            draw(parts, in: self, offset: CGPoint(x: leading, y: 0), style: style, context: context)
+            CATransaction.commit()
+            surfaces.end { $0.show(nil, corner: .l, style: style, fill: .clear, border: nil) }
+            texts.end { $0.isHidden = true }
+            lines.end { $0.isHidden = true }
+            scrolls.end { $0.isHidden = true }
+            images.end { $0.isHidden = true }
+            buttons.end { $0.isHidden = true }
+            tooltips.end { $0.isHidden = true }
+            lights.end { $0.isHidden = true }
+            menus.end { $0.isHidden = true }
+            showHover()
         }
 
-        private func showHeader(
-            _ row: ConversationRow, layout: RowLayout, at: (CGRect) -> CGRect, style: RowStyle
+        private func draw(
+            _ parts: [PlacedPart], in parent: NSView, offset: CGPoint, style: RowStyle, context: RowContext
         ) {
-            robot.isHidden = true
-            time.isHidden = true
-            badge.isHidden = true
-            badgeSurface.show(nil, corner: .s, style: style, fill: style.raised, border: nil)
-            guard let rect = layout.header.map(at) else {
-                header.isHidden = true
-                return
-            }
-            header.isHidden = false
-            var x = rect.minX
-            let center = rect.midY
-            let stamp: Int64?
-            switch row {
-            case .entry(.assistant(let message), _):
-                let side = RowLayouts.robotSize(style)
-                robot.isHidden = false
-                robot.path = RobotShape.cgPath(side: side)
-                robot.fillRule = .evenOdd
-                robot.fillColor = style.dim.cgColor
-                robot.frame = CGRect(x: x, y: center - side / 2, width: side, height: side)
-                robot.isGeometryFlipped = true
-                x += side + style.space.s
-                header.attributedStringValue = style.sectionLabel("Agent")
-                stamp = message.item.timestamp
-            case .entry(.user(let user), _):
-                header.attributedStringValue = style.sectionLabel("You", color: style.accent)
-                stamp = user.item.timestamp
-                switch user.item.delivery {
-                case .steer?: showBadge("Steered", role: .accent, style: style)
-                case .followUp?: showBadge("Follow-up", role: .info, style: style)
-                case nil: break
-                }
-            case .entry, .tail, .end:
-                header.isHidden = true
-                return
-            }
-            x = Self.place(header, x: x, center: center) + style.space.s
-            if let stamp {
-                time.isHidden = false
-                time.attributedStringValue = style.line(
-                    MessageTime.header(stamp, now: .now), font: style.label, color: style.dim)
-                x = Self.place(time, x: x, center: center) + style.space.s
-            }
-            if !badge.isHidden {
-                let width = NativeBadge.width(badge.attributedStringValue, style: style)
-                let height = NativeBadge.height(style)
-                let frame = CGRect(x: x, y: center - height / 2, width: width, height: height)
-                badgeSurface.show(
-                    frame, corner: .s, style: style, fill: style.tint(badgeRole), border: .clear, borderWidth: 0)
-                let size = badge.fittingSize
-                badge.frame = CGRect(
-                    x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width,
-                    height: size.height)
-            }
-        }
-
-        /// Puts a one-line label at `x`, centered on `center`, at its own fitting size (a text field draws its text
-        /// inside a little padding of its own: sized to the text alone, it cut the last letters). Returns its right edge.
-        private static func place(_ field: NSTextField, x: CGFloat, center: CGFloat) -> CGFloat {
-            let size = field.fittingSize
-            field.frame = CGRect(x: x, y: center - size.height / 2, width: size.width, height: size.height)
-            return x + size.width
-        }
-
-        private var badgeRole: Role = .accent
-
-        private func showBadge(_ title: String, role: Role, style: RowStyle) {
-            badge.isHidden = false
-            badgeRole = role
-            badge.attributedStringValue = NativeBadge.text(title, role: role, style: style)
-        }
-
-        private func showLine(_ row: ConversationRow, layout: RowLayout, at: (CGRect) -> CGRect, style: RowStyle) {
-            guard let rect = layout.line.map(at) else {
-                line.isHidden = true
-                return
-            }
-            line.isHidden = false
-            line.frame = rect
-            switch row {
-            case .entry(.run(let run), _):
-                let color: PlatformColor =
-                    switch run.outcome {
-                    case .done: style.dim
-                    case .aborted: style.color(.warning)
-                    case .failed: style.color(.danger)
+            let at = { (rect: CGRect) in rect.offsetBy(dx: offset.x, dy: offset.y) }
+            for part in parts {
+                switch part {
+                case .card(let id, let look, let rect, let marker):
+                    let surface = surfaces.take(id) {
+                        NativeSurface()
+                    } install: { [weak parent] in
+                        if let layer = parent?.layer { $0.install(in: layer) }
                     }
-                line.attributedStringValue = style.line(run.text, font: style.caption, color: color)
-            case .entry(let entry, _):
-                line.attributedStringValue = style.sectionLabel(Self.placeholderTitle(entry))
-            case .tail:
-                line.attributedStringValue = style.sectionLabel("Pending")
-            case .end:
-                line.isHidden = true
-            }
-        }
-
-        private static func placeholderTitle(_ entry: ConversationEntry) -> String {
-            switch entry {
-            case .tools(let run): "Tool calls \(run.calls.count)"
-            case .summary: "Compacted"
-            case .other(let other): other.role
-            case .rotation: "New session"
-            case .carryOver: "Carried over"
-            case .agentMessage: "Message"
-            case .assistant, .user, .run, .notice: ""
-            }
-        }
-
-        private func showBanner(_ row: ConversationRow, layout: RowLayout, at: (CGRect) -> CGRect, style: RowStyle) {
-            let message: (String, Role)? =
-                switch row {
-                case .entry(.notice(let notice), _): (notice.text, Role(notice.level))
-                case .entry(.assistant(let message), _): message.item.error.map { ($0, .danger) }
-                case .entry, .tail, .end: nil
+                    let frame = at(rect)
+                    surface.show(
+                        frame, corner: .l, style: style, fill: look.fill ?? .clear,
+                        border: look.border, dashed: look.dashed, marker: marker.map(at), markerColor: look.marker,
+                        opacity: look.opacity)
+                    cards.append((id, frame, look.hover))
+                    if look.light {
+                        let light = lights.take(id) {
+                            EdgeLightView()
+                        } install: {
+                            parent.addSubview($0)
+                        }
+                        light.isHidden = false
+                        light.frame = CGRect(
+                            x: frame.minX, y: frame.maxY - style.borderWidth, width: frame.width,
+                            height: style.borderWidth)
+                        light.update(
+                            color: style.accent.cgColor,
+                            animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                    }
+                    if let menu = look.menu {
+                        let area = menus.take(id) {
+                            RowMenuArea()
+                        } install: {
+                            parent.addSubview($0, positioned: .below, relativeTo: nil)
+                        }
+                        area.isHidden = false
+                        area.frame = frame
+                        area.entries = menu
+                        area.actions = context.actions
+                    }
+                case .box(let id, let rect):
+                    let surface = surfaces.take(id) {
+                        NativeSurface()
+                    } install: { [weak parent] in
+                        if let layer = parent?.layer { $0.install(in: layer) }
+                    }
+                    surface.show(at(rect), corner: nil, style: style, fill: style.base, border: style.hairline)
+                case .rule(let id, let color, let rect), .bar(let id, let color, let rect):
+                    let surface = surfaces.take(id) {
+                        NativeSurface()
+                    } install: { [weak parent] in
+                        if let layer = parent?.layer { $0.install(in: layer) }
+                    }
+                    surface.show(at(rect), corner: nil, style: style, fill: color, border: .clear, borderWidth: 0)
+                case .text(let id, let text, let rect):
+                    let view = texts.take(id) {
+                        RowTextView()
+                    } install: {
+                        parent.addSubview($0)
+                    }
+                    view.isHidden = false
+                    view.show(text, frame: at(rect), linkColor: style.accent)
+                case .line(let id, let items, let rect, let tap, let tooltip):
+                    let view = lines.take(id) {
+                        RowLineView()
+                    } install: {
+                        parent.addSubview($0)
+                    }
+                    view.isHidden = false
+                    view.frame = at(rect)
+                    view.show(
+                        items.map { ($0.item, $0.frame.offsetBy(dx: -rect.minX, dy: -rect.minY)) }, tap: tap,
+                        tooltip: tooltip, style: style, context: context, row: self)
+                case .scroll(let id, let rect, let content, let inner):
+                    let view = scrolls.take(id) {
+                        RowScrollView()
+                    } install: {
+                        parent.addSubview($0)
+                    }
+                    view.isHidden = false
+                    view.frame = at(rect)
+                    view.document.frame = CGRect(x: 0, y: 0, width: rect.width, height: content)
+                    draw(inner, in: view.document, offset: .zero, style: style, context: context)
+                case .images(let id, let sources, let rect):
+                    let view = images.take(id) {
+                        RowImagesView()
+                    } install: {
+                        parent.addSubview($0)
+                    }
+                    view.isHidden = false
+                    view.frame = at(rect)
+                    view.show(sources, library: context.images, style: style)
+                case .button(let id, let title, let role, let action, let rect):
+                    let view = buttons.take(id) {
+                        RowButton()
+                    } install: {
+                        parent.addSubview($0)
+                    }
+                    view.isHidden = false
+                    view.frame = at(rect)
+                    view.show(title, role: role, style: style, action: action)
+                case .tooltip(let id, let text, let rect):
+                    let view = tooltips.take(id) {
+                        RowTooltipArea()
+                    } install: {
+                        parent.addSubview($0)
+                    }
+                    view.isHidden = false
+                    view.frame = at(rect)
+                    view.text = text
+                    view.actions = context.actions
                 }
-            guard let rect = layout.banner.map(at), let (text, role) = message else {
-                bannerSurface.show(nil, corner: .s, style: style, fill: style.raised, border: nil)
-                bannerIcon.isHidden = true
-                bannerText.isHidden = true
-                return
             }
-            let color = style.color(role)
-            bannerSurface.show(
-                rect, corner: .s, style: style, fill: style.tint(role), border: color.withAlphaComponent(0.25),
-                marker: CGRect(x: rect.minX, y: rect.minY, width: style.markerWidth, height: rect.height),
-                markerColor: color)
-            let icon = NativeBanner.icon(style)
-            bannerIcon.isHidden = false
-            bannerIcon.image = roleSymbol(role, size: icon, color: color)
-            bannerIcon.frame = CGRect(
-                x: rect.minX + style.space.m, y: rect.minY + style.space.s, width: icon, height: style.calloutLine)
-            bannerText.isHidden = false
-            bannerText.attributedStringValue = NativeBanner.text(text, style: style)
-            bannerText.frame = CGRect(
-                x: rect.minX + style.space.m + icon + style.space.s, y: rect.minY + style.space.s,
-                width: NativeBanner.textWidth(rect.width, style: style), height: rect.height - style.space.s * 2)
         }
 
-        private func showText(
-            _ source: MarkdownText?, layout: RowLayout, at: (CGRect) -> CGRect, style: RowStyle,
-            linkColor: PlatformColor
-        ) {
-            guard let source, let rect = layout.text.map(at) else {
-                text?.isHidden = true
-                return
-            }
-            let view = textView()
-            view.isHidden = false
-            view.linkTextAttributes = [.foregroundColor: linkColor, .cursor: NSCursor.pointingHand]
-            // The text view reaches `bleed` past the text on each side, as `PitonTextView` does.
+        /// A right-click inside a card with a menu opens it; false when there's none there.
+        func contextClick(at point: NSPoint) -> Bool {
+            var found = false
+            menus.each { area in if !found { found = area.open(at: point) } }
+            return found
+        }
+
+        // MARK: Hover
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            super.mouseMoved(with: event)
+            hover(at: convert(event.locationInWindow, from: nil))
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            super.mouseEntered(with: event)
+            hover(at: convert(event.locationInWindow, from: nil))
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            super.mouseExited(with: event)
+            hover(at: nil)
+        }
+
+        private func hover(at point: CGPoint?) {
+            let now = Set(
+                cards.filter { card in card.hover && point.map { card.frame.contains($0) } == true }.map(\.id))
+            guard now != hovering else { return }
+            hovering = now
+            showHover()
+        }
+
+        /// The hover-revealed copy buttons show while the pointer is over their card.
+        private func showHover() {
+            let hovered = !hovering.isEmpty
+            lines.each { $0.reveal(hovered) }
+        }
+    }
+
+    /// A row's views of one kind, by part id: kept across shows, the ones a show didn't use hidden.
+    @MainActor
+    final class Pool<Item: AnyObject> {
+        private var items: [String: Item] = [:]
+        private var used: Set<String> = []
+
+        func begin() { used = [] }
+
+        func take(_ id: String, make: () -> Item, install: (Item) -> Void) -> Item {
+            used.insert(id)
+            if let kept = items[id] { return kept }
+            let item = make()
+            install(item)
+            items[id] = item
+            return item
+        }
+
+        func end(_ unused: (Item) -> Void) {
+            for (id, item) in items where !used.contains(id) { unused(item) }
+        }
+
+        func each(_ body: (Item) -> Void) {
+            for (id, item) in items where used.contains(id) { body(item) }
+        }
+    }
+
+    // MARK: Parts
+
+    /// A row's text: one TextKit 2 text view, selectable, as tall as its layout measured it. Text that doesn't wrap
+    /// (code, tool output) sits in a sideways scroll view.
+    @MainActor
+    final class RowTextView: NSView {
+        override var isFlipped: Bool { true }
+        private let text = TextKitView.make()
+        private var scroll: NSScrollView?
+        private let markdown = TextState<MarkdownText>()
+        private let plain = TextState<PlainText>()
+        private let code = TextState<CodeText>()
+
+        init() {
+            super.init(frame: .zero)
+            text.configure()
+            addSubview(text)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(_ source: RowTextSource, frame: CGRect, linkColor: PlatformColor) {
+            self.frame = frame
+            text.linkTextAttributes = [.foregroundColor: linkColor, .cursor: NSCursor.pointingHand]
+            // The text wraps at the part's width; its view takes the bleed on each side as well.
             let bleed = source.bleed
-            view.frame = rect.insetBy(dx: -bleed, dy: 0)
-            state.apply(source, width: rect.width, to: view)
-            view.inset(vertical: source.vertical, horizontal: bleed)
+            let proposal = ProposedViewSize(width: frame.width + bleed * 2, height: nil)
+            let size: CGSize?
+            switch source {
+            case .markdown(let source): size = markdown.size(source, proposal: proposal, view: text)
+            case .plain(let source): size = plain.size(source, proposal: proposal, view: text)
+            case .code(let source): size = code.size(source, proposal: proposal, view: text)
+            }
+            if source.wraps {
+                scroll?.isHidden = true
+                if text.superview !== self { addSubview(text) }
+                text.frame = CGRect(x: -bleed, y: 0, width: frame.width + bleed * 2, height: frame.height)
+            } else {
+                let scroll = sideways()
+                scroll.isHidden = false
+                scroll.frame = bounds
+                let width = max(size?.width ?? frame.width, frame.width)
+                text.frame = CGRect(x: 0, y: 0, width: width, height: frame.height)
+            }
         }
 
-        private func textView() -> TextKitView {
-            if let text { return text }
-            let view = TextKitView.make()
-            view.configure()
+        private func sideways() -> NSScrollView {
+            if let scroll { return scroll }
+            guard let made = SidewaysScroll.make() as? NSScrollView else { preconditionFailure("a scroll view") }
+            made.documentView = text
+            addSubview(made)
+            scroll = made
+            return made
+        }
+    }
+
+    /// A line of items: labels, badges, symbols, a spinner, a copy or menu button, a link. Clicks on the line run its
+    /// `tap` (a fold's header).
+    @MainActor
+    final class RowLineView: NSView {
+        override var isFlipped: Bool { true }
+        private var views: [NSView] = []
+        private var badgeSurfaces: [NativeSurface] = []
+        private(set) var tap: (@MainActor () -> Void)?
+        private var copies: [(button: RowCopyButton, hover: Bool)] = []
+        private var tooltipText: String?
+        private weak var actions: ActionHandler?
+        private var timer: Timer?
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(
+            _ items: [(item: LineItem, frame: CGRect)], tap: (@MainActor () -> Void)?, tooltip: String?,
+            style: RowStyle,
+            context: RowContext, row: NSView
+        ) {
+            self.tap = tap
+            tooltipText = tooltip
+            actions = context.actions
+            for view in views { view.removeFromSuperview() }
+            for surface in badgeSurfaces { surface.remove() }
+            views = []
+            badgeSurfaces = []
+            copies = []
+            timer?.invalidate()
+            timer = nil
+            var elapsed: [(NSTextField, Int64, PlatformFont, PlatformColor)] = []
+            for (item, frame) in items {
+                switch item {
+                case .label(let text, let truncates, let lines, let middle):
+                    let label = Self.label(text, lines: lines)
+                    label.lineBreakMode = truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping
+                    if lines > 1 {
+                        label.lineBreakMode = .byWordWrapping
+                        label.cell?.truncatesLastVisibleLine = true
+                    }
+                    place(label, frame)
+                case .link(let text, let tooltip, let action):
+                    let button = RowLinkButton(text: text, action: action)
+                    button.toolTip = tooltip
+                    place(button, frame)
+                case .badge(let text, let role):
+                    let surface = NativeSurface()
+                    surface.install(in: layer!)
+                    surface.show(
+                        frame, corner: .s, style: style, fill: style.tint(role), border: .clear, borderWidth: 0)
+                    badgeSurfaces.append(surface)
+                    let label = Self.label(NativeBadge.text(text, role: role, style: style), lines: 1)
+                    let size = label.fittingSize
+                    place(
+                        label,
+                        CGRect(
+                            x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width,
+                            height: size.height))
+                case .symbol(let name, let size, let color), .marked(let name, let size, let color, _):
+                    let image = NSImageView(image: symbolImage(name, size: size, color: color) ?? NSImage())
+                    if case .marked(_, _, _, let tooltip) = item { image.toolTip = tooltip }
+                    place(image, frame)
+                case .robot(let size, let color):
+                    let robot = RobotView(color: color, side: size)
+                    place(robot, frame)
+                case .spinner:
+                    let spinner = SpinnerView()
+                    spinner.update(
+                        color: style.accent.cgColor, glow: style.glow,
+                        animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                    place(spinner, frame)
+                case .dot(let color, _):
+                    let dot = NSView()
+                    dot.wantsLayer = true
+                    dot.layer?.backgroundColor = color.cgColor
+                    dot.layer?.cornerRadius = frame.width / 2
+                    place(dot, frame)
+                case .spacer:
+                    break
+                case .elapsed(let since, let font, let color):
+                    let label = Self.label(style.line("", font: font, color: color), lines: 1)
+                    label.alignment = .right
+                    place(label, frame)
+                    elapsed.append((label, since, font, color))
+                case .copy(let label, let hover, let text):
+                    let button = RowCopyButton(label: label, text: text, style: style)
+                    place(button, frame)
+                    copies.append((button, hover))
+                    button.alphaValue = hover ? 0 : 1
+                case .menu(let help, let entries):
+                    let button = RowMenuButton(help: help, entries: entries, actions: context.actions, style: style)
+                    place(button, frame)
+                case .chevron(let expanded, let size):
+                    let image = NSImageView(
+                        image: symbolImage(LineItem.chevronName(expanded), size: size, color: style.dim) ?? NSImage())
+                    image.imageAlignment = .alignCenter
+                    image.imageScaling = .scaleNone
+                    place(image, frame)
+                }
+            }
+            if !elapsed.isEmpty {
+                let tick = { @MainActor in
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    for (label, since, font, color) in elapsed {
+                        label.attributedStringValue = NSAttributedString(
+                            string: Durations.human(milliseconds: now - since),
+                            attributes: [.font: font, .foregroundColor: color])
+                    }
+                }
+                tick()
+                timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                    MainActor.assumeIsolated { tick() }
+                }
+            }
+        }
+
+        /// The hover-revealed copy buttons show or hide.
+        func reveal(_ shown: Bool) {
+            for copy in copies where copy.hover { copy.button.alphaValue = shown || copy.button.copied ? 1 : 0 }
+        }
+
+        private func place(_ view: NSView, _ frame: CGRect) {
+            view.frame = frame
             addSubview(view)
-            text = view
-            return view
+            views.append(view)
         }
 
-        /// A context click on the row's own space (not its text, which has its own menu) goes on to the list.
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            super.hitTest(point)
+        private static func label(_ text: NSAttributedString, lines: Int) -> NSTextField {
+            let label = NSTextField(labelWithAttributedString: text)
+            label.drawsBackground = false
+            label.isBordered = false
+            label.maximumNumberOfLines = lines
+            label.cell?.usesSingleLineMode = lines == 1
+            return label
         }
+
+        /// A line with a tap takes clicks on its labels, badges, and symbols itself; its buttons keep theirs.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let hit = super.hitTest(point)
+            guard tap != nil, let hit, hit !== self else { return hit }
+            return hit is NSButton ? hit : self
+        }
+
+        /// A fold opens on the click that brings its window forward, as SwiftUI's buttons do.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { tap != nil }
+
+        override func mouseDown(with event: NSEvent) {
+            guard tap == nil else { return }
+            super.mouseDown(with: event)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if let tap, bounds.contains(convert(event.locationInWindow, from: nil)) {
+                tap()
+                return
+            }
+            super.mouseUp(with: event)
+        }
+
+        override func resetCursorRects() {
+            if tap != nil { addCursorRect(bounds, cursor: .pointingHand) }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                timer?.invalidate()
+                timer = nil
+            }
+        }
+    }
+
+    /// The agent's robot, drawn.
+    @MainActor
+    final class RobotView: NSView {
+        override var isFlipped: Bool { true }
+
+        init(color: PlatformColor, side: CGFloat) {
+            super.init(frame: .zero)
+            wantsLayer = true
+            let shape = CAShapeLayer()
+            shape.path = RobotShape.cgPath(side: side)
+            shape.fillRule = .evenOdd
+            shape.fillColor = color.cgColor
+            // The shape's path is in a top-down space, as the view's own (flipped) is.
+            shape.frame = CGRect(x: 0, y: 0, width: side, height: side)
+            layer?.addSublayer(shape)
+            setAccessibilityLabel("Agent")
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    }
+
+    /// The faint copy symbol: copies, then shows its check for the toast's time (`PitonCopyButton`).
+    @MainActor
+    final class RowCopyButton: NSButton {
+        private let copy: @MainActor () -> String
+        private let style: RowStyle
+        private let label: String
+        private(set) var copied = false
+
+        init(label: String, text: @escaping @MainActor () -> String, style: RowStyle) {
+            copy = text
+            self.style = style
+            self.label = label
+            super.init(frame: .zero)
+            isBordered = false
+            bezelStyle = .regularSquare
+            imagePosition = .imageOnly
+            target = self
+            action = #selector(run)
+            showSymbol()
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        private func showSymbol() {
+            let size = style.typography.points(.label)
+            image = symbolImage(
+                copied ? "checkmark" : "square.on.square", size: size,
+                color: copied ? style.color(.success) : style.dim.withAlphaComponent(0.55))
+            toolTip = copied ? "Copied" : label
+            setAccessibilityLabel(copied ? "Copied" : label)
+        }
+
+        @objc private func run() {
+            Pasteboard.copy(copy())
+            copied = true
+            alphaValue = 1
+            showSymbol()
+            let toast = style.theme.number("toast.duration")
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(toast))
+                self?.copied = false
+                self?.showSymbol()
+            }
+        }
+    }
+
+    /// The ellipsis that opens a message's menu in the window's menu (`PendingMenuButton`, a queued message's).
+    @MainActor
+    final class RowMenuButton: NSButton {
+        private let entries: @MainActor () -> [MenuEntry]
+        private weak var actions: ActionHandler?
+
+        init(help: String, entries: @escaping @MainActor () -> [MenuEntry], actions: ActionHandler?, style: RowStyle) {
+            self.entries = entries
+            self.actions = actions
+            super.init(frame: .zero)
+            isBordered = false
+            bezelStyle = .regularSquare
+            imagePosition = .imageOnly
+            image = symbolImage("ellipsis", size: style.glyphSymbol, color: style.secondary)
+            toolTip = help
+            setAccessibilityLabel("Actions")
+            target = self
+            action = #selector(open)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        @objc private func open() {
+            guard let actions, let window, let content = window.contentView else { return }
+            let frame = convert(bounds, to: content)
+            // In SwiftUI's space: from the window content's top-left.
+            let anchor = CGRect(
+                x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+            let list = PitonMenuList(
+                entries: entries(), width: .actions, close: { [weak actions] in actions?.menu = nil })
+            actions.menu = WindowMenu(anchor: anchor, side: .below, content: AnyView(list))
+        }
+    }
+
+    /// A card's right-click: its menu in Piton's window menu at the pointer (`pitonContextMenu`).
+    @MainActor
+    final class RowMenuArea: NSView {
+        var entries: (@MainActor () -> [MenuEntry])?
+        weak var actions: ActionHandler?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        /// A context click inside its card, from the row: opens the menu there.
+        func open(at point: NSPoint) -> Bool {
+            guard !isHidden, let make = entries, let actions, actions.menu == nil, let window,
+                let content = window.contentView, frame.contains(point)
+            else { return false }
+            let entries = make()
+            guard !entries.isEmpty else { return false }
+            let inContent = superview?.convert(point, to: content) ?? point
+            let anchor = CGRect(x: inContent.x, y: content.bounds.height - inContent.y, width: 0, height: 0)
+            let list = PitonMenuList(
+                entries: entries, width: .actions, close: { [weak actions] in actions?.menu = nil })
+            actions.menu = WindowMenu(anchor: anchor, side: .below, content: AnyView(list))
+            return true
+        }
+    }
+
+    /// A label that runs an action when clicked (a message's sender opens its chat).
+    @MainActor
+    final class RowLinkButton: NSButton {
+        private let run: @MainActor () -> Void
+
+        init(text: NSAttributedString, action: @escaping @MainActor () -> Void) {
+            run = action
+            super.init(frame: .zero)
+            isBordered = false
+            bezelStyle = .regularSquare
+            attributedTitle = text
+            target = self
+            self.action = #selector(tapped)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        @objc private func tapped() { run() }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    /// A Piton outline button.
+    @MainActor
+    final class RowButton: NSButton {
+        private var run: (@MainActor () -> Void)?
+        private let surface = NativeSurface()
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            isBordered = false
+            bezelStyle = .regularSquare
+            surface.install(in: layer!)
+            target = self
+            action = #selector(tapped)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(_ title: String, role: Role, style: RowStyle, action: @escaping @MainActor () -> Void) {
+            run = action
+            attributedTitle = NativeOutlineButton.title(title, role: role, style: style)
+            surface.show(
+                bounds, corner: .s, style: style, fill: style.raised, border: style.color(role).withAlphaComponent(0.7))
+        }
+
+        override func layout() {
+            super.layout()
+            surface.fill.frame = .zero
+        }
+
+        @objc private func tapped() { run?() }
+    }
+
+    /// A scroll box inside a row: its content scrolls up and down within it once it's taller (an expanded tool block).
+    @MainActor
+    final class RowScrollView: NSScrollView {
+        let document = FlippedDocument()
+
+        init() {
+            super.init(frame: .zero)
+            drawsBackground = false
+            hasVerticalScroller = false
+            hasHorizontalScroller = false
+            documentView = document
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        /// A wheel scrolls it while it has room to scroll that way; at its ends, the conversation scrolls.
+        override func scrollWheel(with event: NSEvent) {
+            let clip = contentView.bounds
+            let top = clip.minY <= 0
+            let bottom = clip.maxY >= document.frame.height - 1
+            let down = event.scrollingDeltaY < 0
+            if document.frame.height <= bounds.height || (down && bottom) || (!down && top) {
+                nextResponder?.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
+            }
+        }
+
+        final class FlippedDocument: NSView {
+            override var isFlipped: Bool { true }
+        }
+    }
+
+    /// A message's images: the count, and the thumbnails, each opening the viewer.
+    @MainActor
+    final class RowImagesView: NSView {
+        override var isFlipped: Bool { true }
+        private let count = NSTextField(labelWithString: "")
+        private var thumbnails: [NSImageView] = []
+        private var sources: [ImageSource] = []
+        private weak var library: ImageLibrary?
+
+        init() {
+            super.init(frame: .zero)
+            addSubview(count)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(_ sources: [ImageSource], library: ImageLibrary, style: RowStyle) {
+            self.sources = sources
+            self.library = library
+            count.attributedStringValue = NativeImageStrip.count(sources.count, style: style)
+            count.frame = CGRect(x: 0, y: 8, width: bounds.width, height: style.captionLine)
+            for view in thumbnails { view.removeFromSuperview() }
+            thumbnails = sources.enumerated().map { index, source in
+                let view = NSImageView()
+                view.imageScaling = .scaleProportionallyUpOrDown
+                view.wantsLayer = true
+                view.layer?.backgroundColor = style.base.cgColor
+                view.layer?.borderColor = style.hairline.cgColor
+                view.layer?.borderWidth = style.borderWidth
+                view.frame = CGRect(
+                    x: CGFloat(index) * (NativeImageStrip.thumbnail.width + 8), y: 8 + style.captionLine + 6,
+                    width: NativeImageStrip.thumbnail.width, height: NativeImageStrip.thumbnail.height)
+                if case .loaded(let image)? = library.loads[source] { view.image = image }
+                addSubview(view)
+                return view
+            }
+            for source in sources where library.loads[source] == nil {
+                Task { @MainActor [weak self] in
+                    await library.fetch(source)
+                    self?.refresh()
+                }
+            }
+        }
+
+        private func refresh() {
+            guard let library else { return }
+            for (index, source) in sources.enumerated() where thumbnails.indices.contains(index) {
+                if case .loaded(let image)? = library.loads[source] { thumbnails[index].image = image }
+            }
+        }
+    }
+
+    /// An area that shows a Piton tooltip after the pointer rests on it (a divider's sentence).
+    @MainActor
+    final class RowTooltipArea: NSView {
+        var text = ""
+        weak var actions: ActionHandler?
+        private var pending: Task<Void, Never>?
+        private var shown: UUID?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for area in trackingAreas { removeTrackingArea(area) }
+            addTrackingArea(
+                NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            pending?.cancel()
+            pending = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let self, !Task.isCancelled, let actions, let window, let content = window.contentView else {
+                    return
+                }
+                let frame = convert(bounds, to: content)
+                let tooltip = WindowTooltip(
+                    text: text,
+                    anchor: CGRect(
+                        x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                shown = tooltip.id
+                actions.tooltip = tooltip
+            }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            pending?.cancel()
+            if let shown, actions?.tooltip?.id == shown { actions?.tooltip = nil }
+            shown = nil
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 #endif

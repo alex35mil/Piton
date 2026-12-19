@@ -223,7 +223,9 @@ struct ConversationView: View {
     @ViewBuilder private var history: some View {
         #if os(macOS)
             ConversationList(
-                store: store, session: session, bottomInset: boxHeight, command: listCommand
+                store: store, session: session, images: images, bottomInset: boxHeight, command: listCommand,
+                queue: QueueRowActions(
+                    open: { open($0) }, change: { change($0) }, pending: { unsent.status(of: $0) })
             ) { report in
                 switch report {
                 case .position(let position): listMoved(position)

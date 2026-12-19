@@ -34,6 +34,8 @@ enum ConversationRow: Equatable {
 struct TailContent: Equatable {
     var pending: [PendingMessage] = []
     var queue: [QueuedMessage] = []
+    /// Each queued message's text as Markdown (`SessionModel.queuedMarkdown`).
+    var queueMarkdown: [QueuedMessageID: MarkdownDocument] = [:]
     var waiting: [WaitingMessage] = []
     var run: ActiveRun?
     var compaction: ActiveCompaction?

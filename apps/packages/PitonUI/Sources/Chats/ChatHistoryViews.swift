@@ -48,8 +48,11 @@ struct RotationDivider: View {
         }
     }
 
-    private var sentence: String {
-        let at = Self.when(started)
+    private var sentence: String { Self.sentence(rotation) }
+
+    /// Why the conversation went on in a new session, in a sentence: the divider's tooltip.
+    static func sentence(_ rotation: RotationItem) -> String {
+        let at = when(Date(timeIntervalSince1970: TimeInterval(rotation.startedAt) / 1000))
         switch rotation.reason {
         case .clear?:
             return "You cleared the context at \(at). The agent started fresh with the last exchanges carried over."
@@ -101,7 +104,10 @@ struct CarryOverView: View {
         }
     }
 
-    private var title: String {
+    private var title: String { Self.title(carried) }
+
+    /// The fold's line: "Carried over: 2 exchanges from Fri 11 Dec".
+    static func title(_ carried: CarryOverItem) -> String {
         let count = carried.exchanges.count
         let what = count == 1 ? "1 exchange" : "\(count) exchanges"
         guard let ended = carried.ended else { return "Carried over: \(what)" }

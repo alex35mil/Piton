@@ -84,99 +84,101 @@ private final class SweepLayers {
     }
 }
 
+/// The light as a platform view: `PitonEdgeLight` hosts one, and the conversation's native rows lay one along a working
+/// block's bottom.
 #if os(macOS)
+    final class EdgeLightView: NSView {
+        private let layers = SweepLayers()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layers.install(in: layer!)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+
+        func update(color: CGColor, animated: Bool) {
+            layers.update(color: color, animated: animated, inWindow: window != nil)
+        }
+
+        override func layout() {
+            super.layout()
+            layers.layout(in: bounds, inWindow: window != nil)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            layers.run(inWindow: window != nil)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     private struct Sweep: NSViewRepresentable {
         let color: Color
         let animated: Bool
 
-        func makeNSView(context: Context) -> SweepView { SweepView() }
+        func makeNSView(context: Context) -> EdgeLightView { EdgeLightView() }
 
-        func updateNSView(_ view: SweepView, context: Context) {
+        func updateNSView(_ view: EdgeLightView, context: Context) {
             view.update(color: color.resolve(in: context.environment).cgColor, animated: animated)
-        }
-
-        final class SweepView: NSView {
-            private let layers = SweepLayers()
-
-            override init(frame: NSRect) {
-                super.init(frame: frame)
-                wantsLayer = true
-                layers.install(in: layer!)
-            }
-
-            @available(*, unavailable)
-            required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-            override var intrinsicContentSize: NSSize {
-                NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
-            }
-
-            func update(color: CGColor, animated: Bool) {
-                layers.update(color: color, animated: animated, inWindow: window != nil)
-            }
-
-            override func layout() {
-                super.layout()
-                layers.layout(in: bounds, inWindow: window != nil)
-            }
-
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                layers.run(inWindow: window != nil)
-            }
-
-            override func hitTest(_ point: NSPoint) -> NSView? { nil }
         }
     }
 #else
+    final class EdgeLightView: UIView {
+        private let layers = SweepLayers()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            layers.install(in: layer)
+            // The system drops layer animations when the app goes to the background; this brings them back.
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
+                object: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override var intrinsicContentSize: CGSize {
+            CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+        }
+
+        func update(color: CGColor, animated: Bool) {
+            layers.update(color: color, animated: animated, inWindow: window != nil)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layers.layout(in: bounds, inWindow: window != nil)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            layers.run(inWindow: window != nil)
+        }
+
+        @objc private func foreground() {
+            layers.run(inWindow: window != nil)
+        }
+    }
+
     private struct Sweep: UIViewRepresentable {
         let color: Color
         let animated: Bool
 
-        func makeUIView(context: Context) -> SweepView { SweepView() }
+        func makeUIView(context: Context) -> EdgeLightView { EdgeLightView() }
 
-        func updateUIView(_ view: SweepView, context: Context) {
+        func updateUIView(_ view: EdgeLightView, context: Context) {
             view.update(color: color.resolve(in: context.environment).cgColor, animated: animated)
-        }
-
-        final class SweepView: UIView {
-            private let layers = SweepLayers()
-
-            override init(frame: CGRect) {
-                super.init(frame: frame)
-                isUserInteractionEnabled = false
-                backgroundColor = .clear
-                layers.install(in: layer)
-                // The system drops layer animations when the app goes to the background; this brings them back.
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
-                    object: nil)
-            }
-
-            @available(*, unavailable)
-            required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-            override var intrinsicContentSize: CGSize {
-                CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
-            }
-
-            func update(color: CGColor, animated: Bool) {
-                layers.update(color: color, animated: animated, inWindow: window != nil)
-            }
-
-            override func layoutSubviews() {
-                super.layoutSubviews()
-                layers.layout(in: bounds, inWindow: window != nil)
-            }
-
-            override func didMoveToWindow() {
-                super.didMoveToWindow()
-                layers.run(inWindow: window != nil)
-            }
-
-            @objc private func foreground() {
-                layers.run(inWindow: window != nil)
-            }
         }
     }
 #endif

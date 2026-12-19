@@ -142,105 +142,107 @@ private final class BarsLayers {
     }
 }
 
+/// The spinner's bars as a platform view: `PitonSpinner` hosts one, and the conversation's native rows draw one where a
+/// row shows work in progress.
 #if os(macOS)
+    final class SpinnerView: NSView {
+        private let layers = BarsLayers()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layers.install(in: layer!)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+        override var isFlipped: Bool { true }
+
+        func update(color: CGColor, glow: Double, animated: Bool) {
+            layers.update(color: color, glow: glow, animated: animated, inWindow: window != nil)
+        }
+
+        override func layout() {
+            super.layout()
+            layers.layout(in: bounds)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            layers.run(inWindow: window != nil)
+        }
+
+        // Clicks go to what's under it: a spinner is never the target.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     private struct Bars: NSViewRepresentable {
         let color: Color
         let glow: Double
         let animated: Bool
 
-        func makeNSView(context: Context) -> BarsView { BarsView() }
+        func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
 
         // The environment carries the window's appearance, so a light/dark switch updates the view and recolors it.
-        func updateNSView(_ view: BarsView, context: Context) {
+        func updateNSView(_ view: SpinnerView, context: Context) {
             view.update(color: color.resolve(in: context.environment).cgColor, glow: glow, animated: animated)
-        }
-
-        final class BarsView: NSView {
-            private let layers = BarsLayers()
-
-            override init(frame: NSRect) {
-                super.init(frame: frame)
-                wantsLayer = true
-                layers.install(in: layer!)
-            }
-
-            @available(*, unavailable)
-            required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-            override var intrinsicContentSize: NSSize {
-                NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
-            }
-            override var isFlipped: Bool { true }
-
-            func update(color: CGColor, glow: Double, animated: Bool) {
-                layers.update(color: color, glow: glow, animated: animated, inWindow: window != nil)
-            }
-
-            override func layout() {
-                super.layout()
-                layers.layout(in: bounds)
-            }
-
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                layers.run(inWindow: window != nil)
-            }
-
-            // Clicks go to what's under it: a spinner is never the target.
-            override func hitTest(_ point: NSPoint) -> NSView? { nil }
         }
     }
 #else
+    final class SpinnerView: UIView {
+        private let layers = BarsLayers()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            layers.install(in: layer)
+            // The system drops layer animations when the app goes to the background; this brings them back.
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
+                object: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override var intrinsicContentSize: CGSize {
+            CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+        }
+
+        func update(color: CGColor, glow: Double, animated: Bool) {
+            layers.update(color: color, glow: glow, animated: animated, inWindow: window != nil)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layers.layout(in: bounds)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            layers.run(inWindow: window != nil)
+        }
+
+        @objc private func foreground() {
+            layers.run(inWindow: window != nil)
+        }
+    }
+
     private struct Bars: UIViewRepresentable {
         let color: Color
         let glow: Double
         let animated: Bool
 
-        func makeUIView(context: Context) -> BarsView { BarsView() }
+        func makeUIView(context: Context) -> SpinnerView { SpinnerView() }
 
         // The environment carries the appearance, so a light/dark switch updates the view and recolors it.
-        func updateUIView(_ view: BarsView, context: Context) {
+        func updateUIView(_ view: SpinnerView, context: Context) {
             view.update(color: color.resolve(in: context.environment).cgColor, glow: glow, animated: animated)
-        }
-
-        final class BarsView: UIView {
-            private let layers = BarsLayers()
-
-            override init(frame: CGRect) {
-                super.init(frame: frame)
-                isUserInteractionEnabled = false
-                backgroundColor = .clear
-                layers.install(in: layer)
-                // The system drops layer animations when the app goes to the background; this brings them back.
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
-                    object: nil)
-            }
-
-            @available(*, unavailable)
-            required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-            override var intrinsicContentSize: CGSize {
-                CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
-            }
-
-            func update(color: CGColor, glow: Double, animated: Bool) {
-                layers.update(color: color, glow: glow, animated: animated, inWindow: window != nil)
-            }
-
-            override func layoutSubviews() {
-                super.layoutSubviews()
-                layers.layout(in: bounds)
-            }
-
-            override func didMoveToWindow() {
-                super.didMoveToWindow()
-                layers.run(inWindow: window != nil)
-            }
-
-            @objc private func foreground() {
-                layers.run(inWindow: window != nil)
-            }
         }
     }
 #endif

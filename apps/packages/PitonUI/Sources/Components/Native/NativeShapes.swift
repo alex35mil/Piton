@@ -29,11 +29,19 @@ final class NativeSurface {
         layer.addSublayer(marker)
     }
 
-    /// Draws it in `rect` at corner `size`: `fill` and `border` (the hairline when nil), and the marker at `marker` in
-    /// `markerColor` when given. Nil `rect` hides it.
+    func remove() {
+        fill.removeFromSuperlayer()
+        outline.removeFromSuperlayer()
+        marker.removeFromSuperlayer()
+    }
+
+    /// Draws it in `rect` at corner `size` (square when nil: a tool's output box, a rule): `fill` and `border` (the
+    /// hairline when nil), dashed by the theme's dash when `dashed`, and the marker at `marker` in `markerColor` when
+    /// given, all at `opacity`. Nil `rect` hides it.
     func show(
-        _ rect: CGRect?, corner: CornerSize, style: RowStyle, fill fillColor: PlatformColor, border: PlatformColor?,
-        borderWidth: CGFloat? = nil, marker markerRect: CGRect? = nil, markerColor: PlatformColor? = nil
+        _ rect: CGRect?, corner: CornerSize?, style: RowStyle, fill fillColor: PlatformColor, border: PlatformColor?,
+        borderWidth: CGFloat? = nil, dashed: Bool = false, marker markerRect: CGRect? = nil,
+        markerColor: PlatformColor? = nil, opacity: CGFloat = 1
     ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -46,13 +54,23 @@ final class NativeSurface {
         }
         fill.isHidden = false
         outline.isHidden = false
-        let shape = PitonShape(corner, in: style.theme)
         let width = borderWidth ?? style.borderWidth
-        fill.path = shape.path(in: rect).cgPath
+        if let corner {
+            let shape = PitonShape(corner, in: style.theme)
+            fill.path = shape.path(in: rect).cgPath
+            outline.path = shape.inset(by: width / 2).path(in: rect).cgPath
+        } else {
+            fill.path = CGPath(rect: rect, transform: nil)
+            outline.path = CGPath(rect: rect.insetBy(dx: width / 2, dy: width / 2), transform: nil)
+        }
         fill.fillColor = fillColor.cgColor
-        outline.path = shape.inset(by: width / 2).path(in: rect).cgPath
         outline.strokeColor = (border ?? style.hairline).cgColor
         outline.lineWidth = width
+        let dash = style.theme.length("queued.border.dash")
+        outline.lineDashPattern = dashed ? [NSNumber(value: Double(dash)), NSNumber(value: Double(dash))] : nil
+        fill.opacity = Float(opacity)
+        outline.opacity = Float(opacity)
+        marker.opacity = Float(opacity)
         if let markerRect, let markerColor {
             marker.isHidden = false
             marker.frame = markerRect
@@ -111,16 +129,58 @@ enum NativeBanner {
     }
 }
 
+/// A message's images (`ImageStrip`), measured: 8 pt above, the count's line, 6 pt, and the 120 pt thumbnails.
+@MainActor
+enum NativeImageStrip {
+    static let thumbnail = CGSize(width: 160, height: 120)
+
+    static func height(_ style: RowStyle) -> CGFloat {
+        8 + style.captionLine + 6 + thumbnail.height
+    }
+
+    static func count(_ images: Int, style: RowStyle) -> NSAttributedString {
+        style.line(images == 1 ? "1 image" : "\(images) images", font: style.caption, color: style.dim)
+    }
+}
+
+/// A Piton outline button (`PitonButton(.outline)`), measured: its title upper case in the caption's data font,
+/// tracked, with the control's padding.
+@MainActor
+enum NativeOutlineButton {
+    static func title(_ title: String, role: Role, style: RowStyle) -> NSAttributedString {
+        NSAttributedString(
+            string: title.uppercased(),
+            attributes: [
+                .font: style.caption, .foregroundColor: style.color(role), .kern: style.theme.control.tracking,
+            ])
+    }
+
+    static func size(_ title: String, style: RowStyle) -> CGSize {
+        let control = style.theme.control
+        let text = Self.title(title, role: .accent, style: style)
+        return CGSize(
+            width: ceil(style.width(of: text) + control.paddingH * 2),
+            height: ceil(style.captionLine + control.paddingV * 2))
+    }
+}
+
 /// A role's symbol as an image, tinted: what a banner shows before its message.
 @MainActor
 func roleSymbol(_ role: Role, size: CGFloat, color: PlatformColor) -> PlatformImage? {
+    symbolImage(role.symbol, size: size, color: color)
+}
+
+/// A system symbol at `size` points in `color`; `bold` for a status mark.
+@MainActor
+func symbolImage(_ name: String, size: CGFloat, color: PlatformColor, bold: Bool = false) -> PlatformImage? {
     #if os(macOS)
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
+        // Medium scale, as SwiftUI's `Image(systemName:)` draws at a font size.
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: bold ? .bold : .regular, scale: .medium)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        return NSImage(systemSymbolName: role.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     #else
-        let config = UIImage.SymbolConfiguration(pointSize: size, weight: .regular)
-        return UIImage(systemName: role.symbol, withConfiguration: config)?.withTintColor(
+        let config = UIImage.SymbolConfiguration(pointSize: size, weight: bold ? .bold : .regular, scale: .medium)
+        return UIImage(systemName: name, withConfiguration: config)?.withTintColor(
             color, renderingMode: .alwaysOriginal)
     #endif
 }

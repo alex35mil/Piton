@@ -17,7 +17,8 @@
         private var session: SessionRows?
         private(set) var position = ConversationPosition.starting(.end).0
         private var style: RowStyle
-        private var layouts: RowLayouts!
+        /// The session's rows' layouts: its context's (what's expanded, a fetched output) and the style's.
+        private var layouts: RowLayouts?
         /// The column: where the rows' content starts across the list, and how wide it is.
         private var column = ConversationColumn.unbounded
         private var bottomInset: CGFloat = 0
@@ -28,20 +29,10 @@
         var changed: (@MainActor (ConversationPosition) -> Void)?
         var loadEarlier: (@MainActor () -> Void)?
         var scrolledFromTop: (@MainActor (CGFloat) -> Void)?
-        /// Each row's code blocks and diagrams: the window's highlighter and Inspector.
-        var embeds: (@MainActor (RowID) -> MarkdownEmbeds)?
-        var linkColor: PlatformColor
 
         init(style: RowStyle) {
             self.style = style
-            linkColor = style.accent
             super.init()
-            layouts = RowLayouts { [weak self] id in
-                self?.embeds?(id)
-                    ?? MarkdownEmbeds(id: "markdown", sources: []) { _ in
-                        (.native(make: { NSView() }, update: { _ in true }), 0)
-                    }
-            }
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("rows"))
             column.resizingMask = .autoresizingMask
             table.addTableColumn(column)
@@ -68,13 +59,21 @@
             NotificationCenter.default.addObserver(
                 self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scroll)
             scroll.phases = { [weak self] phase in self?.userPhase(phase) }
+            scroll.contextClick = { [weak self] event in
+                guard let self else { return false }
+                return contextClick(at: table.convert(event.locationInWindow, from: nil))
+            }
         }
 
         // MARK: Showing a session
 
-        /// Shows `session`'s `rows`, starting as `start` says (its kept place, a saved spot, or its end).
-        func show(session: SessionRows, rows: [ConversationRow], start: ConversationPosition.Start) {
+        /// Shows `session`'s `rows` in `context`, starting as `start` says (its kept place, a saved spot, or its end).
+        func show(
+            session: SessionRows, context: RowContext, rows: [ConversationRow], start: ConversationPosition.Start
+        ) {
             self.session = session
+            layouts = RowLayouts(context: context, style: style)
+            context.changed = { [weak self] id in self?.remeasure(id) }
             self.rows = rows
             reindex()
             let (position, action) = ConversationPosition.starting(start)
@@ -95,7 +94,7 @@
             let changed = sameIDs ? IndexSet(new.indices.filter { new[$0] != rows[$0] }) : IndexSet()
             rows = new
             reindex()
-            layouts.prune(keeping: Set(index.keys))
+            layouts?.prune(keeping: Set(index.keys))
             if sameIDs {
                 guard !changed.isEmpty else { return }
                 for row in changed where isVisible(row) { _ = height(row) }
@@ -113,18 +112,15 @@
             guard style !== self.style else { return }
             let kept = keeping()
             self.style = style
-            linkColor = style.accent
+            layouts?.restyle(style)
             session?.forgetHeights()
             measureTail()
             table.reloadData()
             restore(kept)
         }
 
-        /// The style the rows draw with now.
-        var currentStyle: RowStyle { style }
-
-        /// One row's content changed without its row changing (a diagram switched to its source): it's measured and
-        /// drawn again, the place kept.
+        /// One row's content changed without its row changing (a block expanded, a diagram switched to its source, a
+        /// full output came): it's measured and drawn again, the place kept.
         func remeasure(_ id: RowID) {
             guard let row = index[id] else { return }
             session?.forgetHeight(of: id)
@@ -244,10 +240,13 @@
         private func height(_ row: Int) -> CGFloat {
             let item = rows[row]
             if let kept = session?.height(of: item, width: width) { return kept }
-            let height = layouts.layout(item, width: width, style: style).height
+            let height = layouts?.layout(item, width: width).height ?? 0
             session?.keep(height, of: item, width: width)
             return height
         }
+
+        /// The conversation's visible height, above the prompt box: an expanded tool block takes at most part of it.
+        private var visibleHeight: CGFloat { max(clip.bounds.height - bottomInset, 1) }
 
         /// The rows from the end up until two screens are measured: the end is exact, whatever the rows above it
         /// estimate.
@@ -398,11 +397,13 @@
         }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard let layouts else { return nil }
             let item = rows[row]
             let view =
                 tableView.makeView(withIdentifier: Self.cell, owner: nil) as? MessageRowView ?? MessageRowView()
             view.identifier = Self.cell
-            let layout = layouts.layout(item, width: width, style: style)
+            layouts.context.visibleHeight = visibleHeight
+            let layout = layouts.layout(item, width: width)
             if session?.height(of: item, width: width) != layout.height {
                 // A row first drawn at an estimate: its height now, kept; the list notes it once this pass is done.
                 session?.keep(layout.height, of: item, width: width)
@@ -415,8 +416,8 @@
                 }
             }
             view.show(
-                item, layout: layout, leading: column.leading + style.space.l, style: style,
-                source: source(of: item), linkColor: linkColor)
+                item, parts: layout.parts, leading: column.leading + style.space.l, style: style,
+                context: layouts.context)
             return view
         }
 
@@ -424,15 +425,12 @@
 
         private static let cell = NSUserInterfaceItemIdentifier("message")
 
-        /// A row's text, as its layout measured it.
-        private func source(of row: ConversationRow) -> MarkdownText? {
-            switch row {
-            case .entry(.assistant(let message), _):
-                message.markdown.map { layouts.source($0, tone: .primary, row: row.id, style: style) }
-            case .entry(.user(let user), _):
-                user.markdown.map { layouts.source($0, tone: .primary, row: row.id, style: style) }
-            case .entry, .tail, .end: nil
-            }
+        /// A right-click on a card with a menu (a queued or pending message's) opens it there.
+        func contextClick(at point: NSPoint) -> Bool {
+            let row = table.row(at: point)
+            guard row >= 0, let view = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? MessageRowView
+            else { return false }
+            return view.contextClick(at: view.convert(point, from: table))
         }
     }
 
@@ -444,8 +442,35 @@
         }
 
         var phases: ((Phase) -> Void)?
+        /// A right-click (or a Control-click) in the list: true when a row's card took it as its menu.
+        var contextClick: ((NSEvent) -> Bool)?
         private var scrolling = false
         private var idle: DispatchWorkItem?
+        private var monitor: Any?
+
+        /// The window's context clicks over the list, seen before its views (as `pitonContextMenu`'s monitor does): a
+        /// card with a menu takes it; anything else goes on (the text's own menu).
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) {
+                [weak self] event in
+                let taken = MainActor.assumeIsolated { () -> Bool in
+                    guard let self, event.window === self.window else { return false }
+                    let context =
+                        event.type == .rightMouseDown
+                        || (event.type == .leftMouseDown
+                            && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control)
+                    guard context, self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else {
+                        return false
+                    }
+                    return self.contextClick?(event) == true
+                }
+                return taken ? nil : event
+            }
+        }
 
         override func scrollWheel(with event: NSEvent) {
             super.scrollWheel(with: event)
