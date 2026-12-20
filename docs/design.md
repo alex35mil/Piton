@@ -1611,9 +1611,9 @@ as the box grows or shrinks, it shrinks or grows. The conversation's cards and t
 conversation column (`inConversationColumn`, below), so their edges line up. Every
 surface's outline is drawn inside its edge (`pitonShape` uses `strokeBorder`): centered on the edge, the outer half of
 a translucent outline sat outside the fill, and a card's outline showed through it under the box.
-On the Mac the conversation history is a native list (`ConversationList`, an `NSTableView` in `ConversationTable`)
-whose rows are native too: AppKit views over TextKit 2 text, built from native components themed by the same tokens
-(`Components/Native/`). The rest of the screen (the box, the heading, the panels) stays SwiftUI. It replaced a SwiftUI
+On the Mac the conversation history is an AppKit list (`ConversationList`, an `NSTableView` in `ConversationTable`)
+whose rows are AppKit views too, over TextKit 2 text, drawn from the same theme tokens as the SwiftUI components
+(`Session/ConversationList/`). The rest of the screen (the box, the heading, the panels) stays SwiftUI. It replaced a SwiftUI
 `ScrollView` and `LazyVStack`, whose end was an estimate for the rows it hadn't drawn: a return with new content could
 settle at that estimate with nothing laid out there, a blank conversation no scroll command recovered (#791). The
 list owns its rows' heights instead:

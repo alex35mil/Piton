@@ -143,7 +143,7 @@
                 placed.parts.lazy.compactMap { part -> CGRect? in
                     if case .images(_, let sources, let frame) = part, sources.count == 2 { frame } else { nil }
                 }.first)
-            #expect(strip.height == NativeImageStrip.height(style))
+            #expect(strip.height == ImageStripMeasure.height(style))
 
             let theme = Theme(Theme.builtIn, appearance: .dark)
             let host = NSHostingView(
@@ -154,7 +154,7 @@
             host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
             host.layoutSubtreeIfNeeded()
             #expect(
-                host.fittingSize.height == strip.height, "SwiftUI \(host.fittingSize.height), native \(strip.height)")
+                host.fittingSize.height == strip.height, "SwiftUI \(host.fittingSize.height), rows \(strip.height)")
         }
 
         private enum Unexpected: Error {

@@ -144,7 +144,7 @@ struct ConversationView: View {
     /// on-screen keyboard.
     @State private var boxTop: CGFloat = 0
     #if os(macOS)
-        /// The Mac's conversation is the native list (`ConversationList`): where it is, the last command given it, how
+        /// The Mac's conversation is the AppKit list (`ConversationList`): where it is, the last command given it, how
         /// far it's scrolled from its top, and the prompt box's height, which the list leaves room for at its bottom.
         @State private var listPosition: ConversationPosition?
         @State private var listCommand: ConversationListCommand?
@@ -218,7 +218,7 @@ struct ConversationView: View {
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.
     }
 
-    /// The conversation with the prompt box over its bottom. The Mac's is the native list, under the box: the box's
+    /// The conversation with the prompt box over its bottom. The Mac's is the AppKit list, under the box: the box's
     /// height is the room the list leaves at its bottom. iOS's is the SwiftUI conversation, the box a safe-area inset.
     @ViewBuilder private var history: some View {
         #if os(macOS)

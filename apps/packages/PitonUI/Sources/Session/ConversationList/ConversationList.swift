@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// The conversation history as a native list (`ConversationTable` on the Mac): the session's rows, their heights kept
+/// The conversation history as an AppKit list (`ConversationTable` on the Mac; UIKit on iOS in part 2 of #791): the session's rows, their heights kept
 /// per session (`ConversationRowCache`), and who moves it (`ConversationPosition`). `SessionView` hosts it in place of
 /// the SwiftUI conversation; the prompt box sits over its bottom as before.
 ///

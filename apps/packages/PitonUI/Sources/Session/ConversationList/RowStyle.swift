@@ -8,7 +8,7 @@ import PitonKit
     import UIKit
 #endif
 
-/// What the conversation's native rows draw with, from the theme, built once per theme: the same fonts, colors, and
+/// What the conversation's AppKit and UIKit rows draw with, from the theme, built once per theme: the same fonts, colors, and
 /// spacing tokens the SwiftUI rows read (`Theme`, `Typography`), as platform values. A theme or font change makes a new
 /// one, and the list measures its rows again.
 @MainActor
