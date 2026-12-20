@@ -29,7 +29,7 @@ struct ConversationList: View {
     @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
 
     var body: some View {
-        PlatformList(
+        ListHost(
             inputs: ListInputs(
                 store: store, session: session, images: images, rows: rows,
                 view: store.models[session]?.resumePoint?.view, hasMore: store.models[session]?.hasMore,
@@ -176,7 +176,7 @@ private final class ListCoordinator {
 
 #if os(macOS)
     /// The Mac's list in SwiftUI: a `ConversationTable` under the coordinator's controller.
-    private struct PlatformList: NSViewRepresentable {
+    private struct ListHost: NSViewRepresentable {
         let inputs: ListInputs
 
         func makeCoordinator() -> Coordinator { Coordinator(style: inputs.style) }
@@ -201,7 +201,7 @@ private final class ListCoordinator {
     }
 #else
     /// iOS's list in SwiftUI: a `ConversationCollection` under the coordinator's controller.
-    private struct PlatformList: UIViewRepresentable {
+    private struct ListHost: UIViewRepresentable {
         let inputs: ListInputs
 
         func makeCoordinator() -> Coordinator { Coordinator(style: inputs.style) }

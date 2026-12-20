@@ -988,8 +988,9 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 - **One conversation:** scrolling up pages into the chat's earlier sessions ("One conversation across sessions"
   above). A `rotation` item is a dated divider with why the new session started: "cleared" (in the accent), "long
   conversation", or "after a pause"; the sentence is its tooltip, on a hover on the Mac or a tap on touch
-  (`RotationDivider`). A `carry_over` item is
-  one folded line, "Carried over N exchanges", that unfolds to them (`CarryOverView`).
+  (`RowBuilder.rotationDivider`). A `carry_over` item is
+  one folded line, "Carried over N exchanges", that unfolds to them (`RowBuilder.carryOver`, both in
+  `Session/ConversationList/HistoryRows.swift`).
 - **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
   is working) shows in the same dialog.

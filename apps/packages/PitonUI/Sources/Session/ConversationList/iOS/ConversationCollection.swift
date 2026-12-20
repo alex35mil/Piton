@@ -73,8 +73,11 @@
             UIView.performWithoutAnimation { view.layoutIfNeeded() }
         }
 
+        /// The offset set as a property: `setContentOffset(_:animated:)` stops a flick's deceleration (and the status bar's
+        /// scroll to the top), which the list's own corrections during the user's scroll must not do, and its end
+        /// (`scrollViewDidEndDecelerating`) would never come.
         func scroll(to y: CGFloat) {
-            view.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            view.contentOffset = CGPoint(x: 0, y: y)
         }
 
         func inset(bottom: CGFloat) {
