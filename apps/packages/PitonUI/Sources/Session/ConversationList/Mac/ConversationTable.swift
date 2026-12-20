@@ -24,6 +24,16 @@
         private var bottomInset: CGFloat = 0
         /// The list moving itself: its own scrolls aren't the user's.
         private var moving = false
+        /// Whether the list has a real frame to place its rows in. A return rebuilds the conversation's view, so the list
+        /// is shown before it has one: until then it holds what it was asked to reach, and reads no place from its view
+        /// (its offsets are among rows laid out in no space).
+        private var framing = Framing.waiting(.end)
+
+        private enum Framing {
+            /// No frame yet: once it comes, the list goes to what it holds.
+            case waiting(Kept)
+            case framed
+        }
         /// What the list reports back to its owner: the position's mode changed (the ↓ button, the reading spot), the
         /// list asks for older history, or how far it's scrolled from its top (the heading's fade).
         var changed: (@MainActor (ConversationPosition) -> Void)?
@@ -77,11 +87,31 @@
             reindex()
             let (position, action) = ConversationPosition.starting(start)
             self.position = position
+            guard hasFrame else {
+                // Placed once its frame comes (`frameChanged`).
+                framing = .waiting(Self.target(action) ?? .end)
+                table.reloadData()
+                changed?(position)
+                return
+            }
+            framing = .framed
             measuredWidth = width
             measureAround(action)
             table.reloadData()
             perform(action)
             changed?(position)
+        }
+
+        /// Whether the list has room to lay its rows out in.
+        private var hasFrame: Bool { clip.bounds.width > 0 && clip.bounds.height > 0 }
+
+        /// What a starting action asks the list to reach.
+        private static func target(_ action: ConversationPosition.Action) -> Kept? {
+            switch action {
+            case .toEnd: .end
+            case .toPlace(let place): .place(place)
+            case .by, .loadEarlier: nil
+            }
         }
 
         /// The rows changed (the model, the pending and queued messages): rows that changed or arrived are measured
@@ -139,7 +169,12 @@
             let widthChanged = column.width != self.column.width || column.leading != self.column.leading
             let insetChanged = bottomInset != self.bottomInset
             guard widthChanged || insetChanged else { return }
-            let kept = keepingForInset(bottomInset - self.bottomInset)
+            // Before its frame, what it holds stays as it is: the box's room changes no place yet.
+            let kept: Kept? =
+                switch framing {
+                case .waiting(let target): target
+                case .framed: keepingForInset(bottomInset - self.bottomInset)
+                }
             self.column = column
             self.bottomInset = bottomInset
             scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
@@ -158,6 +193,16 @@
         }
 
         private func perform(_ action: ConversationPosition.Action) {
+            // Unframed: an action that names where to be becomes what the list holds; loading still goes ahead.
+            if case .waiting = framing {
+                switch action {
+                case .toEnd, .toPlace, .by:
+                    if let target = Self.target(action) { framing = .waiting(target) }
+                    return
+                case .loadEarlier:
+                    break
+                }
+            }
             switch action {
             case .toEnd:
                 measureTail()
@@ -203,6 +248,10 @@
             // Near the top, by the user's scroll or a move the list made for the keyboard: older history is asked for.
             if clip.minY < clip.height { handle(.nearTop) }
             guard !moving else { return }
+            switch framing {
+            case .waiting: return
+            case .framed: break
+            }
             // Rows coming into view (and a screen past) get their heights, the place kept.
             let missing = IndexSet(
                 visibleRows(margin: clip.height).filter { session?.height(of: rows[$0], width: width) == nil })
@@ -219,11 +268,20 @@
         private var measuredWidth: CGFloat = 0
 
         @objc private func frameChanged() {
-            // The window resized, or the list got its first frame: a new width measures the rows around the end or the
-            // place again before anything shows; a new height only keeps the end or the place.
-            let kept = keeping()
-            if width != measuredWidth { remeasureForWidth(kept) }
-            restore(kept)
+            switch framing {
+            case .waiting(let target):
+                // The first frame: the rows around what the list holds are measured, and it goes there.
+                guard hasFrame else { return }
+                framing = .framed
+                remeasureForWidth(target)
+                restore(target)
+            case .framed:
+                // The window resized: a new width measures the rows around the end or the place again before anything
+                // shows; a new height only keeps the end or the place.
+                let kept = keeping()
+                if width != measuredWidth { remeasureForWidth(kept) }
+                restore(kept)
+            }
         }
 
         /// The rows around what the list keeps, measured at the current width, and the table told their heights.
@@ -327,6 +385,8 @@
         }
 
         private func keeping() -> Kept? {
+            // Before its frame, what it holds: its view's offsets mean nothing yet.
+            if case .waiting(let target) = framing { return target }
             switch position.keeps {
             case .end: return .end
             case .top: return place().map(Kept.place)
@@ -343,6 +403,8 @@
         }
 
         private func restore(_ kept: Kept?) {
+            // Unframed, nothing to scroll: the first frame goes to what the list holds.
+            if case .waiting = framing { return }
             table.tile()
             switch kept {
             case .end?: scrollTo(furthest)
