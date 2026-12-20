@@ -128,9 +128,9 @@
             #expect(!menu().map { (entry: MenuEntry) in entry.id }.contains("edit"))
         }
 
-        /// A user message with images lays out their strip at the strip's height, and that height is the SwiftUI
-        /// strip's (`ImageStrip`): the count's line, its room, and the thumbnails.
-        @Test func anImageStripIsAsTallAsTheSwiftUIOne() async throws {
+        /// A user message with images lays out their strip at the strip's height: the count's line, its room, and the
+        /// thumbnails (`ImageStripMeasure`).
+        @Test func anImageStripTakesItsMeasuredHeight() throws {
             let json =
                 #"{"type":"user","id":1,"timestamp":2,"content":[{"type":"text","text":"look"},"#
                 + #"{"type":"image","image":1,"mime_type":"image/png"},"#
@@ -144,17 +144,6 @@
                     if case .images(_, let sources, let frame) = part, sources.count == 2 { frame } else { nil }
                 }.first)
             #expect(strip.height == ImageStripMeasure.height(style))
-
-            let theme = Theme(Theme.builtIn, appearance: .dark)
-            let host = NSHostingView(
-                rootView: ImageStrip(images: [.session(1, 1), .session(1, 2)], library: ImageLibrary(store: store))
-                    .frame(width: 600)
-                    .environment(\.theme, theme)
-                    .environment(\.typography, theme.typography))
-            host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
-            host.layoutSubtreeIfNeeded()
-            #expect(
-                host.fittingSize.height == strip.height, "SwiftUI \(host.fittingSize.height), rows \(strip.height)")
         }
 
         private enum Unexpected: Error {

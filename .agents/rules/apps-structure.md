@@ -27,15 +27,20 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
-    platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts), `ConversationRows`
-    (a session's rows and what's kept for them), `RowContext` (the rows' own state), `RowNode` (a row as a tree of
+    platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),
+    `ConversationListController` (the list's rows, heights, and place, over either platform's view through
+    `ConversationListView`), `ConversationRows` (a session's rows and what's kept for them), `PartViews` (a row's views
+    of one kind, by part), `RowContext` (the rows' own state), `RowNode` (a row as a tree of
     parts), `RowBuilder` (the dispatch from a row to its tree, and parts several kinds share) with one extension file
     per kind of row (`MessageRows`, `ToolRows`, `HistoryRows`, `TailRows`), `RowPlacer` (placing a tree at a width),
     `TextMeasurer`, `RowLayout`, `RowStyle` (the theme's fonts and colors for rows), `RowSurface` and `RowMeasures`
     (the theme's shapes and the badges', banners', image strips', and buttons' measurements), and `Symbols`. `Mac/`
     holds the AppKit list and row views (`ConversationTable`, `MessageRowView`, `RowTextView`, `RowLineView`,
-    `RowControls`); part 2 of #791 adds `iOS/`. A new kind of row is a `RowBuilder` extension from parts `RowNode` has;
-    a new kind of part goes in `RowNode`, `RowPlacer`, and each platform's row view.
+    `RowControls`); `iOS/` the UIKit ones (`ConversationCollection` with its `RowStackLayout`, and the same row views by
+    the same names). A type both platforms have under one name keeps its name in both files, which take the platform
+    as a suffix (`MessageRowView.Mac.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
+    of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
+    `RowNode`, `RowPlacer`, and each platform's row view.
   - `Shared/`: views several features use that aren't components.
 - **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says
   it.

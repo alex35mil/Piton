@@ -10,15 +10,15 @@
     final class MessageRowView: NSTableCellView {
         override var isFlipped: Bool { true }
 
-        private let surfaces = Pool<RowSurface>()
-        private let texts = Pool<RowTextView>()
-        private let lines = Pool<RowLineView>()
-        private let scrolls = Pool<RowScrollView>()
-        private let images = Pool<RowImagesView>()
-        private let buttons = Pool<RowButton>()
-        private let tooltips = Pool<RowTooltipArea>()
-        private let lights = Pool<EdgeLightView>()
-        private let menus = Pool<RowMenuArea>()
+        private let surfaces = PartViews<RowSurface>()
+        private let texts = PartViews<RowTextView>()
+        private let lines = PartViews<RowLineView>()
+        private let scrolls = PartViews<RowScrollView>()
+        private let images = PartViews<RowImagesView>()
+        private let buttons = PartViews<RowButton>()
+        private let tooltips = PartViews<RowTooltipArea>()
+        private let lights = PartViews<EdgeLightView>()
+        private let menus = PartViews<RowMenuArea>()
         private(set) var row: ConversationRow?
         /// Whether the pointer is over a card: its hover-revealed copy buttons show.
         private var hovering: Set<String> = []
@@ -34,11 +34,10 @@
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        /// Draws `row`'s `parts`, `leading` from the row's left edge.
-        func show(
-            _ row: ConversationRow, parts: [PlacedPart], leading: CGFloat, style: RowStyle, context: RowContext
-        ) {
-            self.row = row
+        /// Draws a row's placed parts, its content `leading` from the row's left edge.
+        func show(_ drawing: RowDrawing) {
+            let (parts, leading, style, context) = (drawing.parts, drawing.leading, drawing.style, drawing.context)
+            self.row = drawing.row
             self.context = context
             let start = (surfaces, texts, lines, scrolls, images, buttons, tooltips, lights, menus)
             start.0.begin()
@@ -235,32 +234,6 @@
                 let place = line.convert(line.bounds, to: self)
                 line.reveal(hovered.contains { $0.contains(CGPoint(x: place.midX, y: place.midY)) })
             }
-        }
-    }
-
-    /// A row's views of one kind, by part id: kept across shows, the ones a show didn't use hidden.
-    @MainActor
-    final class Pool<Item: AnyObject> {
-        private var items: [String: Item] = [:]
-        private var used: Set<String> = []
-
-        func begin() { used = [] }
-
-        func take(_ id: String, make: () -> Item, install: (Item) -> Void) -> Item {
-            used.insert(id)
-            if let kept = items[id] { return kept }
-            let item = make()
-            install(item)
-            items[id] = item
-            return item
-        }
-
-        func end(_ unused: (Item) -> Void) {
-            for (id, item) in items where !used.contains(id) { unused(item) }
-        }
-
-        func each(_ body: (Item) -> Void) {
-            for (id, item) in items where used.contains(id) { body(item) }
         }
     }
 #endif

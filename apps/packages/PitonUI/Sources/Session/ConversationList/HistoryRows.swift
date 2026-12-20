@@ -48,7 +48,7 @@ extension RowBuilder {
     /// Where a chat went on in a new session: the day and time between hairlines, why in a word, a sentence on hover.
     func rotationDivider(_ rotation: RotationItem) -> RowNode {
         let started = Date(timeIntervalSince1970: TimeInterval(rotation.startedAt) / 1000)
-        var items: [LineItem] = [.label(style.sectionLabel(RotationDivider.when(started), color: style.secondary))]
+        var items: [LineItem] = [.label(style.sectionLabel(Self.when(started), color: style.secondary))]
         let why: String? =
             switch rotation.reason {
             case .clear?: "cleared"
@@ -62,8 +62,39 @@ extension RowBuilder {
             items.append(.label(style.line(why, font: style.caption, color: color)))
         }
         return .inset(
-            .rule("rotation", color: style.hairline, center: items, tooltip: RotationDivider.sentence(rotation)),
+            .rule("rotation", color: style.hairline, center: items, tooltip: Self.sentence(rotation)),
             top: style.space.m, bottom: style.space.m)
+    }
+
+    /// The day and time a chat's new session started: "Mon 14 Dec · 13:05".
+    private static func when(_ date: Date) -> String {
+        "\(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) \u{00b7} "
+            + date.formatted(date: .omitted, time: .shortened)
+    }
+
+    /// Why the conversation went on in a new session, in a sentence: the divider's tooltip.
+    private static func sentence(_ rotation: RotationItem) -> String {
+        let at = when(Date(timeIntervalSince1970: TimeInterval(rotation.startedAt) / 1000))
+        switch rotation.reason {
+        case .clear?:
+            return "You cleared the context at \(at). The agent started fresh with the last exchanges carried over."
+        case .tokenBudget?:
+            return
+                "The conversation reached its size budget, so the agent started fresh at \(at), with the last exchanges carried over."
+        case .idleGap?:
+            return "After a pause, the agent started fresh at \(at), with the last exchanges carried over."
+        case .pi?: return "The agent started a new conversation at \(at)."
+        case nil: return "A new conversation started at \(at)."
+        }
+    }
+
+    /// A carry-over's fold line: "Carried over: 2 exchanges from Fri 11 Dec".
+    private static func carriedTitle(_ carried: CarryOverItem) -> String {
+        let count = carried.exchanges.count
+        let what = count == 1 ? "1 exchange" : "\(count) exchanges"
+        guard let ended = carried.ended else { return "Carried over: \(what)" }
+        let date = Date(timeIntervalSince1970: TimeInterval(ended) / 1000)
+        return "Carried over: \(what) from \(when(date))"
     }
 
     /// What a chat's new session carried over: a fold; open, each exchange with a hairline at its side.
@@ -74,7 +105,7 @@ extension RowBuilder {
             "carried.header",
             [
                 .chevron(.disclosure, expanded: open, size: style.typography.points(.label) * 0.9),
-                .label(style.sectionLabel(CarryOverView.title(carried))),
+                .label(style.sectionLabel(Self.carriedTitle(carried))),
             ], tap: { [context] in context.toggle(key, row: row) })
         var parts: [RowNode] = [fold]
         if open {

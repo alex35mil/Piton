@@ -27,11 +27,13 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   presentation (a sheet, a popover) is fine; what's drawn in it is Piton's. Where iOS shows a navigation bar, a
   screen's title goes through `barTitle` (`Shared/NavigationTitle.swift`): left-aligned on the iPad, as each screen
   chose on the iPhone. The iPad's settings pages put their title there too (`PageTitlePlace.navigationBar`).
-- **The conversation history is AppKit and UIKit.** On the Mac it's an AppKit list of AppKit rows
-  (`Session/ConversationList/`), laid out without views so the list owns its heights (`.agents/rules/apps-structure.md`).
-  Its rows look like the components they stand for: `RowSurface` draws a card's or a banner's shape as `pitonShape` and
-  `PitonCard` do, `RowMeasures` sizes badges, banners, image strips, and outline buttons as their SwiftUI forms are
-  sized, all from the same theme tokens and rebuilt when the theme changes. They reuse the components' AppKit/UIKit
+- **The conversation history is AppKit and UIKit.** It's an AppKit list of AppKit rows on the Mac and a UIKit list of
+  UIKit rows on iOS (`Session/ConversationList/`), laid out without views so the list owns its heights
+  (`.agents/rules/apps-structure.md`). Its rows look like the components they stand for: `RowSurface` draws a card's or
+  a banner's shape as `pitonShape` and `PitonCard` do, `RowMeasures` sizes badges, banners, image strips, and outline
+  buttons as `PitonBadge`, `PitonBanner`, and `PitonButton` are sized, all from the same theme tokens and rebuilt when
+  the theme changes. On touch they behave as the components do there: no hover, a card's menu through its menu button,
+  a tooltip on a tap. They reuse the components' AppKit/UIKit
   views (`TextKitView`, the code and diagram blocks, `SpinnerView`, `EdgeLightView`) and the window's menu
   (`WindowMenu` with `PitonMenuList`). A row that needs something the folder lacks gets it there, matching the SwiftUI
   component; never a SwiftUI view hosted in a row.

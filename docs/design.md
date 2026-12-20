@@ -1604,137 +1604,67 @@ its focus. Esc, any other key, removing the last image, a click in the box, a me
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
 
-The box floats over the conversation's bottom (a bottom safe-area inset) with nothing behind it but the screen's canvas, so
+The box floats over the conversation's bottom with nothing behind it but the screen's canvas, so
 the conversation shows through around it. A band behind it, tinted or frosted, never matched the canvas and its grid
 lines. A new or failed session's box sits on its screen's canvas. The conversation's visible part ends at the box's top:
 as the box grows or shrinks, it shrinks or grows. The conversation's cards and the box share one inset (`space.l`) and one
 conversation column (`inConversationColumn`, below), so their edges line up. Every
 surface's outline is drawn inside its edge (`pitonShape` uses `strokeBorder`): centered on the edge, the outer half of
 a translucent outline sat outside the fill, and a card's outline showed through it under the box.
-On the Mac the conversation history is an AppKit list (`ConversationList`, an `NSTableView` in `ConversationTable`)
-whose rows are AppKit views too, over TextKit 2 text, drawn from the same theme tokens as the SwiftUI components
-(`Session/ConversationList/`). The rest of the screen (the box, the heading, the panels) stays SwiftUI. It replaced a SwiftUI
-`ScrollView` and `LazyVStack`, whose end was an estimate for the rows it hadn't drawn: a return with new content could
-settle at that estimate with nothing laid out there, a blank conversation no scroll command recovered (#791). The
-list owns its rows' heights instead:
+The conversation history is an AppKit list on the Mac (an `NSTableView` in `ConversationTable`) and a UIKit list on
+iOS (a `UICollectionView` in `ConversationCollection`, its layout `RowStackLayout`), both under one controller
+(`ConversationListController`) and hosted by `ConversationList`. Their rows are AppKit or UIKit views too, over TextKit 2
+text, drawn from the same theme tokens as the SwiftUI components (`Session/ConversationList/`). The rest of the screen
+(the box, the heading, the panels) stays SwiftUI. It replaced a SwiftUI `ScrollView` and `LazyVStack`, whose end was an
+estimate for the rows it hadn't drawn: a return with new content could settle at that estimate with nothing laid out
+there, a blank conversation no scroll command recovered (#791). The list owns its rows' heights instead:
 
 - **Heights without views:** each row is a tree of parts (text, lines of labels, cards, boxes, scroll boxes, images,
   rules, buttons; `RowNode`), built from its entry (`RowBuilder`) and placed at the column's width (`RowPlacer`):
   text measured with TextKit 2 as its view lays it out, a line of labels as tall as a label draws. The row view only
   draws the placed parts, so a row is as tall as it draws (`RowLayoutTests`). A streaming message measures only its
-  changed pieces.
+  changed pieces. Both platforms place the same parts; only the views that draw them differ.
 - **Kept per session:** each shown session's heights by width and its rows' state (open folds, a diagram showing its
   source, a fetched full output, a diff) are kept per window while the store keeps its model (`ConversationRowCache`,
-  pruned with `Store.shown`). Where it was left is its reading spot (`Store.readingSpots`), saved as the list's mode
-  changes. A new view of a session (another run) starts anew. A theme or font change remeasures in the new style, the
-  place kept.
+  pruned with `Store.shown`). The app keeps the history (and images) of the last 5 sessions it stopped watching, and
+  catches a kept session up in one update when it's shown again ("Resume" under "Session view"). A new view of a
+  session (another run) starts anew. A theme or font change remeasures in the new style, the place kept.
 - **Opening and returning:** the list measures from its last row up until two screens are real, then shows at its
   end in the same pass: no hidden wait. Until the snapshot comes, the spinner shows in the column. A return shows the
-  kept heights at once, at its reading spot or its end; the window rebuilds the conversation's view on a return, so
-  the list holds where it's going until its first frame, then measures around it and goes there. A catch-up that lands
-  after measures what changed and keeps the end or the place.
+  kept heights at once, at its reading spot or its end. The window rebuilds the conversation's view on a return (on
+  the iPhone, the compact split view pushes it), so the list holds where it's going until its first real frame, then
+  measures around it and goes there. A catch-up that lands after measures what changed and
+  keeps the end or the place.
 - **Position:** `ConversationPosition` (PitonKit) decides who moves it, over real heights: `following` its end,
-  `scrolling` while the user's scroll moves it (only the user's: a wheel, a trackpad, the scroll bar, momentum),
+  `scrolling` while the user's scroll moves it (only the user's: a wheel, a trackpad, the scroll bar, a drag, momentum),
   `reading` at a place, an entry and the visible top's offset into it (`ReadingSpot`), and `opening` while earlier
   pages load toward a saved spot whose item isn't loaded (shown at the end meanwhile, up to 10 pages). A user's scroll
-  or a move coming to rest at the end follows; elsewhere it reads.
+  or a move coming to rest at the end follows; elsewhere it reads. Only the user's scroll, the keyboard's moves, the ↓
+  button, and a send change the mode; the list's own measuring never does.
+- **Where the user was reading:** a session left reading returns to the same line, on every device, for as long as the
+  app runs (`Store.readingSpots`, dropped when the session ends). The spot is kept with the view its item is of
+  (`SavedSpot`): ids mean something only in one view. It's found by the entry that holds its item now
+  (`SessionModel.locate`: a run's id can change when its items are grouped anew). It's saved as the list's mode changes,
+  never as the view goes away, which the iPhone's split view reports while the detail still shows. A spot of another
+  view, not found, or past the bound opens at the end.
 - **The place holds:** rows above the place that change height (measured as they come into view, older history
   landing, a fold opening) move the offset by as much in the same pass, so what shows doesn't move; a width change
-  remeasures around the place first; the box growing keeps the content at its bottom edge.
+  (a resize, a rotation) remeasures around the place first; the box growing keeps the content at its bottom edge.
+- **The ↓ button** sits above the box, as far above it as the send button is inside it (`prompt.padding`): in a
+  regular-width window (the Mac, an iPad) its trailing edge in line with the send button's, in a compact one (the
+  iPhone, a narrow iPad window) centered. It's on the box's own surface and outline (`PromptControl`'s
+  `floatingIcon`), and goes back to the end and follows again, as do scrolling back to the end and sending a message.
 - **Older history** is asked for once the visible top is within a screen of the content's top, by the user's scroll or
-  a keyboard move, with a spinner over the top while it loads.
-- **Keyboard:** by a line or 15, to the first or last response of the latest turn, or to the bottom, as before.
+  a keyboard move, and once as a conversation shorter than its frame shows. A spinner shows over the top while it
+  loads; a failed load waits for the user's next scroll.
+- **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
+  it sizes are measured again when that height changes.
+- **Keyboard:** by a line (a body line and the theme's line spacing) or 15, to the first or last response of the latest
+  turn, or to the bottom. A move that ends at the end follows; any other reads.
+- **Touch:** copy buttons always show (there's no hover); a pending or queued card's menu is its menu button's (there's
+  no right-click); a tooltip shows on a tap and hides after a few seconds, as `pitonTooltip` does on touch.
 
-On iOS the conversation is still SwiftUI's, until the second part of #791 moves it to a UIKit list. There, one state
-decides who moves the conversation (`ConversationScroll`), and the view applies its commands to one scroll position:
-
-- **Opening:** a session opened for the first time is hidden while it settles at its end (the snapshot arriving, items
-  measuring themselves), and shows once its geometry has rested 300 ms, already at the end: it no longer visibly
-  scrolls there. In an AppKit probe switching between two sessions, 120 ms showed a couple of frames short of the end
-  on every switch; 300 ms showed none. A session streaming faster than that never rests: it shows at most 1 s after
-  its snapshot, following its end. Both waits are unstructured tasks, not view tasks: on the iPhone the split view
-  cancels the detail's view tasks while it stays on screen, which left the conversation hidden for good. Until the
-  snapshot arrives, a spinner shows over the hidden conversation.
-  A change of mode is logged (`scroll` category, debug).
-- **Switching back:** the app keeps the history (and images) of the last 5 sessions it stopped watching. Switching to
-  one shows it at once, following its end (the scroll view's initial offset anchored at the bottom), with no hidden
-  wait, and catches it up in one update ("Resume" under "Session view"). The bench's `switching` phase measures its
-  first frame 0 pt short of where it settles. Stopping watching still happens on every switch: watching costs the host
-  (streamed changes, the session widgets' Git, tracker, and forge work). A kept session that stops or ends is let go.
-- **Where the user was reading:** a session left reading returns to the same line, on every device, for as long as the
-  app runs (`Store.readingSpots`, dropped when the session ends). A spot is an entry and how far the visible top is into
-  it (`ReadingSpot`), not a content y: a lazy stack estimates the heights of entries it hasn't drawn, differently in
-  each view, and a probe restoring a spot by y landed about 400 pt off. It's kept with the view its item is of
-  (`SavedSpot`): ids mean something only in one view. It's saved as the conversation changes (the user's scroll at
-  rest, a keyboard move, a spot placed), never as the view goes away, which the iPhone's split view reports while the
-  detail still shows. Coming back, the conversation opens hidden and:
-  - **finds the spot:** the entry that holds its item now (`SessionModel.locate`: a run's id can change when its items
-    are grouped anew, its calls' ids don't). An item older than what's loaded (the model was let go, and the snapshot
-    doesn't reach back that far) loads earlier pages, hidden, one at a time, up to 10 (500 entries). The opening's waits
-    don't run meanwhile. A spot of another view, not found, past the bound, or a failed page opens at the end.
-  - **starts at its entry:** the scroll view's initial position is the entry's top, not the conversation's end, and once
-    the entry is found after the scroll view started (the snapshot came, or a page loaded toward it), the hidden scroll
-    view is made again starting there. Started at the end, the entry sat among heights the lazy stack only estimated for
-    rows it hadn't drawn: the scroll to it landed where they put it, the entry never laid out, and the conversation
-    opened at its end or far from the spot (#636: the bench's `restoring` phase showed 900 pt off, out of view; 0 after).
-  - **scrolls to its entry,** and sends that scroll again every 30 ms until the entry reports a frame from within the
-    view. iOS ignores the initial position while the split view pushes the conversation (a simulator probe: it opens at
-    the top, also when the scroll view is made again after the push), so the iPhone reaches the entry this way. iOS drops a scroll sent while the compact split view pushes the conversation: in a probe on the iPhone
-    simulator, one sent on appear, its first geometry, or its view task never landed, and the same scroll 30–40 ms
-    later did. The iPhone's log showed every return falling back to the end this way. The iPad and the Mac took the
-    first scroll.
-  - **adds the offset, unclamped:** while the stack measures the entries below, the content's end is an estimate (a Mac
-    log: a spot 2,300 pt into its entry, the end at 2,319, then 11,724 two seconds later). Clamping the spot to it took
-    that end for the spot and followed. Short of the spot, it goes as far as the content reaches and places the spot as
-    the content grows. When the opening settles first, it shows reading there, never following, and the next rest ends
-    the wait: a spot that's really past the end (a tool block that reopened collapsed) reads from where the content
-    ends.
-  The `scroll` log (debug) records each step: `spot saved` (the entry, offset, its top, the content height), `spot seek`
-  (each scroll to the entry, the first and every fifth resend, with the entry's frame or none), and `spot placed`.
-  A session left following has no spot and opens following.
-- **Following:** after that it follows, staying at its end as the conversation streams, items measure themselves
-  after they show (markdown, images), and the box resizes. Every scroll to the end goes to the lazy stack's last row
-  (`ConversationEnd`, the room below the last card), not to the scroll view's bottom edge. The edge is the end the stack
-  estimates for rows it hasn't laid out. In an AppKit probe, a far jump there (the ↓ button, a send while scrolled up)
-  landed on the end with no row laid out, a blank window, in 6 of 12 conversations; to the row it showed the last rows
-  in all 12, with the prompt box and the toolbar's insets too (#660). Each scroll to the end can bring other rows into
-  the stack, which estimate the end anew. That usually settles, but sometimes the end cycles: about 1,000 scrolls a
-  second until AppKit aborted the app (a Mac crash), and in the probe 6 of 180 short conversations looped this way to
-  the edge (none to the row). So following also watches its chase (`EndChase`): an end that comes back after a
-  different one, 8 times before the geometry rests, holds it. It doesn't scroll again until the geometry rests 300 ms
-  or the content grows past the cycle's ends (a streaming reply, which never rests), then catches up once and follows
-  as before. While held it still counts as following (no ↓ button). The `scroll` log names the chase (`chase=`) on
-  each line, and logs the hold and its release.
-  An expanded tool block takes at most part of the visible height (`conversationHeight`). That's the scroll view's
-  frame (the area above the box), which the content's height doesn't change, so it can't feed back into the following.
-- **Scrolling:** while the user scrolls (a wheel, a trackpad, a drag, its momentum: the scroll view's phase), nothing
-  else moves it.
-- **Reading:** the user left it away from its end. New content arrives below without moving it, and when the box
-  resizes the conversation scrolls by as much, so its bottom edge's content stays where it was. (A bottom scroll anchor for
-  size changes doesn't do this when the frame itself shrinks: checked in an AppKit probe.) A ↓ button above the box, as far
-  above it as the send button is inside it (`prompt.padding`): in a regular-width window (the Mac, an iPad) its
-  trailing edge in line with the send button's, in a compact one (the iPhone, a narrow iPad window) centered. It's on
-  the box's own surface and outline (`PromptControl`'s
-  `floatingIcon`), goes back to the end and follows again, as do scrolling back to the end and sending a message.
-- **Older history** loads by itself: within one visible height of the top, with more above (`has_more`), the next
-  `conversation.history` page is asked for, one at a time, with a spinner over the conversation's top meanwhile (an
-  overlay, so nothing moves). It's asked for on a geometry change, and once as an opening conversation shows: one shorter
-  than its frame (a run of more than 400 calls opens on its newest calls, one block) has no geometry change after to ask.
-  A failed load waits for the user's next scroll. When the page goes in above, the spot at
-  the visible top is placed again as a returning session's is: to its entry, then its offset once the entry reports a
-  frame from within the view. A frame reported before the entry is in view is among estimated heights (a page of 50 put
-  the reading entry about 10,000 pt short of where it laid out) and is ignored. The bench's `loading` phase measures
-  each page landing 0 pt from what was shown (900, the whole view, with the earlier button).
-- **Keyboard:** the conversation's actions scroll it by a line (the content font's line, measured) or 15, put the first
-  or last agent response of the latest turn at the top, or go to the bottom. A move that ends at the end follows; any
-  other reads. A revealed entry that isn't laid out is scrolled to, then placed as a spot.
-
-Only the user's scroll and keyboard moves change the mode: the scroll view reports a phase for a wheel, a trackpad, a drag, the scroll
-bar, and a page key alike (checked in an AppKit probe), and where that movement leaves the conversation decides. Geometry
-alone never does: a lazy conversation shifts its own offset as items measure themselves, and content that grows under the
-end as a scroll comes to rest would otherwise leave it short. The end is `content − containerSize`: SwiftUI's container
-size is already without the toolbar's inset. A conversation shorter than its frame is never scrolled: scrolling it anyway
-fed back into layout until AppKit gave up on the window. On touch with
+On touch with
 no hardware keyboard, a menu without search (+, a short plain select) doesn't take focus, so the keyboard stays as
 it was while it's open. A searchable menu focuses its field. With a hardware keyboard (an iPad's), menus take
 the arrows and ↩ as on the Mac. Without a hardware keyboard, a tap anywhere on the history hides the on-screen

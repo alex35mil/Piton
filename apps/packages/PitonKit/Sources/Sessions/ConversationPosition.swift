@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Where a native conversation list is, and who moves it: it follows its end, the user's scroll moves it, or the user
+/// Where the conversation list is, and who moves it: it follows its end, the user's scroll moves it, or the user
 /// left it reading at a place. The list owns its rows' heights, so its end is real and its place is an entry and an
 /// offset into it (`ReadingSpot`): nothing here corrects an estimate. The list reports what the user did and where it
 /// landed; this says what the list should do (`Action`) and what the session keeps (`saving`).
@@ -29,6 +29,9 @@ public struct ConversationPosition: Sendable, Equatable {
         public let pages: Int
         /// A page is on its way.
         public let loading: Bool
+
+        /// The most pages it loads looking for the spot: 500 entries.
+        static let maxPages = 10
     }
 
     /// Older history above what's loaded.
@@ -281,7 +284,7 @@ public struct ConversationPosition: Sendable, Equatable {
             return .toPlace(place)
         case .older:
             switch history {
-            case .available where search.pages < pagesTowardSpot:
+            case .available where search.pages < SpotSearch.maxPages:
                 history = .loading
                 mode = .opening(searching: SpotSearch(saved: search.saved, pages: search.pages + 1, loading: true))
                 return .loadEarlier
@@ -309,4 +312,21 @@ public struct ConversationPosition: Sendable, Equatable {
             return nil
         }
     }
+}
+
+/// A move the user asks for from the keyboard (`AppAction`'s scrolling actions).
+public enum ConversationMove: Sendable, Equatable {
+    /// By `points`, up when negative.
+    case by(points: CGFloat)
+    /// An entry's top to the visible top, as far as the conversation scrolls.
+    case reveal(ItemID)
+    /// To the end, following again.
+    case bottom
+}
+
+/// What loading a page of older history came to.
+public enum EarlierLoad: Sendable, Equatable {
+    /// The page came; `more`: there's older history still.
+    case loaded(more: Bool)
+    case failed
 }

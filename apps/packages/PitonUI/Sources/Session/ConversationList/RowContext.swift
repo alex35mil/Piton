@@ -18,13 +18,13 @@ final class RowContext {
     let highlighter: CodeHighlighter
     var actions: ActionHandler?
     var openInspector = OpenInspector.none
-    /// The window's image viewer: a thumbnail opens it on its row of images (`ImageStrip`).
+    /// The window's image viewer: a thumbnail opens it on its row of images.
     var viewer: ImageViewerModel?
     /// The queue's and the pending messages' actions (`SessionView`'s): open one in the prompt box, change one, a pending
     /// message's status.
     var queue: QueueRowActions?
     /// The conversation's visible height, above the prompt box: an expanded tool run takes at most part of it. Set by the
-    /// list wherever it changes (`ConversationTable.visibleHeightChanged`), before anything measures.
+    /// list wherever it changes (`ConversationListController.visibleHeightChanged`), before anything measures.
     private(set) var visibleHeight: CGFloat = 600
     /// The rows whose layout read the visible height: when it changes, these are measured again.
     private(set) var sizedByVisibleHeight: Set<RowID> = []
