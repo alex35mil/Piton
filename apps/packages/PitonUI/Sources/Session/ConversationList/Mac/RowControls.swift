@@ -120,11 +120,7 @@
         }
 
         @objc private func open() {
-            guard let actions, let window, let content = window.contentView else { return }
-            let frame = convert(bounds, to: content)
-            // In SwiftUI's space: from the window content's top-left.
-            let anchor = CGRect(
-                x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+            guard let actions, let anchor = windowSpaceFrame(of: bounds, in: self) else { return }
             let list = PitonMenuList(
                 entries: entries(), width: .actions, close: { [weak actions] in actions?.menu = nil })
             actions.menu = WindowMenu(anchor: anchor, side: .below, content: AnyView(list))
@@ -141,13 +137,11 @@
 
         /// A context click inside its card, from the row: opens the menu there.
         func open(at point: NSPoint) -> Bool {
-            guard !isHidden, let make = entries, let actions, actions.menu == nil, let window,
-                let content = window.contentView, frame.contains(point)
+            guard !isHidden, let make = entries, let actions, actions.menu == nil, frame.contains(point),
+                let superview, let anchor = windowSpaceFrame(of: CGRect(origin: point, size: .zero), in: superview)
             else { return false }
             let entries = make()
             guard !entries.isEmpty else { return false }
-            let inContent = superview?.convert(point, to: content) ?? point
-            let anchor = CGRect(x: inContent.x, y: content.bounds.height - inContent.y, width: 0, height: 0)
             let list = PitonMenuList(
                 entries: entries, width: .actions, close: { [weak actions] in actions?.menu = nil })
             actions.menu = WindowMenu(anchor: anchor, side: .below, content: AnyView(list))
@@ -342,14 +336,19 @@
         }
 
         private var spinners: [SpinnerView] = []
+        /// The "Image unavailable" labels over failed thumbnails.
+        private var unavailable: [NSTextField] = []
         private var style: RowStyle?
 
-        /// Each thumbnail as its image's load stands: the image, a spinner while it loads, nothing when it failed.
-        /// Reads the library under observation, so a load that lands later (this view's fetch or another's) shows.
+        /// Each thumbnail as its image's load stands: the image, a spinner while it loads, "Image unavailable" when it
+        /// failed (`ImageThumbnail`). Reads the library under observation, so a load that lands later (this view's fetch
+        /// or another's) shows.
         private func refresh() {
             guard let library, let style else { return }
             for spinner in spinners { spinner.removeFromSuperview() }
             spinners = []
+            for label in unavailable { label.removeFromSuperview() }
+            unavailable = []
             let loads = withObservationTracking {
                 sources.map { library.loads[$0] }
             } onChange: { [weak self] in
@@ -373,9 +372,45 @@
                     spinners.append(spinner)
                 case .failed?:
                     view.image = nil
+                    let label = NSTextField(labelWithAttributedString: Self.unavailableText(style))
+                    label.alignment = .center
+                    let height = label.fittingSize.height
+                    label.frame = CGRect(
+                        x: view.frame.minX, y: view.frame.midY - height / 2, width: view.frame.width, height: height)
+                    addSubview(label)
+                    unavailable.append(label)
                 }
             }
         }
+
+        /// The photo symbol and "Image unavailable" in the text font at the caption size, dim, as `ImageThumbnail`
+        /// labels a failed image.
+        private static func unavailableText(_ style: RowStyle) -> NSAttributedString {
+            let font = style.typography.platformContent(.caption)
+            let text = NSMutableAttributedString()
+            if let photo = symbolImage("photo", size: font.pointSize, color: style.dim) {
+                let attachment = NSTextAttachment()
+                attachment.image = photo
+                attachment.bounds = CGRect(x: 0, y: font.descender, width: photo.size.width, height: photo.size.height)
+                text.append(NSAttributedString(attachment: attachment))
+                text.append(NSAttributedString(string: " "))
+            }
+            text.append(
+                NSAttributedString(string: "Image unavailable", attributes: [.font: font, .foregroundColor: style.dim]))
+            return text
+        }
+    }
+
+    /// `rect`, in `view`'s space, in the space SwiftUI's window menus and tooltips take their anchors in: the window
+    /// content's, from its top-left (`windowMenu` reads the window's `.global` frame). The content view is SwiftUI's host,
+    /// which is flipped, so converting into it gives that space as it is. Nil when the view isn't in a window.
+    @MainActor
+    func windowSpaceFrame(of rect: CGRect, in view: NSView) -> CGRect? {
+        guard let content = view.window?.contentView else { return nil }
+        let frame = view.convert(rect, to: content)
+        // A content view that isn't flipped (none today) counts from its bottom-left.
+        guard !content.isFlipped else { return frame }
+        return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
     }
 
     /// An area that shows a Piton tooltip after the pointer rests on it (a divider's sentence).
@@ -397,14 +432,9 @@
             pending?.cancel()
             pending = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(350))
-                guard let self, !Task.isCancelled, let actions, let window, let content = window.contentView else {
-                    return
-                }
-                let frame = convert(bounds, to: content)
-                let tooltip = WindowTooltip(
-                    text: text,
-                    anchor: CGRect(
-                        x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                guard let self, !Task.isCancelled, let actions, let anchor = windowSpaceFrame(of: bounds, in: self)
+                else { return }
+                let tooltip = WindowTooltip(text: text, anchor: anchor)
                 shown = tooltip.id
                 actions.tooltip = tooltip
             }
