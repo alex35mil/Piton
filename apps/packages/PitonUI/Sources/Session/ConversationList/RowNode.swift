@@ -51,7 +51,8 @@ struct PlainText: TextSource {
     }
 
     func pieces(width: CGFloat) -> [TextPiece] {
-        [TextPiece(key: AnyHashable(text)) { [text] in text }]
+        // Each line as tall as a label's: plain text in a row is as tall as the SwiftUI `Text` it replaces.
+        [TextPiece(key: AnyHashable(text)) { [text] in RowStyle.labelLines(text) }]
     }
 }
 
@@ -69,22 +70,54 @@ enum LineItem {
     case dot(PlatformColor, side: CGFloat)
     /// Takes what's left, at least `min`.
     case spacer(min: CGFloat)
+    /// Takes what's left, drawing a hairline across its middle (the queue's header).
+    case hairline(PlatformColor)
     /// A running call's time since `since` (Unix ms), ticking each second.
     case elapsed(since: Int64, font: PlatformFont, color: PlatformColor)
     /// A faint copy symbol that copies `text()`; `hover`: shown only while the pointer is over its card.
     case copy(label: String, hover: Bool, text: @MainActor () -> String)
     /// The ellipsis button that opens `entries` in the window's menu.
     case menu(help: String, entries: @MainActor () -> [MenuEntry])
-    /// A chevron, right or down.
-    case chevron(expanded: Bool, size: CGFloat)
+    /// A fold's chevron: a block's (`expanded` turns it down) or a disclosure's (`PitonDisclosure`: semibold, turned
+    /// by 90°, closer to its label).
+    case chevron(Chevron, expanded: Bool, size: CGFloat)
     /// A label that runs `action` when clicked, with a tooltip.
     case link(NSAttributedString, tooltip: String, action: @MainActor () -> Void)
     /// A symbol with a tooltip (a queued message being edited).
     case marked(String, size: CGFloat, color: PlatformColor, tooltip: String)
 
-    /// A fold's chevron symbol: down when open.
-    static func chevronName(_ expanded: Bool) -> String {
-        expanded ? "chevron.down" : "chevron.right"
+    /// A copy or menu button's symbol size: the copy's faint symbol at the label size, the menu's the theme's icon
+    /// glyph. The button's room around it is `style.glyph` square.
+    static func glyphSide(_ item: LineItem, style: RowStyle) -> CGFloat {
+        switch item {
+        case .copy: style.typography.points(.label)
+        case .menu: style.glyphSymbol
+        case .label, .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .chevron, .link, .marked: 0
+        }
+    }
+
+    /// How a fold's chevron looks.
+    enum Chevron {
+        /// A block's header: down when open, regular weight.
+        case block
+        /// A disclosure's (`PitonDisclosure`): right, turned down when open, semibold, `space.xs + 2` from its label.
+        case disclosure
+    }
+
+    /// A chevron's symbol and weight.
+    static func chevronSymbol(_ chevron: Chevron, expanded: Bool) -> (name: String, weight: SymbolWeight) {
+        switch chevron {
+        case .block: (expanded ? "chevron.down" : "chevron.right", .regular)
+        case .disclosure: ("chevron.right", .semibold)
+        }
+    }
+
+    /// How far a disclosure's chevron turns: down when open.
+    static func chevronTurn(_ chevron: Chevron, expanded: Bool) -> CGFloat {
+        switch chevron {
+        case .block: 0
+        case .disclosure: expanded ? .pi / 2 : 0
+        }
     }
 }
 
@@ -306,14 +339,13 @@ final class RowPlacer {
     /// A line's items from its leading edge: fixed items at their size, a truncating label as wide as it is up to
     /// what's left, spacers sharing the rest. Items are centered on the line.
     func placeLine(_ items: [LineItem], width: CGFloat) -> (height: CGFloat, items: [(item: LineItem, frame: CGRect)]) {
-        let gap = style.space.s
         var sizes = items.map { size(of: $0, width: width) }
-        let spacing = gap * CGFloat(max(items.count - 1, 0))
+        let spacing = items.dropLast().reduce(CGFloat(0)) { $0 + Self.gap(after: $1, style: style) }
         let fixed = zip(items, sizes).reduce(CGFloat(0)) { total, pair in
             switch pair.0 {
-            case .spacer(let min): total + min
             case .label(_, let truncates, _, _) where truncates: total
-            case .label, .badge, .symbol, .robot, .spinner, .dot, .elapsed, .copy, .menu, .chevron, .link, .marked:
+            case .label, .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .copy, .menu,
+                .chevron, .link, .marked:
                 total + pair.1.width
             }
         }
@@ -327,21 +359,50 @@ final class RowPlacer {
             let height = lines > 1 ? style.height(of: text, width: given, lines: lines) : sizes[index].height
             sizes[index] = CGSize(width: given, height: height)
         }
-        let spacers = items.filter { if case .spacer = $0 { true } else { false } }.count
-        for index in items.indices {
-            guard case .spacer(let min) = items[index] else { continue }
-            sizes[index].width = min + (spacers > 0 ? left / CGFloat(spacers) : 0)
+        let fillers = items.filter(Self.fills).count
+        for index in items.indices where Self.fills(items[index]) {
+            sizes[index].width += left / CGFloat(fillers)
         }
         let height = max(sizes.map(\.height).max() ?? 0, 0)
         var x: CGFloat = 0
         var placed: [(LineItem, CGRect)] = []
         for (index, item) in items.enumerated() {
-            if index > 0 { x += gap }
+            if index > 0 { x += Self.gap(after: items[index - 1], style: style) }
             let size = sizes[index]
             placed.append((item, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)))
             x += size.width
         }
         return (ceil(height), placed)
+    }
+
+    /// The room after `item` on a line: a disclosure's chevron sits `space.xs + 2` from its label
+    /// (`PitonDisclosure`), everything else `space.s` apart.
+    private static func gap(after item: LineItem, style: RowStyle) -> CGFloat {
+        switch item {
+        case .chevron(.disclosure, _, _): style.space.xs + 2
+        case .chevron(.block, _, _), .label, .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed,
+            .copy, .menu, .link, .marked:
+            style.space.s
+        }
+    }
+
+    /// Whether `item` shares what's left of its line.
+    private static func fills(_ item: LineItem) -> Bool {
+        switch item {
+        case .spacer, .hairline: true
+        case .label, .badge, .symbol, .robot, .spinner, .dot, .elapsed, .copy, .menu, .chevron, .link, .marked: false
+        }
+    }
+
+    /// A system symbol's size at a point size, as SwiftUI draws `Image(systemName:)` at that font size: its image's,
+    /// often wider than the point size, never shorter than it.
+    private static func symbolSize(
+        _ name: String, size: CGFloat, color: PlatformColor, weight: SymbolWeight = .regular
+    ) -> CGSize {
+        guard let image = symbolImage(name, size: size, color: color, weight: weight) else {
+            return CGSize(width: size, height: size)
+        }
+        return CGSize(width: ceil(image.size.width), height: max(ceil(image.size.height), size))
     }
 
     /// An item's natural size.
@@ -360,21 +421,32 @@ final class RowPlacer {
         case .badge(let text, let role):
             let attributed = NativeBadge.text(text, role: role, style: style)
             return CGSize(width: NativeBadge.width(attributed, style: style), height: NativeBadge.height(style))
-        case .symbol(_, let size, _), .marked(_, let size, _, _): return CGSize(width: size, height: size)
+        case .symbol(let name, let size, let color), .marked(let name, let size, let color, _):
+            return Self.symbolSize(name, size: size, color: color)
         case .robot(let size, _): return CGSize(width: size, height: size)
         case .spinner(let side): return CGSize(width: side, height: side)
         case .dot(_, let side): return CGSize(width: side, height: side)
         case .spacer(let min): return CGSize(width: min, height: 0)
+        case .hairline: return CGSize(width: 0, height: style.borderWidth)
         case .elapsed(_, let font, _):
             // Room for "59m 59s" in its digits, so the line doesn't move as it ticks.
             let text = NSAttributedString(string: "59m 59s", attributes: [.font: font])
             return CGSize(width: style.width(of: text), height: RowStyle.lineHeight(font))
-        case .copy, .menu: return CGSize(width: style.glyph, height: style.glyph)
-        case .chevron(let expanded, let size):
-            // The symbol at its own size, as SwiftUI draws it at that font size; no taller than the line's text.
-            let image = symbolImage(LineItem.chevronName(expanded), size: size, color: style.dim)
-            return image.map { CGSize(width: ceil($0.size.width), height: max(ceil($0.size.height), size)) }
-                ?? CGSize(width: size, height: size)
+        // At the symbol's size: the button's room around it reaches past the line (`glyphEdge`), so the symbol, not
+        // its room, lines up with the edge and sets the line's height.
+        case .copy, .menu:
+            let side = LineItem.glyphSide(item, style: style)
+            return CGSize(width: side, height: side)
+        case .chevron(let chevron, let expanded, let size):
+            // A disclosure's turns in place: its room is its widest, the symbol's longer side.
+            let symbol = LineItem.chevronSymbol(chevron, expanded: expanded)
+            let natural = Self.symbolSize(symbol.name, size: size, color: style.dim, weight: symbol.weight)
+            switch chevron {
+            case .block: return natural
+            case .disclosure:
+                let side = max(natural.width, natural.height)
+                return CGSize(width: side, height: side)
+            }
         }
     }
 }

@@ -120,7 +120,7 @@ final class RowStyle {
     /// The height `text` takes `width` wide, at most `lines` lines.
     func height(of text: NSAttributedString, width: CGFloat, lines: Int = 0) -> CGFloat {
         guard text.length > 0, width > 0 else { return 0 }
-        let rect = text.boundingRect(
+        let rect = Self.labelLines(text).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         let height = ceil(rect.height)
@@ -137,8 +137,27 @@ final class RowStyle {
 
     /// One line's height in `font`, as a label (`NSTextField`, SwiftUI's `Text`) takes it: its ascender rounded, its
     /// descender rounded up. TextKit's line is up to a point shorter at some sizes; a line of labels is a label's height.
-    static func lineHeight(_ font: PlatformFont) -> CGFloat {
+    nonisolated static func lineHeight(_ font: PlatformFont) -> CGFloat {
         font.ascender.rounded() + ceil(-font.descender) + ceil(font.leading)
+    }
+
+    /// `text` with each line as tall as a label's (`lineHeight`), not TextKit's own: text measured or drawn this way is
+    /// as tall as the SwiftUI `Text` it replaces.
+    nonisolated static func labelLines(_ text: NSAttributedString) -> NSAttributedString {
+        let lined = NSMutableAttributedString(attributedString: text)
+        var runs: [(range: NSRange, line: CGFloat)] = []
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let font = value as? PlatformFont else { return }
+            runs.append((range, lineHeight(font)))
+        }
+        for (range, line) in runs {
+            let paragraph =
+                (text.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?
+                .mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            paragraph.minimumLineHeight = max(paragraph.minimumLineHeight, line)
+            lined.addAttribute(.paragraphStyle, value: paragraph, range: range)
+        }
+        return lined
     }
 
     private static var last: RowStyle?

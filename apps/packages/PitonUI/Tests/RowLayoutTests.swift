@@ -101,6 +101,22 @@
             }
         }
 
+        /// Plain text in a row (a summary, an agent message's text, a tool's output) is as tall as a wrapping label of
+        /// the same lines, as SwiftUI's `Text` draws it, at every size the rows use.
+        @Test func plainTextIsALabelsHeight() {
+            let style = style
+            for font in [style.caption, style.footnote, style.callout, style.output, style.label] {
+                for lines in 1...4 {
+                    let string = Array(repeating: "Ag", count: lines).joined(separator: "\n")
+                    let text = NSAttributedString(string: string, attributes: [.font: font])
+                    let measured = TextMeasurer<PlainText>().height(PlainText(text: text, wraps: true), width: 600)
+                    let field = NSTextField(wrappingLabelWithString: string)
+                    field.font = font
+                    #expect(measured == field.fittingSize.height, "\(font.pointSize) pt, \(lines) lines")
+                }
+            }
+        }
+
         /// A streaming message lays out again at its new length: the measurer keeps its unchanged pieces, and the height
         /// it gives matches a fresh measure of the whole text.
         @Test func aGrowingMessageMeasuresItsNewLength() throws {

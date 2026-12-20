@@ -356,13 +356,14 @@
             for (item, frame) in items {
                 switch item {
                 case .label(let text, let truncates, let lines, let middle):
-                    let label = Self.label(text, lines: lines)
+                    // Wrapping lines as tall as the layout measured them (`RowStyle.height(of:)`).
+                    let label = Self.label(lines > 1 ? RowStyle.labelLines(text) : text, lines: lines)
                     label.lineBreakMode = truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping
                     if lines > 1 {
                         label.lineBreakMode = .byWordWrapping
                         label.cell?.truncatesLastVisibleLine = true
                     }
-                    place(label, frame)
+                    place(label, Self.labelFrame(frame))
                 case .link(let text, let tooltip, let action):
                     let button = RowLinkButton(text: text, action: action)
                     button.toolTip = tooltip
@@ -382,6 +383,8 @@
                             height: size.height))
                 case .symbol(let name, let size, let color), .marked(let name, let size, let color, _):
                     let image = NSImageView(image: symbolImage(name, size: size, color: color) ?? NSImage())
+                    image.imageAlignment = .alignCenter
+                    image.imageScaling = .scaleNone
                     if case .marked(_, _, _, let tooltip) = item { image.toolTip = tooltip }
                     place(image, frame)
                 case .robot(let size, let color):
@@ -401,25 +404,38 @@
                     place(dot, frame)
                 case .spacer:
                     break
+                case .hairline(let color):
+                    let rule = NSView()
+                    rule.wantsLayer = true
+                    rule.layer?.backgroundColor = color.cgColor
+                    place(rule, frame)
                 case .elapsed(let since, let font, let color):
                     let label = Self.label(style.line("", font: font, color: color), lines: 1)
                     label.alignment = .right
-                    place(label, frame)
+                    place(label, Self.labelFrame(frame))
                     elapsed.append((label, since, font, color))
                 case .copy(let label, let hover, let text):
                     let button = RowCopyButton(label: label, text: text, style: style)
-                    place(button, frame)
+                    place(button, Self.glyphRoom(frame, style: style))
                     copies.append((button, hover))
                     button.alphaValue = hover ? 0 : 1
                 case .menu(let help, let entries):
                     let button = RowMenuButton(help: help, entries: entries, actions: context.actions, style: style)
-                    place(button, frame)
-                case .chevron(let expanded, let size):
+                    place(button, Self.glyphRoom(frame, style: style))
+                case .chevron(let chevron, let expanded, let size):
+                    let symbol = LineItem.chevronSymbol(chevron, expanded: expanded)
                     let image = NSImageView(
-                        image: symbolImage(LineItem.chevronName(expanded), size: size, color: style.dim) ?? NSImage())
+                        image: symbolImage(symbol.name, size: size, color: style.dim, weight: symbol.weight)
+                            ?? NSImage())
                     image.imageAlignment = .alignCenter
                     image.imageScaling = .scaleNone
                     place(image, frame)
+                    // A disclosure's turns down when open (`PitonDisclosure`), around its middle: clockwise on screen,
+                    // which in this flipped view is a positive angle.
+                    let turn = LineItem.chevronTurn(chevron, expanded: expanded)
+                    if turn != 0 {
+                        image.frameCenterRotation = turn * 180 / .pi
+                    }
                 }
             }
             if !elapsed.isEmpty {
@@ -443,18 +459,34 @@
             for copy in copies where copy.hover { copy.button.alphaValue = shown || copy.button.copied ? 1 : 0 }
         }
 
+        /// A glyph button's frame: the button's square (`style.glyph`) centered on its symbol's place, reaching past the
+        /// line as SwiftUI's `glyphEdge` does.
+        private static func glyphRoom(_ symbol: CGRect, style: RowStyle) -> CGRect {
+            let room = max(style.glyph - symbol.width, 0) / 2
+            return symbol.insetBy(dx: -room, dy: -room)
+        }
+
         private func place(_ view: NSView, _ frame: CGRect) {
             view.frame = frame
             addSubview(view)
             views.append(view)
         }
 
+        /// A label's cell pads its text 2 pt on each side: its view reaches that far past the text's place, so the text
+        /// sits where the line placed it and its last letters aren't cut.
+        private static func labelFrame(_ text: CGRect) -> CGRect {
+            text.insetBy(dx: -labelPadding, dy: 0)
+        }
+
+        private static let labelPadding: CGFloat = 2
+
         private static func label(_ text: NSAttributedString, lines: Int) -> NSTextField {
             let label = NSTextField(labelWithAttributedString: text)
             label.drawsBackground = false
             label.isBordered = false
+            // One line through the count and the break mode, not `usesSingleLineMode`: that mode draws the text 3 pt
+            // lower in its frame than a label (and SwiftUI's `Text`) does.
             label.maximumNumberOfLines = lines
-            label.cell?.usesSingleLineMode = lines == 1
             return label
         }
 

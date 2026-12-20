@@ -117,16 +117,6 @@ enum NativeBanner {
     static func text(_ text: String, style: RowStyle) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: style.callout, .foregroundColor: style.text])
     }
-
-    /// The text's width inside a banner `width` wide.
-    static func textWidth(_ width: CGFloat, style: RowStyle) -> CGFloat {
-        max(width - style.space.m * 2 - icon(style) - style.space.s, 1)
-    }
-
-    static func height(_ message: String, width: CGFloat, style: RowStyle) -> CGFloat {
-        let text = text(message, style: style)
-        return style.height(of: text, width: textWidth(width, style: style)) + style.space.s * 2
-    }
 }
 
 /// A message's images (`ImageStrip`), measured: 8 pt above, the count's line, 6 pt, and the 120 pt thumbnails.
@@ -170,18 +160,41 @@ func roleSymbol(_ role: Role, size: CGFloat, color: PlatformColor) -> PlatformIm
     symbolImage(role.symbol, size: size, color: color)
 }
 
-/// A system symbol at `size` points in `color`; `bold` for a status mark.
+/// A system symbol at `size` points and `weight` in `color`.
 @MainActor
-func symbolImage(_ name: String, size: CGFloat, color: PlatformColor, bold: Bool = false) -> PlatformImage? {
+func symbolImage(_ name: String, size: CGFloat, color: PlatformColor, weight: SymbolWeight = .regular)
+    -> PlatformImage?
+{
     #if os(macOS)
         // Medium scale, as SwiftUI's `Image(systemName:)` draws at a font size.
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: bold ? .bold : .regular, scale: .medium)
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: weight.platform, scale: .medium)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     #else
-        let config = UIImage.SymbolConfiguration(pointSize: size, weight: bold ? .bold : .regular, scale: .medium)
+        let config = UIImage.SymbolConfiguration(pointSize: size, weight: weight.platform, scale: .medium)
         return UIImage(systemName: name, withConfiguration: config)?.withTintColor(
             color, renderingMode: .alwaysOriginal)
+    #endif
+}
+
+/// A symbol's stroke weight, as the SwiftUI views set it.
+enum SymbolWeight {
+    case regular, semibold
+
+    #if os(macOS)
+        var platform: NSFont.Weight {
+            switch self {
+            case .regular: .regular
+            case .semibold: .semibold
+            }
+        }
+    #else
+        var platform: UIImage.SymbolWeight {
+            switch self {
+            case .regular: .regular
+            case .semibold: .semibold
+            }
+        }
     #endif
 }
 

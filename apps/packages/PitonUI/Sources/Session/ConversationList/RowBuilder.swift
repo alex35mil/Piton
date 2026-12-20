@@ -261,8 +261,10 @@ struct RowBuilder {
                 })
         }
         items.append(.label(style.line(run.text, font: style.caption, color: color), truncates: true))
+        // As far below its message as a paragraph is from the one before, and further from what follows: both from the
+        // gap between rows, so the top can be negative, reaching into the gap above (as SwiftUI's padding does).
         return .inset(
-            .line("run", items), top: max(style.space.s + style.lineSpacing - style.spacing, 0),
+            .line("run", items), top: style.space.s + style.lineSpacing - style.spacing,
             bottom: max(style.space.xl - style.spacing, 0))
     }
 
@@ -293,7 +295,7 @@ struct RowBuilder {
         var header: [LineItem] = [.label(style.sectionLabel("Tool calls")), .badge("\(run.calls.count)", role: .quiet)]
         if run.failed > 0 { header.append(.badge("\(run.failed)", role: .danger)) }
         header.append(.spacer(min: 0))
-        header.append(.chevron(expanded: expanded, size: style.typography.points(.label)))
+        header.append(.chevron(.block, expanded: expanded, size: style.typography.points(.label)))
         let toggle: @MainActor () -> Void = { [context] in context.toggle(key, row: row) }
         let body: RowNode
         if expanded {
@@ -444,7 +446,7 @@ struct RowBuilder {
         var header = statusLabel(tool.status)
         header.append(.label(style.line(tool.name, font: style.dataCallout, color: style.text)))
         header.append(.spacer(min: 0))
-        if long { header.append(.chevron(expanded: expanded, size: style.typography.points(.callout) * 2 / 3)) }
+        if long { header.append(.chevron(.block, expanded: expanded, size: style.typography.points(.callout) * 2 / 3)) }
         let context = context
         let toggle: (@MainActor @Sendable () -> Void)? =
             long ? { @MainActor @Sendable in context.toggle(id, row: row) } : nil
@@ -657,7 +659,7 @@ struct RowBuilder {
                     .label(
                         style.line(finding.title, font: style.callout, color: style.text), truncates: true, lines: 3),
                     .spacer(min: 0),
-                    .chevron(expanded: open, size: style.typography.points(.callout) * 2 / 3),
+                    .chevron(.block, expanded: open, size: style.typography.points(.callout) * 2 / 3),
                 ], tap: { [context] in context.toggle(findingKey, row: row) })
             guard open else {
                 parts.append(header)
@@ -704,7 +706,8 @@ struct RowBuilder {
             case .branch: "Branch summary"
             }
         var header: [LineItem] = [
-            .chevron(expanded: open, size: style.typography.points(.label) * 0.9), .label(style.sectionLabel(title)),
+            .chevron(.disclosure, expanded: open, size: style.typography.points(.label) * 0.9),
+            .label(style.sectionLabel(title)),
         ]
         if case .compaction(let tokens?) = summary.kind {
             let text: String =
@@ -756,7 +759,7 @@ struct RowBuilder {
         let fold = RowNode.line(
             "carried.header",
             [
-                .chevron(expanded: open, size: style.typography.points(.label) * 0.9),
+                .chevron(.disclosure, expanded: open, size: style.typography.points(.label) * 0.9),
                 .label(style.sectionLabel(CarryOverView.title(carried))),
             ], tap: { [context] in context.toggle(key, row: row) })
         var parts: [RowNode] = [fold]
@@ -956,7 +959,7 @@ struct RowBuilder {
                     .label(
                         style.sectionLabel(
                             "\(paused ? "Paused" : "Queued") · \(messages.count + pending.count)", color: color)),
-                    .spacer(min: 0),
+                    .hairline(style.hairline),
                 ])
         ]
         for message in messages {
