@@ -9,8 +9,10 @@ import SwiftUI
 @MainActor
 final class BenchWindow {
     let window: NSWindow
+    private let store: Store
 
     init(store: Store, session: SessionKey) {
+        self.store = store
         let root = RootView(store: store, initialSession: session)
             .frame(minWidth: 720, minHeight: 480)
             .pitonTheme(store.theme)
@@ -52,15 +54,23 @@ final class BenchWindow {
         case down = 125
     }
 
-    /// Waits until the window shows another conversation than `previous` (a switch makes a new scroll view), visible
-    /// (not hidden while it opens). Returns its scroll view, when it first showed, and how far it then moved in the
-    /// second after: the points it first showed short of where it settled. Throws after 10 s.
-    func waitShown(after previous: NSScrollView, phase: String) async throws
+    /// Waits until the window shows `session`'s conversation: another scroll view than `previous` (a switch makes a new
+    /// one), the session's history in the store, and its conversation drawn (not hidden while it opens). Returns its
+    /// scroll view, when it first showed, and how far it then moved in the second after: the points it first showed
+    /// short of where it settled. Throws after 10 s.
+    ///
+    /// The history comes first: until it's in the store, the window can show something light in the conversation's
+    /// area that isn't the session's conversation (the opening's spinner, the view on its way out), which a pixel check
+    /// alone took for it. And until then it only polls the store: a pixel check draws the window on the main thread, and
+    /// checking while the history arrives delays what's being timed.
+    func waitShown(after previous: NSScrollView, session: SessionKey, phase: String) async throws
         -> (scroller: NSScrollView, at: ContinuousClock.Instant, short: Double)
     {
         let deadline = ContinuousClock.now + .seconds(10)
         while true {
-            if let scroller = conversationScroller(), scroller !== previous, drawsText(scroller) {
+            if store.models[session] != nil, let scroller = conversationScroller(), scroller !== previous,
+                drawsText(scroller)
+            {
                 let at = ContinuousClock.now
                 let first = scroller.contentView.bounds.origin.y
                 try await Task.sleep(for: .seconds(1))
@@ -71,24 +81,34 @@ final class BenchWindow {
         }
     }
 
-    /// Whether the window draws the conversation in `scroller`'s area: an opening conversation is hidden by SwiftUI's
-    /// opacity, which no AppKit view or layer property shows, so this looks at the pixels. Text is light on the dark
-    /// canvas; the canvas and its grid lines are dark: some light pixels means the conversation shows.
+    /// Whether the window draws the conversation in `scroller`'s area: an opening conversation can be hidden by
+    /// SwiftUI's opacity, which no AppKit view or layer property shows, so this looks at the pixels. Text is light on the
+    /// dark canvas; the canvas and its grid lines are dark: some light pixels means the conversation shows. Drawn at one
+    /// pixel a point and read from the bitmap's bytes: about 20 ms of the main thread, where the screen's scale and
+    /// `colorAt` took 120–160 ms.
     private func drawsText(_ scroller: NSScrollView) -> Bool {
         guard let content = window.contentView else { return false }
         let area = scroller.convert(scroller.bounds, to: content)
-        guard area.width > 0, area.height > 0, let bitmap = content.bitmapImageRepForCachingDisplay(in: area) else {
-            return false
-        }
+        let wide = Int(area.width)
+        let high = Int(area.height)
+        guard wide > 0, high > 0,
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: wide, pixelsHigh: high, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32),
+            let bytes = bitmap.bitmapData
+        else { return false }
+        bitmap.size = area.size
         content.cacheDisplay(in: area, to: bitmap)
+        let row = bitmap.bytesPerRow
         var light = 0
         var total = 0
-        // Every 4th pixel each way: enough to find text.
-        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
-            for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) {
+        // Every 2nd pixel each way (at half the earlier scale, as many as before): enough to find text. Brightness is
+        // the largest of red, green, and blue, as `NSColor.brightnessComponent` takes it.
+        for y in stride(from: 0, to: high, by: 2) {
+            for x in stride(from: 0, to: wide, by: 2) {
                 total += 1
-                guard let color = bitmap.colorAt(x: x, y: y), color.brightnessComponent > 0.6 else { continue }
-                light += 1
+                let pixel = bytes + y * row + x * 4
+                if max(pixel[0], pixel[1], pixel[2]) > 153 { light += 1 }
             }
         }
         return total > 0 && Double(light) / Double(total) > 0.002

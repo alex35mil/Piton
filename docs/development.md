@@ -195,8 +195,13 @@ change that breaks them fails `apps:test:unit` before anyone runs the bench.
 For the two return phases it also prints how long a return took to show the conversation current, the instructions
 retired meanwhile, and how many points short of where it settled the conversation first showed (`returning`: from the
 resume reaching the fake daemon until the app's model has the last change; `switching`: from the key back until the
-conversation is drawn, the median of the five). SwiftUI's opacity, which hides an opening conversation, shows on no
-AppKit view or layer, so "drawn" is read from the window's pixels: light text on the dark canvas.
+conversation is drawn, the median of the five). `switching`, `opening`, and `restoring` take a conversation as shown
+once the session switched to has its history in the app's store and the window draws its conversation. "Drawn" is
+read from the window's pixels (light text on the dark canvas), not from the views: what reaches the screen is what
+counts. The history comes first: before it, the opening's spinner or the view on its way out lit enough pixels to pass,
+and the SwiftUI conversation's `opening` read 0.27 s while its history reached the store at 0.37 s. Until the history
+is in, the bench only polls the store; each pixel check draws the window on the main thread (at one pixel a point,
+about 20 ms), which delayed what it was timing when it checked meanwhile.
 
 For `loading` it also prints how far what was shown moved as a page landed, the largest of every page and run: the
 window's pixel rows before and after, matched at the offset where they agree best. A move out of view counts as the

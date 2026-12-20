@@ -1,0 +1,188 @@
+import PitonKit
+import SwiftUI
+
+/// The conversation history as an AppKit list (`ConversationTable` on the Mac; UIKit on iOS in part 2 of #791): the session's rows, their heights kept
+/// per session (`ConversationRowCache`), and who moves it (`ConversationPosition`). `SessionView` hosts it in place of
+/// the SwiftUI conversation; the prompt box sits over its bottom as before.
+///
+/// What it reports goes back through `report`: the ↓ button's state and the reading spot to keep (each time the mode
+/// changes), how far it's scrolled from its top (the heading's fade).
+struct ConversationList: View {
+    let store: Store
+    let session: SessionKey
+    /// The session's images, kept while the store keeps the session.
+    let images: ImageLibrary
+    /// The room the prompt box covers at the bottom.
+    let bottomInset: CGFloat
+    /// The ↓ button and the keyboard's moves: each new value is handled once.
+    let command: ConversationListCommand?
+    /// The queue's and pending messages' actions, as the prompt box keeps them.
+    let queue: QueueRowActions
+    let report: (ConversationListReport) -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+    @Environment(\.conversationColumn) private var column
+    @Environment(\.openInspector) private var openInspector
+    @Environment(\.conversationRows) private var cache
+    @Environment(ActionHandler.self) private var actions
+    @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
+
+    var body: some View {
+        #if os(macOS)
+            MacConversationList(
+                store: store, session: session, images: images, rows: rows,
+                view: store.models[session]?.resumePoint?.view, hasMore: store.models[session]?.hasMore,
+                style: RowStyle.cached(theme: theme, typography: typography), column: column,
+                bottomInset: bottomInset, command: command, cache: cache ?? ConversationRowCache(),
+                actions: actions, viewer: viewer, openInspector: openInspector, queue: queue, report: report)
+        #else
+            EmptyView()
+        #endif
+    }
+
+    /// The session's rows as the model and the store have them now.
+    private var rows: [ConversationRow] {
+        let model = store.models[session]
+        let pending = store.pending(for: session)
+        let tail = TailContent(
+            pending: pending, connected: store.link.isConnected, queue: model?.state?.queue.messages ?? [],
+            queueMarkdown: model?.queuedMarkdown ?? [:],
+            waiting: model?.state?.messages ?? [], run: model?.state?.run, compaction: model?.state?.compaction)
+        return ConversationRow.rows(
+            entries: model?.entries ?? [], turnCopies: model?.turnCopies ?? [:], tail: tail)
+    }
+}
+
+/// What the conversation's owner asks of the list: each has its own number, so the same move twice is two moves.
+struct ConversationListCommand: Equatable {
+    let event: ConversationPosition.Event
+    let count: Int
+}
+
+/// What the list tells its owner.
+enum ConversationListReport {
+    /// The position's mode changed.
+    case position(ConversationPosition)
+    /// How far the list is scrolled from its top.
+    case scrolled(CGFloat)
+}
+
+extension EnvironmentValues {
+    /// The window's kept conversation rows; nil outside a window (a preview), where each list keeps its own.
+    @Entry var conversationRows: ConversationRowCache?
+}
+
+#if os(macOS)
+    /// The Mac's list in SwiftUI: one `ConversationTable` per view, given the session, its rows, and the column as they
+    /// change.
+    private struct MacConversationList: NSViewRepresentable {
+        let store: Store
+        let session: SessionKey
+        let images: ImageLibrary
+        let rows: [ConversationRow]
+        let view: ViewID?
+        let hasMore: Bool?
+        let style: RowStyle
+        let column: ConversationColumn
+        let bottomInset: CGFloat
+        let command: ConversationListCommand?
+        let cache: ConversationRowCache
+        let actions: ActionHandler
+        let viewer: ImageViewerModel?
+        let openInspector: OpenInspector
+        let queue: QueueRowActions
+        let report: (ConversationListReport) -> Void
+
+        func makeCoordinator() -> Coordinator { Coordinator(style: style) }
+
+        func makeNSView(context: Context) -> ConversationScrollView {
+            context.coordinator.table.scroll
+        }
+
+        func updateNSView(_ view: ConversationScrollView, context: Context) {
+            context.coordinator.update(self)
+        }
+
+        @MainActor
+        final class Coordinator {
+            let table: ConversationTable
+            private var shown: (session: SessionKey, view: ViewID?)?
+            private var context: RowContext?
+            private var command: Int?
+            private var hasMore: Bool?
+            private var store: Store?
+            private var report: ((ConversationListReport) -> Void)?
+
+            init(style: RowStyle) {
+                table = ConversationTable(style: style)
+                table.changed = { [weak self] position in self?.report?(.position(position)) }
+                table.scrolledFromTop = { [weak self] y in self?.report?(.scrolled(y)) }
+            }
+
+            func update(_ list: MacConversationList) {
+                report = list.report
+                store = list.store
+                table.loadEarlier = { [weak self] in self?.loadEarlier(list.session) }
+                table.restyle(list.style)
+                table.place(column: list.column, bottomInset: list.bottomInset)
+                if shown?.session != list.session || shown?.view != list.view {
+                    show(list)
+                } else {
+                    refresh(list)
+                    table.update(rows: list.rows)
+                }
+                if list.hasMore != hasMore, let more = list.hasMore {
+                    hasMore = more
+                    table.handle(.hasEarlier(more))
+                }
+                if let command = list.command, command.count != self.command {
+                    self.command = command.count
+                    table.handle(command.event)
+                }
+            }
+
+            /// The window's and the session's actions, as they are now.
+            private func refresh(_ list: MacConversationList) {
+                context?.actions = list.actions
+                context?.viewer = list.viewer
+                context?.openInspector = list.openInspector
+                context?.queue = list.queue
+            }
+
+            /// A session (or a new view of it) to show: its kept rows, at its saved reading spot or its end. Where it was
+            /// left is the session's reading spot (`Store.readingSpots`), which the list keeps as its mode changes
+            /// (`SessionView.listMoved`): the window makes this view anew for each selection, so nothing here outlives it.
+            private func show(_ list: MacConversationList) {
+                shown = (list.session, list.view)
+                hasMore = nil
+                let rows = list.cache.rows(for: list.session, view: list.view) {
+                    RowContext(store: list.store, session: list.session, images: list.images)
+                }
+                context = rows.context
+                refresh(list)
+                let start: ConversationPosition.Start
+                if let saved = list.store.readingSpots[list.session],
+                    let model = list.store.models[list.session],
+                    model.resumePoint != nil
+                {
+                    start = .spot(saved, model.locate(saved))
+                } else {
+                    start = .end
+                }
+                table.show(session: rows, rows: list.rows, start: start)
+            }
+
+            private func loadEarlier(_ session: SessionKey) {
+                guard let store else { return }
+                Task { @MainActor [weak self] in
+                    let load = await store.loadEarlier(session)
+                    guard let self else { return }
+                    table.handle(.loadedEarlier(load))
+                    if let saved = table.position.searching, let model = store.models[session] {
+                        table.handle(.located(model.locate(saved)))
+                    }
+                }
+            }
+        }
+    }
+#endif
