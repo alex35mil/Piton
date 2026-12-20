@@ -34,6 +34,8 @@ final class RowContext {
     private(set) var fullOutput: [String: [ContentBlock]] = [:]
     /// An edit's diff, by call id and the status it was fetched at.
     private(set) var diffs: [String: (status: ToolStatus, loaded: DiffLoad)] = [:]
+    /// How many times each row's own state changed: a layout made at another revision is out of date.
+    private(set) var revisions: [RowID: Int] = [:]
 
     enum DiffLoad {
         case loading
@@ -52,12 +54,18 @@ final class RowContext {
 
     func toggle(_ key: String, row: RowID) {
         if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
-        changed?(row)
+        changed(row)
     }
 
     func expand(_ key: String, row: RowID) {
         guard !expanded.contains(key) else { return }
         expanded.insert(key)
+        changed(row)
+    }
+
+    /// `row`'s own state changed: its revision moves on, and the list measures and draws it again.
+    private func changed(_ row: RowID) {
+        revisions[row, default: 0] += 1
         changed?(row)
     }
 
@@ -74,7 +82,7 @@ final class RowContext {
             case .source: shown.insert(source)
             }
             diagramSources[row] = shown
-            changed?(row)
+            changed(row)
         }
     }
 
@@ -82,7 +90,7 @@ final class RowContext {
         actions?.run("Full output didn't load") { [weak self, store, session] in
             let result = try await store.toolOutput(session, callID: call.callID)
             self?.fullOutput[call.callID] = ContentBlock.blocks(of: result["content"] ?? result)
-            self?.changed?(row)
+            self?.changed(row)
         }
     }
 
@@ -100,7 +108,7 @@ final class RowContext {
             }
             guard let self, diffs[call.callID]?.status == call.status else { return }
             diffs[call.callID] = (call.status, loaded)
-            changed?(row)
+            changed(row)
         }
         return .loading
     }

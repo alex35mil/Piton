@@ -160,9 +160,33 @@ func roleSymbol(_ role: Role, size: CGFloat, color: PlatformColor) -> PlatformIm
     symbolImage(role.symbol, size: size, color: color)
 }
 
-/// A system symbol at `size` points and `weight` in `color`.
+/// A system symbol at `size` points and `weight` in `color`: made once, then kept (a row draws the same few symbols
+/// over and over, and making one costs more than drawing it).
 @MainActor
 func symbolImage(_ name: String, size: CGFloat, color: PlatformColor, weight: SymbolWeight = .regular)
+    -> PlatformImage?
+{
+    let key = SymbolKey(name: name, size: size, color: color, weight: weight)
+    if let kept = SymbolKey.made[key] { return kept }
+    let made = makeSymbolImage(name, size: size, color: color, weight: weight)
+    // A theme change brings new colors: the kept symbols start again past a bound, rather than growing for good.
+    if SymbolKey.made.count > 512 { SymbolKey.made = [:] }
+    SymbolKey.made[key] = made
+    return made
+}
+
+/// What a symbol image is made from.
+private struct SymbolKey: Hashable {
+    let name: String
+    let size: CGFloat
+    let color: PlatformColor
+    let weight: SymbolWeight
+
+    @MainActor static var made: [SymbolKey: PlatformImage?] = [:]
+}
+
+@MainActor
+private func makeSymbolImage(_ name: String, size: CGFloat, color: PlatformColor, weight: SymbolWeight)
     -> PlatformImage?
 {
     #if os(macOS)

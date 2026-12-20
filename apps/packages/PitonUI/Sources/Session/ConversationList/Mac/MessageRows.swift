@@ -321,7 +321,8 @@
     @MainActor
     final class RowLineView: NSView {
         override var isFlipped: Bool { true }
-        private var views: [NSView] = []
+        /// The views the items show in, by what kind of view each is: the next show reuses them.
+        private var views: [(kind: ItemView, view: NSView)] = []
         private var badgeSurfaces: [NativeSurface] = []
         private(set) var tap: (@MainActor () -> Void)?
         private var copies: [(button: RowCopyButton, hover: Bool)] = []
@@ -345,99 +346,132 @@
             self.tap = tap
             tooltipText = tooltip
             actions = context.actions
-            for view in views { view.removeFromSuperview() }
-            for surface in badgeSurfaces { surface.remove() }
+            // The last show's views, to reuse by kind: a line shown again as a tool streams changes what its views
+            // show instead of making them anew (a spinner keeps its animation).
+            var spare = Dictionary(grouping: views, by: \.kind).mapValues { $0.map(\.view) }
+            var spareSurfaces = badgeSurfaces
             views = []
             badgeSurfaces = []
             copies = []
             timer?.invalidate()
             timer = nil
+            func take<View: NSView>(_ kind: ItemView, _ make: () -> View) -> View {
+                if let last = spare[kind]?.last as? View {
+                    spare[kind]?.removeLast()
+                    return last
+                }
+                let made = make()
+                addSubview(made)
+                return made
+            }
+            func put(_ kind: ItemView, _ view: NSView, _ frame: CGRect) {
+                view.frame = frame
+                view.isHidden = false
+                views.append((kind, view))
+            }
+            func label(_ text: NSAttributedString, lines: Int) -> NSTextField {
+                let label = take(.label) { Self.label() }
+                label.attributedStringValue = text
+                label.maximumNumberOfLines = lines
+                label.alignment = .natural
+                label.cell?.truncatesLastVisibleLine = false
+                return label
+            }
+            func image(_ shown: PlatformImage?, tooltip: String?) -> NSImageView {
+                let view = take(.image) { Self.imageView() }
+                view.frameCenterRotation = 0
+                view.image = shown
+                view.toolTip = tooltip
+                return view
+            }
+            func fill(_ color: PlatformColor, corner: CGFloat) -> NSView {
+                let view = take(.fill) { Self.fillView() }
+                view.layer?.backgroundColor = color.cgColor
+                view.layer?.cornerRadius = corner
+                return view
+            }
             var elapsed: [(NSTextField, Int64, PlatformFont, PlatformColor)] = []
             for (item, frame) in items {
                 switch item {
                 case .label(let text, let truncates, let lines, let middle):
                     // Wrapping lines as tall as the layout measured them (`RowStyle.height(of:)`).
-                    let label = Self.label(lines > 1 ? RowStyle.labelLines(text) : text, lines: lines)
-                    label.lineBreakMode = truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping
+                    let shown = label(lines > 1 ? RowStyle.labelLines(text) : text, lines: lines)
+                    shown.lineBreakMode = truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping
                     if lines > 1 {
-                        label.lineBreakMode = .byWordWrapping
-                        label.cell?.truncatesLastVisibleLine = true
+                        shown.lineBreakMode = .byWordWrapping
+                        shown.cell?.truncatesLastVisibleLine = true
                     }
-                    place(label, Self.labelFrame(frame))
+                    put(.label, shown, Self.labelFrame(frame))
                 case .link(let text, let tooltip, let action):
-                    let button = RowLinkButton(text: text, action: action)
+                    let button = take(.link) { RowLinkButton() }
+                    button.show(text, action: action)
                     button.toolTip = tooltip
-                    place(button, frame)
+                    put(.link, button, frame)
                 case .badge(let text, let role):
-                    let surface = NativeSurface()
+                    let surface = spareSurfaces.popLast() ?? NativeSurface()
                     surface.install(in: layer!)
                     surface.show(
                         frame, corner: .s, style: style, fill: style.tint(role), border: .clear, borderWidth: 0)
                     badgeSurfaces.append(surface)
-                    let label = Self.label(NativeBadge.text(text, role: role, style: style), lines: 1)
-                    let size = label.fittingSize
-                    place(
-                        label,
+                    let shown = label(NativeBadge.text(text, role: role, style: style), lines: 1)
+                    shown.lineBreakMode = .byClipping
+                    let size = shown.fittingSize
+                    put(
+                        .label, shown,
                         CGRect(
                             x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width,
                             height: size.height))
-                case .symbol(let name, let size, let color), .marked(let name, let size, let color, _):
-                    let image = NSImageView(image: symbolImage(name, size: size, color: color) ?? NSImage())
-                    image.imageAlignment = .alignCenter
-                    image.imageScaling = .scaleNone
-                    if case .marked(_, _, _, let tooltip) = item { image.toolTip = tooltip }
-                    place(image, frame)
+                case .symbol(let name, let size, let color):
+                    put(.image, image(symbolImage(name, size: size, color: color), tooltip: nil), frame)
+                case .marked(let name, let size, let color, let tooltip):
+                    put(.image, image(symbolImage(name, size: size, color: color), tooltip: tooltip), frame)
                 case .robot(let size, let color):
-                    let robot = RobotView(color: color, side: size)
-                    place(robot, frame)
+                    let robot = take(.robot) { RobotView() }
+                    robot.show(color: color, side: size)
+                    put(.robot, robot, frame)
                 case .spinner:
-                    let spinner = SpinnerView()
+                    let spinner = take(.spinner) { SpinnerView() }
                     spinner.update(
                         color: style.accent.cgColor, glow: style.glow,
                         animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-                    place(spinner, frame)
+                    put(.spinner, spinner, frame)
                 case .dot(let color, _):
-                    let dot = NSView()
-                    dot.wantsLayer = true
-                    dot.layer?.backgroundColor = color.cgColor
-                    dot.layer?.cornerRadius = frame.width / 2
-                    place(dot, frame)
+                    put(.fill, fill(color, corner: frame.width / 2), frame)
                 case .spacer:
                     break
                 case .hairline(let color):
-                    let rule = NSView()
-                    rule.wantsLayer = true
-                    rule.layer?.backgroundColor = color.cgColor
-                    place(rule, frame)
+                    put(.fill, fill(color, corner: 0), frame)
                 case .elapsed(let since, let font, let color):
-                    let label = Self.label(style.line("", font: font, color: color), lines: 1)
-                    label.alignment = .right
-                    place(label, Self.labelFrame(frame))
-                    elapsed.append((label, since, font, color))
+                    let shown = label(style.line("", font: font, color: color), lines: 1)
+                    shown.alignment = .right
+                    shown.lineBreakMode = .byClipping
+                    put(.label, shown, Self.labelFrame(frame))
+                    elapsed.append((shown, since, font, color))
                 case .copy(let label, let hover, let text):
-                    let button = RowCopyButton(label: label, text: text, style: style)
-                    place(button, Self.glyphRoom(frame, style: style))
+                    let button = take(.copy) { RowCopyButton() }
+                    button.show(label: label, text: text, style: style)
+                    put(.copy, button, Self.glyphRoom(frame, style: style))
                     copies.append((button, hover))
-                    button.alphaValue = hover ? 0 : 1
+                    button.alphaValue = hover && !button.copied ? 0 : 1
                 case .menu(let help, let entries):
-                    let button = RowMenuButton(help: help, entries: entries, actions: context.actions, style: style)
-                    place(button, Self.glyphRoom(frame, style: style))
+                    let button = take(.menu) { RowMenuButton() }
+                    button.show(help: help, entries: entries, actions: context.actions, style: style)
+                    put(.menu, button, Self.glyphRoom(frame, style: style))
                 case .chevron(let chevron, let expanded, let size):
                     let symbol = LineItem.chevronSymbol(chevron, expanded: expanded)
-                    let image = NSImageView(
-                        image: symbolImage(symbol.name, size: size, color: style.dim, weight: symbol.weight)
-                            ?? NSImage())
-                    image.imageAlignment = .alignCenter
-                    image.imageScaling = .scaleNone
-                    place(image, frame)
+                    let shown = image(
+                        symbolImage(symbol.name, size: size, color: style.dim, weight: symbol.weight), tooltip: nil)
+                    put(.image, shown, frame)
                     // A disclosure's turns down when open (`PitonDisclosure`), around its middle: clockwise on screen,
                     // which in this flipped view is a positive angle.
                     let turn = LineItem.chevronTurn(chevron, expanded: expanded)
                     if turn != 0 {
-                        image.frameCenterRotation = turn * 180 / .pi
+                        shown.frameCenterRotation = turn * 180 / .pi
                     }
                 }
             }
+            for view in spare.values.joined() { view.removeFromSuperview() }
+            for surface in spareSurfaces { surface.remove() }
             if !elapsed.isEmpty {
                 let tick = { @MainActor in
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -466,12 +500,6 @@
             return symbol.insetBy(dx: -room, dy: -room)
         }
 
-        private func place(_ view: NSView, _ frame: CGRect) {
-            view.frame = frame
-            addSubview(view)
-            views.append(view)
-        }
-
         /// A label's cell pads its text 2 pt on each side: its view reaches that far past the text's place, so the text
         /// sits where the line placed it and its last letters aren't cut.
         private static func labelFrame(_ text: CGRect) -> CGRect {
@@ -480,14 +508,33 @@
 
         private static let labelPadding: CGFloat = 2
 
-        private static func label(_ text: NSAttributedString, lines: Int) -> NSTextField {
-            let label = NSTextField(labelWithAttributedString: text)
+        /// What kind of view an item shows in: a line keeps its views by kind and reuses them.
+        private enum ItemView: Hashable {
+            case label, link, image, robot, spinner, fill, copy, menu
+        }
+
+        /// A label: one line through its count and break mode, not `usesSingleLineMode`, which draws the text 3 pt
+        /// lower in its frame than a label (and SwiftUI's `Text`) does.
+        private static func label() -> NSTextField {
+            let label = NSTextField(labelWithString: "")
             label.drawsBackground = false
             label.isBordered = false
-            // One line through the count and the break mode, not `usesSingleLineMode`: that mode draws the text 3 pt
-            // lower in its frame than a label (and SwiftUI's `Text`) does.
-            label.maximumNumberOfLines = lines
             return label
+        }
+
+        /// A symbol at its own size, centered in its place.
+        private static func imageView() -> NSImageView {
+            let view = NSImageView()
+            view.imageAlignment = .alignCenter
+            view.imageScaling = .scaleNone
+            return view
+        }
+
+        /// A plain fill: a status dot, a hairline.
+        private static func fillView() -> NSView {
+            let view = NSView()
+            view.wantsLayer = true
+            return view
         }
 
         /// A line with a tap takes clicks on its labels, badges, and symbols itself; its buttons keep theirs.
@@ -530,49 +577,64 @@
     @MainActor
     final class RobotView: NSView {
         override var isFlipped: Bool { true }
+        private let shape = CAShapeLayer()
+        private var side: CGFloat = 0
 
-        init(color: PlatformColor, side: CGFloat) {
+        init() {
             super.init(frame: .zero)
             wantsLayer = true
-            let shape = CAShapeLayer()
-            shape.path = RobotShape.cgPath(side: side)
             shape.fillRule = .evenOdd
-            shape.fillColor = color.cgColor
-            // The shape's path is in a top-down space, as the view's own (flipped) is.
-            shape.frame = CGRect(x: 0, y: 0, width: side, height: side)
             layer?.addSublayer(shape)
             setAccessibilityLabel("Agent")
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(color: PlatformColor, side: CGFloat) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            shape.fillColor = color.cgColor
+            if side != self.side {
+                self.side = side
+                shape.path = RobotShape.cgPath(side: side)
+                // The shape's path is in a top-down space, as the view's own (flipped) is.
+                shape.frame = CGRect(x: 0, y: 0, width: side, height: side)
+            }
+            CATransaction.commit()
+        }
     }
 
     /// The faint copy symbol: copies, then shows its check for the toast's time (`PitonCopyButton`).
     @MainActor
     final class RowCopyButton: NSButton {
-        private let copy: @MainActor () -> String
-        private let style: RowStyle
-        private let label: String
+        private var copy: @MainActor () -> String = { "" }
+        private var style: RowStyle?
+        private var label = ""
         private(set) var copied = false
 
-        init(label: String, text: @escaping @MainActor () -> String, style: RowStyle) {
-            copy = text
-            self.style = style
-            self.label = label
+        init() {
             super.init(frame: .zero)
             isBordered = false
             bezelStyle = .regularSquare
             imagePosition = .imageOnly
             target = self
             action = #selector(run)
-            showSymbol()
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+        func show(label: String, text: @escaping @MainActor () -> String, style: RowStyle) {
+            copy = text
+            let changed = label != self.label || style !== self.style
+            self.label = label
+            self.style = style
+            if changed || image == nil { showSymbol() }
+        }
+
         private func showSymbol() {
+            guard let style else { return }
             let size = style.typography.points(.label)
             image = symbolImage(
                 copied ? "checkmark" : "square.on.square", size: size,
@@ -586,7 +648,7 @@
             copied = true
             alphaValue = 1
             showSymbol()
-            let toast = style.theme.number("toast.duration")
+            let toast = style?.theme.number("toast.duration") ?? 2
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(toast))
                 self?.copied = false
@@ -598,18 +660,15 @@
     /// The ellipsis that opens a message's menu in the window's menu (`PendingMenuButton`, a queued message's).
     @MainActor
     final class RowMenuButton: NSButton {
-        private let entries: @MainActor () -> [MenuEntry]
+        private var entries: @MainActor () -> [MenuEntry] = { [] }
         private weak var actions: ActionHandler?
+        private var style: RowStyle?
 
-        init(help: String, entries: @escaping @MainActor () -> [MenuEntry], actions: ActionHandler?, style: RowStyle) {
-            self.entries = entries
-            self.actions = actions
+        init() {
             super.init(frame: .zero)
             isBordered = false
             bezelStyle = .regularSquare
             imagePosition = .imageOnly
-            image = symbolImage("ellipsis", size: style.glyphSymbol, color: style.secondary)
-            toolTip = help
             setAccessibilityLabel("Actions")
             target = self
             action = #selector(open)
@@ -617,6 +676,18 @@
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(
+            help: String, entries: @escaping @MainActor () -> [MenuEntry], actions: ActionHandler?, style: RowStyle
+        ) {
+            self.entries = entries
+            self.actions = actions
+            toolTip = help
+            if style !== self.style {
+                self.style = style
+                image = symbolImage("ellipsis", size: style.glyphSymbol, color: style.secondary)
+            }
+        }
 
         @objc private func open() {
             guard let actions, let window, let content = window.contentView else { return }
@@ -657,20 +728,23 @@
     /// A label that runs an action when clicked (a message's sender opens its chat).
     @MainActor
     final class RowLinkButton: NSButton {
-        private let run: @MainActor () -> Void
+        private var run: @MainActor () -> Void = {}
 
-        init(text: NSAttributedString, action: @escaping @MainActor () -> Void) {
-            run = action
+        init() {
             super.init(frame: .zero)
             isBordered = false
             bezelStyle = .regularSquare
-            attributedTitle = text
             target = self
             self.action = #selector(tapped)
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func show(_ text: NSAttributedString, action: @escaping @MainActor () -> Void) {
+            run = action
+            if !attributedTitle.isEqual(to: text) { attributedTitle = text }
+        }
 
         @objc private func tapped() { run() }
 
