@@ -198,12 +198,24 @@
 
         // MARK: Events
 
-        /// The ↓ button, a sent message, or a keyboard move.
+        /// The ↓ button, a sent message, a keyboard move, or news of older history.
         func handle(_ event: ConversationPosition.Event) {
             let before = position
             let action = position.handle(event)
             if let action { perform(action) }
             if position != before { changed?(position) }
+            switch event {
+            case .hasEarlier, .loadedEarlier: askIfNearTop()
+            case .follow, .userScrolling, .userIdle, .landed, .move, .nearTop, .located: break
+            }
+        }
+
+        /// Older history is asked for when the visible top is within a screen of the content's top. A scroll there asks;
+        /// so does learning there is older history, or a page landing, while the top already is there: a conversation
+        /// shorter than its frame (a new session's) never scrolls, and asked for nothing.
+        private func askIfNearTop() {
+            guard case .framed = framing, clip.bounds.minY < clip.bounds.height else { return }
+            handle(.nearTop)
         }
 
         private func perform(_ action: ConversationPosition.Action) {
@@ -290,6 +302,7 @@
                 visibleHeightChanged()
                 remeasureForWidth(target)
                 restore(target)
+                askIfNearTop()
             case .framed:
                 // The window resized: a new width measures the rows around the end or the place again before anything
                 // shows; a new height measures the rows it sizes, and keeps the end or the place.
