@@ -23,7 +23,7 @@ public struct RootView: View {
     @State private var viewer: ImageViewerModel
     /// Each shown session's images, kept while the store keeps its model.
     @State private var images: ImageLibraries
-    /// Each shown session's conversation rows (their heights and the list's place), kept while the store keeps its model.
+    /// Each shown session's conversation rows (their heights and state), kept while the store keeps its model.
     @State private var conversationRows = ConversationRowCache()
     /// The window's width: the conversation column is centered on it (`SessionLayout`).
     @State private var windowWidth: CGFloat = 0
