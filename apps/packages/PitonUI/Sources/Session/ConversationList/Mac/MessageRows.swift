@@ -308,7 +308,7 @@
 
         private func sideways() -> NSScrollView {
             if let scroll { return scroll }
-            guard let made = SidewaysScroll.make() as? NSScrollView else { preconditionFailure("a scroll view") }
+            let made = SidewaysScroll.make()
             made.documentView = text
             addSubview(made)
             scroll = made
