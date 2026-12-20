@@ -127,6 +127,8 @@ struct CardLook {
     var border: PlatformColor?
     /// A dashed outline (a queued message's).
     var dashed = false
+    /// Its leading corners square: a bar runs down its whole leading edge (a banner's), flush with it.
+    var squareLeading = false
     /// The bar at its leading edge, centered on its heading (its first line).
     var marker: PlatformColor?
     /// A light sweeping along its bottom edge while it works.

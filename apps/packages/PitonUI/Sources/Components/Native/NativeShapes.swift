@@ -40,7 +40,8 @@ final class NativeSurface {
     /// given, all at `opacity`. Nil `rect` hides it.
     func show(
         _ rect: CGRect?, corner: CornerSize?, style: RowStyle, fill fillColor: PlatformColor, border: PlatformColor?,
-        borderWidth: CGFloat? = nil, dashed: Bool = false, marker markerRect: CGRect? = nil,
+        borderWidth: CGFloat? = nil, dashed: Bool = false, squareLeading: Bool = false,
+        marker markerRect: CGRect? = nil,
         markerColor: PlatformColor? = nil, opacity: CGFloat = 1
     ) {
         CATransaction.begin()
@@ -56,7 +57,8 @@ final class NativeSurface {
         outline.isHidden = false
         let width = borderWidth ?? style.borderWidth
         if let corner {
-            let shape = PitonShape(corner, in: style.theme)
+            let shaped = PitonShape(corner, in: style.theme)
+            let shape = squareLeading ? shaped.squaredLeading() : shaped
             fill.path = shape.path(in: rect).cgPath
             outline.path = shape.inset(by: width / 2).path(in: rect).cgPath
         } else {
@@ -119,13 +121,23 @@ enum NativeBanner {
     }
 }
 
-/// A message's images (`ImageStrip`), measured: 8 pt above, the count's line, 6 pt, and the 120 pt thumbnails.
+/// A message's images (`ImageStrip`), measured: 8 pt above, the count's line (its symbol and "N images" in the
+/// caption's data font, as SwiftUI's `Label` draws them), 6 pt, and the 120 pt thumbnails.
 @MainActor
 enum NativeImageStrip {
     static let thumbnail = CGSize(width: 160, height: 120)
+    /// The count's symbol.
+    static let symbol = "photo.on.rectangle.angled"
 
     static func height(_ style: RowStyle) -> CGFloat {
-        8 + style.captionLine + 6 + thumbnail.height
+        8 + countLine(style) + 6 + thumbnail.height
+    }
+
+    /// The count line's height, as SwiftUI's `Label` lays out its symbol and text: a point taller than either alone (its
+    /// text and its symbol are each the caption's line; measured, `Label` at the caption's data size: 16 pt, its parts 15).
+    static func countLine(_ style: RowStyle) -> CGFloat {
+        let icon = symbolImage(symbol, size: style.caption.pointSize, color: style.dim)
+        return max(style.captionLine, ceil(icon?.size.height ?? 0)) + 1
     }
 
     static func count(_ images: Int, style: RowStyle) -> NSAttributedString {

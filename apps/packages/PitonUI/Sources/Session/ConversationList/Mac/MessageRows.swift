@@ -82,7 +82,8 @@
                     let frame = at(rect)
                     surface.show(
                         frame, corner: .l, style: style, fill: look.fill ?? .clear,
-                        border: look.border, dashed: look.dashed, marker: marker.map(at), markerColor: look.marker,
+                        border: look.border, dashed: look.dashed, squareLeading: look.squareLeading,
+                        marker: marker.map(at), markerColor: look.marker,
                         opacity: look.opacity)
                     cards.append((id, frame, look.hover))
                     if look.light {
@@ -161,7 +162,7 @@
                     }
                     view.isHidden = false
                     view.frame = at(rect)
-                    view.show(sources, library: context.images, style: style)
+                    view.show(sources, library: context.images, viewer: context.viewer, style: style)
                 case .button(let id, let title, let role, let action, let rect):
                     let view = buttons.take(id) {
                         RowButton()
@@ -226,10 +227,14 @@
             showHover()
         }
 
-        /// The hover-revealed copy buttons show while the pointer is over their card.
+        /// The hover-revealed copy buttons show while the pointer is over their card: a line's card is the hovered card
+        /// that holds it (the tail row holds several cards, each with its own copy).
         private func showHover() {
-            let hovered = !hovering.isEmpty
-            lines.each { $0.reveal(hovered) }
+            let hovered = cards.filter { hovering.contains($0.id) }.map(\.frame)
+            lines.each { line in
+                let place = line.convert(line.bounds, to: self)
+                line.reveal(hovered.contains { $0.contains(CGPoint(x: place.midX, y: place.midY)) })
+            }
         }
     }
 
@@ -824,50 +829,126 @@
     final class RowImagesView: NSView {
         override var isFlipped: Bool { true }
         private let count = NSTextField(labelWithString: "")
+        private let icon = NSImageView()
         private var thumbnails: [NSImageView] = []
         private var sources: [ImageSource] = []
         private weak var library: ImageLibrary?
+        private weak var viewer: ImageViewerModel?
 
         init() {
             super.init(frame: .zero)
             addSubview(count)
+            icon.imageScaling = .scaleNone
+            icon.imageAlignment = .alignCenter
+            addSubview(icon)
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        func show(_ sources: [ImageSource], library: ImageLibrary, style: RowStyle) {
+        /// A click on a thumbnail opens the viewer on the row of images at it (`ImageStrip`): a loaded one opens, a
+        /// failed one is fetched again, one still loading does nothing.
+        override func mouseUp(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard let library, let index = thumbnails.firstIndex(where: { $0.frame.contains(point) }) else {
+                super.mouseUp(with: event)
+                return
+            }
+            viewer?.open(sources, at: index, library: library)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard thumbnails.contains(where: { $0.frame.contains(point) }) else {
+                super.mouseDown(with: event)
+                return
+            }
+        }
+
+        /// Thumbnails take the click themselves, not the views under them.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let hit = super.hitTest(point)
+            return hit is NSImageView ? self : hit
+        }
+
+        override func resetCursorRects() {
+            for view in thumbnails { addCursorRect(view.frame, cursor: .pointingHand) }
+        }
+
+        func show(_ sources: [ImageSource], library: ImageLibrary, viewer: ImageViewerModel?, style: RowStyle) {
             self.sources = sources
             self.library = library
+            self.viewer = viewer
+            // The count as SwiftUI's `Label` draws it: the symbol, then the text, centered on the line.
+            let line = NativeImageStrip.countLine(style)
+            let symbol = symbolImage(NativeImageStrip.symbol, size: style.caption.pointSize, color: style.dim)
+            let symbolWidth = ceil(symbol?.size.width ?? 0)
+            icon.image = symbol
+            icon.frame = CGRect(x: 0, y: 8, width: symbolWidth, height: line)
             count.attributedStringValue = NativeImageStrip.count(sources.count, style: style)
-            count.frame = CGRect(x: 0, y: 8, width: bounds.width, height: style.captionLine)
+            let gap = style.space.xs + 2
+            count.frame = CGRect(
+                x: symbolWidth + gap - 2, y: 8 + (line - style.captionLine) / 2,
+                width: max(bounds.width - symbolWidth - gap + 2, 1), height: style.captionLine)
             for view in thumbnails { view.removeFromSuperview() }
-            thumbnails = sources.enumerated().map { index, source in
+            for spinner in spinners { spinner.removeFromSuperview() }
+            spinners = []
+            thumbnails = sources.enumerated().map { index, _ in
                 let view = NSImageView()
+                // Filled and clipped to the thumbnail, as `ImageThumbnail` draws it.
                 view.imageScaling = .scaleProportionallyUpOrDown
                 view.wantsLayer = true
+                view.layer?.contentsGravity = .resizeAspectFill
+                view.layer?.masksToBounds = true
                 view.layer?.backgroundColor = style.base.cgColor
                 view.layer?.borderColor = style.hairline.cgColor
                 view.layer?.borderWidth = style.borderWidth
                 view.frame = CGRect(
-                    x: CGFloat(index) * (NativeImageStrip.thumbnail.width + 8), y: 8 + style.captionLine + 6,
+                    x: CGFloat(index) * (NativeImageStrip.thumbnail.width + 8), y: 8 + line + 6,
                     width: NativeImageStrip.thumbnail.width, height: NativeImageStrip.thumbnail.height)
-                if case .loaded(let image)? = library.loads[source] { view.image = image }
                 addSubview(view)
                 return view
             }
+            self.style = style
+            refresh()
             for source in sources where library.loads[source] == nil {
-                Task { @MainActor [weak self] in
-                    await library.fetch(source)
-                    self?.refresh()
-                }
+                Task { await library.fetch(source) }
             }
         }
 
+        private var spinners: [SpinnerView] = []
+        private var style: RowStyle?
+
+        /// Each thumbnail as its image's load stands: the image, a spinner while it loads, nothing when it failed.
+        /// Reads the library under observation, so a load that lands later (this view's fetch or another's) shows.
         private func refresh() {
-            guard let library else { return }
-            for (index, source) in sources.enumerated() where thumbnails.indices.contains(index) {
-                if case .loaded(let image)? = library.loads[source] { thumbnails[index].image = image }
+            guard let library, let style else { return }
+            for spinner in spinners { spinner.removeFromSuperview() }
+            spinners = []
+            let loads = withObservationTracking {
+                sources.map { library.loads[$0] }
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.refresh() }
+            }
+            for (index, load) in loads.enumerated() where thumbnails.indices.contains(index) {
+                let view = thumbnails[index]
+                switch load {
+                case .loaded(let image)?:
+                    view.image = image
+                case .loading?, nil:
+                    view.image = nil
+                    let spinner = SpinnerView()
+                    let side = style.typography.points(.label) * 1.4
+                    spinner.frame = CGRect(
+                        x: view.frame.midX - side / 2, y: view.frame.midY - side / 2, width: side, height: side)
+                    spinner.update(
+                        color: style.accent.cgColor, glow: style.glow,
+                        animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                    addSubview(spinner)
+                    spinners.append(spinner)
+                case .failed?:
+                    view.image = nil
+                }
             }
         }
     }

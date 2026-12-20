@@ -18,6 +18,8 @@ final class RowContext {
     let highlighter: CodeHighlighter
     var actions: ActionHandler?
     var openInspector = OpenInspector.none
+    /// The window's image viewer: a thumbnail opens it on its row of images (`ImageStrip`).
+    var viewer: ImageViewerModel?
     /// The queue's and the pending messages' actions (`SessionView`'s): open one in the prompt box, change one, a pending
     /// message's status.
     var queue: QueueRowActions?
@@ -250,7 +252,8 @@ struct RowBuilder {
     private func banner(_ message: String, role: Role, id: String) -> RowNode {
         let color = style.color(role)
         let icon = NativeBanner.icon(style)
-        let look = CardLook(fill: style.tint(role), border: color.withAlphaComponent(0.25), marker: nil)
+        var look = CardLook(fill: style.tint(role), border: color.withAlphaComponent(0.25), marker: nil)
+        look.squareLeading = true
         return .card(
             id, look, padding: 0,
             .bar(

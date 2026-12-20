@@ -128,6 +128,39 @@
             #expect(!menu().map { (entry: MenuEntry) in entry.id }.contains("edit"))
         }
 
+        /// A user message with images lays out their strip at the strip's height, and that height is the SwiftUI
+        /// strip's (`ImageStrip`): the count's line, its room, and the thumbnails.
+        @Test func anImageStripIsAsTallAsTheSwiftUIOne() async throws {
+            let json =
+                #"{"type":"user","id":1,"timestamp":2,"content":[{"type":"text","text":"look"},"#
+                + #"{"type":"image","image":1,"mime_type":"image/png"},"#
+                + #"{"type":"image","image":2,"mime_type":"image/png"}]}"#
+            let item = try JSONDecoder().decode(Item.self, from: Data(json.utf8))
+            guard case .user(let user) = item else { throw Unexpected.notUser }
+            let entry = ConversationEntry.user(UserDisplay(user))
+            let placed = layouts().layout(.entry(entry, turnCopy: nil), width: 600)
+            let strip = try #require(
+                placed.parts.lazy.compactMap { part -> CGRect? in
+                    if case .images(_, let sources, let frame) = part, sources.count == 2 { frame } else { nil }
+                }.first)
+            #expect(strip.height == NativeImageStrip.height(style))
+
+            let theme = Theme(Theme.builtIn, appearance: .dark)
+            let host = NSHostingView(
+                rootView: ImageStrip(images: [.session(1, 1), .session(1, 2)], library: ImageLibrary(store: store))
+                    .frame(width: 600)
+                    .environment(\.theme, theme)
+                    .environment(\.typography, theme.typography))
+            host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+            host.layoutSubtreeIfNeeded()
+            #expect(
+                host.fittingSize.height == strip.height, "SwiftUI \(host.fittingSize.height), native \(strip.height)")
+        }
+
+        private enum Unexpected: Error {
+            case notUser
+        }
+
         /// A line of labels is as tall as a label draws one line, at every size the rows use.
         @Test func aLineIsALabelsHeight() {
             let style = style

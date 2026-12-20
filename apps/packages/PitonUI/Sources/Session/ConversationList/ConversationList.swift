@@ -25,6 +25,7 @@ struct ConversationList: View {
     @Environment(\.openInspector) private var openInspector
     @Environment(\.conversationRows) private var cache
     @Environment(ActionHandler.self) private var actions
+    @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
 
     var body: some View {
         #if os(macOS)
@@ -33,7 +34,7 @@ struct ConversationList: View {
                 view: store.models[session]?.resumePoint?.view, hasMore: store.models[session]?.hasMore,
                 style: RowStyle.cached(theme: theme, typography: typography), column: column,
                 bottomInset: bottomInset, command: command, cache: cache ?? ConversationRowCache(),
-                actions: actions, openInspector: openInspector, queue: queue, report: report)
+                actions: actions, viewer: viewer, openInspector: openInspector, queue: queue, report: report)
         #else
             EmptyView()
         #endif
@@ -87,6 +88,7 @@ extension EnvironmentValues {
         let command: ConversationListCommand?
         let cache: ConversationRowCache
         let actions: ActionHandler
+        let viewer: ImageViewerModel?
         let openInspector: OpenInspector
         let queue: QueueRowActions
         let report: (ConversationListReport) -> Void
@@ -142,6 +144,7 @@ extension EnvironmentValues {
             /// The window's and the session's actions, as they are now.
             private func refresh(_ list: MacConversationList) {
                 context?.actions = list.actions
+                context?.viewer = list.viewer
                 context?.openInspector = list.openInspector
                 context?.queue = list.queue
             }
