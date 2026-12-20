@@ -21,8 +21,11 @@ final class RowContext {
     /// The queue's and the pending messages' actions (`SessionView`'s): open one in the prompt box, change one, a pending
     /// message's status.
     var queue: QueueRowActions?
-    /// The conversation's visible height: an expanded tool block takes at most part of it.
-    var visibleHeight: CGFloat = 600
+    /// The conversation's visible height, above the prompt box: an expanded tool run takes at most part of it. Set by the
+    /// list wherever it changes (`ConversationTable.visibleHeightChanged`), before anything measures.
+    private(set) var visibleHeight: CGFloat = 600
+    /// The rows whose layout read the visible height: when it changes, these are measured again.
+    private(set) var sizedByVisibleHeight: Set<RowID> = []
     /// A row's state changed: the list measures and draws it again.
     var changed: (@MainActor (RowID) -> Void)?
 
@@ -51,6 +54,22 @@ final class RowContext {
     }
 
     func isExpanded(_ key: String) -> Bool { expanded.contains(key) }
+
+    /// `row`'s room from the visible height (`share` of it), noting that its layout depends on it.
+    func visibleRoom(_ share: CGFloat, row: RowID) -> CGFloat {
+        sizedByVisibleHeight.insert(row)
+        return visibleHeight * share
+    }
+
+    /// The visible height is now `height`: the rows sized by it, which are laid out anew (their revision moves on).
+    func visibleHeightChanged(to height: CGFloat) -> Set<RowID> {
+        guard height != visibleHeight else { return [] }
+        visibleHeight = height
+        let rows = sizedByVisibleHeight
+        sizedByVisibleHeight = []
+        for row in rows { revisions[row, default: 0] += 1 }
+        return rows
+    }
 
     func toggle(_ key: String, row: RowID) {
         if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
@@ -308,7 +327,7 @@ struct RowBuilder {
         let body: RowNode
         if expanded {
             body = .scroll(
-                "calls", max: context.visibleHeight * 0.6,
+                "calls", max: context.visibleRoom(0.6, row: row),
                 .stack(run.calls.map { callRow($0, row: row) }, spacing: style.space.xs))
         } else {
             body = .line("status", statusLine(run), tap: { [context] in context.expand(key, row: row) })
@@ -918,11 +937,13 @@ struct RowBuilder {
         return .stack(parts, spacing: style.spacing)
     }
 
-    /// A pending message's menu entries, each closing the window's menu as it runs.
-    private func pendingMenu(_ status: PendingStatus) -> @MainActor () -> [MenuEntry] {
+    /// A pending message's menu entries, each closing the window's menu as it runs. Worked out as the menu opens, not as
+    /// the row was made: Edit is offered only while the prompt box holds nothing it would replace, which the box decides
+    /// now.
+    private func pendingMenu(_ pending: PendingMessage) -> @MainActor () -> [MenuEntry] {
         let context = context
         return {
-            guard let actions = context.actions else { return [] }
+            guard let actions = context.actions, let status = context.queue?.pending(pending) else { return [] }
             return status.closing(actions)
         }
     }
@@ -935,7 +956,7 @@ struct RowBuilder {
         header.append(.spacer(min: style.space.s))
         var menu: (@MainActor () -> [MenuEntry])?
         if let status, status.hasMenu {
-            let entries = pendingMenu(status)
+            let entries = pendingMenu(pending)
             header.append(.menu(help: status.help, entries: entries))
             menu = entries
         }
@@ -980,7 +1001,7 @@ struct RowBuilder {
             header.append(.spacer(min: style.space.s))
             var menu: (@MainActor () -> [MenuEntry])?
             if let status, status.hasMenu {
-                let entries = pendingMenu(status)
+                let entries = pendingMenu(pending)
                 header.append(.menu(help: status.help, entries: entries))
                 menu = entries
             }

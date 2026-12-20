@@ -14,11 +14,9 @@ struct RowLayout {
 final class RowLayouts {
     let context: RowContext
     private var placer: RowPlacer
-    /// Each row's last layout, and what it was laid out for (the row, the width, the visible height, the row's own
-    /// state's revision): its height's pass and its view's take the same one.
-    private var last:
-        [RowID: (row: ConversationRow, width: CGFloat, visible: CGFloat, revision: Int, layout: RowLayout)] =
-            [:]
+    /// Each row's last layout, and what it was laid out for (the row, the width, the row's own state's revision, which
+    /// a visible height change also moves for the rows it sizes): its height's pass and its view's take the same one.
+    private var last: [RowID: (row: ConversationRow, width: CGFloat, revision: Int, layout: RowLayout)] = [:]
 
     init(context: RowContext, style: RowStyle) {
         self.context = context
@@ -34,26 +32,23 @@ final class RowLayouts {
         last = [:]
     }
 
-    /// `row` laid out at `width`: an entry's last layout when nothing it depends on changed (the entry, the width, the
-    /// visible height an expanded block keeps to, its own state: a fold, a fetched output, a diagram's page), else a new
-    /// one. The tail is laid out each time: its pending messages' status is the prompt box's, not the row's.
+    /// `row` laid out at `width`: an entry's last layout when nothing it depends on changed (the entry, the width, its
+    /// own state: a fold, a fetched output, a diagram's page, the visible height an expanded run keeps to), else a new
+    /// one. The tail is laid out each time.
     func layout(_ row: ConversationRow, width: CGFloat) -> RowLayout {
-        let visible = context.visibleHeight
         let revision = context.revisions[row.id] ?? 0
         let keeps: Bool =
             switch row {
             case .entry: true
             case .tail, .end: false
             }
-        if keeps, let kept = last[row.id], kept.width == width, kept.visible == visible, kept.revision == revision,
-            kept.row == row
-        {
+        if keeps, let kept = last[row.id], kept.width == width, kept.revision == revision, kept.row == row {
             return kept.layout
         }
         let node = RowBuilder(style: placer.style, context: context).node(row)
         let placed = placer.place(node, row: Self.key(row.id), width: max(width, 1))
         let layout = RowLayout(height: ceil(placed.height), parts: placed.parts)
-        if keeps { last[row.id] = (row, width, visible, revision, layout) }
+        if keeps { last[row.id] = (row, width, revision, layout) }
         return layout
     }
 

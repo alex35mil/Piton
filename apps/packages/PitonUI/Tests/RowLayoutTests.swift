@@ -5,6 +5,7 @@
     import SwiftUI
     import Testing
 
+    @testable import PitonKit
     @testable import PitonUI
 
     /// A conversation row's height, worked out without a view (`RowLayouts`), is the height its row draws: each text a
@@ -87,6 +88,44 @@
             #expect(opened > closed)
             tap()
             #expect(layouts.layout(run, width: 600).height == closed)
+        }
+
+        /// A pending message's status follows the prompt box and the link: the tail changes when the link drops (so its
+        /// row is drawn again, saying Not sent), and its menu offers Edit only while the box is empty when the menu opens,
+        /// not when the row was made.
+        @Test func aPendingMessagesMenuIsWorkedOutAsItOpens() throws {
+            let pending = PendingMessage(
+                message: Store.Outgoing(
+                    id: "m", session: LongConversation.session, text: "hi", mode: .followUp, draft: nil, images: [],
+                    place: .conversation),
+                stage: .unsent, markdown: MarkdownDocument("hi", streaming: false))
+            #expect(
+                TailContent(pending: [pending], connected: true) != TailContent(pending: [pending], connected: false))
+
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            context.actions = ActionHandler(store: store)
+            var boxEmpty = true
+            context.queue = QueueRowActions(
+                open: { _ in }, change: { _ in },
+                pending: { message in
+                    PendingStatus.of(
+                        message, connected: true, retry: {}, edit: boxEmpty ? {} : nil, delete: {})
+                })
+            let style = style
+            let node = RowBuilder(style: style, context: context).node(.tail(TailContent(pending: [pending])))
+            let placed = RowPlacer(style: style).place(node, row: "tail", width: 600)
+            let menu = try #require(
+                placed.parts.lazy.compactMap { part -> (@MainActor () -> [MenuEntry])? in
+                    guard case .line(_, let items, _, _, _) = part else { return nil }
+                    return items.lazy.compactMap { item -> (@MainActor () -> [MenuEntry])? in
+                        if case .menu(_, let entries) = item.item { entries } else { nil }
+                    }.first
+                }.first)
+            #expect(menu().map { (entry: MenuEntry) in entry.id }.contains("edit"))
+            // The user types into the box after the row was drawn.
+            boxEmpty = false
+            #expect(!menu().map { (entry: MenuEntry) in entry.id }.contains("edit"))
         }
 
         /// A line of labels is as tall as a label draws one line, at every size the rows use.

@@ -33,6 +33,9 @@ enum ConversationRow: Equatable {
 /// waiting for the agent, and what pi is doing now.
 struct TailContent: Equatable {
     var pending: [PendingMessage] = []
+    /// Whether the link is up as the rows are made: a pending message's label says Not sent while it's down
+    /// (`PendingStatus.of`), so a change of the link is a change of the tail.
+    var connected = true
     var queue: [QueuedMessage] = []
     /// Each queued message's text as Markdown (`SessionModel.queuedMarkdown`).
     var queueMarkdown: [QueuedMessageID: MarkdownDocument] = [:]
@@ -57,9 +60,9 @@ extension ConversationRow {
     }
 }
 
-/// What the list keeps for one session while the store keeps its model: its rows' state (what's open, fetched outputs),
-/// their heights by width in one style, and where it was. One view of a session (a run): a new view's item ids start
-/// again, so it starts anew.
+/// What the list keeps for one session while the store keeps its model: its rows' state (what's open, fetched outputs)
+/// and their heights by width in one style. Where it was left is the session's reading spot (`Store.readingSpots`). One
+/// view of a session (a run): a new view's item ids start again, so it starts anew.
 @MainActor
 final class SessionRows {
     let session: SessionKey
@@ -70,10 +73,6 @@ final class SessionRows {
     private var heights: [RowID: (row: ConversationRow, width: CGFloat, height: CGFloat)] = [:]
     /// The style the heights were measured in.
     private var style: RowStyle?
-    /// Where the list was when it last showed this session: following (nil), or reading at a place.
-    var place: ReadingSpot?
-    /// Whether the list was following when it last showed this session.
-    var following = true
 
     init(session: SessionKey, view: ViewID?, context: RowContext) {
         self.session = session
@@ -117,7 +116,7 @@ final class SessionRows {
     }
 }
 
-/// Each shown session's `SessionRows`, so a session switched back to shows its rows at the heights and place it had,
+/// Each shown session's `SessionRows`, so a session switched back to shows its rows at the heights and state they had,
 /// instead of measuring them anew. One per window (`RootView` owns it, in the environment, as `ImageLibraries`); a
 /// session's rows live as long as the store keeps its model (`Store.shown`).
 @MainActor

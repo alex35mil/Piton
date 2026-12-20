@@ -1623,13 +1623,16 @@ list owns its rows' heights instead:
   text measured with TextKit 2 as its view lays it out, a line of labels as tall as a label draws. The row view only
   draws the placed parts, so a row is as tall as it draws (`RowLayoutTests`). A streaming message measures only its
   changed pieces.
-- **Kept per session:** each shown session's heights by width, its rows' state (open folds, a diagram showing its
-  source, a fetched full output, a diff) and its place are kept per window while the store keeps its model
-  (`ConversationRowCache`, pruned with `Store.shown`). A new view of a session (another run) starts anew. A theme or
-  font change remeasures in the new style, the place kept.
+- **Kept per session:** each shown session's heights by width and its rows' state (open folds, a diagram showing its
+  source, a fetched full output, a diff) are kept per window while the store keeps its model (`ConversationRowCache`,
+  pruned with `Store.shown`). Where it was left is its reading spot (`Store.readingSpots`), saved as the list's mode
+  changes. A new view of a session (another run) starts anew. A theme or font change remeasures in the new style, the
+  place kept.
 - **Opening and returning:** the list measures from its last row up until two screens are real, then shows at its
-  end in the same pass: no hidden wait. Until the snapshot comes, the spinner shows in the column. A return shows
-  the kept heights and place at once; a catch-up that lands after measures what changed and keeps the end or the place.
+  end in the same pass: no hidden wait. Until the snapshot comes, the spinner shows in the column. A return shows the
+  kept heights at once, at its reading spot or its end; the window rebuilds the conversation's view on a return, so
+  the list holds where it's going until its first frame, then measures around it and goes there. A catch-up that lands
+  after measures what changed and keeps the end or the place.
 - **Position:** `ConversationPosition` (PitonKit) decides who moves it, over real heights: `following` its end,
   `scrolling` while the user's scroll moves it (only the user's: a wheel, a trackpad, the scroll bar, momentum),
   `reading` at a place, an entry and the visible top's offset into it (`ReadingSpot`), and `opening` while earlier

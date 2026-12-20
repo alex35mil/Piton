@@ -90,16 +90,29 @@
             guard hasFrame else {
                 // Placed once its frame comes (`frameChanged`).
                 framing = .waiting(Self.target(action) ?? .end)
-                table.reloadData()
+                reload()
                 changed?(position)
                 return
             }
             framing = .framed
             measuredWidth = width
+            visibleHeightChanged()
             measureAround(action)
-            table.reloadData()
+            reload()
             perform(action)
             changed?(position)
+        }
+
+        /// The rows tell the visible height (an expanded tool run takes part of it) wherever it can change, before they're
+        /// measured: the rows it sized lose their heights, and the table is told of the ones it has.
+        private func visibleHeightChanged() {
+            guard let session, case .framed = framing else { return }
+            let sized = session.context.visibleHeightChanged(to: visibleHeight)
+            guard !sized.isEmpty else { return }
+            for id in sized { session.forgetHeight(of: id) }
+            let rows = IndexSet(sized.compactMap { index[$0] })
+            for row in rows where isVisible(row) { _ = height(row) }
+            if !rows.isEmpty { noteHeights(rows) }
         }
 
         /// Whether the list has room to lay its rows out in.
@@ -131,11 +144,11 @@
                 noteHeights(changed)
                 // The rows on screen draw their new content; the others draw it when they come into view.
                 let drawn = IndexSet(visible.filter { table.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil })
-                if !drawn.isEmpty { table.reloadData(forRowIndexes: drawn, columnIndexes: [0]) }
+                if !drawn.isEmpty { reload(drawn) }
             } else {
                 measureTail()
                 if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
-                table.reloadData()
+                reload()
             }
             restore(kept)
         }
@@ -148,7 +161,7 @@
             layouts?.restyle(style)
             session?.use(style)
             measureTail()
-            table.reloadData()
+            reload()
             restore(kept)
         }
 
@@ -160,7 +173,7 @@
             let kept = keeping()
             _ = height(row)
             noteHeights([row])
-            table.reloadData(forRowIndexes: [row], columnIndexes: [0])
+            reload([row])
             restore(kept)
         }
 
@@ -178,6 +191,7 @@
             self.column = column
             self.bottomInset = bottomInset
             scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+            if insetChanged { visibleHeightChanged() }
             if widthChanged { remeasureForWidth(kept) }
             restore(kept)
         }
@@ -273,12 +287,14 @@
                 // The first frame: the rows around what the list holds are measured, and it goes there.
                 guard hasFrame else { return }
                 framing = .framed
+                visibleHeightChanged()
                 remeasureForWidth(target)
                 restore(target)
             case .framed:
                 // The window resized: a new width measures the rows around the end or the place again before anything
-                // shows; a new height only keeps the end or the place.
+                // shows; a new height measures the rows it sizes, and keeps the end or the place.
                 let kept = keeping()
+                visibleHeightChanged()
                 if width != measuredWidth { remeasureForWidth(kept) }
                 restore(kept)
             }
@@ -290,7 +306,7 @@
             measuredWidth = width
             measureTail()
             if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
-            table.reloadData()
+            reload()
         }
 
         // MARK: Heights
@@ -366,10 +382,30 @@
         }
 
         private func noteHeights(_ rows: IndexSet) {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0
-                table.noteHeightOfRows(withIndexesChanged: rows)
+            own {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    table.noteHeightOfRows(withIndexesChanged: rows)
+                }
             }
+        }
+
+        /// A change the list makes to its table (heights, rows, a scroll): the clip view's bounds change inside it, and
+        /// `boundsChanged` takes that for the list's own move, not one to answer by changing the table again while it's
+        /// inside its own update (AppKit's "reentrant operation in its NSTableView delegate").
+        private func own(_ change: () -> Void) {
+            let was = moving
+            moving = true
+            defer { moving = was }
+            change()
+        }
+
+        private func reload() {
+            own { table.reloadData() }
+        }
+
+        private func reload(_ rows: IndexSet) {
+            own { table.reloadData(forRowIndexes: rows, columnIndexes: [0]) }
         }
 
         private func reindex() {
@@ -405,7 +441,7 @@
         private func restore(_ kept: Kept?) {
             // Unframed, nothing to scroll: the first frame goes to what the list holds.
             if case .waiting = framing { return }
-            table.tile()
+            own { table.tile() }
             switch kept {
             case .end?: scrollTo(furthest)
             case .place(let place)?:
@@ -441,8 +477,9 @@
         }
 
         private func scrollTo(_ y: CGFloat) {
+            let was = moving
             moving = true
-            defer { moving = false }
+            defer { moving = was }
             table.tile()
             let top = min(max(y, 0), furthest)
             clip.scroll(to: NSPoint(x: 0, y: top))
@@ -471,7 +508,6 @@
             let view =
                 tableView.makeView(withIdentifier: Self.cell, owner: nil) as? MessageRowView ?? MessageRowView()
             view.identifier = Self.cell
-            layouts.context.visibleHeight = visibleHeight
             let layout = layouts.layout(item, width: width)
             if session?.height(of: item, width: width) != layout.height {
                 // A row first drawn at an estimate: its height now, kept; the list notes it once this pass is done.

@@ -44,7 +44,8 @@ struct ConversationList: View {
         let model = store.models[session]
         let pending = store.pending(for: session)
         let tail = TailContent(
-            pending: pending, queue: model?.state?.queue.messages ?? [], queueMarkdown: model?.queuedMarkdown ?? [:],
+            pending: pending, connected: store.link.isConnected, queue: model?.state?.queue.messages ?? [],
+            queueMarkdown: model?.queuedMarkdown ?? [:],
             waiting: model?.state?.messages ?? [], run: model?.state?.run, compaction: model?.state?.compaction)
         return ConversationRow.rows(
             entries: model?.entries ?? [], turnCopies: model?.turnCopies ?? [:], tail: tail)
@@ -105,8 +106,6 @@ extension EnvironmentValues {
             let table: ConversationTable
             private var shown: (session: SessionKey, view: ViewID?)?
             private var context: RowContext?
-            /// The shown session's kept rows: where the list leaves its place when it shows another.
-            private var kept: SessionRows?
             private var command: Int?
             private var hasMore: Bool?
             private var store: Store?
@@ -147,25 +146,19 @@ extension EnvironmentValues {
                 context?.queue = list.queue
             }
 
-            /// A session (or a new view of it) to show: its kept rows and place, its saved spot, or its end.
+            /// A session (or a new view of it) to show: its kept rows, at its saved reading spot or its end. Where it was
+            /// left is the session's reading spot (`Store.readingSpots`), which the list keeps as its mode changes
+            /// (`SessionView.listMoved`): the window makes this view anew for each selection, so nothing here outlives it.
             private func show(_ list: MacConversationList) {
-                // What the list leaves behind: its place, for a return.
-                if let rows = kept {
-                    rows.following = table.position.keeps == .end
-                    rows.place = rows.following ? nil : table.place()
-                }
                 shown = (list.session, list.view)
                 hasMore = nil
                 let rows = list.cache.rows(for: list.session, view: list.view) {
                     RowContext(store: list.store, session: list.session, images: list.images)
                 }
-                kept = rows
                 context = rows.context
                 refresh(list)
                 let start: ConversationPosition.Start
-                if let place = rows.place, !rows.following {
-                    start = .place(place)
-                } else if let saved = list.store.readingSpots[list.session],
+                if let saved = list.store.readingSpots[list.session],
                     let model = list.store.models[list.session],
                     model.resumePoint != nil
                 {
