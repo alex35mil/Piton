@@ -7,6 +7,36 @@ import PitonKit
     import UIKit
 #endif
 
+extension ToolKind {
+    /// What a call's line says after its name: a path, a command, an input, or a script's newest call.
+    var headline: String? {
+        switch self {
+        case .read(let path, _), .edit(let path), .write(let path): path
+        case .bash(let command): Self.firstLine(command)
+        case .other(let input): input.map(Self.firstLine)
+        case .codemode(_, let calls): calls.last.map { "\($0.name) \($0.args)" }
+        }
+    }
+
+    private static func firstLine(_ text: String) -> String {
+        text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+    }
+}
+
+extension ToolStatus {
+    /// What a tool call's card says of it.
+    var label: String {
+        switch self {
+        case .pending: "Tool call · pending"
+        case .running: "Tool call · running"
+        case .done: "Tool result"
+        case .error: "Tool error"
+        case .rejected: "Rejected"
+        case .aborted: "Aborted"
+        }
+    }
+}
+
 /// Tool calls as rows: a run of calls, each call's row and block, nested script calls, file changes, reviews.
 extension RowBuilder {
     private func toolMarker(_ status: ToolStatus) -> PlatformColor {

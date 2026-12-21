@@ -45,7 +45,7 @@ enum BannerMeasure {
     }
 }
 
-/// A message's images (`ImageStrip`), measured: 8 pt above, the count's line (its symbol and "N images" in the
+/// A message's images, measured: 8 pt above, the count's line (its symbol and "N images" in the
 /// caption's data font, as SwiftUI's `Label` draws them), 6 pt, and the 120 pt thumbnails.
 @MainActor
 enum ImageStripMeasure {

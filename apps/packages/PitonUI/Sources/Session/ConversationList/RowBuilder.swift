@@ -7,8 +7,8 @@ import PitonKit
     import UIKit
 #endif
 
-/// Builds each row's parts (`RowNode`) from its row, as the SwiftUI rows drew them: the same parts, fonts, colors, and
-/// room, from the theme's tokens.
+/// Builds each row's parts (`RowNode`) from its row, looking like the components they stand for (`PitonCard`,
+/// `PitonBanner`, `PitonBadge`, `PitonDisclosure`): the same fonts, colors, and room, from the theme's tokens.
 @MainActor
 struct RowBuilder {
     let style: RowStyle

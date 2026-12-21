@@ -87,7 +87,7 @@
         }
     }
 
-    /// The ellipsis that opens a message's menu in the window's menu (`PendingMenuButton`, a queued message's).
+    /// The ellipsis that opens a pending or queued message's menu in the window's menu.
     @MainActor
     final class RowMenuButton: NSButton {
         private var entries: @MainActor () -> [MenuEntry] = { [] }
@@ -265,8 +265,8 @@
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        /// A click on a thumbnail opens the viewer on the row of images at it (`ImageStrip`): a loaded one opens, a
-        /// failed one is fetched again, one still loading does nothing.
+        /// A click on a thumbnail opens the viewer on the row of images at it: a loaded one opens, a failed one is
+        /// fetched again, one still loading does nothing.
         override func mouseUp(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
             guard let library, let index = thumbnails.firstIndex(where: { $0.frame.contains(point) }) else {
@@ -314,7 +314,7 @@
             spinners = []
             thumbnails = sources.enumerated().map { index, _ in
                 let view = NSImageView()
-                // Filled and clipped to the thumbnail, as `ImageThumbnail` draws it.
+                // Filled and clipped to the thumbnail.
                 view.imageScaling = .scaleProportionallyUpOrDown
                 view.wantsLayer = true
                 view.layer?.contentsGravity = .resizeAspectFill
@@ -341,7 +341,7 @@
         private var style: RowStyle?
 
         /// Each thumbnail as its image's load stands: the image, a spinner while it loads, "Image unavailable" when it
-        /// failed (`ImageThumbnail`). Reads the library under observation, so a load that lands later (this view's fetch
+        /// failed. Reads the library under observation, so a load that lands later (this view's fetch
         /// or another's) shows.
         private func refresh() {
             guard let library, let style else { return }
@@ -383,8 +383,7 @@
             }
         }
 
-        /// The photo symbol and "Image unavailable" in the text font at the caption size, dim, as `ImageThumbnail`
-        /// labels a failed image.
+        /// The photo symbol and "Image unavailable" in the text font at the caption size, dim: a failed image's label.
         private static func unavailableText(_ style: RowStyle) -> NSAttributedString {
             let font = style.typography.platformContent(.caption)
             let text = NSMutableAttributedString()
@@ -431,7 +430,7 @@
         override func mouseEntered(with event: NSEvent) {
             pending?.cancel()
             pending = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
+                try? await Task.sleep(for: WindowTooltip.delay)
                 guard let self, !Task.isCancelled, let actions, let anchor = windowSpaceFrame(of: bounds, in: self)
                 else { return }
                 let tooltip = WindowTooltip(text: text, anchor: anchor)

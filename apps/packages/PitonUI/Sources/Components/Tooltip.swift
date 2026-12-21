@@ -8,6 +8,11 @@ struct WindowTooltip: Identifiable {
     let id = UUID()
     let text: String
     let anchor: CGRect
+
+    /// How long the pointer rests before a tooltip shows: long enough not to flash while crossing the panel.
+    static let delay: Duration = .milliseconds(350)
+    /// How long a tap's tooltip stays on touch.
+    static let touchFor: Duration = .seconds(3)
 }
 
 /// What a click or a tap on a view with a tooltip does.
@@ -38,11 +43,6 @@ private struct Tooltip: ViewModifier {
     @State private var shown: UUID?
     @Environment(ActionHandler.self) private var actions
 
-    /// How long the pointer rests before the tooltip shows: long enough not to flash while crossing the panel.
-    private static let delay: Duration = .milliseconds(350)
-    /// How long a tap's tooltip stays on touch.
-    private static let touchFor: Duration = .seconds(3)
-
     func body(content: Content) -> some View {
         if let text, shows {
             content
@@ -57,7 +57,7 @@ private struct Tooltip: ViewModifier {
                         pending?.cancel()
                         guard inside else { return hide() }
                         pending = Task { @MainActor in
-                            try? await Task.sleep(for: Self.delay)
+                            try? await Task.sleep(for: WindowTooltip.delay)
                             if !Task.isCancelled { show(text) }
                         }
                     }
@@ -107,7 +107,7 @@ private struct Tooltip: ViewModifier {
         show(text)
         #if !os(macOS)
             pending = Task { @MainActor in
-                try? await Task.sleep(for: Self.touchFor)
+                try? await Task.sleep(for: WindowTooltip.touchFor)
                 if !Task.isCancelled { hide() }
             }
         #endif

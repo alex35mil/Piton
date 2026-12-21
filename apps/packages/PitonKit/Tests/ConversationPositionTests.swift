@@ -64,7 +64,7 @@ private func following() -> ConversationPosition {
 @Test func aSearchEndsAtTheEnd() {
     var far = ConversationPosition.starting(.spot(saved, .older)).0
     _ = far.handle(.hasEarlier(true))
-    for _ in 1..<pagesTowardSpot {
+    for _ in 1..<ConversationPosition.SpotSearch.maxPages {
         _ = far.handle(.loadedEarlier(.loaded(more: true)))
         #expect(far.handle(.located(.older)) == .loadEarlier)
     }
