@@ -13,7 +13,8 @@ import CoreGraphics
 ///   the list shows its end. Found, it goes to the spot; not found, it follows.
 ///
 /// Only the user's scroll, the keyboard's moves, the ↓ button, and a send change the mode; the list's own measuring never
-/// does.
+/// does. The keyboard's moves, the ↓ button, and a send stop the user's scroll in progress (`ConversationListController`),
+/// so its end, if it still comes, changes nothing.
 public struct ConversationPosition: Sendable, Equatable {
     public enum Mode: Sendable, Equatable {
         case following
@@ -78,7 +79,7 @@ public struct ConversationPosition: Sendable, Equatable {
         case follow
         /// The user's scroll is under way.
         case userScrolling
-        /// The user's scroll came to rest: at the end, or at `place`.
+        /// The user's scroll came to rest: at the end, or at `place`. Taken only while it's what moves the list.
         case userIdle(atEnd: Bool, place: ReadingSpot?)
         /// A move the list made for an action (`by`, `toPlace`) landed: at the end, or at `place`.
         case landed(atEnd: Bool, place: ReadingSpot?)
@@ -192,17 +193,19 @@ public struct ConversationPosition: Sendable, Equatable {
             return nil
         case .userIdle(let end, let place):
             switch mode {
-            case .scrolling, .following, .reading:
+            case .scrolling:
                 mode = Self.rest(atEnd: end, place: place)
-            case .opening:
+            // The scroll no longer moves the list (↓, a send, or a move stopped it): its end changes nothing.
+            case .following, .reading, .opening:
                 break
             }
             return nil
         case .landed(let end, let place):
             switch mode {
-            case .following, .reading:
+            // A move the list made for the user stopped their scroll first: where it landed decides.
+            case .following, .reading, .scrolling:
                 mode = Self.rest(atEnd: end, place: place)
-            case .scrolling, .opening:
+            case .opening:
                 break
             }
             return nil

@@ -80,6 +80,18 @@
             view.contentOffset = CGPoint(x: 0, y: y)
         }
 
+        /// A drag ends by its gesture turning off and on again; a flick's deceleration by setting the offset where it is,
+        /// which `setContentOffset(_:animated:)` does and the property doesn't.
+        func stopUserScroll() {
+            if view.isDragging || view.isTracking {
+                view.panGestureRecognizer.isEnabled = false
+                view.panGestureRecognizer.isEnabled = true
+            }
+            if view.isDecelerating {
+                view.setContentOffset(view.contentOffset, animated: false)
+            }
+        }
+
         func inset(bottom: CGFloat) {
             guard view.contentInset.bottom != bottom else { return }
             view.contentInset.bottom = bottom

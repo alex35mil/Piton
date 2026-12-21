@@ -72,6 +72,51 @@ struct ConversationListControllerTests {
         list.place(column: .unbounded, bottomInset: 180)
         #expect(view.visible.minY == top + 60)
     }
+
+    /// ↓ during the user's scroll (a flick slowing down) stops it and follows: the scroll's end, if it still comes from
+    /// above the end, doesn't bring the button back.
+    @Test func followingStopsTheUsersScroll() throws {
+        let view = StackedList()
+        let list = ConversationListController(style: style, view: view)
+        view.size = CGSize(width: 400, height: 800)
+        list.place(column: .unbounded, bottomInset: 120)
+        list.show(session: session(), rows: try rows(), start: .end)
+        list.userScrolled(.began)
+        view.userMoved(by: -2000)
+        list.userScrolled(.ended)
+        // Another flick, still slowing down as ↓ is pressed.
+        list.userScrolled(.began)
+        view.userMoved(by: -300)
+        #expect(list.position.offersBottom)
+        let stops = view.stops
+        list.handle(.follow)
+        #expect(view.stops == stops + 1)
+        #expect(list.position.mode == .following)
+        #expect(!list.position.offersBottom)
+        view.userMoved(by: -300)
+        list.userScrolled(.ended)
+        #expect(list.position.mode == .following)
+        #expect(!list.position.offersBottom)
+    }
+
+    /// A keyboard move during the user's scroll stops it, and where it lands decides the mode.
+    @Test func aMoveStopsTheUsersScroll() throws {
+        let view = StackedList()
+        let list = ConversationListController(style: style, view: view)
+        view.size = CGSize(width: 400, height: 800)
+        list.place(column: .unbounded, bottomInset: 120)
+        list.show(session: session(), rows: try rows(), start: .end)
+        list.userScrolled(.began)
+        let stops = view.stops
+        list.handle(.move(.by(points: -500)))
+        #expect(view.stops == stops + 1)
+        guard case .reading = list.position.mode else {
+            Issue.record("expected reading, got \(list.position.mode)")
+            return
+        }
+        list.handle(.move(.bottom))
+        #expect(list.position.mode == .following)
+    }
 }
 
 /// A list view that stacks rows at the controller's heights, with no views: what both platforms' lists do.
@@ -113,4 +158,14 @@ private final class StackedList: ConversationListView {
     func settle() {}
     func scroll(to y: CGFloat) { offset = y }
     func inset(bottom: CGFloat) { self.bottom = bottom }
+
+    /// How many times the list stopped the user's scroll.
+    private(set) var stops = 0
+    func stopUserScroll() { stops += 1 }
+
+    /// The user's scroll (or its momentum) moved the list by `points`, up when negative.
+    func userMoved(by points: CGFloat) {
+        offset = max(offset + points, 0)
+        list?.scrolled()
+    }
 }

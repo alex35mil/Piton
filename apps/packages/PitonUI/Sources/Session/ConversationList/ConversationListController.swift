@@ -214,6 +214,12 @@ final class ConversationListController {
                 break
             }
         }
+        // A move for the user (↓, a send, the keyboard's) ends their scroll in progress, so it doesn't carry the list
+        // on from where the move lands. The list's own corrections never do: they keep the user's scroll going.
+        switch action {
+        case .toEnd, .toPlace, .by: own { view.stopUserScroll() }
+        case .loadEarlier: break
+        }
         switch action {
         case .toEnd:
             measureTail()
@@ -553,8 +559,11 @@ protocol ConversationListView: AnyObject {
     func reload(_ rows: IndexSet)
     /// The list's geometry takes the heights it was told now, before a place is read from it.
     func settle()
-    /// Scrolls to content `y` at once.
+    /// Scrolls to content `y` at once. The user's scroll in progress (a flick's momentum) goes on.
     func scroll(to y: CGFloat)
+    /// Stops the user's scroll in progress where it is (a drag, a flick's or a trackpad's momentum, a wheel's clicks):
+    /// it moves the list no further.
+    func stopUserScroll()
     /// The room the prompt box covers at the list's bottom.
     func inset(bottom: CGFloat)
 }
