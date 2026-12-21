@@ -101,14 +101,98 @@ private final class ListCoordinator {
     private var hasMore: Bool?
     private var store: Store?
     private var report: ((ConversationListReport) -> Void)?
+    private var delivery = Delivery.direct
+
+    /// How the list's reports reach the owner. A report made while SwiftUI updates the list (a command, a session to
+    /// show, new rows) would change the owner's state during a view update, which SwiftUI drops: the ↓ button stayed
+    /// after ↓ (#808). Those wait for the update's end and go out on the main queue's next turn; the rest (the user's
+    /// scrolls) go out at once.
+    private enum Delivery {
+        case direct
+        /// Inside `update`: the latest report of each kind so far.
+        case holding(Held)
+        /// After `update`, until the main queue's next turn: what it held. A newer report of a kind goes out at once and
+        /// takes the held one's place.
+        case waiting(Held)
+    }
+
+    /// The latest report of each kind: each says where the list is now, so only the latest matters.
+    private struct Held {
+        var position: ConversationPosition?
+        var scrolled: CGFloat?
+
+        static let none = Held()
+
+        mutating func keep(_ report: ConversationListReport) {
+            switch report {
+            case .position(let position): self.position = position
+            case .scrolled(let y): scrolled = y
+            }
+        }
+
+        mutating func drop(_ report: ConversationListReport) {
+            switch report {
+            case .position: position = nil
+            case .scrolled: scrolled = nil
+            }
+        }
+
+        var reports: [ConversationListReport] {
+            [position.map(ConversationListReport.position), scrolled.map(ConversationListReport.scrolled)]
+                .compactMap { $0 }
+        }
+    }
 
     init(style: RowStyle, view: any ConversationListView) {
         list = ConversationListController(style: style, view: view)
-        list.changed = { [weak self] position in self?.report?(.position(position)) }
-        list.scrolledFromTop = { [weak self] y in self?.report?(.scrolled(y)) }
+        list.changed = { [weak self] position in self?.send(.position(position)) }
+        list.scrolledFromTop = { [weak self] y in self?.send(.scrolled(y)) }
     }
 
+    private func send(_ report: ConversationListReport) {
+        switch delivery {
+        case .direct:
+            self.report?(report)
+        case .holding(var held):
+            held.keep(report)
+            delivery = .holding(held)
+        case .waiting(var held):
+            held.drop(report)
+            delivery = .waiting(held)
+            self.report?(report)
+        }
+    }
+
+    /// SwiftUI's update of the list: what it reports meanwhile reaches the owner after the update, through the owner's
+    /// `report` as it is then.
     func update(_ inputs: ListInputs) {
+        switch delivery {
+        case .direct: delivery = .holding(.none)
+        // An update before the last one's reports went out: they're held with this one's.
+        case .holding(let held), .waiting(let held): delivery = .holding(held)
+        }
+        apply(inputs)
+        guard case .holding(let held) = delivery else { return }
+        guard !held.reports.isEmpty else {
+            delivery = .direct
+            return
+        }
+        delivery = .waiting(held)
+        DispatchQueue.main.async { [weak self] in self?.deliverHeld() }
+    }
+
+    private func deliverHeld() {
+        switch delivery {
+        case .waiting(let held):
+            delivery = .direct
+            for report in held.reports { self.report?(report) }
+        // Another update took them; it delivers them after it. Or they went out already.
+        case .holding, .direct:
+            break
+        }
+    }
+
+    private func apply(_ inputs: ListInputs) {
         report = inputs.report
         store = inputs.store
         list.loadEarlier = { [weak self] in self?.loadEarlier(inputs.session) }

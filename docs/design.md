@@ -1647,7 +1647,10 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   or a move coming to rest at the end follows; elsewhere it reads. Only the user's scroll, the keyboard's moves, the ↓
   button, and a send change the mode; the list's own measuring never does. The keyboard's moves, the ↓ button, and a
   send stop the user's scroll in progress (a drag, a flick's or a trackpad's momentum), so it doesn't carry the list on
-  and its late end changes nothing; the list's own corrections keep it going.
+  and its late end changes nothing; the list's own corrections keep it going. The list acts on a command (↓, a send,
+  a keyboard move) and shows its session inside SwiftUI's update of its host, where a change to `SessionView`'s state
+  is dropped, so what it reports there (its mode, its offset) reaches `SessionView` after the update; what it reports
+  from the user's scroll goes at once.
 - **Where the user was reading:** a session left reading returns to the same line, on every device, for as long as the
   app runs (`Store.readingSpots`, dropped when the session ends). The spot is kept with the view its item is of
   (`SavedSpot`): ids mean something only in one view. It's found by the entry that holds its item now
