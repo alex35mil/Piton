@@ -157,3 +157,8 @@ cheap; use a controlled comparison and Instruments when the issue reproduces.
 
 For manual Apple-log inspection, use subsystem `com.alex35mil.piton`, categories `connection` and `lifecycle`. Agents
 normally read the files above; Console copying is not the routine collection workflow.
+
+The apps' conversation list logs each event it handles at debug, under `[scroll]`: `conversation session=<key>
+<event> <mode before> -> <mode after> action=<action> offset=<visible top> end=<furthest top>` (the ↓ button, a send,
+the user's scroll starting and coming to rest, a keyboard move, older history). Being near the top is logged only when
+it loads or changes something.

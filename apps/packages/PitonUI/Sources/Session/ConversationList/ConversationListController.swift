@@ -186,12 +186,31 @@ final class ConversationListController {
     func handle(_ event: ConversationPosition.Event) {
         let before = position
         let action = position.handle(event)
+        log(event, from: before, action: action)
         if let action { perform(action) }
         if position != before { changed?(position) }
         switch event {
         case .hasEarlier, .loadedEarlier: askIfNearTop()
         case .follow, .userScrolling, .userIdle, .landed, .move, .nearTop, .located: break
         }
+    }
+
+    /// One event and what it did, as the list found it (the `scroll` category, at debug), so a list that ends in the
+    /// wrong mode can be traced. Being near the top, reported on each scroll there, is logged only when it does
+    /// something.
+    private func log(
+        _ event: ConversationPosition.Event, from before: ConversationPosition, action: ConversationPosition.Action?
+    ) {
+        switch event {
+        case .nearTop where action == nil && position == before: return
+        case .follow, .userScrolling, .userIdle, .landed, .move, .nearTop, .hasEarlier, .loadedEarlier, .located: break
+        }
+        let session = session.map { "\($0.session)" } ?? "none"
+        let action = action.map { "\($0)" } ?? "none"
+        AppLogging.shared.record(
+            "conversation session=\(session) \(event.name) \(before.mode) -> \(position.mode) action=\(action) "
+                + "offset=\(Int(view.visible.minY)) end=\(Int(furthest))",
+            category: "scroll")
     }
 
     /// Older history is asked for when the visible top is within a screen of the content's top. A scroll there asks;
