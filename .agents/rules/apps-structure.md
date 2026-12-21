@@ -34,11 +34,11 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     parts), `RowBuilder` (the dispatch from a row to its tree, and parts several kinds share) with one extension file
     per kind of row (`MessageRows`, `ToolRows`, `HistoryRows`, `TailRows`), `RowPlacer` (placing a tree at a width),
     `TextMeasurer`, `RowLayout`, `RowStyle` (the theme's fonts and colors for rows), `RowSurface` and `RowMeasures`
-    (the theme's shapes and the badges', banners', image strips', and buttons' measurements), and `Symbols`. `Mac/`
+    (the theme's shapes and the badges', banners', image strips', and buttons' measurements), and `Symbols`. `macOS/`
     holds the AppKit list and row views (`ConversationTable`, `MessageRowView`, `RowTextView`, `RowLineView`,
     `RowControls`); `iOS/` the UIKit ones (`ConversationCollection` with its `RowStackLayout`, and the same row views by
     the same names). A type both platforms have under one name keeps its name in both files, which take the platform
-    as a suffix (`MessageRowView.Mac.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
+    as a suffix (`MessageRowView.macOS.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
     of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
     `RowNode`, `RowPlacer`, and each platform's row view.
   - `Shared/`: views several features use that aren't components.
@@ -48,7 +48,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - **A component backed by an AppKit/UIKit view** keeps that view in the component's own file, beside the SwiftUI
     form that wraps it (`SpinnerView` in `Spinner.swift`, `TextKitView` in `TextView.swift`).
   - **A feature drawn in AppKit/UIKit** keeps its views in its feature folder: what both platforms share at its root,
-    AppKit-only code in `Mac/`, UIKit-only code in `iOS/`. One SwiftUI file at the folder's edge hosts it
+    AppKit-only code in `macOS/`, UIKit-only code in `iOS/` (named by the OS, as `#if os(...)` and the app targets
+    are). One SwiftUI file at the folder's edge hosts it
     (`NSViewRepresentable`, `UIViewRepresentable`); nothing else in the folder is SwiftUI. Today that's the
     conversation history (`Session/ConversationList/`). It reuses the components' AppKit/UIKit views (the spinner, the
     text view, code blocks); views only it uses stay in the folder.
