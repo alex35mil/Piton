@@ -94,7 +94,7 @@ extension RowBuilder {
         row: RowID
     ) -> RowNode {
         let paused = messages.contains { $0.state == .paused }
-        let color = paused ? style.theme.platformColor("queued.paused.color") : style.dim
+        let color = paused ? style.queuedPaused : style.dim
         var parts: [RowNode] = [
             .line(
                 "queue.divider",
@@ -196,7 +196,7 @@ extension RowBuilder {
         .card(
             id,
             CardLook(
-                fill: nil, border: style.theme.platformColor("queued.border.color"), dashed: true, menu: menu,
+                fill: nil, border: style.queuedBorder, dashed: true, menu: menu,
                 opacity: opacity),
             padding: style.space.m,
             .column(
