@@ -162,35 +162,136 @@ impl PerCornerStyle {
     }
 }
 
+/// The Settings section a token is listed in: an area of the look, named for people. Settings › Theme lists the
+/// sections in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenGroup {
+    SurfacesAndText,
+    RoleColors,
+    CodeColors,
+    Text,
+    SpacingAndLayout,
+    Controls,
+    ListsAndCards,
+    OverlaysAndMenus,
+    PromptAndMessages,
+    /// The colors of rows, cards, fields, toggles, menus, the prompt, and messages.
+    ComponentColors,
+}
+
+impl TokenGroup {
+    /// The order Settings lists the sections in: the sizes and shapes first, then the colors, which depend on the
+    /// palette Settings shows.
+    pub const ORDER: [TokenGroup; 10] = [
+        TokenGroup::Text,
+        TokenGroup::SpacingAndLayout,
+        TokenGroup::Controls,
+        TokenGroup::ListsAndCards,
+        TokenGroup::OverlaysAndMenus,
+        TokenGroup::PromptAndMessages,
+        TokenGroup::SurfacesAndText,
+        TokenGroup::RoleColors,
+        TokenGroup::CodeColors,
+        TokenGroup::ComponentColors,
+    ];
+
+    /// Its name in Settings.
+    pub fn title(self) -> &'static str {
+        match self {
+            TokenGroup::SurfacesAndText => "Surfaces and Text",
+            TokenGroup::RoleColors => "Role Colors",
+            TokenGroup::CodeColors => "Code Colors",
+            TokenGroup::ComponentColors => "Component Colors",
+            TokenGroup::Text => "Text",
+            TokenGroup::SpacingAndLayout => "Spacing and Layout",
+            TokenGroup::Controls => "Controls",
+            TokenGroup::ListsAndCards => "Lists and Cards",
+            TokenGroup::OverlaysAndMenus => "Overlays and Menus",
+            TokenGroup::PromptAndMessages => "Prompt and Messages",
+        }
+    }
+
+    /// Whether its tokens are colors (a palette's), else sizes, numbers, and names (the theme's). A section is never
+    /// both.
+    pub fn colors(self) -> bool {
+        match self {
+            TokenGroup::SurfacesAndText
+            | TokenGroup::RoleColors
+            | TokenGroup::CodeColors
+            | TokenGroup::ComponentColors => true,
+            TokenGroup::Text
+            | TokenGroup::SpacingAndLayout
+            | TokenGroup::Controls
+            | TokenGroup::ListsAndCards
+            | TokenGroup::OverlaysAndMenus
+            | TokenGroup::PromptAndMessages => false,
+        }
+    }
+}
+
 /// A token's definition.
 #[derive(Debug, Clone, Copy)]
 pub struct Token {
     pub key: &'static str,
+    /// Where Settings lists it.
+    pub group: TokenGroup,
+    /// Its name in Settings, in words: "Accent Fill", not `color.accent.fill`.
+    pub title: &'static str,
     pub token_type: TokenType,
     pub source: TokenSource,
-    #[expect(
-        dead_code,
-        reason = "the token editor in Settings shows it; it comes in a later change"
-    )]
+    /// What it colors or sizes, in a sentence.
     pub summary: &'static str,
+    /// Whether Settings shows it under its section's Advanced fold: true for all but the tokens people change most.
+    pub advanced: bool,
 }
 
-const fn token(key: &'static str, token_type: TokenType, default: &'static str, summary: &'static str) -> Token {
+impl Token {
+    /// The same token, shown in its section rather than under Advanced.
+    const fn basic(self) -> Token {
+        Token {
+            advanced: false,
+            ..self
+        }
+    }
+}
+
+const fn token(
+    key: &'static str,
+    group: TokenGroup,
+    title: &'static str,
+    token_type: TokenType,
+    default: &'static str,
+    summary: &'static str,
+) -> Token {
     Token {
         key,
+        group,
+        title,
         token_type,
         source: TokenSource::Set { default },
         summary,
+        advanced: true,
     }
 }
 
 /// A corner size that follows the style: `corner.<size>` is `corner.chamfer.<size>` or `corner.round.<size>`.
-const fn corner(key: &'static str, chamfer: &'static str, round: &'static str, summary: &'static str) -> Token {
+const fn corner(
+    key: &'static str,
+    group: TokenGroup,
+    title: &'static str,
+    chamfer: &'static str,
+    round: &'static str,
+    summary: &'static str,
+) -> Token {
     Token {
         key,
+        group,
+        title,
         token_type: Length,
         source: TokenSource::ByCornerStyle(PerCornerStyle { chamfer, round }),
         summary,
+        advanced: true,
     }
 }
 
@@ -201,55 +302,80 @@ pub static TOKENS: &[Token] = &[
     // Colors: palettes set them.
     token(
         "color.ink",
+        TokenGroup::SurfacesAndText,
+        "Ink",
         Color,
         "\"#FFFFFF\"",
         "The foreground base: text, lines, and the grid are it at lower opacity.",
     ),
     token(
         "color.surface.base",
+        TokenGroup::SurfacesAndText,
+        "Background",
         Color,
         "\"#272B30\"",
         "The background behind every screen.",
-    ),
+    ).basic(),
     token(
         "color.surface.raised",
+        TokenGroup::SurfacesAndText,
+        "Raised Surface",
         Color,
         "\"lighten({color.surface.base}, 3.5%)\"",
         "A step up from the base: cards, rows, the composer, buttons. Far enough from it to read without an outline.",
-    ),
+    ).basic(),
     token(
         "color.surface.overlay",
+        TokenGroup::SurfacesAndText,
+        "Overlay Surface",
         Color,
         "\"lighten({color.surface.base}, 5.5%)\"",
         "Another step up: the user's messages, dialogs, the command palette.",
-    ),
-    token("color.text.primary", Color, "\"{color.ink} @ 0.92\"", "Main text."),
+    ).basic(),
+    token(
+        "color.text.primary",
+        TokenGroup::SurfacesAndText,
+        "Text",
+        Color,
+        "\"{color.ink} @ 0.92\"",
+        "Main text.",
+    ).basic(),
     token(
         "color.text.secondary",
+        TokenGroup::SurfacesAndText,
+        "Secondary Text",
         Color,
         "\"{color.ink} @ 0.58\"",
         "Secondary text: details, output.",
-    ),
+    ).basic(),
     token(
         "color.text.tertiary",
+        TokenGroup::SurfacesAndText,
+        "Tertiary Text",
         Color,
         "\"{color.ink} @ 0.53\"",
         "Labels, hints, idle and stopped states: still 4.5:1 on every surface.",
     ),
     token(
         "color.border",
+        TokenGroup::SurfacesAndText,
+        "Border",
         Color,
         "\"{color.ink} @ 0.13\"",
         "Hairlines: panel borders and rules.",
     ),
     token(
         "color.separator",
+        TokenGroup::SurfacesAndText,
+        "Separator",
         Color,
         "\"{color.ink} @ 0.07\"",
         "Between rows on a panel (a settings section's): fainter than a border, as the system's lists draw them.",
     ),
     token(
         "color.grid",
+        TokenGroup::SurfacesAndText,
+        "Grid",
         Color,
         "\"{color.ink} @ 0.018\"",
         "The canvas's grid lines.",
@@ -259,108 +385,144 @@ pub static TOKENS: &[Token] = &[
     // base surface, which reads on a bright fill in a dark palette.
     token(
         "color.accent.fg",
+        TokenGroup::RoleColors,
+        "Accent",
         Color,
         "\"#00F0FF\"",
         "The accent: selection, focus, primary actions, a working session.",
-    ),
+    ).basic(),
     token(
         "color.accent.fill",
+        TokenGroup::RoleColors,
+        "Accent Fill",
         Color,
         "\"{color.accent.fg}\"",
         "A filled accent element.",
     ),
     token(
         "color.accent.on-fill",
+        TokenGroup::RoleColors,
+        "Text on Accent Fill",
         Color,
         "\"{color.surface.base}\"",
         "Text and icons on an accent fill.",
     ),
     token(
         "color.success.fg",
+        TokenGroup::RoleColors,
+        "Success",
         Color,
         "\"#4DE08F\"",
         "Done: a tool's result, a finished step, added lines.",
-    ),
+    ).basic(),
     token(
         "color.success.fill",
+        TokenGroup::RoleColors,
+        "Success Fill",
         Color,
         "\"{color.success.fg}\"",
         "A filled success element.",
     ),
     token(
         "color.success.on-fill",
+        TokenGroup::RoleColors,
+        "Text on Success Fill",
         Color,
         "\"{color.surface.base}\"",
         "Text and icons on a success fill.",
     ),
     token(
         "color.info.fg",
+        TokenGroup::RoleColors,
+        "Info",
         Color,
         "\"{color.text.tertiary}\"",
         "Information: an informational notice.",
-    ),
+    ).basic(),
     token(
         "color.info.fill",
+        TokenGroup::RoleColors,
+        "Info Fill",
         Color,
         "\"{color.info.fg}\"",
         "A filled info element.",
     ),
     token(
         "color.info.on-fill",
+        TokenGroup::RoleColors,
+        "Text on Info Fill",
         Color,
         "\"{color.surface.base}\"",
         "Text and icons on an info fill.",
     ),
     token(
         "color.warning.fg",
+        TokenGroup::RoleColors,
+        "Warning",
         Color,
         "\"#FFD60A\"",
         "Needs input, host mode, a connection being retried.",
-    ),
+    ).basic(),
     token(
         "color.warning.fill",
+        TokenGroup::RoleColors,
+        "Warning Fill",
         Color,
         "\"{color.warning.fg}\"",
         "A filled warning element.",
     ),
     token(
         "color.warning.on-fill",
+        TokenGroup::RoleColors,
+        "Text on Warning Fill",
         Color,
         "\"{color.surface.base}\"",
         "Text and icons on a warning fill.",
     ),
     token(
         "color.danger.fg",
+        TokenGroup::RoleColors,
+        "Danger",
         Color,
         "\"#FF4D6E\"",
         "Errors, destructive actions, stopping, removed lines.",
-    ),
+    ).basic(),
     token(
         "color.danger.fill",
+        TokenGroup::RoleColors,
+        "Danger Fill",
         Color,
         "\"#D93556\"",
         "A filled danger element: deeper than the text red, so white on it reads at 4.5:1.",
     ),
     token(
         "color.danger.on-fill",
+        TokenGroup::RoleColors,
+        "Text on Danger Fill",
         Color,
         "\"#FFFFFF\"",
         "Text and icons on a danger fill.",
     ),
     token(
         "color.backdrop",
+        TokenGroup::SurfacesAndText,
+        "Backdrop",
         Color,
         "\"#000000CC\"",
         "Behind the Mac's image viewer, over the whole screen.",
     ),
     token(
         "color.glow",
+        TokenGroup::SurfacesAndText,
+        "Glow",
         Color,
         "\"#FFFFFFCC\"",
         "How much a status dot glows: its alpha is the glow's strength; transparent turns it off.",
     ),
     token(
         "color.scrim",
+        TokenGroup::SurfacesAndText,
+        "Scrim",
         Color,
         "\"#00000059\"",
         "Behind an overlay over the window: the command palette.",
@@ -368,85 +530,146 @@ pub static TOKENS: &[Token] = &[
     // Code: one color per meaning the core tags code with (`code::Meaning`). Plain code is `color.text.primary`. The
     // colors are Draftist's code theme (keywords cyan, functions soft yellow, strings olive, near-text punctuation),
     // with warm beige variables and teal modules.
-    token("color.syntax.keyword", Color, "\"#66D9EF\"", "Code: keywords."),
+    token(
+        "color.syntax.keyword",
+        TokenGroup::CodeColors,
+        "Keywords",
+        Color,
+        "\"#66D9EF\"",
+        "Code: keywords.",
+    ).basic(),
     token(
         "color.syntax.type",
+        TokenGroup::CodeColors,
+        "Types",
         Color,
         "\"#FF79C6\"",
         "Code: types and constructors.",
-    ),
+    ).basic(),
     token(
         "color.syntax.module",
+        TokenGroup::CodeColors,
+        "Modules",
         Color,
         "\"#4EC9B0\"",
         "Code: module and namespace paths.",
     ),
     token(
         "color.syntax.function",
+        TokenGroup::CodeColors,
+        "Functions",
         Color,
         "\"#DCDCAA\"",
         "Code: functions and methods.",
-    ),
+    ).basic(),
     token(
         "color.syntax.variable",
+        TokenGroup::CodeColors,
+        "Variables",
         Color,
         "\"#E6D2B5\"",
         "Code: variables and parameters.",
     ),
     token(
         "color.syntax.property",
+        TokenGroup::CodeColors,
+        "Properties",
         Color,
         "\"#8EC5FF\"",
         "Code: properties, fields, and keys.",
     ),
     token(
         "color.syntax.constant",
+        TokenGroup::CodeColors,
+        "Constants",
         Color,
         "\"#E9889B\"",
         "Code: constants and booleans.",
     ),
     token(
         "color.syntax.number",
+        TokenGroup::CodeColors,
+        "Numbers",
         Color,
         "\"{color.syntax.constant}\"",
         "Code: numbers.",
-    ),
-    token("color.syntax.string", Color, "\"#BDB968\"", "Code: strings."),
+    ).basic(),
+    token(
+        "color.syntax.string",
+        TokenGroup::CodeColors,
+        "Strings",
+        Color,
+        "\"#BDB968\"",
+        "Code: strings.",
+    ).basic(),
     token(
         "color.syntax.escape",
+        TokenGroup::CodeColors,
+        "Escapes",
         Color,
         "\"#FFB37A\"",
         "Code: escape sequences in strings.",
     ),
-    token("color.syntax.comment", Color, "\"#A4A4A4\"", "Code: comments."),
-    token("color.syntax.operator", Color, "\"#C8A7FF\"", "Code: operators."),
+    token(
+        "color.syntax.comment",
+        TokenGroup::CodeColors,
+        "Comments",
+        Color,
+        "\"#A4A4A4\"",
+        "Code: comments.",
+    ).basic(),
+    token(
+        "color.syntax.operator",
+        TokenGroup::CodeColors,
+        "Operators",
+        Color,
+        "\"#C8A7FF\"",
+        "Code: operators.",
+    ),
     token(
         "color.syntax.punctuation",
+        TokenGroup::CodeColors,
+        "Punctuation",
         Color,
         "\"#C5CED8\"",
         "Code: brackets and delimiters.",
     ),
-    token("color.syntax.tag", Color, "\"#FF9DAF\"", "Code: markup tags."),
+    token(
+        "color.syntax.tag",
+        TokenGroup::CodeColors,
+        "Tags",
+        Color,
+        "\"#FF9DAF\"",
+        "Code: markup tags.",
+    ),
     token(
         "color.syntax.attribute",
+        TokenGroup::CodeColors,
+        "Attributes",
         Color,
         "\"#E5CC7A\"",
         "Code: attributes and annotations.",
     ),
     token(
         "color.syntax.label",
+        TokenGroup::CodeColors,
+        "Labels",
         Color,
         "\"{color.syntax.attribute}\"",
         "Code: labels.",
     ),
     token(
         "color.syntax.heading",
+        TokenGroup::CodeColors,
+        "Headings",
         Color,
         "\"{color.syntax.type}\"",
         "Code: Markdown headings.",
     ),
     token(
         "color.syntax.link",
+        TokenGroup::CodeColors,
+        "Links",
         Color,
         "\"{color.syntax.function}\"",
         "Code: Markdown links.",
@@ -454,48 +677,64 @@ pub static TOKENS: &[Token] = &[
     // Type.
     token(
         "font.body.family",
+        TokenGroup::Text,
+        "Text Font",
         FontFamily,
         "[\"system\"]",
         "Content and titles, in order of preference; `system` is the device's font.",
     ),
     token(
         "font.mono.family",
+        TokenGroup::Text,
+        "Code Font",
         FontFamily,
         "[\"system-mono\"]",
         "Labels, data, and tool output; `system-mono` is the device's monospaced font.",
     ),
     token(
         "font.body.size",
+        TokenGroup::Text,
+        "Text Size",
         Length,
         "16",
         "Body text, scaled with Dynamic Type. Most sizes and spacing follow it.",
     ),
     token(
         "font.headline.size",
+        TokenGroup::Text,
+        "Headline Size",
         Length,
         "\"{font.body.size} * 1.0625\"",
         "Headlines: a dialog's title.",
     ),
     token(
         "font.callout.size",
+        TokenGroup::Text,
+        "Callout Size",
         Length,
         "\"{font.body.size} * 0.9375\"",
         "Callouts: a tool's name, a detail.",
     ),
     token(
         "font.footnote.size",
+        TokenGroup::Text,
+        "Footnote Size",
         Length,
         "\"{font.body.size} * 0.8125\"",
         "Footnotes: data, diff lines.",
     ),
     token(
         "font.caption.size",
+        TokenGroup::Text,
+        "Caption Size",
         Length,
         "\"{font.body.size} * 0.75\"",
         "Captions: metadata, buttons, output.",
     ),
     token(
         "font.label.size",
+        TokenGroup::Text,
+        "Label Size",
         Length,
         "\"{font.body.size} * 0.625\"",
         "Small uppercase labels, everywhere: the session list's project headers, a card's place and state, the \
@@ -504,12 +743,16 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "session-list.card.title.size",
+        TokenGroup::Text,
+        "Session Card Title Size",
         Length,
         "\"{font.body.size}\"",
         "A session's name on its card in the session list, and a draft card's first line.",
-    ),
+    ).basic(),
     token(
         "session.widget.text.size",
+        TokenGroup::Text,
+        "Widget Text Size",
         Length,
         "\"{font.body.size} * 0.9375\"",
         "The session's widgets: their rows' and meters' labels (Window, 5-hour, Weekly). Their values, \
@@ -517,20 +760,26 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "conversation.message.text.size",
+        TokenGroup::Text,
+        "Message Text Size",
         Length,
         "\"{font.body.size}\"",
         "A message's text in the conversation, its inline code included; its headings and tables keep their \
          proportion to it.",
-    ),
+    ).basic(),
     token(
         "conversation.code.text.size",
+        TokenGroup::Text,
+        "Code Block Text Size",
         Length,
         "\"{font.body.size} * 0.8125\"",
         "Code in the conversation: a message's code blocks and a tool call's diff. A tool's input and output keep \
          their proportion to it.",
-    ),
+    ).basic(),
     token(
         "menu.row.text.size",
+        TokenGroup::Text,
+        "Menu Text Size",
         Length,
         "\"{font.body.size} * 0.8125\"",
         "A menu's entries: a select's options, a picker's ⌘K actions, the prompt box's model choices. Their second \
@@ -538,19 +787,25 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "settings.text.size",
+        TokenGroup::Text,
+        "Settings Text Size",
         Length,
         "\"{font.body.size}\"",
         "Settings' rows and section list: a setting's title and its control's text. Its descriptions, values, \
          section headers, and the page's title keep their proportion to it.",
-    ),
+    ).basic(),
     token(
         "font.line-spacing",
+        TokenGroup::Text,
+        "Line Spacing",
         Length,
         "\"{font.body.size} * 0.3125\"",
         "Extra space between wrapped lines in the session list and conversations.",
-    ),
+    ).basic(),
     token(
         "font.label.tracking",
+        TokenGroup::Text,
+        "Label Letter Spacing",
         Length,
         "1.6",
         "Letter spacing of small uppercase labels.",
@@ -558,27 +813,56 @@ pub static TOKENS: &[Token] = &[
     // Spacing.
     token(
         "space.base",
+        TokenGroup::SpacingAndLayout,
+        "Base Spacing",
         Length,
         "\"{font.body.size} * 0.25\"",
         "The spacing unit; the scale below follows it.",
+    ).basic(),
+    token(
+        "space.xs",
+        TokenGroup::SpacingAndLayout,
+        "Extra Small Spacing",
+        Length,
+        "\"{space.base}\"",
+        "Extra small spacing.",
     ),
-    token("space.xs", Length, "\"{space.base}\"", "Extra small spacing."),
-    token("space.s", Length, "\"{space.base} * 2\"", "Small spacing."),
+    token(
+        "space.s",
+        TokenGroup::SpacingAndLayout,
+        "Small Spacing",
+        Length,
+        "\"{space.base} * 2\"",
+        "Small spacing.",
+    ),
     token(
         "space.m",
+        TokenGroup::SpacingAndLayout,
+        "Medium Spacing",
         Length,
         "\"{space.base} * 3\"",
         "Medium spacing: inside a panel.",
     ),
     token(
         "space.l",
+        TokenGroup::SpacingAndLayout,
+        "Large Spacing",
         Length,
         "\"{space.base} * 4\"",
         "Large spacing: around a screen's content.",
     ),
-    token("space.xl", Length, "\"{space.base} * 6\"", "Extra large spacing."),
+    token(
+        "space.xl",
+        TokenGroup::SpacingAndLayout,
+        "Extra Large Spacing",
+        Length,
+        "\"{space.base} * 6\"",
+        "Extra large spacing.",
+    ),
     token(
         "space.xxl",
+        TokenGroup::SpacingAndLayout,
+        "Largest Spacing",
         Length,
         "\"{space.base} * 8\"",
         "The largest spacing: onboarding's margins.",
@@ -586,126 +870,201 @@ pub static TOKENS: &[Token] = &[
     // Shape.
     token(
         CORNER_STYLE,
+        TokenGroup::SpacingAndLayout,
+        "Corners",
         Keyword(&CornerStyle::NAMES),
         "\"round\"",
         "How surfaces' corners are drawn: `chamfer` cuts two corners at 45°, `round` rounds all four.",
     ),
     token(
         "corner.round.l",
+        TokenGroup::SpacingAndLayout,
+        "Round Panels",
         Length,
         "5",
         "A panel's corner radius, when corners are round.",
     ),
     token(
         "corner.round.m",
+        TokenGroup::SpacingAndLayout,
+        "Round Overlays",
         Length,
         "5",
         "An overlay's corner radius (the command palette, a picker), when corners are round.",
     ),
     token(
         "corner.round.s",
+        TokenGroup::SpacingAndLayout,
+        "Round Controls",
         Length,
         "5",
         "A control's corner radius (buttons, fields, the composer), when corners are round.",
     ),
     token(
         "corner.chamfer.l",
+        TokenGroup::SpacingAndLayout,
+        "Chamfered Panels",
         Length,
         "9",
         "A panel's corner cut, when corners are chamfered.",
     ),
     token(
         "corner.chamfer.m",
+        TokenGroup::SpacingAndLayout,
+        "Chamfered Overlays",
         Length,
         "8",
         "An overlay's corner cut (the command palette, a picker), when corners are chamfered.",
     ),
     token(
         "corner.chamfer.s",
+        TokenGroup::SpacingAndLayout,
+        "Chamfered Controls",
         Length,
         "6",
         "A control's corner cut (buttons, fields, the composer), when corners are chamfered.",
     ),
     corner(
         "corner.l",
+        TokenGroup::SpacingAndLayout,
+        "Panel Corners",
         "corner.chamfer.l",
         "corner.round.l",
         "A panel's corners in the style in effect: the cut of a chamfer, or the radius.",
     ),
     corner(
         "corner.m",
+        TokenGroup::SpacingAndLayout,
+        "Overlay Corners",
         "corner.chamfer.m",
         "corner.round.m",
         "An overlay's corners in the style in effect.",
     ),
     corner(
         "corner.s",
+        TokenGroup::SpacingAndLayout,
+        "Control Corners",
         "corner.chamfer.s",
         "corner.round.s",
         "A control's corners in the style in effect.",
     ),
-    token("border.width", Length, "1", "Hairline width."),
+    token(
+        "border.width",
+        TokenGroup::SpacingAndLayout,
+        "Border Width",
+        Length,
+        "1",
+        "Hairline width.",
+    ),
     token(
         "marker.width",
+        TokenGroup::SpacingAndLayout,
+        "Marker Width",
         Length,
         "2",
         "The colored bar on a panel's leading edge.",
     ),
-    token("grid.step", Length, "28", "The canvas grid's cell size."),
-    token("grid.line-width", Length, "0.5", "The canvas grid's line width."),
+    token(
+        "grid.step",
+        TokenGroup::SpacingAndLayout,
+        "Grid Step",
+        Length,
+        "28",
+        "The canvas grid's cell size.",
+    ),
+    token(
+        "grid.line-width",
+        TokenGroup::SpacingAndLayout,
+        "Grid Line Width",
+        Length,
+        "0.5",
+        "The canvas grid's line width.",
+    ),
     // Controls.
     token(
         "control.padding.horizontal",
+        TokenGroup::Controls,
+        "Control Horizontal Padding",
         Length,
         "14",
         "Horizontal padding inside a text button.",
-    ),
+    ).basic(),
     token(
         "control.padding.vertical",
+        TokenGroup::Controls,
+        "Control Vertical Padding",
         Length,
         "8",
         "Vertical padding inside a text button.",
-    ),
+    ).basic(),
     token(
         "control.tracking",
+        TokenGroup::Controls,
+        "Control Letter Spacing",
         Length,
         "1.2",
         "Letter spacing of a text button's uppercase title.",
     ),
-    token("control.icon.size", Length, "38", "An icon button's side."),
-    token("control.icon.glyph", Length, "15", "The symbol inside an icon button."),
+    token(
+        "control.icon.size",
+        TokenGroup::Controls,
+        "Icon Button Size",
+        Length,
+        "38",
+        "An icon button's side.",
+    ),
+    token(
+        "control.icon.glyph",
+        TokenGroup::Controls,
+        "Icon Button Symbol Size",
+        Length,
+        "15",
+        "The symbol inside an icon button.",
+    ),
     token(
         "control.icon.weight",
+        TokenGroup::Controls,
+        "Icon Button Symbol Weight",
         Weight,
         "\"semibold\"",
         "The weight of the symbol inside an icon button.",
     ),
     token(
         "control.pressed.opacity",
+        TokenGroup::Controls,
+        "Pressed Opacity",
         Number,
         "0.6",
         "A control's opacity while pressed.",
     ),
     token(
         "control.disabled.opacity",
+        TokenGroup::Controls,
+        "Disabled Opacity",
         Number,
         "0.35",
         "A disabled control's opacity.",
     ),
     token(
         "control.small.padding.horizontal",
+        TokenGroup::Controls,
+        "Small Control Horizontal Padding",
         Length,
         "\"{space.s}\"",
         "Horizontal padding inside a small button.",
     ),
     token(
         "control.small.padding.vertical",
+        TokenGroup::Controls,
+        "Small Control Vertical Padding",
         Length,
         "\"{space.xs}\"",
         "Vertical padding inside a small button.",
     ),
     token(
         "tint.opacity",
+        TokenGroup::Controls,
+        "Tint Opacity",
         Number,
         "0.14",
         "How strongly a role tints a badge's or a banner's background, 0...1.",
@@ -713,104 +1072,147 @@ pub static TOKENS: &[Token] = &[
     // Rows: lists, menus, pickers. Each state is layers: a zero width or a transparent color is off.
     token(
         "row.padding.horizontal",
+        TokenGroup::ListsAndCards,
+        "Row Horizontal Padding",
         Length,
         "\"{space.m}\"",
         "Horizontal padding inside a row.",
-    ),
+    )
+    .basic(),
     token(
         "row.padding.vertical",
+        TokenGroup::ListsAndCards,
+        "Row Vertical Padding",
         Length,
         "\"{space.s}\"",
         "Vertical padding inside a row.",
-    ),
+    )
+    .basic(),
     token(
         "row.radius",
+        TokenGroup::ListsAndCards,
+        "Row Corner Radius",
         Length,
         "\"max({corner.m} - {row.inset}, {corner.m} * 0.5)\"",
         "A row highlight's corners: concentric with its overlay when the gap allows, else half the overlay's.",
     ),
     token(
         "row.inset",
+        TokenGroup::ListsAndCards,
+        "Row Inset",
         Length,
         "\"{space.s}\"",
         "Space between a row's highlight and the edges of its list.",
     ),
     token(
         "row.selected.background",
+        TokenGroup::ComponentColors,
+        "Selected Row Background",
         Color,
         "\"{color.ink} @ 0.08\"",
         "The selected row's background: a neutral wash of the ink.",
-    ),
+    ).basic(),
     token(
         "row.selected.border.color",
+        TokenGroup::ComponentColors,
+        "Selected Row Border",
         Color,
         "\"{color.accent.fg} @ 0\"",
         "The selected row's outline.",
     ),
     token(
         "row.selected.border.width",
+        TokenGroup::ListsAndCards,
+        "Selected Row Border Width",
         Length,
         "0",
         "The selected row's outline width. 0: none.",
     ),
     token(
         "row.selected.indicator.color",
+        TokenGroup::ComponentColors,
+        "Selected Row Indicator",
         Color,
         "\"{color.accent.fg}\"",
         "The bar at the selected row's leading edge.",
     ),
     token(
         "row.selected.indicator.width",
+        TokenGroup::ListsAndCards,
+        "Selected Row Indicator Width",
         Length,
         "0",
         "That bar's width. 0: none.",
     ),
     token(
         "row.selected.text.color",
+        TokenGroup::ComponentColors,
+        "Selected Row Text",
         Color,
         "\"{color.text.primary}\"",
         "The selected row's primary line.",
     ),
     token(
         "row.hover.background",
+        TokenGroup::ComponentColors,
+        "Hovered Row Background",
         Color,
         "\"{color.ink} @ 0.04\"",
         "The background of the row under the pointer.",
-    ),
+    ).basic(),
     token(
         "row.hover.border.color",
+        TokenGroup::ComponentColors,
+        "Hovered Row Border",
         Color,
         "\"{color.accent.fg} @ 0\"",
         "The outline of the row under the pointer.",
     ),
-    token("row.hover.border.width", Length, "0", "That outline's width. 0: none."),
+    token(
+        "row.hover.border.width",
+        TokenGroup::ListsAndCards,
+        "Hovered Row Border Width",
+        Length,
+        "0",
+        "That outline's width. 0: none.",
+    ),
     // Tiles: the session list's cards and the session's widgets, solid surfaces without an outline.
     token(
         "tile.background",
+        TokenGroup::ComponentColors,
+        "Card Background",
         Color,
         "\"lighten({color.surface.base}, 4%)\"",
         "A tile's fill: a session card, a session widget.",
-    ),
+    ).basic(),
     token(
         "tile.selected.background",
+        TokenGroup::ComponentColors,
+        "Selected Card Background",
         Color,
         "\"lighten({color.surface.base}, 8%)\"",
         "The selected tile's fill.",
     ),
     token(
         "tile.selected.indicator.color",
+        TokenGroup::ComponentColors,
+        "Selected Card Indicator",
         Color,
         "\"{color.accent.fg}\"",
         "The bar at the selected tile's leading edge: its only accent.",
     ),
     token(
         "tile.selected.indicator.width",
+        TokenGroup::ListsAndCards,
+        "Selected Card Indicator Width",
         Length,
         "\"{marker.width}\"",
         "That bar's width: the session list's project marker's, so the selected card's bar lines up with it.",
     ),
     token(
         "meter.normal.color",
+        TokenGroup::ComponentColors,
+        "Meter",
         Color,
         "\"{color.ink} @ 0.3\"",
         "A widget meter's bar while its value is in no warning or danger zone: neutral and quieter than its \
@@ -818,6 +1220,8 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "tile.nested.background",
+        TokenGroup::ComponentColors,
+        "Nested Card Background",
         Color,
         "\"lighten({color.surface.base}, 1.5%)\"",
         "A parent's tile in the session list, holding its children's cards: a step deeper than a card.",
@@ -825,18 +1229,24 @@ pub static TOKENS: &[Token] = &[
     // Text fields.
     token(
         "field.background",
+        TokenGroup::ComponentColors,
+        "Field Background",
         Color,
         "\"lighten({color.surface.base}, 3.5%)\"",
         "A text field's background on the page: a step from it, so the field reads by its fill (the search above a list).",
-    ),
+    ).basic(),
     token(
         "field.raised.background",
+        TokenGroup::ComponentColors,
+        "Field Background on Panel",
         Color,
         "\"darken({color.surface.raised}, 4%)\"",
         "A text field's background on a raised panel (a settings row): a step under the panel, so it reads as sunk in.",
     ),
     token(
         "field.border.color",
+        TokenGroup::ComponentColors,
+        "Field Border",
         Color,
         "\"{field.background}\"",
         "A text field's outline at rest: its own fill by default, so it shows none; set a color to draw one. On a raised \
@@ -844,36 +1254,48 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "field.raised.border.color",
+        TokenGroup::ComponentColors,
+        "Field Border on Panel",
         Color,
         "\"{field.raised.background}\"",
         "A text field's outline at rest on a raised panel: its own fill by default, so it shows none.",
     ),
     token(
         "field.focused.border.color",
+        TokenGroup::ComponentColors,
+        "Focused Field Border",
         Color,
         "\"{color.accent.fg} @ 0.7\"",
         "A focused text field's outline: its focus ring.",
     ),
     token(
         "field.focused.border.width",
+        TokenGroup::Controls,
+        "Focused Field Border Width",
         Length,
         "\"{border.width}\"",
         "The focus ring's width.",
     ),
     token(
         "field.placeholder.color",
+        TokenGroup::ComponentColors,
+        "Placeholder",
         Color,
         "\"{color.text.tertiary}\"",
         "A text field's placeholder.",
     ),
     token(
         "field.padding.horizontal",
+        TokenGroup::Controls,
+        "Field Horizontal Padding",
         Length,
         "\"{space.s} * 1.25\"",
         "Horizontal padding inside a text field.",
     ),
     token(
         "field.padding.vertical",
+        TokenGroup::Controls,
+        "Field Vertical Padding",
         Length,
         "\"{space.s}\"",
         "Vertical padding inside a text field.",
@@ -881,12 +1303,16 @@ pub static TOKENS: &[Token] = &[
     // Keycaps: a shortcut's keys.
     token(
         "keycap.background",
+        TokenGroup::ComponentColors,
+        "Keycap Background",
         Color,
         "\"lighten({color.surface.raised}, 3%)\"",
         "A keycap's fill: a step over the raised surface, so it reads in a field and on a panel, without an outline.",
     ),
     token(
         "keycap.overlay.background",
+        TokenGroup::ComponentColors,
+        "Keycap Background in Overlay",
         Color,
         "\"{color.ink} @ 0.09\"",
         "A keycap's fill on an overlay (a picker's footer, a menu, the command palette): a tint of the foreground over \
@@ -894,18 +1320,24 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "keycap.border.color",
+        TokenGroup::ComponentColors,
+        "Keycap Border",
         Color,
         "\"{keycap.background}\"",
         "A keycap's outline: its own fill by default, so it shows none; set a color to draw one.",
     ),
     token(
         "keycap.text.color",
+        TokenGroup::ComponentColors,
+        "Keycap Text",
         Color,
         "\"{color.text.tertiary}\"",
         "A keycap's symbol on a page or a panel.",
     ),
     token(
         "keycap.overlay.text.color",
+        TokenGroup::ComponentColors,
+        "Keycap Text in Overlay",
         Color,
         "\"{color.text.secondary}\"",
         "A keycap's symbol on an overlay, where the surface under it is lighter: a step brighter, so it stays readable.",
@@ -913,6 +1345,8 @@ pub static TOKENS: &[Token] = &[
     // Sections: a settings section's panel of rows.
     token(
         "section.border.color",
+        TokenGroup::ComponentColors,
+        "Section Border",
         Color,
         "\"{color.surface.raised}\"",
         "A section panel's outline where it steps up from the page: the panel's own fill by default, so it shows none \
@@ -920,6 +1354,8 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "keycap.padding.horizontal",
+        TokenGroup::Controls,
+        "Keycap Padding",
         Length,
         "\"{space.xs}\"",
         "Horizontal padding inside a keycap.",
@@ -927,33 +1363,64 @@ pub static TOKENS: &[Token] = &[
     // Toggles and segmented controls.
     token(
         "toggle.off.background",
+        TokenGroup::ComponentColors,
+        "Toggle Off",
         Color,
         "\"{color.ink} @ 0.18\"",
         "A toggle's track while off.",
     ),
     token(
         "toggle.on.background",
+        TokenGroup::ComponentColors,
+        "Toggle On",
         Color,
         "\"{color.accent.fill}\"",
         "A toggle's track while on.",
     ),
-    token("toggle.knob.color", Color, "\"#FFFFFF\"", "A toggle's knob."),
-    token("toggle.width", Length, "34", "A toggle's width."),
-    token("toggle.height", Length, "20", "A toggle's height."),
+    token(
+        "toggle.knob.color",
+        TokenGroup::ComponentColors,
+        "Toggle Knob",
+        Color,
+        "\"#FFFFFF\"",
+        "A toggle's knob.",
+    ),
+    token(
+        "toggle.width",
+        TokenGroup::Controls,
+        "Toggle Width",
+        Length,
+        "34",
+        "A toggle's width.",
+    ),
+    token(
+        "toggle.height",
+        TokenGroup::Controls,
+        "Toggle Height",
+        Length,
+        "20",
+        "A toggle's height.",
+    ),
     token(
         "segmented.background",
+        TokenGroup::ComponentColors,
+        "Segmented Control Background",
         Color,
         "\"{color.surface.base}\"",
         "A segmented control's track.",
     ),
     token(
         "segmented.selected.background",
+        TokenGroup::ComponentColors,
+        "Selected Segment Background",
         Color,
         "\"{color.surface.overlay}\"",
         "The chosen segment.",
     ),
     token(
         "segmented.selected.text.color",
+        TokenGroup::ComponentColors,
+        "Selected Segment Text",
         Color,
         "\"{color.text.primary}\"",
         "The chosen segment's title.",
@@ -961,18 +1428,24 @@ pub static TOKENS: &[Token] = &[
     // Overlays and toasts.
     token(
         "overlay.width",
+        TokenGroup::OverlaysAndMenus,
+        "Overlay Width",
         Length,
         "\"{font.body.size} * 36\"",
         "An overlay's width: the command palette, a picker.",
-    ),
+    ).basic(),
     token(
         "overlay.background",
+        TokenGroup::ComponentColors,
+        "Overlay Background",
         Color,
         "\"{color.surface.overlay}\"",
         "The command palette's and a picker's background.",
     ),
     token(
         "overlay.border.color",
+        TokenGroup::ComponentColors,
+        "Overlay Border",
         Color,
         "\"{overlay.background}\"",
         "The command palette's and a picker's outline: its own fill by default, so it shows none; set a color to draw \
@@ -980,12 +1453,17 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "menu.background",
+        TokenGroup::ComponentColors,
+        "Menu Background",
         Color,
         "\"lighten({color.surface.overlay}, 4%)\"",
         "A menu's background: a step above the picker it opens over, so its edges show.",
-    ),
+    )
+    .basic(),
     token(
         "menu.border.color",
+        TokenGroup::ComponentColors,
+        "Menu Border",
         Color,
         "\"{menu.background}\"",
         "A menu's and a floating bubble's outline (a select's options, the shortcut recorder): its own fill by \
@@ -993,102 +1471,136 @@ pub static TOKENS: &[Token] = &[
     ),
     token(
         "tooltip.background",
+        TokenGroup::ComponentColors,
+        "Tooltip Background",
         Color,
         "\"{menu.background}\"",
         "A tooltip's fill: the menus' surface. A tooltip has no outline; its shadow sets it off.",
     ),
     token(
         "tooltip.shadow.color",
+        TokenGroup::ComponentColors,
+        "Tooltip Shadow",
         Color,
         "\"#00000073\"",
         "A tooltip's shadow: its alpha is the shadow's strength; transparent turns it off.",
     ),
     token(
         "tooltip.shadow.radius",
+        TokenGroup::OverlaysAndMenus,
+        "Tooltip Shadow Spread",
         Length,
         "\"{font.body.size} * 0.75\"",
         "How far a tooltip's shadow spreads.",
     ),
     token(
         "tooltip.shadow.y",
+        TokenGroup::OverlaysAndMenus,
+        "Tooltip Shadow Offset",
         Length,
         "\"{font.body.size} * 0.25\"",
         "How far down a tooltip's shadow falls.",
     ),
     token(
         "picker.rows.min",
+        TokenGroup::OverlaysAndMenus,
+        "Picker Minimum Rows",
         Number,
         "3",
         "A picker's list is at least this many rows tall, so a short list doesn't jump as it narrows.",
     ),
     token(
         "picker.height",
+        TokenGroup::OverlaysAndMenus,
+        "Picker Height",
         Number,
         "0.9",
         "A picker grows with its rows up to this share of the window's height, its offset from the top included; past it, its list scrolls.",
     ),
     token(
         "menu.rows.max",
+        TokenGroup::OverlaysAndMenus,
+        "Menu Maximum Rows",
         Number,
         "8",
         "A menu grows with its entries up to this many; past it, it scrolls.",
-    ),
+    ).basic(),
     token(
         "menu.width.min",
+        TokenGroup::OverlaysAndMenus,
+        "Menu Minimum Width",
         Length,
         "\"{font.body.size} * 20\"",
         "A picker's menu (⌘K, ⇧⌘K) is at least this wide.",
     ),
     token(
         "menu.width.max",
+        TokenGroup::OverlaysAndMenus,
+        "Menu Maximum Width",
         Length,
         "\"{font.body.size} * 30\"",
         "A picker's menu grows with its widest entry up to this width; past it, entries are cut short.",
     ),
     token(
         "prompt.lines.max",
+        TokenGroup::PromptAndMessages,
+        "Prompt Maximum Lines",
         Number,
         "10",
         "A prompt box's text grows with its lines up to this many; past it, it scrolls.",
-    ),
+    ).basic(),
     token(
         "prompt.border.color",
+        TokenGroup::ComponentColors,
+        "Prompt Border",
         Color,
         "\"{color.ink} @ 0.18\"",
         "A prompt box's outline, focused or not: neutral, so the box doesn't compete with what's selected.",
     ),
     token(
         "prompt.padding",
+        TokenGroup::PromptAndMessages,
+        "Prompt Padding",
         Length,
         "\"{space.s}\"",
         "Inside a prompt box: around its images, text, and controls.",
     ),
     token(
         "prompt.gap",
+        TokenGroup::PromptAndMessages,
+        "Prompt Gap",
         Length,
         "\"{space.m}\"",
         "Between a prompt box's images, its text, and its controls.",
     ),
     token(
         "prompt.image.size",
+        TokenGroup::PromptAndMessages,
+        "Prompt Image Size",
         Length,
         "\"{font.body.size} * 5\"",
         "A prompt box's image thumbnails' side.",
     ),
     token(
         "prompt.control.height",
+        TokenGroup::PromptAndMessages,
+        "Prompt Control Height",
         Length,
         "28",
         "The height of every control in a prompt box's buttons row: its selects and its buttons alike.",
     ),
     token(
         "prompt.control.background",
+        TokenGroup::ComponentColors,
+        "Prompt Control Background",
         Color,
         "\"{color.ink} @ 0.06\"",
         "A prompt box's controls' background: neutral and muted.",
     ),
     token(
         "prompt.control.text",
+        TokenGroup::ComponentColors,
+        "Prompt Control Text",
         Color,
         "\"{color.text.secondary}\"",
         "A prompt box's controls' text and symbols.",
@@ -1096,24 +1608,32 @@ pub static TOKENS: &[Token] = &[
     // Queued messages: the user's messages waiting for the agent, drawn as pending, not as sent.
     token(
         "queued.border.color",
+        TokenGroup::ComponentColors,
+        "Queued Message Border",
         Color,
         "\"{color.ink} @ 0.24\"",
         "A queued message's dashed outline.",
     ),
     token(
         "queued.border.dash",
+        TokenGroup::PromptAndMessages,
+        "Queued Message Dash",
         Length,
         "4",
         "The length of a queued message's outline's dashes, and of the gaps between them.",
     ),
     token(
         "queued.text.color",
+        TokenGroup::ComponentColors,
+        "Queued Message Text",
         Color,
         "\"{color.text.secondary}\"",
         "A queued message's text: dimmer than a sent one's.",
     ),
     token(
         "queued.paused.color",
+        TokenGroup::ComponentColors,
+        "Paused Queue Divider",
         Color,
         "\"{color.warning.fg}\"",
         "The queue's divider after an abort, while what waits is kept.",
@@ -1121,36 +1641,48 @@ pub static TOKENS: &[Token] = &[
     // Markdown in messages.
     token(
         "markdown.code.background",
+        TokenGroup::ComponentColors,
+        "Inline Code Background",
         Color,
         "\"{color.ink} @ 0.12\"",
         "Inline code's fill: a wash of the ink, so it stands out on every surface and a selection shows through it.",
-    ),
+    ).basic(),
     token(
         "layout.panel.width",
+        TokenGroup::SpacingAndLayout,
+        "Side Panel Width",
         Length,
         "\"{font.body.size} * 20\"",
         "The side panel beside a session's conversation column, which holds the session's widgets.",
     ),
     token(
         "layout.column.min.width",
+        TokenGroup::SpacingAndLayout,
+        "Conversation Minimum Width",
         Length,
         "\"{font.body.size} * 25\"",
         "The narrowest the conversation column gets beside the side panel; narrower, the panel isn't shown.",
-    ),
+    ).basic(),
     token(
         "overlay.offset",
+        TokenGroup::OverlaysAndMenus,
+        "Overlay Offset",
         Length,
         "\"{space.xxl} * 2.5\"",
         "How far below the window's top an overlay sits.",
     ),
     token(
         "panel.padding",
+        TokenGroup::SpacingAndLayout,
+        "Floating Panel Padding",
         Length,
         "\"{space.base} * 5\"",
         "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
     ),
     token(
         "toast.duration",
+        TokenGroup::OverlaysAndMenus,
+        "Toast Duration",
         Number,
         "2.4",
         "Seconds a toast stays before it fades.",
@@ -1160,4 +1692,38 @@ pub static TOKENS: &[Token] = &[
 /// The token named `key`.
 pub fn token_named(key: &str) -> Option<&'static Token> {
     TOKENS.iter().find(|token| token.key == key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A color section holds colors only, and every other section none: Settings shows the color sections from the
+    /// palette it's showing, after the rest.
+    #[test]
+    fn colors_have_their_own_sections() {
+        for token in TOKENS {
+            assert_eq!(
+                token.group.colors(),
+                token.token_type.in_palette(),
+                "{} is in {}",
+                token.key,
+                token.group.title()
+            );
+            assert!(TokenGroup::ORDER.contains(&token.group));
+        }
+    }
+
+    /// Settings names every token by its title: none is empty, and no two read the same.
+    #[test]
+    fn every_token_has_its_own_title() {
+        let mut seen = std::collections::BTreeMap::new();
+        for token in TOKENS {
+            assert!(!token.title.trim().is_empty(), "{} has no title", token.key);
+            assert!(!token.summary.trim().is_empty(), "{} has no summary", token.key);
+            if let Some(other) = seen.insert(token.title, token.key) {
+                panic!("{} and {other} are both titled {:?}", token.key, token.title);
+            }
+        }
+    }
 }

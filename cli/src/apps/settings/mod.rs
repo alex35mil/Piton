@@ -2,8 +2,11 @@
 //! each key, which file it lives in (its scope), its type, whether a change applies to the next launch or needs a
 //! restart, whether the apps may change it, and where Settings shows it: its section, subsection, and title. Reads and
 //! writes go through [`crate::config`]; this module only describes the list. A value the files merge entry by entry (a
-//! map, the presets, `workers.skip`) is listed and changed one entry at a time: [`entries`].
+//! map, the presets, `workers.skip`) is listed and changed one entry at a time: [`entries`]. The user's theme token
+//! overrides aren't catalog entries: each is a client setting of its own, keyed by where it applies and its token
+//! ([`customization`]).
 
+mod customization;
 mod entries;
 
 use std::collections::BTreeMap;
@@ -12,8 +15,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 #[cfg(test)]
+pub use self::customization::{list as customizations, tokens as theme_tokens};
+#[cfg(test)]
 pub use self::entries::{EffectiveOption, OptionSource, Overridden};
-pub use self::entries::{EntryEdit, EntryInfo, EntryRequest, validate_entry, write_entry};
+pub use self::{
+    customization::{CustomizationError, CustomizationInfo, TokenInfo},
+    entries::{EntryEdit, EntryInfo, EntryRequest, validate_entry, write_entry},
+};
 use crate::config::{
     Choice, DaemonConfig, Device, DeviceSection, EditError, GlobalConfig, KeyChange, ListChoice, Paths, PerDevice,
     Placement, Resolved, Scope, Sharing,
@@ -71,6 +79,12 @@ pub enum ValueType {
     SessionWidgets {
         names: &'static [&'static str],
     },
+    /// A theme token's value (a customization): `token` names its type, which decides the control (a color, a number,
+    /// a font, a keyword).
+    Token {
+        #[serde(rename = "token_type", serialize_with = "customization::token_type")]
+        token: crate::config::TokenType,
+    },
 }
 
 /// How the global pair (`config.toml` and `config.local.toml`) combines a list.
@@ -96,7 +110,8 @@ impl ValueType {
             | ValueType::Integer { .. }
             | ValueType::Duration { .. }
             | ValueType::Choice { .. }
-            | ValueType::SessionWidgets { .. } => None,
+            | ValueType::SessionWidgets { .. }
+            | ValueType::Token { .. } => None,
         }
     }
 }
@@ -289,7 +304,8 @@ fn caption(entries: &[&CatalogEntry]) -> String {
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
                 | ValueType::ChoiceList { .. }
-                | ValueType::SessionWidgets { .. } => &key.parts()[..key.parts().len() - 1],
+                | ValueType::SessionWidgets { .. }
+                | ValueType::Token { .. } => &key.parts()[..key.parts().len() - 1],
             };
             Some(match shared {
                 None => table.to_vec(),
@@ -445,6 +461,13 @@ const CORNER: ValueType = ValueType::Integer {
     step: 1,
     unit: Some("pt"),
 };
+/// The base text size, in points.
+const TEXT_POINTS: ValueType = ValueType::Integer {
+    min: 10,
+    max: 24,
+    step: 1,
+    unit: Some("pt"),
+};
 /// The conversation column's width: the file's check (`ColumnWidth::RANGE`).
 const COLUMN_WIDTH: ValueType = ValueType::Integer {
     min: *crate::config::ColumnWidth::RANGE.start() as i64,
@@ -543,6 +566,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     // The user's fonts: overrides of the font tokens for every theme.
     client(TEXT_FONT, at(Theme, "Fonts"), "Text Font", Text),
     client(CODE_FONT, at(Theme, "Fonts"), "Code Font", Text),
+    client(TEXT_SIZE, at(Theme, "Fonts"), "Text Size", TEXT_POINTS).described("Most text sizes and spacing follow it"),
     // The corner style and each style's sizes: overrides of the shape tokens for every theme. Unset: the theme's.
     client(
         CORNER_STYLE,
@@ -914,6 +938,8 @@ pub static CATALOG: &[CatalogEntry] = &[
 pub const TEXT_FONT: &str = "appearance.tokens.\"font.body.family\"";
 /// The code font override's key.
 pub const CODE_FONT: &str = "appearance.tokens.\"font.mono.family\"";
+/// The text size override's key: the base size the others derive from.
+pub const TEXT_SIZE: &str = "appearance.tokens.\"font.body.size\"";
 /// The corner style override's key.
 pub const CORNER_STYLE: &str = "appearance.tokens.\"shape.corner\"";
 /// Each corner style's size overrides' keys: a control's, an overlay's, a panel's.
@@ -957,7 +983,8 @@ pub fn catalog_entry(scope: Scope, key: &str) -> Option<&'static CatalogEntry> {
 /// One setting as the apps see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingInfo {
-    pub key: &'static str,
+    /// The key as written in its file.
+    pub key: String,
     pub scope: Scope,
     /// The value in effect: the file's (for a client setting, on the connection's device), else the default.
     pub value: Value,
@@ -1142,10 +1169,16 @@ impl Snapshot {
             Ok(theme) => contrast_warnings(theme),
             Err(_) => Vec::new(),
         };
+        let customizations = match &resolved {
+            Ok(theme) => customization::list(&self.appearance, theme, device),
+            Err(_) => Vec::new(),
+        };
         ThemeState {
             resolved,
             contrast,
             themes: self.themes.summaries(),
+            tokens: customization::tokens(),
+            customizations,
         }
     }
 
@@ -1178,7 +1211,7 @@ impl Snapshot {
                     },
                 };
                 SettingInfo {
-                    key: entry.key,
+                    key: entry.key.into(),
                     scope: entry.scope,
                     location,
                     value_type: entry.value_type,
@@ -1205,6 +1238,11 @@ pub struct ThemeState {
     pub contrast: Vec<String>,
     /// Every theme, for the selects.
     pub themes: Vec<crate::config::ThemeSummary>,
+    /// Every token the user can set, for Settings' token sections: its name, section, Advanced flag, and type.
+    pub tokens: Vec<TokenInfo>,
+    /// The overrides in effect on the connection's device: every theme's, the theme in use's own, and its palettes in
+    /// use's colors, each with where it applies.
+    pub customizations: Vec<CustomizationInfo>,
 }
 
 /// One line per pair a palette of `theme` falls short on, naming the palette (each once when light and dark share one).
@@ -1349,19 +1387,21 @@ pub enum SetError {
     #[error("unknown setting {key:?} in {scope:?}")]
     Unknown { scope: Scope, key: String },
     #[error("{key} can't be changed from the apps")]
-    NotEditable { key: &'static str },
+    NotEditable { key: String },
     #[error("{key}: expected {expected}")]
-    WrongType { key: &'static str, expected: &'static str },
+    WrongType { key: String, expected: &'static str },
     #[error("{key} has no Local choice: a client setting is set per device section")]
-    NoLocal { key: &'static str },
+    NoLocal { key: String },
     #[error("{key} is a client setting: say which device section to set")]
-    NoSection { key: &'static str },
+    NoSection { key: String },
     #[error("{key} isn't a client setting: it has no device sections")]
-    NotPerDevice { key: &'static str },
+    NotPerDevice { key: String },
     #[error("{key} is changed one entry at a time, in the file that holds it")]
-    PerEntry { key: &'static str },
+    PerEntry { key: String },
     #[error("{key} is set whole: it has no entries")]
-    Whole { key: &'static str },
+    Whole { key: String },
+    #[error("{0}")]
+    Customization(#[from] CustomizationError),
     #[error(transparent)]
     Edit(#[from] EditError),
     #[error(transparent)]
@@ -1372,7 +1412,8 @@ pub enum SetError {
 #[derive(Debug)]
 pub struct Change {
     pub scope: Scope,
-    pub key: &'static str,
+    /// The key as written in its file: a catalog entry's, or a customization's (built from its target and token).
+    pub key: String,
     /// The new value; `None` returns it to the default (for a client setting, removes the section).
     pub value: Option<Value>,
     pub target: Target,
@@ -1400,18 +1441,21 @@ pub struct Destination {
 /// it), and the destination fits the scope: `local` only for a host or project setting, a `section` always and only
 /// for a client one.
 pub fn validate(scope: Scope, key: &str, value: &Value, destination: Destination) -> Result<Change, SetError> {
+    if let (Scope::Client, Some(customization)) = (scope, customization::Customization::of_key(key)) {
+        return customization::validate(customization?, value, destination);
+    }
     let entry = catalog_entry(scope, key).ok_or_else(|| SetError::Unknown {
         scope,
         key: key.to_string(),
     })?;
     if !entry.editable {
-        return Err(SetError::NotEditable { key: entry.key });
+        return Err(SetError::NotEditable { key: entry.key.into() });
     }
     let value = match (value, entry.value_type.shape()) {
         (Value::Null, _) => None,
         // A whole value would put both files' entries in one: each entry is changed in its own file.
         (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_), Some(_)) => {
-            return Err(SetError::PerEntry { key: entry.key });
+            return Err(SetError::PerEntry { key: entry.key.into() });
         }
         (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_), None) => {
             Some(check_type(entry, value)?)
@@ -1422,12 +1466,12 @@ pub fn validate(scope: Scope, key: &str, value: &Value, destination: Destination
         (Scope::Host | Scope::Project, None, None) if entry.value_type.shape().is_some() => {
             Target::File(Placement::Move(Sharing::Shared))
         }
-        (Scope::Host | Scope::Project, _, Some(_)) => return Err(SetError::NotPerDevice { key: entry.key }),
+        (Scope::Host | Scope::Project, _, Some(_)) => return Err(SetError::NotPerDevice { key: entry.key.into() }),
         (Scope::Host | Scope::Project, None, None) => Target::File(Placement::Current),
         (Scope::Host | Scope::Project, Some(true), None) => Target::File(Placement::Move(Sharing::Local)),
         (Scope::Host | Scope::Project, Some(false), None) => Target::File(Placement::Move(Sharing::Shared)),
-        (Scope::Client, Some(_), _) => return Err(SetError::NoLocal { key: entry.key }),
-        (Scope::Client, None, None) => return Err(SetError::NoSection { key: entry.key }),
+        (Scope::Client, Some(_), _) => return Err(SetError::NoLocal { key: entry.key.into() }),
+        (Scope::Client, None, None) => return Err(SetError::NoSection { key: entry.key.into() }),
         (Scope::Client, None, Some(section)) => Target::Section {
             section,
             device: destination.device,
@@ -1435,7 +1479,7 @@ pub fn validate(scope: Scope, key: &str, value: &Value, destination: Destination
     };
     Ok(Change {
         scope,
-        key: entry.key,
+        key: entry.key.into(),
         value,
         target,
     })
@@ -1482,13 +1526,15 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
         ),
         // Changed one entry at a time (`entries::check`); `validate` refuses a whole value first.
         ValueType::ChoiceList { .. } | ValueType::Map { .. } => {
-            return Err(SetError::PerEntry { key: entry.key });
+            return Err(SetError::PerEntry { key: entry.key.into() });
         }
+        // A customization isn't a catalog entry: `customization::validate` checks its value.
+        ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
         ValueType::SessionWidgets { .. } => {
             return <crate::config::SessionWidgets as serde::Deserialize>::deserialize(value)
                 .map(|widgets| file_value(&widgets))
                 .map_err(|_| SetError::WrongType {
-                    key: entry.key,
+                    key: entry.key.into(),
                     expected: "a list of widgets, each its name or a table with its name and options, each once",
                 });
         }
@@ -1496,7 +1542,7 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
     match ok {
         true => Ok(value.clone()),
         false => Err(SetError::WrongType {
-            key: entry.key,
+            key: entry.key.into(),
             expected,
         }),
     }
@@ -1505,7 +1551,7 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
 /// Writes a change to its global file. A client setting's section change rewrites the setting's whole value from the
 /// file's current one.
 pub fn write(paths: &Paths, change: &Change) -> Result<(), SetError> {
-    let key = catalog_key(change.key);
+    let key = catalog_key(&change.key);
     match change.target {
         Target::File(placement) => {
             let edit = KeyChange {
@@ -1516,7 +1562,7 @@ pub fn write(paths: &Paths, change: &Change) -> Result<(), SetError> {
         }
         Target::Section { section, device } => {
             let file = crate::config::client(paths).map_err(EditError::from)?;
-            let current = lookup(&file_value(&file), change.key).and_then(per_device);
+            let current = lookup(&file_value(&file), &change.key).and_then(per_device);
             let value =
                 PerDevice::with_section(current, section, change.value.clone(), device).map(|value| file_value(&value));
             crate::config::set_global(paths, Scope::Client, &KeyChange { key, value }, Placement::Current)?;
@@ -1705,6 +1751,7 @@ mod tests {
             let sample = match entry.value_type {
                 ValueType::ChoiceList { choices } => json!([choices[0].choice.name]),
                 ValueType::SessionWidgets { names } => json!([{ "name": names[0], "extended": true }, names[1]]),
+                ValueType::Token { .. } => panic!("{}: a customization isn't a catalog entry", entry.key),
                 // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
                 Bool => {
                     let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
@@ -1794,7 +1841,7 @@ mod tests {
             };
             let change = Change {
                 scope: entry.scope,
-                key: entry.key,
+                key: entry.key.into(),
                 value: Some(sample.clone()),
                 target,
             };
@@ -2247,10 +2294,9 @@ mod tests {
         .unwrap();
         let theme = Snapshot::new(&paths, &no_tools()).theme(Device::Mac).resolved.unwrap();
         assert_eq!(theme.tokens["corner.l"], number(12.0));
-        assert!(matches!(
-            validate(Scope::Client, "appearance.tokens.\"corner.l\"", &json!(3), every),
-            Err(SetError::Unknown { .. })
-        ));
+        // A size that follows the style can't be set: it's a token, so the refusal says why.
+        let refused = validate(Scope::Client, "appearance.tokens.\"corner.l\"", &json!(3), every).unwrap_err();
+        assert!(refused.to_string().contains("follows shape.corner"), "{refused}");
         assert!(matches!(
             validate(Scope::Client, CORNER_STYLE, &json!("rund"), every),
             Err(SetError::WrongType { .. })

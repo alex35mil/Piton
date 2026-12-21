@@ -149,6 +149,11 @@ struct Theme: Equatable {
         colors.color(key)
     }
 
+    /// Whether the palette in use has `key`: a token the host sends, rather than one it doesn't know.
+    func hasColor(_ key: String) -> Bool {
+        palette.colors[key] != nil
+    }
+
     /// The same color as AppKit's or UIKit's, adapting the same way: what a native text view draws with.
     func platformColor(_ key: String) -> PlatformColor {
         colors.platform(key)
@@ -337,43 +342,6 @@ extension SessionState {
 }
 
 // MARK: Typography
-
-/// A font the user chose: the system's, or an installed (or, on the phone, imported) family. A client preference: set
-/// through the host (its config.client.toml, per device section) or on this device only.
-public enum FontChoice: Hashable, Sendable, RawRepresentable {
-    case system
-    case family(String)
-
-    /// A preference value: a family name, or nil for the system font.
-    init(preference: String?) {
-        self = preference.map(FontChoice.family) ?? .system
-    }
-
-    /// As a preference value.
-    var preference: String? {
-        switch self {
-        case .system: nil
-        case .family(let name): name
-        }
-    }
-
-    public init?(rawValue: String) {
-        if rawValue == "system" {
-            self = .system
-        } else if rawValue.hasPrefix("family:"), rawValue.count > "family:".count {
-            self = .family(String(rawValue.dropFirst("family:".count)))
-        } else {
-            return nil
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .system: "system"
-        case .family(let name): "family:\(name)"
-        }
-    }
-}
 
 /// The sizes the UI draws text at, each tied to a Dynamic Type style so it scales with the system setting: the text
 /// styles every screen shares, small uppercase labels (`label`, also a role), and the roles: a kind of text on one
@@ -639,16 +607,15 @@ private struct ForcedAppearance: ViewModifier {
 }
 
 /// Applies the theme to a whole scene: the host's resolved theme (or this device's cached one), with the palette for
-/// the system's appearance, this device's own font choices over the theme's, and the system controls drawn to match.
-/// Settings forms keep the system's type; conversation views opt into the reading type with `readingType()`.
+/// the system's appearance (the user's fonts are in it: the host resolved them), and the system controls drawn to
+/// match. Conversation views opt into the reading type with `readingType()`.
 struct PitonTheme: ViewModifier {
     let resolved: ResolvedTheme?
-    @State private var fonts = FontPreferences()
     /// The system's appearance, not this window's: the window is forced to the palette's (below).
     @State private var system = SystemAppearance.shared
 
     func body(content: Content) -> some View {
-        let theme = Theme(withDeviceFonts(resolved ?? Theme.builtIn), appearance: system.appearance)
+        let theme = Theme(resolved ?? Theme.builtIn, appearance: system.appearance)
         content
             .environment(\.theme, theme)
             .environment(\.typography, theme.typography)
@@ -656,18 +623,6 @@ struct PitonTheme: ViewModifier {
             .modifier(ForcedAppearance(appearance: theme.palette.appearance))
     }
 
-    /// A font this device keeps for itself replaces the theme's family; the host's choices already did on the host.
-    private func withDeviceFonts(_ resolved: ResolvedTheme) -> ResolvedTheme {
-        var tokens = resolved.tokens
-        for (preference, key) in [(ClientPreference.textFont, "font.body.family"), (.codeFont, "font.mono.family")] {
-            if case .thisDevice(let family) = fonts.source(preference) {
-                tokens[key] = .families([family ?? (preference == .codeFont ? "system-mono" : "system")])
-            }
-        }
-        return ResolvedTheme(
-            theme: resolved.theme, name: resolved.name, mode: resolved.mode, tokens: tokens, light: resolved.light,
-            dark: resolved.dark)
-    }
 }
 
 struct ReadingType: ViewModifier {
@@ -693,8 +648,8 @@ extension View {
     /// already transparent over the grid, and forcing a bar background there hid the large navigation title.
     func canvasBars() -> some View { modifier(CanvasBars()) }
 
-    /// A Form or List on the theme's canvas instead of the system's grouped background (black on iOS in dark). Its rows
-    /// keep theirs: `PitonForm` and `PitonList` set both, and are what views use.
+    /// A List on the theme's canvas instead of the system's grouped background (black on iOS in dark). Its rows keep
+    /// theirs: `PitonList` sets both, and is what views use.
     func themedForm() -> some View { modifier(ThemedForm()) }
 }
 

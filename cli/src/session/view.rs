@@ -4299,8 +4299,8 @@ mod tests {
                             SettingOverridden, SettingPlace, SettingsSection, ValueType,
                         };
                         use crate::config::{DeviceSection, Scope, Sharing};
-                        let setting = |scope, key, value, placement, value_type, applies, editable| SettingInfo {
-                            key,
+                        let setting = |scope, key: &str, value, placement, value_type, applies, editable| SettingInfo {
+                            key: key.to_string(),
                             scope,
                             value,
                             location: SettingLocation::File { placement },
@@ -4472,17 +4472,31 @@ mod tests {
                             "name = \"Neon\"\n[palettes.day]\nname = \"Day\"\nappearance = \"light\"\n".to_string(),
                         )])
                         .unwrap();
-                        let appearance: crate::config::AppearanceGroup =
-                            toml::from_str("mode = \"system\"\ndark_palette = \"midnight\"\n").unwrap();
+                        // Overrides in effect for Piton with Midnight: one for every theme (per device), one for Piton,
+                        // one for Midnight; Neon's waits in the file, unlisted.
+                        let appearance: crate::config::AppearanceGroup = toml::from_str(
+                            "mode = \"system\"\ndark_palette = \"midnight\"\n\
+                             [tokens]\n\"space.m\" = { default = 12, mac = 14 }\n\
+                             [overrides.piton.tokens]\n\"control.icon.weight\" = \"bold\"\n\
+                             [overrides.piton.palettes.midnight]\n\"color.accent.fg\" = \"#7AE7FF\"\n\
+                             [overrides.neon.palettes.day]\n\"color.accent.fg\" = \"#0055FF\"\n",
+                        )
+                        .unwrap();
+                        let resolved = crate::config::resolve_theme(
+                            &catalog,
+                            &appearance.selection(crate::config::Device::Mac),
+                            crate::config::Device::Mac,
+                        );
                         crate::apps::ThemeState {
-                            resolved: crate::config::resolve_theme(
-                                &catalog,
-                                &appearance.selection(crate::config::Device::Mac),
+                            customizations: crate::apps::theme_customizations(
+                                &appearance,
+                                resolved.as_ref().unwrap(),
                                 crate::config::Device::Mac,
-                            )
-                            .map_err(|e| e.to_string()),
+                            ),
+                            resolved: resolved.map_err(|e| e.to_string()),
                             contrast: vec!["Night: labels and hints reads at 3.1:1 (needs 4.5:1)".to_string()],
                             themes: catalog.summaries(),
+                            tokens: crate::apps::theme_tokens(),
                         }
                     },
                     settings_error: None,

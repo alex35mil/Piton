@@ -74,7 +74,8 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
         | ValueType::Map { .. }
-        | ValueType::SessionWidgets { .. } => &[],
+        | ValueType::SessionWidgets { .. }
+        | ValueType::Token { .. } => &[],
     };
     let set_in = |sharing: Sharing, name: &str| {
         found
@@ -217,11 +218,14 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
         key: request.key.clone(),
     })?;
     if !entry.editable {
-        return Err(SetError::NotEditable { key: entry.key });
+        return Err(SetError::NotEditable { key: entry.key.into() });
     }
-    let shape = entry.value_type.shape().ok_or(SetError::Whole { key: entry.key })?;
+    let shape = entry
+        .value_type
+        .shape()
+        .ok_or(SetError::Whole { key: entry.key.into() })?;
     let wrong = |expected| SetError::WrongType {
-        key: entry.key,
+        key: entry.key.into(),
         expected,
     };
     let name_ok = |name: &str| !name.trim().is_empty() && name.trim() == name;
@@ -247,7 +251,8 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
                 | ValueType::Map { .. }
-                | ValueType::SessionWidgets { .. } => {}
+                | ValueType::SessionWidgets { .. }
+                | ValueType::Token { .. } => {}
             }
             EntryChange::Rename(to)
         }
@@ -294,12 +299,13 @@ fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), Se
         | ValueType::Integer { .. }
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
-        | ValueType::SessionWidgets { .. } => return Err(SetError::Whole { key: entry.key }),
+        | ValueType::SessionWidgets { .. }
+        | ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
     };
     match ok {
         true => Ok(()),
         false => Err(SetError::WrongType {
-            key: entry.key,
+            key: entry.key.into(),
             expected,
         }),
     }

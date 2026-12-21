@@ -25,7 +25,9 @@ enum SettingNote: Hashable {
 /// A settings row: a leading symbol (optional), a label with an optional description and notes under it, the trailing
 /// control or value, and an optional scope at the end. The trailing control and the scope each take a fixed column, so
 /// they line up across a section's rows. `elsewhere` lists values set for other places (a device's own value), each
-/// after its symbol.
+/// after its symbol. The title shares the line with the control, and the details (description, other places' values,
+/// notes) take the row's whole width under them, so neither squeezes the other; every settings row lays out this way
+/// (`PitonListEditor`'s entries and Keyboard's rows too).
 struct PitonSettingRow<Control: View, Scope: View>: View {
     let title: String
     var description: String?
@@ -61,14 +63,28 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
         }
     }
 
+    private var hasDetails: Bool { description != nil || !elsewhere.isEmpty || !notes.isEmpty }
+
     private var row: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            line { titleText }
+            if hasDetails {
+                details
+                    .padding(.leading, symbol == nil ? 0 : theme.settingSymbolWidth + theme.space.m)
+            }
+        }
+        .settingRowFrame()
+    }
+
+    /// The symbol, `label`, the control, and the scope, on one line.
+    private func line(@ViewBuilder _ label: () -> some View) -> some View {
         HStack(alignment: .center, spacing: theme.space.m) {
             if let symbol {
                 symbol.view(size: theme.typography.points(.settings(.text)))
                     .foregroundStyle(theme.secondary)
                     .frame(width: theme.settingSymbolWidth)
             }
-            label
+            label()
             Spacer(minLength: theme.space.s)
             trailingView
             if let scope {
@@ -76,14 +92,17 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                     .frame(width: Self.scopeWidth)
             }
         }
-        .settingRowFrame()
     }
 
-    private var label: some View {
+    private var titleText: some View {
+        Text(title)
+            .font(theme.typography.content(.settings(.text)))
+            .foregroundStyle(theme.text)
+    }
+
+    /// The description, other places' values, and notes, across the row.
+    @ViewBuilder private var details: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(theme.typography.content(.settings(.text)))
-                .foregroundStyle(theme.text)
             if let description {
                 Text(description)
                     .font(theme.typography.content(.settings(.detail)))

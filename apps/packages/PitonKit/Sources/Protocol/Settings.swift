@@ -46,8 +46,11 @@ public struct DaemonState: Codable, Sendable, Hashable {
         case credentialRefresh = "credential_refresh"
     }
 
+    /// The setting `key` names in `scope`: a catalog setting, or a theme customization (a client setting the theme state
+    /// lists with where it applies).
     public func setting(_ scope: SettingScope, _ key: String) -> Setting? {
         settings.first { $0.scope == scope && $0.key == key }
+            ?? theme.customizations.first { $0.setting.scope == scope && $0.setting.key == key }?.setting
     }
 }
 
@@ -481,9 +484,12 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     /// The session's widgets: a list of the listed names, each once, each its name or a table with its `name` and
     /// options. Settings > Appearance edits it with its own control.
     case sessionWidgets(names: [String])
+    /// A theme token's value (a customization): its type decides the control.
+    case token(TokenType)
 
     enum CodingKeys: String, CodingKey {
         case kind, options, choices, values, placeholder, never, names, min, max, step, unit
+        case tokenType = "token_type"
     }
 
     public init(from decoder: Decoder) throws {
@@ -504,6 +510,7 @@ public enum SettingValueType: Codable, Sendable, Hashable {
                 values: try c.decode([SettingChoice].self, forKey: .values),
                 placeholder: try c.decode(String.self, forKey: .placeholder))
         case "session_widgets": self = .sessionWidgets(names: try c.decode([String].self, forKey: .names))
+        case "token": self = .token(try c.decode(TokenType.self, forKey: .tokenType))
         case let other:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind, in: c, debugDescription: "unknown setting value type \(other)")
@@ -538,6 +545,9 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         case .sessionWidgets(let names):
             try c.encode("session_widgets", forKey: .kind)
             try c.encode(names, forKey: .names)
+        case .token(let type):
+            try c.encode("token", forKey: .kind)
+            try c.encode(type, forKey: .tokenType)
         }
     }
 }

@@ -455,10 +455,10 @@ private let decoder = JSONDecoder()
     #expect(state.setting(.host, "socket")?.editable == false)
     // Client settings are per device section: every section the file sets, and the one in effect here.
     #expect(
-        state.setting(.client, ClientPreference.textFont.key)?.location
+        state.setting(.client, ThemeFont.text.key)?.location
             == .devices(sections: [.default: .string("Inter"), .ipad: .string("Berkeley Mono")], section: .default))
-    #expect(state.setting(.client, ClientPreference.codeFont.key)?.location == .devices(sections: [:], section: nil))
-    #expect(state.setting(.client, ClientPreference.codeFont.key)?.value == .null)
+    #expect(state.setting(.client, ThemeFont.code.key)?.location == .devices(sections: [:], section: nil))
+    #expect(state.setting(.client, ThemeFont.code.key)?.value == .null)
     // The theme the host resolved for this device: Midnight for dark, and every theme for the selects.
     let theme = try #require(state.theme.resolved)
     #expect(theme.theme == "piton" && theme.mode == .system)
@@ -466,11 +466,37 @@ private let decoder = JSONDecoder()
     #expect(theme.dark.colors["color.surface.base"] == "#0B0C0E")
     #expect(theme.tokens["font.body.size"] == .number(16))
     #expect(theme.tokens["font.mono.family"] == .families(["system-mono"]))
-    #expect(theme.tokens["control.icon.weight"] == .name("semibold"))
+    // Piton's own override, resolved.
+    #expect(theme.tokens["control.icon.weight"] == .name("bold"))
     #expect(theme.tokens["shape.corner"] == .name("round"))
     #expect(state.theme.error == nil)
     #expect(state.theme.contrast == ["Night: labels and hints reads at 3.1:1 (needs 4.5:1)"])
     #expect(state.theme.themes.map(\.id) == ["neon", "piton"])
+    // The tokens the user can set, and the overrides in effect (Piton with Midnight; Neon's waits, unlisted).
+    let accent = try #require(state.theme.tokens.first { $0.key == "color.accent.fg" })
+    #expect(accent.title == "Accent" && accent.tokenType == .color && accent.groupTitle == "Role Colors")
+    #expect(!accent.advanced)
+    #expect(state.theme.tokens.first { $0.key == "control.icon.weight" }?.advanced == true)
+    #expect(state.theme.tokens.first { $0.key == "control.icon.weight" }?.tokenType.inPalette == false)
+    #expect(!state.theme.tokens.contains { $0.key == "font.body.family" || $0.key == "corner.m" })
+    #expect(
+        state.theme.customizations.map(\.target) == [
+            .everyTheme, .theme("piton"), .palette(theme: "piton", palette: "midnight"),
+        ])
+    let spacing = try #require(state.theme.customizations.first)
+    #expect(spacing.setting.key == CustomizationTarget.everyTheme.key("space.m"))
+    #expect(spacing.setting.valueType == .token(.length) && spacing.setting.title == "Medium Spacing")
+    #expect(spacing.setting.place.subsection == "Spacing and Layout")
+    #expect(
+        spacing.setting.location == .devices(sections: [.default: .integer(12), .mac: .integer(14)], section: .mac))
+    let midnight = state.theme.customizations[2]
+    #expect(midnight.setting.value == .string("#7AE7FF"))
+    #expect(
+        midnight.setting.key
+            == CustomizationTarget.palette(theme: "piton", palette: "midnight").key("color.accent.fg"))
+    #expect(
+        state.theme.customizations[1].setting.valueType
+            == .token(.fontWeight(names: ["regular", "medium", "semibold", "bold"])))
     #expect(ThemeColor(hex: "#FFFFFF21")?.alpha == 33.0 / 255)
     #expect(state.setting(.project, "workers.skip")?.value == .array([.string(".build")]))
     // Per-entry settings list each file's entries: a key in both files is two, the shared one overridden.

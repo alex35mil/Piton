@@ -34,6 +34,11 @@ struct PitonPage<Content: View, Accessory: View>: View {
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var content: () -> Content
     @State private var scrolled = false
+    /// Where the content's pin marker (`pagePin`) is, in the page's scroll space: `pinned` shows under the head once
+    /// it's above the page's top.
+    @State private var pinTop: CGFloat?
+    /// What stays in sight once the content scrolls past its place (`pagePin` marks the place).
+    var pinned: AnyView?
     /// A scroll the page was asked for, while it runs: the subsections it passes aren't the reader's.
     @State private var requested: String?
     /// The last subsection the page reported from scrolling, so reporting it doesn't scroll back to it.
@@ -71,6 +76,24 @@ struct PitonPage<Content: View, Accessory: View>: View {
                     .environment(\.surfaceLevel, .base)
                 }
                 .coordinateSpace(.named(PageSpace.name))
+                .onPreferenceChange(PagePinKey.self) { pinTop = $0 }
+                // Once the pin's place has scrolled above the page's top, `pinned` stays there, over the content.
+                .overlay(alignment: .top) {
+                    if let pinned, let pinTop, pinTop < 0 {
+                        VStack(spacing: 0) {
+                            pinned
+                                .frame(maxWidth: Self.maxWidth, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, theme.space.xl)
+                                .padding(.vertical, theme.space.s)
+                                .background(theme.surface(.base))
+                            PitonDivider()
+                        }
+                    }
+                }
+                // A field's keyboard goes as the page scrolls (Return in a field also ends editing): with no keyboard key
+                // to hide it, an iPhone's would stay up.
+                .scrollDismissesKeyboard(.interactively)
                 .onScrollGeometryChange(for: Bool.self) {
                     $0.contentOffset.y + $0.contentInsets.top > 1
                 } action: {
@@ -207,6 +230,25 @@ enum PageSpace {
     static let name = "piton.page"
 }
 
+/// The top of the content's pin marker (`pagePin`), in the page's scroll space.
+private struct PagePinKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = value ?? nextValue()
+    }
+}
+
+extension PitonPage {
+    /// The same page, with `view` staying in sight under its head once the content scrolls past the view marked
+    /// `pagePin()` (the same view, drawn in its place in the content).
+    func pinned(_ view: some View) -> PitonPage {
+        var page = self
+        page.pinned = AnyView(view)
+        return page
+    }
+}
+
 /// Each anchored section's top in the page's scroll space.
 struct AnchorOffsets: PreferenceKey {
     static let defaultValue: [String: CGFloat] = [:]
@@ -217,6 +259,16 @@ struct AnchorOffsets: PreferenceKey {
 }
 
 extension View {
+    /// This view's place in a page's content is where the page's `pinned` view stays in sight from, once scrolled past
+    /// (one per page).
+    func pagePin() -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: PagePinKey.self, value: geometry.frame(in: .named(PageSpace.name)).minY)
+            }
+        }
+    }
+
     /// This view is the page's subsection `id`: the page scrolls to it, and reports it once its top reaches the page's
     /// top.
     @ViewBuilder func pageAnchor(_ id: String?) -> some View {

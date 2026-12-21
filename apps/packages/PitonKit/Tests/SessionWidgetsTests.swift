@@ -24,7 +24,10 @@ private func state(_ value: JSON) throws -> DaemonState {
         "logging": .object(["policy": .object(["mode": .string("info")]), "default": .string("info")]),
         "settings_error": .null, "credential_refresh": .object(["state": .string("none")]),
         "keyboard_shortcuts": .array([]), "settings_sections": .array([]),
-        "theme": .object(["error": .string("no theme"), "contrast": .array([]), "themes": .array([])]),
+        "theme": .object([
+            "error": .string("no theme"), "contrast": .array([]), "themes": .array([]), "tokens": .array([]),
+            "customizations": .array([]),
+        ]),
         "settings": .array([setting]),
     ])
     return try json.decode(DaemonState.self)

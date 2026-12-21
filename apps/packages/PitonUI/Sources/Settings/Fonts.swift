@@ -7,7 +7,7 @@ import Foundation
     import AppKit
 #endif
 
-/// Fonts for the Appearance settings. The Mac lists the fonts installed on it. On the phone, fonts the user owns (a paid
+/// Fonts for Settings > Theme. The Mac lists the fonts installed on it. On the phone, fonts the user owns (a paid
 /// one like Berkeley Mono can't be bundled) are imported from files: copied into this app's Application Support on
 /// this device and registered for the app's process at launch.
 public enum FontLibrary {
@@ -65,6 +65,11 @@ public enum FontLibrary {
     /// Families of the imported files.
     static func importedFamilies() -> [String] {
         Set(importedFiles().flatMap(families(in:))).sorted()
+    }
+
+    /// Whether `family` names the device's own font (`system`, `system-mono`) rather than a family.
+    static func isSystem(_ family: String) -> Bool {
+        family == "system" || family == "system-mono"
     }
 
     /// Whether `family` is installed (or imported) here: a theme's families fall through to the next one when not.
