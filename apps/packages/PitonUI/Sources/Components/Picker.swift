@@ -192,15 +192,17 @@ struct PitonPicker: View {
     }
 
     private func row(_ item: PickerItem) -> some View {
-        Button {
+        // Where the query matched, as the ranking found it. nil: a row the host found by its own search, which may not
+        // match by characters at all.
+        let match = FuzzyMatch(model.query, title: item.title, keywords: item.keywords)
+        return Button {
             model.click(item.id, modifiers: Self.heldModifiers)
         } label: {
             PitonRow(
                 item.title, subtitle: item.subtitle, systemImage: item.systemImage,
                 selected: item.id == model.selectedID,
-                highlight: highlight(item.title),
-                // A row found by its path (not its name): the path's matched characters.
-                subtitleHighlight: highlight(item.title).isEmpty ? item.subtitle.map(highlight) ?? [] : []
+                highlight: match?.titleHighlight ?? [],
+                subtitleHighlight: item.subtitle.flatMap { match?.highlight(inSubtitle: $0) } ?? []
             ) {
                 ForEach(Array(item.accessories.enumerated()), id: \.offset) { _, accessory in
                     self.accessory(accessory)
@@ -241,12 +243,6 @@ struct PitonPicker: View {
                 PitonEmptyState("No results", systemImage: "magnifyingglass", size: .compact)
             }
         }
-    }
-
-    /// The characters of `text` the query matched, as the ranking's best match found them; none without a query or a
-    /// match (a row the host found by its own search may not match by characters at all).
-    private func highlight(_ text: String) -> [String.Index] {
-        FuzzyMatch.matched(model.query, in: text) ?? []
     }
 
     /// The modifiers held with a click: ⌘ and ⌥ pick the ⌘↩ and ⌥↩ actions on the Mac (⌃-click is its right click).

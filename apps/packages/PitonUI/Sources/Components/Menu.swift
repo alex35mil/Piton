@@ -17,7 +17,8 @@ struct MenuEntry: Identifiable {
     var chosen = false
     let run: () -> Void
 
-    /// What a search matches: the title, and the subtitle after it.
+    /// What a search matches besides the title: the title, subtitle, and description as one text, so a word can run
+    /// across them.
     var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
@@ -309,7 +310,8 @@ struct PitonMenuList: View {
     }
 
     private var shown: [MenuEntry] {
-        typed.isEmpty || !searchable ? entries : FuzzyMatch.rank(entries, query: typed, title: \.searched)
+        typed.isEmpty || !searchable
+            ? entries : FuzzyMatch.rank(entries, query: typed, title: \.title, keywords: { [$0.searched] })
     }
 
     private func move(_ offset: Int) -> KeyPress.Result {

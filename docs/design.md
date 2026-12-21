@@ -1545,8 +1545,8 @@ activity first (a live session's `active_at`, a draft's last edit, a chat's last
 takes its session's status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is
 the title (a draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's
 reference (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft) and its status in the status's
-color on the right; a search matches the title, then the project, the checkout, and the reference. ↩ shows the
-session or chat, or opens the draft. The list is taken as the picker opens, so rows don't move while choosing.
+color on the right; a search matches each of its words in the title, the project, the checkout, or the reference. ↩
+shows the session or chat, or opens the draft. The list is taken as the picker opens, so rows don't move while choosing.
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
 project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
@@ -1559,8 +1559,8 @@ fields (↓ does the same); ⌥N would have taken typing ˜ and ñ. The projects
 its folders closed: ↩ or a click opens or closes a folder (`project_picker.toggle_folder`), → opens it and ← closes it (`project_picker.open_folder`,
 `project_picker.close_folder`), ← on a project selects its folder (`project_picker.select_parent_folder`), a click on a chevron toggles it. The
 arrows' actions give the keys back to the field's caret while a query is typed. A project listed above shows in the tree only inside an open folder. Every picker grows with its rows up
-to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree: name matches first, then path matches (the path
-under the home folder). Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
+to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree, by name and path (the path
+under the home folder), name matches first. Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
 (`project_picker.choose_project`, Choose Project) goes where the trigger goes, titled with it ("New Session", "Pick
 Tracker Issue…"); the other ways to start keep their keys, all but the one ↩ already is: ⌘↩
 (`open_prompt_in_new_worker`), ⌥↩ (`open_prompt_in_source`), ⌃↩ (`pick_tracker_issue`), ⌥⌘↩
@@ -2492,6 +2492,12 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   goes back a step (a step keeps its own query and selection), else closes; ⌘W closes. The topmost picker registers
   with the window's `ActionHandler`, which gives it keys before the modal stack, while it's the topmost modal; on iOS
   its chords are hidden shortcuts, a key whose action gives it back only while that action can run.
+  Every picker and searchable menu searches the same way (`FuzzyMatch`): the query is split into words at whitespace,
+  and a row matches when each word matches its title or one of its keywords (a session's project, checkout, and
+  reference; a menu entry's second line and description), in any order: `piton setti` finds "Settings layout" in the
+  project Piton. A word matches a text that has its characters in order; word starts and runs score more. Rows with
+  more words in the title come first, then the higher score, then the list's order. A picker highlights each word where
+  it matched: in the title, else in the subtitle when that shows the keyword.
 - **Modals close with Esc and ⌘W,** every one: the palette, pickers (new session), sheets, the window's dialog
   (`ActionHandler.dialog`: the trust question, a new worker's protected files, Clear Context, Stop Session, Rename,
   Delete Session, Delete Worker, Refresh Credentials, a failure), a sheet's own dialog (the project History's delete

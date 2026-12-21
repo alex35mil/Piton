@@ -501,9 +501,42 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 
 @Test func fuzzyMatchingRanksWordStartsAndRuns() {
     let titles = ["Previous Session", "Stop Session", "New Session", "Next Session"]
-    #expect(FuzzyMatch.score("xyz", in: "New Session") == nil)
+    #expect(FuzzyMatch("xyz", title: "New Session") == nil)
     #expect(FuzzyMatch.rank(titles, query: "ns", title: { $0 }).first == "New Session")
     #expect(FuzzyMatch.rank(titles, query: "session", title: { $0 }) == titles)
+    #expect(FuzzyMatch.rank(titles, query: " ", title: { $0 }) == titles, "no words: every title")
+}
+
+/// Each word matches the title or a keyword, in any order; one that matches nothing excludes the row.
+@Test func fuzzyMatchingTakesEachWordInTheTitleOrAKeyword() {
+    let title = "Settings layout"
+    let keywords = ["Piton", "#696"]
+    for query in ["piton setti", "setti piton", " piton  696 ", "piton", "layout settings"] {
+        #expect(FuzzyMatch(query, title: title, keywords: keywords) != nil, "\(query)")
+    }
+    #expect(FuzzyMatch("piton zzz", title: title, keywords: keywords) == nil)
+    #expect(FuzzyMatch("pitonsetti", title: title, keywords: keywords) == nil, "one word stays in one text")
+    #expect(FuzzyMatch("pitonsetti", title: title, keywords: ["Piton Settings"]) != nil, "a word can skip a space")
+}
+
+/// More words in the title rank first, then the higher score; ties keep the list's order.
+@Test func fuzzyMatchingRanksTitleWordsFirst() {
+    let rows: [(title: String, keywords: [String])] = [
+        ("Alpha", ["Piton", "Settings"]),
+        ("Settings", ["Piton"]),
+        ("Piton settings", []),
+        ("Piton", ["Settings"]),
+    ]
+    func ranked(_ query: String) -> [String] {
+        FuzzyMatch.rank(rows, query: query, title: \.title, keywords: \.keywords).map(\.title)
+    }
+    #expect(ranked("piton") == ["Piton settings", "Piton", "Alpha", "Settings"])
+    #expect(ranked("piton settings") == ["Piton settings", "Settings", "Piton", "Alpha"])
+    // A scattered match in the title still ranks above a whole word in a keyword.
+    #expect(
+        FuzzyMatch.rank(
+            [("Other", ["tool"]), ("the odd old lamp", [])], query: "tool", title: { $0.0 }, keywords: { $0.1 }
+        ).map(\.0) == ["the odd old lamp", "Other"])
 }
 
 @Test func theCacheKeepsTheHostsBlocks() throws {

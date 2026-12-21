@@ -234,7 +234,7 @@ final class ProjectsPage {
         return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
     }
 
-    /// The path a search matches after the name: under the home folder, without it (every project shares it).
+    /// The path a search matches besides the name: under the home folder, without it (every project shares it).
     private static func relative(_ path: String) -> String {
         let home = NSHomeDirectory() + "/"
         return path.hasPrefix(home) ? String(path.dropFirst(home.count)) : path
