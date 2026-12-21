@@ -638,6 +638,14 @@ pub fn chat_base(position: usize) -> ItemId {
     (position as ItemId + 1) * CHAT_SESSION_IDS
 }
 
+/// The first image id of a rebuild of a chat's earlier file whose range starts at `base`: the range's upper half. While
+/// the file was live, its view numbered images from `base` and gave ids to images that never reached the file (a queued
+/// message's, a tool result's first copy), so a rebuild numbering from `base` would reuse an id an app already loaded
+/// another image under. The halves keep the two apart.
+pub fn chat_file_images(base: ItemId) -> ImageId {
+    base + CHAT_SESSION_IDS / 2
+}
+
 impl View {
     pub fn new(key: u64) -> Self {
         Self::with_id(key, ViewId::next())
@@ -649,6 +657,7 @@ impl View {
         let mut view = Self::new(key);
         view.first_id = base;
         view.next_id = base;
+        view.next_image = base;
         view.conversation = Conversation::Chat;
         view
     }
@@ -827,10 +836,23 @@ impl View {
     /// from `first_id`: the file's lines are the entries `get_entries` returns, its header aside. The newest
     /// [`MAX_ITEMS`]; none when it can't be read.
     pub fn file_items(key: u64, file: &std::path::Path, first_id: ItemId) -> Value {
-        use std::io::BufRead;
-        let Ok(opened) = std::fs::File::open(file) else {
+        let Some(view) = Self::of_file(key, file, first_id) else {
             return json!([]);
         };
+        let start = view.items.len().saturating_sub(MAX_ITEMS);
+        json!(&view.items[start..])
+    }
+
+    /// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+    pub fn file_image(key: u64, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
+        Self::of_file(key, file, first_id)?.images.remove(&image)
+    }
+
+    /// A pi file's conversation rebuilt from its entries: items numbered from `first_id`, images from
+    /// `chat_file_images(first_id)`. `None` when it can't be read.
+    fn of_file(key: u64, file: &std::path::Path, first_id: ItemId) -> Option<View> {
+        use std::io::BufRead;
+        let opened = std::fs::File::open(file).ok()?;
         let entries: Vec<Value> = std::io::BufReader::new(opened)
             .lines()
             .map_while(Result::ok)
@@ -842,10 +864,10 @@ impl View {
         data.insert("entries".into(), Value::Array(entries));
         data.insert("leafId".into(), leaf.unwrap_or(Value::Null));
         let mut view = View::numbered_from(key, first_id);
+        view.next_image = chat_file_images(first_id);
         view.begin_reset();
         view.finish_reset(&data, &[]);
-        let start = view.items.len().saturating_sub(MAX_ITEMS);
-        json!(&view.items[start..])
+        Some(view)
     }
 
     pub fn tool_output(&self, call_id: &str) -> Option<&Value> {
@@ -1153,6 +1175,7 @@ impl View {
         // A chat's next conversation numbers from its own base (`number_next_from`); otherwise ids keep rising, so a
         // client never mistakes a rebuilt item for an old one.
         self.next_id = self.next_id.max(self.first_id);
+        self.next_image = self.next_image.max(self.first_id);
         self.items.clear();
         self.tools.clear();
         self.outputs.clear();
@@ -3383,6 +3406,66 @@ mod tests {
         let rebuilt = view.snapshot(50)["items"][0]["content"][1]["image"].as_u64().unwrap();
         assert_eq!(view.image(rebuilt).unwrap().data, "AAAA");
         assert_eq!(view.images.len(), 1);
+    }
+
+    /// A chat's images are numbered in their file's range, live and after a rotation, and an earlier file's rebuild
+    /// serves its own under ids no live view of the file gave out.
+    #[test]
+    fn a_chats_images_are_numbered_in_their_files_range() {
+        let mut view = View::numbered_from(1, chat_base(0));
+        // A queued message's image takes an id the file never holds.
+        let queued = view.next_image_id();
+        apply_all(&mut view, image_turn());
+        let snap = view.snapshot(50);
+        let user_image = snap["items"][0]["content"][1]["image"].as_u64().unwrap();
+        let tool_image = view.tool_output("c1").unwrap()["content"][0]["image"].as_u64().unwrap();
+        let live = [queued, user_image, tool_image];
+        assert!(
+            live.iter()
+                .all(|&id| id >= chat_base(0) && id < chat_file_images(chat_base(0))),
+            "in the range's lower half: {live:?}"
+        );
+
+        // The chat rotates: the next conversation's images number from the next base.
+        view.number_next_from(chat_base(1));
+        view.begin_reset();
+        view.finish_reset(
+            &entries(vec![
+                json!({"type":"message","id":"n1","parentId":null,"message":image_turn()[0]["message"]}),
+            ]),
+            &[],
+        );
+        let next = view.snapshot(50)["items"][0]["content"][1]["image"].as_u64().unwrap();
+        assert!(next >= chat_base(1), "{next}");
+
+        // The earlier file, rebuilt from its entries.
+        let turn = image_turn();
+        let lines = [
+            json!({"type":"session","id":"s"}),
+            json!({"type":"message","id":"e1","parentId":null,"message":turn[0]["message"]}),
+            json!({"type":"message","id":"e2","parentId":"e1","message":turn[1]["message"]}),
+            json!({"type":"message","id":"e3","parentId":"e2","message":turn[3]["message"]}),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.jsonl");
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, text).unwrap();
+        let items = View::file_items(1, &file, chat_base(0));
+        let mut rebuilt = Vec::new();
+        image_refs(&items, &mut rebuilt);
+        assert_eq!(rebuilt.len(), 1, "the user's image; the tool result's is in its output");
+        for id in &rebuilt {
+            assert!(
+                !live.contains(id),
+                "a rebuilt id names no image the live view gave out: {id}"
+            );
+            assert!(*id >= chat_file_images(chat_base(0)) && *id < chat_base(1), "{id}");
+        }
+        assert_eq!(
+            View::file_image(1, &file, chat_base(0), rebuilt[0]).unwrap().data,
+            "AAAA"
+        );
+        assert!(View::file_image(1, &file, chat_base(0), user_image).is_none());
     }
 
     /// Writes the protocol fixtures the Swift client decodes (`apps/packages/PitonKit/Tests/Fixtures`), so a protocol

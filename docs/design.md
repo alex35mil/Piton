@@ -827,7 +827,8 @@ apps scroll a chat with the paging any session has. Each file of the chain numbe
 (its place in the chain, `session::chat_base`), so an earlier file's items sort before a later one's. The snapshot's
 window is the current file's; its `first_id` is the range's start, so a session with no messages yet still pages back.
 `conversation.history` on a chat session pages past the current file into the earlier ones, newest first, rebuilding
-each from its entries. Between two files a `rotation` item (`{started_at, reason?}`: when the newer file started, and
+each from its entries; its images are numbered in its range too and `session.image` reads them from the file (see
+"Images"). Between two files a `rotation` item (`{started_at, reason?}`: when the newer file started, and
 why) sits right before the newer file's first item. A session the chat extension started with earlier exchanges
 carried over shows them as one `carry_over` item (`{exchanges: [{user, assistant}], ended}`), from the extension's
 message details, not its text.
@@ -1320,7 +1321,10 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 - **Images:** no image data travels in items, changes, or `session.tool_output`. Each pi image block, at any depth,
   becomes `{type: "image", image: <id>, mime_type}`, and `session.image` returns one image's data. A pasted screenshot
   is about 1 MB of base64 (pi keeps prompt images up to about 4.5 MB): inline, a few of them would make every snapshot
-  that large. Ids are per session and live until the next reset. The apps accept messages up to 16 MiB; URLSession's
+  that large. Ids are per session and live until the next reset. A chat session numbers its images in its file's range
+  (`session::chat_base`), as its items; an earlier file's rebuild numbers its images from the range's upper half
+  (`chat_file_images` in `session/view.rs`), apart from any id the file's live view gave out, and `session.image` with such an
+  id reads the image from that file (`Daemon::chat_image`). The apps accept messages up to 16 MiB; URLSession's
   default, 1 MiB, failed the whole connection on one large `session.image` reply (2026-11-10).
 - **Changes:** `append {item}`, `replace {item}`, `delta {item, index, field: text|thinking, text}` (streaming),
   `state {state}`, `reset` (conversation replaced; a new snapshot follows).
