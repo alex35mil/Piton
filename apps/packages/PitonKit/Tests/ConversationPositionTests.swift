@@ -122,12 +122,27 @@ private func following() -> ConversationPosition {
     #expect(position.mode == .following)
 }
 
-/// A landing never overrides the user's scroll under way.
-@Test func aLandingDoesntStopTheUsersScroll() {
+/// A move during the user's scroll stopped it (the list does): where the move landed decides.
+@Test func aMoveDuringTheUsersScrollLands() {
     var position = following()
     _ = position.handle(.userScrolling)
     _ = position.handle(.landed(atEnd: false, place: place))
-    #expect(position.mode == .scrolling(atEnd: true))
+    #expect(position.mode == .reading(place: place))
+}
+
+/// A scroll's end that comes after ↓, a send, or a move stopped it changes nothing: the button stays away.
+@Test func aStoppedScrollsEndChangesNothing() {
+    var position = following()
+    _ = position.handle(.userScrolling)
+    _ = position.handle(.follow)
+    _ = position.handle(.userIdle(atEnd: false, place: place))
+    #expect(position.mode == .following)
+    #expect(!position.offersBottom)
+
+    _ = position.handle(.userScrolling)
+    _ = position.handle(.landed(atEnd: false, place: place))
+    _ = position.handle(.userIdle(atEnd: true, place: place))
+    #expect(position.mode == .reading(place: place))
 }
 
 /// Older history loads near the top, once at a time; a failed load waits for the user's next scroll.

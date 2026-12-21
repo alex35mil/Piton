@@ -1641,7 +1641,9 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   `reading` at a place, an entry and the visible top's offset into it (`ReadingSpot`), and `opening` while earlier
   pages load toward a saved spot whose item isn't loaded (shown at the end meanwhile, up to 10 pages). A user's scroll
   or a move coming to rest at the end follows; elsewhere it reads. Only the user's scroll, the keyboard's moves, the ↓
-  button, and a send change the mode; the list's own measuring never does.
+  button, and a send change the mode; the list's own measuring never does. The keyboard's moves, the ↓ button, and a
+  send stop the user's scroll in progress (a drag, a flick's or a trackpad's momentum), so it doesn't carry the list on
+  and its late end changes nothing; the list's own corrections keep it going.
 - **Where the user was reading:** a session left reading returns to the same line, on every device, for as long as the
   app runs (`Store.readingSpots`, dropped when the session ends). The spot is kept with the view its item is of
   (`SavedSpot`): ids mean something only in one view. It's found by the entry that holds its item now

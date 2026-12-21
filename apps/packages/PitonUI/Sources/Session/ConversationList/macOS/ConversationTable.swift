@@ -97,6 +97,8 @@
             scroll.reflectScrolledClipView(clip)
         }
 
+        func stopUserScroll() { scroll.stopGesture() }
+
         func inset(bottom: CGFloat) {
             scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
         }
@@ -141,9 +143,18 @@
         var phases: ((Phase) -> Void)?
         /// A right-click (or a Control-click) in the list: true when a row's card took it as its menu.
         var contextClick: ((NSEvent) -> Bool)?
-        private var scrolling = false
-        private var idle: DispatchWorkItem?
+        private var gesture = Gesture.idle
         private var monitor: Any?
+
+        /// The user's scroll gesture.
+        private enum Gesture {
+            case idle
+            /// Under way; `pause` ends it once its events stop coming.
+            case scrolling(pause: DispatchWorkItem)
+            /// The list stopped it (`stopGesture`): the rest of it, its momentum included, moves nothing until a new
+            /// one begins.
+            case stopped
+        }
 
         /// The window's context clicks over the list, seen before its views (as `pitonContextMenu`'s monitor does): a
         /// card with a menu takes it; anything else goes on (the text's own menu).
@@ -170,25 +181,54 @@
         }
 
         override func scrollWheel(with event: NSEvent) {
-            super.scrollWheel(with: event)
-            if !scrolling {
-                scrolling = true
+            // A new gesture: fingers touching the trackpad, or a mouse wheel's click (no phases).
+            let begins =
+                event.phase.contains(.began) || event.phase.contains(.mayBegin)
+                || (event.phase == [] && event.momentumPhase == [])
+            switch gesture {
+            case .stopped where !begins:
+                // The stopped gesture's end still reaches the scroll view, so its live scroll ends; nothing else does.
+                let ends =
+                    event.phase.contains(.ended) || event.phase.contains(.cancelled)
+                    || event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
+                if ends { super.scrollWheel(with: event) }
+                return
+            case .idle, .stopped:
+                super.scrollWheel(with: event)
                 phases?(.began)
+            case .scrolling(let pause):
+                super.scrollWheel(with: event)
+                pause.cancel()
             }
             // A gesture ends when its momentum does; a mouse wheel's clicks have no phases, so a pause ends them.
-            idle?.cancel()
             let ended =
                 event.momentumPhase == .ended || event.momentumPhase == .cancelled
                 || (event.phase == .ended && event.momentumPhase == [])
-            let work = DispatchWorkItem { [weak self] in self?.end() }
-            idle = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + (ended ? 0.05 : 0.25), execute: work)
+            let pause = DispatchWorkItem { [weak self] in self?.end() }
+            gesture = .scrolling(pause: pause)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (ended ? 0.05 : 0.25), execute: pause)
+        }
+
+        /// Stops the user's gesture in progress: its remaining events (a trackpad's momentum) are ignored, and its end,
+        /// which no longer moves the list, isn't reported.
+        func stopGesture() {
+            switch gesture {
+            case .scrolling(let pause):
+                pause.cancel()
+                gesture = .stopped
+            case .idle, .stopped:
+                break
+            }
         }
 
         private func end() {
-            guard scrolling else { return }
-            scrolling = false
-            phases?(.ended)
+            switch gesture {
+            case .scrolling:
+                gesture = .idle
+                phases?(.ended)
+            case .idle, .stopped:
+                break
+            }
         }
     }
 #endif
