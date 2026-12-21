@@ -8,6 +8,7 @@ import {
     partArchiveName,
     partBranchPrefix,
     partsDoneRefusal,
+    partsFromMergedTask,
     partsProblems,
     partsStarted,
     PartTransitionError,
@@ -109,6 +110,20 @@ describe("Task parts", () => {
                 ["435-risky", "dropped"],
             ],
         )
+    })
+
+    it("starts a reopened Task between parts, its merged PR the first part on the Task's branch", () => {
+        const parts = partsFromMergedTask("808-button", pullRequest(809), "First fix")
+        assert.deepEqual(partsProblems(parts, "808-button", "main", "808-"), [])
+        assert.equal(partsDoneRefusal(parts), undefined)
+        assert.equal(
+            refusal(() => nextParts(parts, { kind: "nextStarted", branch: "808-button" })),
+            "branchUsed",
+        )
+        assert.deepEqual(nextParts(parts, { kind: "nextStarted", branch: "808-follow-up" }).current, {
+            state: "working",
+            branch: "808-follow-up",
+        })
     })
 
     it("refuses Done when no part merged", () => {

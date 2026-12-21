@@ -28,6 +28,7 @@ import {
     PartTaskInputSchema,
     PartTaskInputValidator,
     recordClosedPart,
+    reopenTaskInParts,
     startNextPart,
 } from "./parts.js"
 import { setTaskKind, TaskKindInputSchema, TaskKindInputValidator } from "./kind.js"
@@ -95,6 +96,17 @@ export default function (pi: ExtensionAPI): void {
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const input = parse(PartTaskInputValidator, params)
             return text(await markTaskInParts(ctx.cwd, input.entityDir))
+        },
+    })
+    tools.registerTool({
+        name: "reopen_task_in_parts",
+        label: "reopen_task_in_parts",
+        description:
+            "When a Task's PR merged and its work goes on (its issue reopened): from the exact configured pull_request_read get of the Task's recorded PR, make the Task a Task in parts with that PR as its first merged part, between parts, and archive its result and delivery review rounds as that part's. Then start_next_task_part. Refuses a PR that isn't merged, a Task with no PR, and one already in parts.",
+        parameters: PartEvidenceInputSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            const input = parse(PartEvidenceInputValidator, params)
+            return text(await reopenTaskInParts(ctx.cwd, input, readPart))
         },
     })
     tools.registerTool({

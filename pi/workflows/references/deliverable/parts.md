@@ -1,6 +1,6 @@
 # Ship a Task in parts
 
-Read this when a plan expects a Task to ship in several PRs, when the user asks to ship work as a part, or when a Task's record has `parts`.
+Read this when a plan expects a Task to ship in several PRs, when the user asks to ship work as a part, when a Task's record has `parts`, or when a Task's PR merged and its work goes on.
 
 A Task in parts ships several PRs from one issue, one after another. The issue stays open until the user says the Task is done. A Task with one PR never needs this file.
 
@@ -8,6 +8,7 @@ A Task in parts ships several PRs from one issue, one after another. The issue s
 
 - **When:** before the Task's first PR intent exists, call `mark_task_in_parts` when the plan has a `**Delivery:** in parts` line or the user says to ship the work as a part.
 - **After the first PR exists,** the Task is whole: it ships as today with `Closes`. Never mark it then.
+- **Reopened after its PR merged:** call `reopen_task_in_parts` with that PR's read. The merged PR becomes part 1 and the Task is between parts; start the follow-up as the [next part](#more), moving commits already made for it onto its branch with `git cherry-pick`.
 - **No undo:** a marked Task whose first part is the whole job ships it as a part, then "done".
 
 ## Each part

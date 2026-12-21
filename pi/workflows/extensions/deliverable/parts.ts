@@ -16,6 +16,7 @@ import {
     resolveEntityDirectory,
     saveEntity,
 } from "../__lib/entity.js"
+import { entityRelations } from "../__lib/entity-record.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import * as Branch from "../__lib/branch.js"
 import {
@@ -23,6 +24,7 @@ import {
     partArchiveName,
     partBranchPrefix,
     PARTS_DIR,
+    partsFromMergedTask,
     partsStarted,
     type ShippedPart,
     type TaskParts,
@@ -61,7 +63,8 @@ export const PartEvidenceInputSchema = Type.Object(
             },
             {
                 additionalProperties: false,
-                description: "Exact configured pull_request_read get evidence for the current part's recorded PR.",
+                description:
+                    "Exact configured pull_request_read get evidence for the recorded PR: the current part's, or the whole Task's when reopening it in parts.",
             },
         ),
     },
@@ -134,6 +137,73 @@ export async function markTaskInParts(cwd: string, entityDir: string) {
     }
 }
 
+/**
+ * Turns a whole Task whose PR merged, and whose work goes on (its issue reopened), into a Task in parts: from the exact
+ * `pull_request_read` get of its recorded PR, that PR becomes its first merged part, with the PR's title, and the Task
+ * is between parts. The whole Task's completion artifact and delivery review rounds are archived as that part's, so the
+ * next part has its own.
+ */
+export async function reopenTaskInParts(
+    cwd: string,
+    input: { entityDir: string; evidence: { tool: string; arguments: Record<string, unknown>; response: unknown } },
+    readPullRequest: PullRequestReader,
+) {
+    const context = await partContext(cwd, input.entityDir, "Reopening a Task in parts")
+    requireForge(loadIntegrationRoles(context.root), "Reopening a Task in parts")
+    const status = context.status
+    if (status.parts) throw new Error("the Task already ships in parts: start its next part with start_next_task_part")
+    if (!status.forge)
+        throw new Error("the Task has no PR yet: to ship it in parts, mark it with mark_task_in_parts instead")
+    const scoped = await resolveResourceIdsContext(context.root, context.directory, "github-pull-request")
+    if (scoped.scope.kind !== "github-pull-request") throw new Error("reopening a Task in parts requires PR addressing")
+    const saved = await readCachedResourceIds(context.directory, scoped.scope)
+    if (!saved || !isResourceIdsKind(saved, "github-pull-request"))
+        throw new Error("the Task's PR isn't recorded; investigate and record the exact PR first")
+    const read = readPullRequest(scoped.scope, input.evidence, saved.value.number)
+    switch (read.state) {
+        case "merged":
+            break
+        case "open":
+        case "closed":
+            throw new Error(
+                `the Task's PR #${saved.value.number} is ${read.state}, not merged: only a merged PR becomes the first part`,
+            )
+    }
+    const pullRequest = { ...saved.value }
+    // The PR becomes part 1 on the daemon first: the parts record names its finished parts by their part PRs.
+    await recordPullRequestAsPart(context, scoped.scope, pullRequest, read.title)
+    const entity = await readEntity(context.directory)
+    const { forge: _whole, ...rest } = requireDeliverable(entity.status, "Reopening a Task in parts")
+    const parts = partsFromMergedTask(status.branch.name, pullRequest, read.title)
+    await saveEntity(entity, { ...rest, parts })
+    const archive = archivePart(context, 1, status.branch.name)
+    return {
+        entity: path.basename(context.directory),
+        state: "between" as const,
+        shipped: { ...parts.shipped[0], archive },
+        prefix: context.prefix,
+        next: "Start the next part with start_next_task_part. Work already committed on the Task's branch for it moves onto the new part branch with git cherry-pick. The part then needs its own result and final review; its PR takes partTitle.",
+    }
+}
+
+/** Records the Task's whole-work PR again, as its first part with `title`. */
+async function recordPullRequestAsPart(
+    context: PartContext,
+    scope: PullRequestScope,
+    pullRequest: ShippedPart["pullRequest"],
+    title: string,
+) {
+    await entityRelations(context.directory).pullRequestRecorded({
+        directory: context.directory,
+        repository: `${scope.repository.owner}/${scope.repository.repo}`,
+        number: pullRequest.number,
+        url: pullRequest.url,
+        head: scope.head,
+        target: scope.target,
+        part: { title },
+    })
+}
+
 function currentBranch(parts: TaskParts): string | undefined {
     switch (parts.current.state) {
         case "working":
@@ -181,12 +251,12 @@ async function closedPart(
 
 type PullRequestScope = Extract<ResourceIdsScope, { kind: "github-pull-request" }>
 
-/** A validated read of the current part's PR: its state and head commit. */
+/** A validated read of a recorded PR: its state, head commit, and title. */
 export type PullRequestReader = (
     scope: PullRequestScope,
     evidence: { tool: string; arguments: Record<string, unknown>; response: unknown },
     number: number,
-) => { state: "open" | "merged" | "closed"; headSha: string }
+) => { state: "open" | "merged" | "closed"; headSha: string; title: string }
 
 /** Moves the part's completion artifact and its delivery review rounds into `parts/<NN>-<slug>/`. */
 function archivePart(context: PartContext, position: number, branch: string): string {

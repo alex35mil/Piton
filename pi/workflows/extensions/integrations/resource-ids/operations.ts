@@ -336,7 +336,7 @@ export function shippingReadDecision(
 }
 
 /**
- * A recorded PR's state and head commit, from an exact `pull_request_read` `get` checked like shipping's: the
+ * A recorded PR's state, head commit, and title, from an exact `pull_request_read` `get` checked like shipping's: the
  * configured tool, the saved repository, head, and target, and the locally recorded number.
  */
 export function pullRequestState(
@@ -344,20 +344,21 @@ export function pullRequestState(
     evidence: ProviderEvidence,
     expectedPrNumber: number,
     tools: McpToolCatalog,
-): { state: "open" | "merged" | "closed"; headSha: string } {
+): { state: "open" | "merged" | "closed"; headSha: string; title: string } {
     const resourceIds = resourceIdsFromRead(scope, evidence, tools)
     if (!isResourceIdsKind(resourceIds, "github-pull-request")) throw new Error("expected exact PR evidence")
     if (resourceIds.value.number !== expectedPrNumber)
         throw new Error(`the PR read is #${resourceIds.value.number}, not the recorded PR #${expectedPrNumber}`)
     const response = responseObject(evidence)
     const headSha = text(object(response.head, "PR head").sha, "PR head SHA")
-    if (response.merged === true) return { state: "merged", headSha }
+    const title = text(response.title, "PR title")
+    if (response.merged === true) return { state: "merged", headSha, title }
     if (response.merged !== false) throw new Error("the PR read doesn't establish merged state")
     switch (response.state) {
         case "open":
-            return { state: "open", headSha }
+            return { state: "open", headSha, title }
         case "closed":
-            return { state: "closed", headSha }
+            return { state: "closed", headSha, title }
         default:
             throw new Error(`the PR read has an unknown state ${JSON.stringify(response.state)}`)
     }

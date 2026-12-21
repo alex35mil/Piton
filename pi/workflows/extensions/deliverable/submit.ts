@@ -163,7 +163,10 @@ async function repeatSubmission(
     const scope = context.scope
     const recorded = await readCachedResourceIds(context.directory, scope)
     if (recorded && isResourceIdsKind(recorded, "github-pull-request"))
-        return { state: "stop", reason: `the PR is already open and recorded: ${recorded.value.url}` }
+        return {
+            state: "stop",
+            reason: `the Task's PR is already recorded: ${recorded.value.url}. When it merged and the work goes on (its issue reopened), call reopen_task_in_parts with its pull_request_read get and ship the rest as the next part`,
+        }
 
     const pages = (input.reads === undefined ? undefined : parse(ReadsValidator, input.reads).pullRequests) ?? []
     const listed = pages.flatMap((page, index) => {

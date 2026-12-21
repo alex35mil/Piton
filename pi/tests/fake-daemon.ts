@@ -223,9 +223,13 @@ export class FakeSource {
                 )
                 if (existing && existing.entity !== row.id)
                     throw refuse({ why: "pull_request_elsewhere", repository, number: request.number })
+                if (request.part && row.shape?.kind !== "task" && (!existing || !existing.part))
+                    throw refuse({ why: "not_a_part_task" })
+                const orders = this.pullRequests.filter((p) => p.entity === row.id).map((p) => p.part?.order ?? 0)
+                // A Task's whole-work PR recorded again as a part (reopened in parts) becomes its next part.
+                if (existing && !existing.part && request.part)
+                    existing.part = { order: Math.max(0, ...orders) + 1, title: request.part.title }
                 if (!existing) {
-                    if (request.part && row.shape?.kind !== "task") throw refuse({ why: "not_a_part_task" })
-                    const orders = this.pullRequests.filter((p) => p.entity === row.id).map((p) => p.part?.order ?? 0)
                     this.pullRequests.push({
                         repository,
                         number: request.number,
