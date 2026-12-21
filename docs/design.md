@@ -1091,7 +1091,7 @@ threads are no one's parent.
   a live idle one with messages about to wake it is listed `working`, so it doesn't look done before their run starts
   (`messages::Waiting`, by `Message::wakes`); held ones count in `messages_waiting` but leave it idle. The view state
   lists them, read-only, each as it will show once delivered (`messages: [{id, kind, to?, from, text, sent_at, state}]`).
-- **In the apps** (`Session/AgentMessageView.swift`): an `agent_message` item shows each message as a card with its
+- **In the apps** (`RowBuilder.agentMessages`, `Session/ConversationList/HistoryRows.swift`): an `agent_message` item shows each message as a card with its
   sender, which opens the sending session or chat (a notice's: the child's), what it is (message, question, answer,
   notice, with a bell for a notice), and when it was sent. Waiting ones are the same cards after the queue, where the
   batch lands, marked "arriving" (or "waits for you" while held); the delivered item replaces them in place.
@@ -2249,7 +2249,8 @@ call the view it declared: a review's signoff, counts, and findings, as below, w
 lines), likewise; `edit` and `write` their path and diff in `PitonCode` (the first 20 rows until expanded).
 A call that declared a view draws it instead of its kind: a review shows its signoff as a badge with its findings'
 counts and each finding with its severity badge, id, and title, opening to its problem, use case, impact, resolution,
-and any decision it needs. One view (`ToolCallView`) picks the renderer: the declared view, else the call's kind. A
+and any decision it needs. One place (`RowBuilder.callView`, `Session/ConversationList/ToolRows.swift`) picks the renderer: the declared
+view, else the call's kind. A
 block keeps its expanded state while calls join it, including when an earlier history page continues it. PitonKit
 groups the items (`ConversationEntry`) and works out a block's progress (`ToolRun.progress`) as they change; the views
 only draw them. Durations read as the core words them (`Durations`, pinned to `runs::human` by the `durations.json`
