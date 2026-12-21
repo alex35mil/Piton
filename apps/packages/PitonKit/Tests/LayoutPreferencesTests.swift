@@ -31,7 +31,10 @@ private func state(width: JSON, cards: JSON = .null) throws -> DaemonState {
         "credential_refresh": .object(["state": .string("none")]),
         "keyboard_shortcuts": .array([]),
         "settings_sections": .array([]),
-        "theme": .object(["error": .string("no theme"), "contrast": .array([]), "themes": .array([])]),
+        "theme": .object([
+            "error": .string("no theme"), "contrast": .array([]), "themes": .array([]), "tokens": .array([]),
+            "customizations": .array([]),
+        ]),
         "settings": .array([
             setting(
                 LayoutPreferences.columnMaxWidthKey, width,

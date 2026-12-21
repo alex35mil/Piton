@@ -237,9 +237,13 @@ struct SettingRowNotes {
 
 extension PitonSettingRow where Scope == SettingReachMenu {
     /// A setting's row: its title, description, warning, and pending restart from the daemon, with its scope.
-    /// `description` replaces the daemon's when the row knows more (what keep-awake is doing now).
-    init(_ setting: Setting, store: Store, description: String? = nil, trailing: SettingTrailing<Control>) {
-        let notes = SettingRowNotes(setting).notes
+    /// `description` replaces the daemon's when the row knows more (what keep-awake is doing now); `notes` adds what
+    /// only this device knows (a font it doesn't have).
+    init(
+        _ setting: Setting, store: Store, description: String? = nil, notes extra: [SettingNote] = [],
+        trailing: SettingTrailing<Control>
+    ) {
+        let notes = SettingRowNotes(setting).notes + extra
         let elsewhere = SettingReach(setting, on: ClientDevice.current).elsewhere.map {
             (symbol: SettingReachMenu.symbol(.section($0.section)), value: setting.valueType.text($0.value))
         }

@@ -259,15 +259,15 @@ struct SettingsPage: View {
 
     var body: some View {
         // A section of the host's settings waits for the host's state: until the daemon has reported it (connecting, or
-        // the host lost), it says so instead of showing an empty page. General, Connection, Theme, Keyboard, and Logging
-        // have rows of their own without it.
+        // the host lost), it says so instead of showing an empty page. General, Connection, Keyboard, and Logging have
+        // rows of their own without it; Theme says so itself.
         switch (section, store.daemon) {
         case (.general, _):
             GeneralSettings(store: store, subsection: $subsection, chips: chips)
         case (.connection, _):
             ConnectionSettings(store: store, place: connection, subsection: $subsection, chips: chips)
         case (.theme, _):
-            AppearanceSettings(store: store)
+            ThemeSettings(store: store, subsection: $subsection, chips: chips)
         case (.keyboard, _):
             KeyboardSettings(store: store, subsection: $subsection)
         case (.logging, _):
@@ -294,7 +294,8 @@ struct SettingsPage: View {
             case .general: []
             case .connection: ConnectionSettings.ownAnchors(connection)
             case .logging: LoggingPage.ownAnchors
-            case .theme, .workspace, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations, .pi: []
+            case .workspace, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations, .pi: []
+            case .theme: ThemeSettings.anchors(store?.daemon)
             }
         let placed = SettingsPlaces(store?.daemon?.settings ?? [], section: section).subsections.map {
             PageAnchor(id: $0.title, title: $0.title)
@@ -314,7 +315,7 @@ struct SettingsPage: View {
         case .keyboard:
             return KeyboardSettings.anchors(store?.device ?? .mac)
         case .theme:
-            return []
+            return own
         }
     }
 }

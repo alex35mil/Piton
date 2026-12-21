@@ -41,7 +41,8 @@ pub use self::{
     model::{
         choice::{Choice, ListChoice},
         client::{
-            AppearanceGroup, ColumnWidth, Device, DeviceSection, PerDevice, SessionCards, SessionWidget, SessionWidgets,
+            AppearanceGroup, ColumnWidth, CustomizationTarget, Device, DeviceSection, PerDevice, SessionCards,
+            SessionWidget, SessionWidgets,
         },
         daemon::{
             Build, DaemonConfig, IntegrationChoice, IntegrationConfig, TailnetConfig, Zones, ZonesConfig,
@@ -60,8 +61,9 @@ pub use self::{
             ServiceKey, ServiceName, Silence, SilenceTarget, WorkerPermission, WorkerPermissions, Workflows,
         },
         theme::{
-            Catalog as ThemeCatalog, CornerStyle, ResolvedTheme, ThemeSummary, contrast::check as check_contrast,
-            resolve as resolve_theme,
+            Catalog as ThemeCatalog, CornerStyle, FontWeight, Place as TokenPlace, ResolvedTheme, TOKENS, ThemeSummary,
+            Token, TokenGroup, TokenType, check_value as check_token_value, contrast::check as check_contrast,
+            resolve as resolve_theme, settable as token_settable, token_named,
         },
     },
     read::{

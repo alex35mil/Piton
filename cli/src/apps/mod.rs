@@ -26,6 +26,7 @@ pub use self::settings::{
     AppliesInfo, CODE_FONT, EffectiveOption as SettingEffectiveOption, EntryInfo as SettingEntryInfo,
     Location as SettingLocation, Merge as SettingMerge, OptionSource as SettingOptionSource,
     Overridden as SettingOverridden, Place as SettingPlace, Section as SettingsSection, TEXT_FONT, ValueType,
+    customizations as theme_customizations, theme_tokens,
 };
 pub use self::{
     protocol::{DaemonState, ModelsFor, ResumeTarget, SendModeWire, TrustDecisionWire, ViewEnvelope, ViewRequest},

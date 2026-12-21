@@ -251,6 +251,7 @@ dark_palette = { default = "night", ipad = "midnight" }  # unset: the theme's de
 "font.body.size" = 15
 [appearance.overrides.neon.palettes.night]    # one theme's palette: colors
 "color.accent.fg" = "#7AE7FF"
+# Settings > Theme lists every token of the theme in use by readable name, and a change writes these overrides.
 
 [layout]
 column_max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get;
@@ -390,9 +391,11 @@ A client setting is one value for every device, or a table of device sections: `
 `mobile` (iPhone and iPad), `iphone`, `ipad`. The most specific section that applies wins: a Mac reads `mac`, then
 `default`; an iPhone `iphone`, then `mobile`, then `default`; an iPad likewise with `ipad`. With no section for a
 device, the app's default applies. Unset, the fonts are the theme's. A font override may also be a list of families
-in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. Settings > Theme sets a font's scope
-(Every device, Every Mac, iPhone and iPad, Every iPhone or iPad, or only this device, kept in the app); choosing a
-section there also removes the narrower sections that would hide it on that device.
+in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. The file
+keeps only the family's name: each device has its own copy of the font (installed on the Mac, imported on iPhone and
+iPad), and Settings > Theme says when this device lacks it. Settings > Theme also sets the text size
+(`"font.body.size"`, 10 to 24 pt), which most sizes and spacing follow. Each row's scope icon moves its value to
+another device section; choosing a section also removes the narrower sections that would hide it on that device.
 
 ### Themes
 

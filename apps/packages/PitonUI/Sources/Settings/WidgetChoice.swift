@@ -16,9 +16,7 @@ struct WidgetChoice: View {
                     setting, store: store,
                     trailing: .value("\(list.widgets.count) of \(SessionWidget.allCases.count) shown"))
                 ForEach(SessionWidget.allCases) { widget in
-                    PitonSettingRow(
-                        widget.title, description: widget.detail, trailing: .control(controls(widget)),
-                        scope: { Color.clear })
+                    PitonSettingRow(widget.title, description: widget.detail, trailing: .control(controls(widget)))
                 }
             }
         }

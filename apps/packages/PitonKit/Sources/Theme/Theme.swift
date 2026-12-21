@@ -136,13 +136,180 @@ public struct ThemeSummary: Codable, Sendable, Hashable, Identifiable {
     public let palettes: [Palette]
 }
 
-/// The theme state the host sends: the resolved theme, or why the selection can't be used, and every theme.
+/// The theme state the host sends: the resolved theme, or why the selection can't be used, every theme, the tokens the
+/// user can set, and their overrides in effect on this device.
 public struct ThemeState: Codable, Sendable, Hashable {
     public let resolved: ResolvedTheme?
     public let error: String?
     /// Pairs the resolved palettes don't keep readable: a warning to show, not a refusal.
     public let contrast: [String]
     public let themes: [ThemeSummary]
+    /// Every token the user can set, in the catalog's order (the ones Fonts and Shape show left out).
+    public let tokens: [ThemeToken]
+    /// The overrides in effect here: every theme's, the theme in use's own, and its palettes in use's colors.
+    public let customizations: [Customization]
+}
+
+/// What kind of value a theme token holds: it decides a customization's control.
+public enum TokenType: Codable, Sendable, Hashable {
+    /// `"#RRGGBB"` or `"#RRGGBBAA"`; only palettes set colors.
+    case color
+    /// Points.
+    case length
+    case number
+    /// Families in order of preference.
+    case fontFamily
+    /// One of `names`.
+    case fontWeight(names: [String])
+    /// One of `names`: a style choice.
+    case keyword(names: [String])
+
+    enum CodingKeys: String, CodingKey { case kind, names }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "color": self = .color
+        case "length": self = .length
+        case "number": self = .number
+        case "font_family": self = .fontFamily
+        case "font_weight": self = .fontWeight(names: try c.decode([String].self, forKey: .names))
+        case "keyword": self = .keyword(names: try c.decode([String].self, forKey: .names))
+        case let other:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind, in: c, debugDescription: "unknown token type \(other)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .color: try c.encode("color", forKey: .kind)
+        case .length: try c.encode("length", forKey: .kind)
+        case .number: try c.encode("number", forKey: .kind)
+        case .fontFamily: try c.encode("font_family", forKey: .kind)
+        case .fontWeight(let names):
+            try c.encode("font_weight", forKey: .kind)
+            try c.encode(names, forKey: .names)
+        case .keyword(let names):
+            try c.encode("keyword", forKey: .kind)
+            try c.encode(names, forKey: .names)
+        }
+    }
+
+    /// Typed text as a token value for `settings.set`: a number, a color, a family, or a name; an expression (`{…}`, a
+    /// color's `lighten(…)` or `@`, a length's `min(…)`) as text, which the host checks. nil when it can't be one.
+    public func parse(_ text: String) -> JSON? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        switch self {
+        case .color:
+            return .string(trimmed)
+        case .length, .number:
+            if let whole = Int64(trimmed) { return .integer(whole) }
+            if let number = Double(trimmed), number.isFinite { return .number(number) }
+            return trimmed.hasPrefix("{") || trimmed.hasPrefix("min(") || trimmed.hasPrefix("max(")
+                ? .string(trimmed) : nil
+        case .fontFamily:
+            return .string(trimmed)
+        case .fontWeight(let names), .keyword(let names):
+            return names.contains(trimmed) || trimmed.hasPrefix("{") ? .string(trimmed) : nil
+        }
+    }
+
+    /// Set in a palette (colors), else for a theme or every theme.
+    public var inPalette: Bool {
+        switch self {
+        case .color: true
+        case .length, .number, .fontFamily, .fontWeight, .keyword: false
+        }
+    }
+}
+
+/// A theme token as Settings lists it: its name, its section (`group`), whether it waits under Advanced, and what it
+/// does.
+public struct ThemeToken: Codable, Sendable, Hashable, Identifiable {
+    public let key: String
+    public let title: String
+    public let group: String
+    public let groupTitle: String
+    /// Whether its section holds colors: shown from the palette picked, after the other sections.
+    public let groupColors: Bool
+    public let summary: String
+    public let advanced: Bool
+    public let tokenType: TokenType
+
+    public var id: String { key }
+
+    enum CodingKeys: String, CodingKey {
+        case key, title, group, summary, advanced
+        case groupTitle = "group_title"
+        case groupColors = "group_colors"
+        case tokenType = "token_type"
+    }
+}
+
+/// Where a customization (a token override) applies: every theme, one theme, or one of a theme's palettes.
+public enum CustomizationTarget: Codable, Sendable, Hashable {
+    case everyTheme
+    case theme(String)
+    case palette(theme: String, palette: String)
+
+    enum CodingKeys: String, CodingKey { case kind, theme, palette }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "every_theme": self = .everyTheme
+        case "theme": self = .theme(try c.decode(String.self, forKey: .theme))
+        case "palette":
+            self = .palette(
+                theme: try c.decode(String.self, forKey: .theme), palette: try c.decode(String.self, forKey: .palette))
+        case let other:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind, in: c, debugDescription: "unknown customization target \(other)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .everyTheme: try c.encode("every_theme", forKey: .kind)
+        case .theme(let theme):
+            try c.encode("theme", forKey: .kind)
+            try c.encode(theme, forKey: .theme)
+        case .palette(let theme, let palette):
+            try c.encode("palette", forKey: .kind)
+            try c.encode(theme, forKey: .theme)
+            try c.encode(palette, forKey: .palette)
+        }
+    }
+
+    /// The key of `token`'s override here, as the client file writes it.
+    public func key(_ token: String) -> String {
+        switch self {
+        case .everyTheme: "appearance.tokens.\"\(token)\""
+        case .theme(let theme): "appearance.overrides.\(theme).tokens.\"\(token)\""
+        case .palette(let theme, let palette): "appearance.overrides.\(theme).palettes.\(palette).\"\(token)\""
+        }
+    }
+
+    /// Whether a token of `type` can be set here: colors in a palette only, everything else elsewhere.
+    public func takes(_ type: TokenType) -> Bool {
+        switch self {
+        case .everyTheme, .theme: !type.inPalette
+        case .palette: type.inPalette
+        }
+    }
+}
+
+/// One override in effect: where it applies, its token, and its setting (value, device sections, title and summary).
+public struct Customization: Codable, Sendable, Hashable, Identifiable {
+    public let target: CustomizationTarget
+    public let token: String
+    public let setting: Setting
+
+    public var id: String { setting.key }
 }
 
 /// This device's copy of the last theme the host resolved for it, for starting offline. A selection the host can't

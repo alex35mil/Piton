@@ -1,9 +1,10 @@
 import PitonKit
 import SwiftUI
 
-/// One action in Settings › Keyboard: its title (with a kind note, and notes for shadowing and taken defaults), and at
-/// the trailing edge one line per shortcut, `[+] [field] [row action]`, the + on the last line only. An action with no
-/// shortcut has one empty field. A conflict the action's binding wins is a note under the row, with Swap and Replace.
+/// One action in Settings › Keyboard: its title, and at the trailing edge one line per shortcut, `[+] [field] [row
+/// action]`, the + on the last line only. An action with no shortcut has one empty field. Under them, across the row:
+/// its notes (a kind note, shadowing, taken defaults), then each conflict the action's binding wins, with Swap and
+/// Replace.
 /// The row only shows the model's states (`KeymapShortcuts`) and reports intents to its page.
 struct KeyboardRow: View {
     let action: AppAction
@@ -21,9 +22,14 @@ struct KeyboardRow: View {
     var body: some View {
         let list = shortcuts.shortcuts(for: action)
         VStack(alignment: .leading, spacing: theme.space.s) {
-            // The title centered on the first shortcut's line; more lines and notes go down from there.
+            // The title centered on the first shortcut's line; more lines go down from there, and the notes across the
+            // row under them, as every settings row has its details.
             HStack(alignment: .keyboardFirstLine, spacing: theme.space.m) {
-                label(list)
+                // A size under a setting's title: the page is a long list of short names.
+                Text(action.title)
+                    .font(theme.typography.content(.settings(.detail)))
+                    .foregroundStyle(theme.text)
+                    .alignmentGuide(.keyboardFirstLine) { $0[VerticalAlignment.center] }
                 Spacer(minLength: theme.space.s)
                 VStack(alignment: .trailing, spacing: theme.space.xs) {
                     if list.isEmpty {
@@ -32,6 +38,17 @@ struct KeyboardRow: View {
                         ForEach(Array(list.enumerated()), id: \.offset) { index, shortcut in
                             line(shortcut, last: index == list.count - 1)
                         }
+                    }
+                }
+            }
+            let notes = notes(list)
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(notes, id: \.self) { note in
+                        Text(note)
+                            .font(theme.typography.content(.settings(.detail)))
+                            .foregroundStyle(theme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -46,23 +63,7 @@ struct KeyboardRow: View {
         .padding(.vertical, theme.space.s)
     }
 
-    // MARK: Label
-
-    private func label(_ list: [KeymapShortcut]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // A size under a setting's title: the page is a long list of short names.
-            Text(action.title)
-                .font(theme.typography.content(.settings(.detail)))
-                .foregroundStyle(theme.text)
-                .alignmentGuide(.keyboardFirstLine) { $0[VerticalAlignment.center] }
-            ForEach(notes(list), id: \.self) { note in
-                Text(note)
-                    .font(theme.typography.content(.settings(.detail)))
-                    .foregroundStyle(theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
+    // MARK: Notes
 
     /// The row's plain notes: a kind note, what a taken default runs now, and shadowing on either side.
     private func notes(_ list: [KeymapShortcut]) -> [String] {
