@@ -1809,9 +1809,15 @@ widget with nothing to show is left out.
 A click anywhere on a widget's header switches its mode; its mark is a flat chevron (about 41°, flatter than SF Symbols'
 `chevron.down`) that bends into a flat line when Extended. A widget whose extended form would show nothing more (a Work widget without a plan,
 checks, children, or History to add; a Diff widget without files or a footer; `SessionWidget.extends(in:)`) has no
-chevron and its header switches nothing. Tooltips are Piton's, drawn over the window in the menus' colors and never
-taking a click: on the Mac after the pointer rests briefly, gone when it leaves; a click on the view, or a tap on touch,
-toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac
+chevron and its header switches nothing. Tooltips are Piton's, drawn over the window and never taking a click: a bubble
+(`tooltip.background`, the menus' surface; no outline; a shadow, `tooltip.shadow.*`, softer on Graphite's and
+Light's lighter canvases than on Midnight's) sized to its text, which wraps at
+320 pt, with a small pointer at its view. It sits below the view, or above it, pointer flipped, when there's no room
+below; it never covers the view and stays inside the window, and when the window's edge moves it sideways its pointer
+still points at the view. On the Mac it shows after the pointer rests briefly and is gone once the pointer is off the
+view: the window's tooltip layer watches the pointer itself, so a tooltip also ends when its view scrolls away under a
+still pointer, is hidden or replaced, or the window loses focus, even when its view never hears the pointer leave. A
+click on the view, or a tap on touch, toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac
 shows it on hover alone: a mode-switching header's age and warning mark (a tap on touch still toggles them), a link
 row's cut label (on touch the tap opens the link). A text cut off with … shows in full in one, only while it's cut. The Work and Limits headers show their last update as an age (`2m ago`), the time in its tooltip
 (`Updated 10:42`); the age ticks every minute, like a session card's time (`PitonWidgetNote`). On the Mac the pointer turns into a hand over a clickable row or header. A widget whose facts are old (the Work widget after a failed tracker or

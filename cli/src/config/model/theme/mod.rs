@@ -124,9 +124,11 @@ name = "Piton"
 "session-list.card.title.size" = { mac = "{font.body.size} * 0.9375" }
 "session.widget.text.size" = { mac = "{font.body.size} * 0.875" }
 
+# Graphite's gray canvas shows a tooltip's shadow more than Midnight's near-black: a softer one.
 [palettes.graphite]
 name = "Graphite"
 appearance = "dark"
+tokens = { "tooltip.shadow.color" = "#0000001F" }
 
 [palettes.midnight]
 name = "Midnight"
@@ -153,6 +155,7 @@ appearance = "light"
 "color.danger.on-fill" = "#FFFFFF"
 "color.grid" = "{color.ink} @ 0.035"
 "color.scrim" = "#0000002E"
+"tooltip.shadow.color" = "#0000000F"
 "color.glow" = "#FFFFFF00"
 "color.accent.fg" = "#006E86"
 "color.success.fg" = "#0E7543"

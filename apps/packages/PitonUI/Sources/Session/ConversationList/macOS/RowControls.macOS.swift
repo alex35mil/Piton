@@ -404,25 +404,24 @@
         }
     }
 
-    /// `rect`, in `view`'s space, in the space SwiftUI's window menus and tooltips take their anchors in: the window
-    /// content's, from its top-left (`windowMenu` reads the window's `.global` frame). The content view is SwiftUI's host,
-    /// which is flipped, so converting into it gives that space as it is. Nil when the view isn't in a window.
-    @MainActor
-    func windowSpaceFrame(of rect: CGRect, in view: NSView) -> CGRect? {
-        guard let content = view.window?.contentView else { return nil }
-        let frame = view.convert(rect, to: content)
-        // A content view that isn't flipped (none today) counts from its bottom-left.
-        guard !content.isFlipped else { return frame }
-        return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
-    }
-
-    /// An area that shows a Piton tooltip after the pointer rests on it (a divider's sentence).
+    /// An area that shows a Piton tooltip after the pointer rests on it (a divider's sentence). Hidden (its row reused
+    /// for another) or out of its window, it drops its own: neither sends a mouse exit. The window's tooltip layer ends
+    /// it too once the pointer is off it (`windowTooltip`).
     @MainActor
     final class RowTooltipArea: NSView {
         var text = ""
         weak var actions: ActionHandler?
         private var pending: Task<Void, Never>?
         private var shown: UUID?
+
+        override var isHidden: Bool {
+            didSet { if isHidden { hide() } }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { hide() }
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -435,7 +434,8 @@
             pending?.cancel()
             pending = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: WindowTooltip.delay)
-                guard let self, !Task.isCancelled, let actions, let anchor = windowSpaceFrame(of: bounds, in: self)
+                guard let self, !Task.isCancelled, !isHiddenOrHasHiddenAncestor, let actions,
+                    let anchor = windowSpaceFrame(of: bounds, in: self)
                 else { return }
                 let tooltip = WindowTooltip(text: text, anchor: anchor)
                 shown = tooltip.id
@@ -443,8 +443,12 @@
             }
         }
 
-        override func mouseExited(with event: NSEvent) {
+        override func mouseExited(with event: NSEvent) { hide() }
+
+        /// Cancels a pending show, and ends its own tooltip: another view's shown since stays.
+        private func hide() {
             pending?.cancel()
+            pending = nil
             if let shown, actions?.tooltip?.id == shown { actions?.tooltip = nil }
             shown = nil
         }

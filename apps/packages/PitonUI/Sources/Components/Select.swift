@@ -26,15 +26,10 @@ enum SelectOptions<Value: Hashable> {
 /// it (a prompt box's controls, at the window's bottom) or below it (a sidebar project header's `…`).
 @MainActor
 struct WindowMenu: Identifiable {
-    /// Which side of its control a menu opens on.
-    enum Side {
-        case above, below
-    }
-
     /// Which side it asks for: one side always, or (`roomier`) the side of its control with more room (a select in the
     /// middle of a page).
     enum Placement {
-        case side(Side)
+        case side(AnchorSide)
         case roomier
     }
 
@@ -54,7 +49,7 @@ struct WindowMenu: Identifiable {
 
     /// `id`: a menu's own, to show new content in a menu already open (a recorder's bubble as keys come); else new.
     init(
-        id: UUID = UUID(), anchor: CGRect, side: Side = .above, alignment: Alignment = .leading, content: AnyView,
+        id: UUID = UUID(), anchor: CGRect, side: AnchorSide = .above, alignment: Alignment = .leading, content: AnyView,
         keys: (any MenuKeys)? = nil
     ) {
         self.init(id: id, anchor: anchor, placement: .side(side), alignment: alignment, content: content, keys: keys)
@@ -291,7 +286,7 @@ private struct WindowMenuLayer: View {
 
     /// The side it opens on: the one asked for (a centered bubble the other side when it doesn't fit there), or the
     /// side with more room.
-    private var side: WindowMenu.Side {
+    private var side: AnchorSide {
         let above = menu.anchor.minY - window.minY - gap - margin
         let below = window.maxY - menu.anchor.maxY - gap - margin
         switch (menu.alignment, menu.placement) {

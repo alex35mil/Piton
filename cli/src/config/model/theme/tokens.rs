@@ -992,6 +992,30 @@ pub static TOKENS: &[Token] = &[
          default, so it shows none; set a color to draw one.",
     ),
     token(
+        "tooltip.background",
+        Color,
+        "\"{menu.background}\"",
+        "A tooltip's fill: the menus' surface. A tooltip has no outline; its shadow sets it off.",
+    ),
+    token(
+        "tooltip.shadow.color",
+        Color,
+        "\"#00000073\"",
+        "A tooltip's shadow: its alpha is the shadow's strength; transparent turns it off.",
+    ),
+    token(
+        "tooltip.shadow.radius",
+        Length,
+        "\"{font.body.size} * 0.75\"",
+        "How far a tooltip's shadow spreads.",
+    ),
+    token(
+        "tooltip.shadow.y",
+        Length,
+        "\"{font.body.size} * 0.25\"",
+        "How far down a tooltip's shadow falls.",
+    ),
+    token(
         "picker.rows.min",
         Number,
         "3",

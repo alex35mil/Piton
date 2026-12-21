@@ -38,6 +38,7 @@ pub const PAIRS: &[Pair] = &[
     pair("color.text.primary", "color.surface.raised", TEXT, "text on cards"),
     pair("color.text.primary", "color.surface.overlay", TEXT, "text on overlays"),
     pair("color.text.primary", "menu.background", TEXT, "text on menus"),
+    pair("color.text.primary", "tooltip.background", TEXT, "text on tooltips"),
     pair(
         "color.danger.fg",
         "menu.background",

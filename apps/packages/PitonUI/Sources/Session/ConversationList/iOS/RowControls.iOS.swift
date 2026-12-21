@@ -417,12 +417,4 @@
             shown = nil
         }
     }
-
-    /// `rect`, in `view`'s space, in the space SwiftUI's window menus and tooltips take their anchors in: the window's
-    /// (`.global` on iOS). Nil when the view isn't in a window.
-    @MainActor
-    func windowSpaceFrame(of rect: CGRect, in view: UIView) -> CGRect? {
-        guard view.window != nil else { return nil }
-        return view.convert(rect, to: nil)
-    }
 #endif
