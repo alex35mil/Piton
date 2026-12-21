@@ -65,13 +65,18 @@ pub use self::{
     },
     started_by::{StartedBy, Starter},
     task::spawn,
-    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Item, ItemId, ViewId, chat_base},
+    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Image, ImageId, Item, ItemId, ViewId, chat_base},
 };
 
 /// A pi file's conversation as the view's items, numbered from `first_id`, for a file no pi runs (a chat's earlier
 /// session).
 pub fn file_items(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Value {
     View::file_items(key, file, first_id)
+}
+
+/// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+pub fn file_image(key: SessionKey, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
+    View::file_image(key, file, first_id, image)
 }
 use self::{
     arrivals::Answer,

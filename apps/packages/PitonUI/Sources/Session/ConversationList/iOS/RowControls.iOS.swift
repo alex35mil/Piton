@@ -358,6 +358,10 @@
             }
             text.append(
                 NSAttributedString(string: "Image unavailable", attributes: [.font: font, .foregroundColor: style.dim]))
+            // Centered in the thumbnail: the label's own alignment doesn't apply to attributed text without one.
+            let centered = NSMutableParagraphStyle()
+            centered.alignment = .center
+            text.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: text.length))
             return text
         }
     }
