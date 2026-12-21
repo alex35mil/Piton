@@ -13,8 +13,8 @@ struct ConversationList: View {
     let session: SessionKey
     /// The session's images, kept while the store keeps the session.
     let images: ImageLibrary
-    /// The room the prompt box covers at the bottom.
-    let bottomInset: CGFloat
+    /// The room the prompt box covers at the bottom; nil until the box is measured.
+    let bottomInset: CGFloat?
     /// The ↓ button and the keyboard's moves: each new value is handled once.
     let command: ConversationListCommand?
     /// The queue's and pending messages' actions, as the prompt box keeps them.
@@ -80,7 +80,7 @@ private struct ListInputs {
     let hasMore: Bool?
     let style: RowStyle
     let column: ConversationColumn
-    let bottomInset: CGFloat
+    let bottomInset: CGFloat?
     let command: ConversationListCommand?
     let cache: ConversationRowCache
     let actions: ActionHandler

@@ -123,11 +123,12 @@ struct ConversationView: View {
     /// on-screen keyboard.
     @State private var boxTop: CGFloat = 0
     /// The conversation is the AppKit or UIKit list (`ConversationList`): where it is, the last command given it, how far
-    /// it's scrolled from its top, and the prompt box's height, which the list leaves room for at its bottom.
+    /// it's scrolled from its top, and the prompt box's height (nil until measured), which the list leaves room for at its
+    /// bottom.
     @State private var listPosition: ConversationPosition?
     @State private var listCommand: ConversationListCommand?
     @State private var listScrolled: CGFloat = 0
-    @State private var boxHeight: CGFloat = 0
+    @State private var boxHeight: CGFloat?
     @Environment(ActionHandler.self) private var actions
     @Environment(\.typography) private var typography
     #if os(iOS)

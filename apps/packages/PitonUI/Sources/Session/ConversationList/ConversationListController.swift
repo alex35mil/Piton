@@ -21,7 +21,10 @@ final class ConversationListController {
     private var layouts: RowLayouts?
     /// The column: where the rows' content starts across the list, and how wide it is.
     private var column = ConversationColumn.unbounded
-    private var bottomInset: CGFloat = 0
+    /// The room the prompt box covers at the bottom, once it's measured: a new view's box is measured after the list may
+    /// have its frame (iOS's return), and its first height isn't the box growing.
+    private var boxRoom: CGFloat?
+    private var bottomInset: CGFloat { boxRoom ?? 0 }
     /// The list moving itself: its own scrolls aren't the user's.
     private var moving = false
     /// Whether the list has a real frame to place its rows in. A return rebuilds the conversation's view, so the list
@@ -152,19 +155,25 @@ final class ConversationListController {
         restore(kept)
     }
 
-    /// The column moved or changed width, or the prompt box's room changed.
-    func place(column: ConversationColumn, bottomInset: CGFloat) {
+    /// The column moved or changed width, or the prompt box's room changed (nil: not measured yet).
+    func place(column: ConversationColumn, bottomInset room: CGFloat?) {
         let widthChanged = column.width != self.column.width || column.leading != self.column.leading
-        let insetChanged = bottomInset != self.bottomInset
+        let insetChanged = room != boxRoom
         guard widthChanged || insetChanged else { return }
+        // The box grew or shrank: only between two measured heights. Its first height is where it was all along.
+        let growth: CGFloat =
+            switch (boxRoom, room) {
+            case (let old?, let new?): new - old
+            case (nil, _), (_, nil): 0
+            }
         // Before its frame, what it holds stays as it is: the box's room changes no place yet.
         let kept: Kept? =
             switch framing {
             case .waiting(let target): target
-            case .framed: keepingForInset(bottomInset - self.bottomInset)
+            case .framed: keepingForInset(growth)
             }
         self.column = column
-        self.bottomInset = bottomInset
+        boxRoom = room
         own { view.inset(bottom: bottomInset) }
         if insetChanged { visibleHeightChanged() }
         if widthChanged { remeasureForWidth(kept) }
