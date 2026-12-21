@@ -215,10 +215,24 @@ struct Theme: Equatable {
     /// A color of this theme's palette, fixed: for what a native text view draws itself (`DecoratedFragment`), which
     /// has no appearance to adapt to. The window shows this palette, and a palette change rebuilds what used it.
     func resolvedColor(_ key: String) -> CGColor {
-        guard let hex = palette.colors[key], let c = ThemeColor(hex: hex) else {
-            return CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
-        }
+        let c = paletteColor(key)
         return CGColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+    }
+
+    /// The same fixed color as AppKit's or UIKit's: for what sets a layer's color from it (`.cgColor`), which an
+    /// adapting color would resolve against whatever appearance is current at that moment, not the window's.
+    func resolvedPlatformColor(_ key: String) -> PlatformColor {
+        let c = paletteColor(key)
+        #if os(macOS)
+            return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        #else
+            return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        #endif
+    }
+
+    /// This palette's color for `key`; magenta when the host didn't send it, as `color(_:)` does.
+    private func paletteColor(_ key: String) -> ThemeColor {
+        palette.colors[key].flatMap(ThemeColor.init(hex:)) ?? ThemeColor(hex: "#FF00FF")!
     }
 
     func number(_ key: String) -> Double {

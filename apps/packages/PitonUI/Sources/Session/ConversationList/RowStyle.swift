@@ -11,6 +11,11 @@ import PitonKit
 /// What the conversation's AppKit and UIKit rows draw with, from the theme, built once per theme: the same fonts, colors,
 /// and spacing tokens the SwiftUI components read (`Theme`, `Typography`), as platform values. A theme or font change
 /// makes a new one, and the list measures its rows again.
+///
+/// Its colors are the theme's palette, fixed (`Theme.resolvedPlatformColor`), not adapting: the rows set layers' colors
+/// from them (`.cgColor`), which resolves an adapting color against the appearance current at that moment. That isn't
+/// always the window's: when iOS snapshots the app in the background, the list redraws with the new palette's style
+/// while its rows still carry the snapshot's appearance. A palette change makes a new style, which redraws every row.
 @MainActor
 final class RowStyle {
     let theme: Theme
@@ -30,6 +35,8 @@ final class RowStyle {
 
     let text, secondary, dim, accent, onAccent: PlatformColor
     let raised, base, hairline: PlatformColor
+    /// The queue's label and rule while it's paused, and a queued message's dashed border.
+    let queuedPaused, queuedBorder: PlatformColor
 
     let space: Spacing
     /// The room between entries (`ConversationView.entrySpacing`).
@@ -67,14 +74,16 @@ final class RowStyle {
         footnoteLine = Self.lineHeight(footnote)
         dataLine = Self.lineHeight(data)
         calloutLine = Self.lineHeight(callout)
-        text = theme.platformColor("color.text.primary")
-        secondary = theme.platformColor("color.text.secondary")
-        dim = theme.platformColor("color.text.tertiary")
-        accent = theme.platformColor("color.accent.fg")
-        onAccent = theme.platformColor("color.accent.on-fill")
-        raised = theme.platformColor("color.surface.raised")
-        base = theme.platformColor("color.surface.base")
-        hairline = theme.platformColor("color.border")
+        text = theme.resolvedPlatformColor("color.text.primary")
+        secondary = theme.resolvedPlatformColor("color.text.secondary")
+        dim = theme.resolvedPlatformColor("color.text.tertiary")
+        accent = theme.resolvedPlatformColor("color.accent.fg")
+        onAccent = theme.resolvedPlatformColor("color.accent.on-fill")
+        raised = theme.resolvedPlatformColor("color.surface.raised")
+        base = theme.resolvedPlatformColor("color.surface.base")
+        hairline = theme.resolvedPlatformColor("color.border")
+        queuedPaused = theme.resolvedPlatformColor("queued.paused.color")
+        queuedBorder = theme.resolvedPlatformColor("queued.border.color")
         space = theme.space
         spacing = ConversationView.entrySpacing
         lineSpacing = theme.lineSpacing
@@ -91,11 +100,11 @@ final class RowStyle {
     /// A role's foreground color.
     func color(_ role: Role) -> PlatformColor {
         switch role {
-        case .accent: theme.platformColor("color.accent.fg")
-        case .success: theme.platformColor("color.success.fg")
-        case .info: theme.platformColor("color.info.fg")
-        case .warning: theme.platformColor("color.warning.fg")
-        case .danger: theme.platformColor("color.danger.fg")
+        case .accent: accent
+        case .success: theme.resolvedPlatformColor("color.success.fg")
+        case .info: theme.resolvedPlatformColor("color.info.fg")
+        case .warning: theme.resolvedPlatformColor("color.warning.fg")
+        case .danger: theme.resolvedPlatformColor("color.danger.fg")
         case .quiet: secondary
         }
     }
