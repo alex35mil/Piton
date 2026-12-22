@@ -730,10 +730,10 @@ const tests = {
         // #64 has a worker already.
         const made = execFileSync(piton, pitonArgs(ctx.dir, ["worker", "create", "task 64", "--source", ctx.source, "--item-id", "github:o/r#64", "--json"]), { env: ctx.env }).toString();
         const worker64 = JSON.parse(made).worker.path;
-        // A limit of 2, so two starts reach it.
+        // A cap of 2 working sessions: the project's own pool.
         writeFileSync(join(ctx.source, ".git/info/exclude"), "/.piton/*.local.*\n");
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[chats.project]\nmax_running = 2\n");
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[sessions]\nmax_working = 2\n");
 
         // The project's chat, and its pi's channel.
         const scope = { kind: "project", source: ctx.source };
@@ -778,35 +778,46 @@ const tests = {
         const started62 = await forChat;
         assert.equal(started62.type, "session_started", JSON.stringify(started62));
         assert.deepEqual(started62.started.session.gates, { plan: false, submit: false, ship: false }, "beyond the chat's own");
-        // The limit: two unfinished Tasks started by this chat.
-        const limited = await itemStart(63);
-        assert.equal(limited.type, "start_refused", JSON.stringify(limited));
-        assert.equal(limited.refusal.kind, "limit_reached");
-        assert.equal(limited.refusal.max_running, 2);
-        // #61 goes to In Review: its slot frees, and the chat's grant answers without asking.
-        // Reported from the chat's own channel (the same project), as a workflow tool would from #61's session.
-        const review = await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: "github:o/r#61", status: "in_review" });
-        assert.equal(review.type, "tracker_item", JSON.stringify(review));
+        // Two started sessions waiting idle don't count: the chat's grant starts #63 without asking.
+        const settled = (keys) =>
+            until(
+                () => list(c),
+                (l) => keys.every((key) => l.sessions.find((s) => s.key === key)?.status === "idle"),
+                "the started sessions didn't settle",
+                60000,
+            );
+        const s62 = started62.started.session;
+        await settled([s61.key, s62.key]);
         const started63 = await itemStart(63);
         assert.equal(started63.type, "session_started", JSON.stringify(started63));
-        // #62 has no Status; its pull request frees its slot. #64 then starts in its existing worker.
-        await agentRequest(pi.relay, pi.token, {
-            type: "pull_request_recorded",
-            directory: join(ctx.source, ".piton/.local/tasks/62-t"),
-            repository: "o/r",
-            number: 9,
-            url: "https://github.com/o/r/pull/9",
-            head: "62-t",
-            target: "main",
-        });
-        const started64 = await itemStart(64);
-        assert.equal(started64.type, "session_started", JSON.stringify(started64));
+        await settled([started63.started.session.key]);
+        // Two working sessions reach the cap: any agent start is refused, naming them.
+        for (const key of [s61.key, s62.key]) await c.req("session.send", { session: key, message_id: "long", text: "slow 6000" });
+        await until(
+            () => list(c),
+            (l) => [s61.key, s62.key].every((key) => l.sessions.find((s) => s.key === key)?.status === "working"),
+            "the long runs didn't start",
+        );
+        const limited = await itemStart(64);
+        assert.equal(limited.type, "start_refused", JSON.stringify(limited));
+        assert.equal(limited.refusal.kind, "limit_reached");
+        assert.equal(limited.refusal.max_working, 2);
+        assert.equal(limited.refusal.pool.kind, "folder");
+        assert.deepEqual(limited.refusal.working.map((w) => w.session).sort(), [s61.key, s62.key].sort());
+        assert.deepEqual(limited.refusal.working.map((w) => w.item).sort(), ["#61", "#62"]);
+        const limitedPrompt = await start({ work: { kind: "prompt", text: "env" } });
+        assert.equal(limitedPrompt.refusal?.kind, "limit_reached", "prompts are checked too");
+        // Once they stop, #64 starts in its existing worker.
+        for (const key of [s61.key, s62.key]) await c.req("session.stop", { session: key });
+        const started64 = await until(() => itemStart(64), (r) => r.type === "session_started", "#64 didn't start");
         assert.equal(started64.started.session.workspace, worker64, "the item's own worker");
-        // An Epic's item starts the Epic's chat, which doesn't count toward the limit.
+        // An Epic's item starts the Epic's chat.
         const startedEpic = await itemStart(70);
         assert.equal(startedEpic.type, "session_started", JSON.stringify(startedEpic));
         assert.equal(startedEpic.started.kind, "chat");
-        // Prompts don't count either; instructions go with items only.
+        // Both count while they work: a prompt starts once they settle. Instructions go with items only.
+        await settled([started64.started.session.key]);
+        await idle(c, { kind: "parent", source: ctx.source, item: item(70, "Epic 70") });
         const prompt = await start({ work: { kind: "prompt", text: "env", title: "Look around" } });
         assert.equal(prompt.type, "session_started", JSON.stringify(prompt));
         const instructed = await start({ work: { kind: "prompt", text: "x" }, instructions: "y" });

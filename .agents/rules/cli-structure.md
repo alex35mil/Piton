@@ -27,8 +27,9 @@ every new file.
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
   is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.
-  Sessions an agent (a chat or a standalone session, `session::Starter`) starts: `session/started_by.rs` (the model and the
-  limit's slot rule), `daemon/session_starts.rs` (resolving, the limit, per-starter answers, creating),
+  Sessions an agent (a chat or a standalone session, `session::Starter`) starts: `session/started_by.rs` (who started a
+  session), `config/model/tables/sessions.rs` (`max_working` and its pool, `WorkingCap`), `daemon/session_starts.rs`
+  (resolving, counting working sessions against the cap, per-starter answers, creating),
   `agent/session_starts.rs` (the requests and the user's question). Messages between agents: `messages/` (the model;
   `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`

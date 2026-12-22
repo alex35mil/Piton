@@ -516,6 +516,11 @@ impl Daemon {
         self.entries_of(self.records.standalone())
     }
 
+    /// Every record's entry, chats' sessions included: what the cap on working sessions counts.
+    pub(super) fn all_session_entries(&self) -> Vec<SessionEntry> {
+        self.entries_of(self.records.all())
+    }
+
     fn entries_of(&self, records: Vec<Record>) -> Vec<SessionEntry> {
         let live: BTreeMap<SessionKey, session::LiveInfo> = lock(&self.sessions)
             .iter()

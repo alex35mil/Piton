@@ -1,11 +1,12 @@
 //! Sessions an agent starts for the user (`start_session`): a project's or a parent's chat, or any standalone session
-//! (a thread, or a session in a worker). The daemon resolves the work (a tracker item, or a prompt) and the session's settings, checks the starter's limit, and creates
+//! (a thread, or a session in a worker). The daemon resolves the work (a tracker item, or a prompt) and the session's
+//! settings, checks the cap on working sessions (`[sessions] max_working`, counted in the project's pool), and creates
 //! the session through the creation route as the starter's (`Caller::Agent`). Asking the user is the agent channel's
 //! (`agent/session_starts.rs`); the per-starter answers it keeps live here, until the daemon restarts. See "Agents start
 //! sessions" in docs/design.md.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -19,18 +20,15 @@ use super::{
 };
 use crate::{
     chat::{ChatId, ChatScope},
-    config::PermissionMode,
+    config::{
+        PermissionMode,
+        tables::sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
+    },
     pi::models::{ModelChoice, ThinkingLevel},
     relations::TrackerItem,
-    session::{
-        self, NewCheckout, SessionKey, Starter, lock,
-        started_by::{Work, holds_slot},
-    },
+    session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, lock},
     tracker::Listing,
 };
-
-/// How many unfinished Task sessions a starter may have started at once, unless `[chats] max_running` says.
-pub const DEFAULT_MAX_RUNNING: u32 = 3;
 
 /// What the agent asks to start.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -86,21 +84,37 @@ pub struct StartRequest {
     pub settings: StartSettings,
 }
 
-/// An agent that may start sessions, with what its starts need: its project, and which limit it counts against.
+/// An agent that may start sessions, with what its starts need: its project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartingAgent {
     pub starter: Starter,
     /// Its project's source checkout: where everything it starts runs.
     pub project: PathBuf,
-    pub limit: LimitKind,
 }
 
-/// Which `[chats]` table's `max_running` an agent's starts count against: a project's chat and its standalone sessions
-/// share the project's setting (each with its own count), a parent's chat has its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LimitKind {
-    Project,
-    Parent,
+/// A session counted against a cap: working now, or being created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkingSession {
+    pub session: SessionKey,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub project: PathBuf,
+    /// Its item's reference (`#12`), when it has an item with one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+}
+
+/// Whether a listed session counts against the cap: its pi is running a turn (or being woken with a message, which the
+/// list shows as working), or it's being created. Idle, waiting for the user, stopping, stopped, and failed don't.
+fn counts_as_working(state: &ListedState) -> bool {
+    match state {
+        ListedState::Creating { .. } => true,
+        ListedState::Live { live } => match live.status {
+            SessionStatus::Working => true,
+            SessionStatus::Idle | SessionStatus::NeedsInput | SessionStatus::Stopping => false,
+        },
+        ListedState::Failed { .. } | ListedState::Stopped => false,
+    }
 }
 
 /// A start resolved and checked, ready for the user's answer: what the question shows, and what's created.
@@ -185,8 +199,12 @@ pub enum StartRefusal {
     /// The app's chat, which has no project, starts no sessions; nor does a session that's gone.
     #[error("only a session or a project's or parent's chat starts sessions; the app's chat has no project")]
     NotAStarter,
-    #[error("the limit is reached: {} of {max_running} Tasks you started are unfinished; start more as they finish", running.len())]
-    LimitReached { max_running: u32, running: Vec<SessionKey> },
+    #[error("{} sessions are working in {pool} (max {max_working}); start more when some finish", working.len())]
+    LimitReached {
+        max_working: u32,
+        pool: CapPool,
+        working: Vec<WorkingSession>,
+    },
     #[error("{reference} isn't in the tracker: {message}")]
     ItemNotFound { reference: String, message: String },
     #[error("instructions go with an item; put them in the prompt")]
@@ -255,27 +273,48 @@ fn resolve_settings(
     Ok((choice, gates))
 }
 
-/// A starter's limit: `[chats.project] max_running` or `[chats.parent] max_running`, else the default.
-fn max_running(limit: LimitKind, table: &crate::config::tables::chats::ChatsTable) -> u32 {
-    match limit {
-        LimitKind::Project => table.project.max_running,
-        LimitKind::Parent => table.parent.max_running,
-    }
-    .unwrap_or(DEFAULT_MAX_RUNNING)
+/// The sessions of `pool` among `entries` that count as working. `pool_of` gives each project's pool.
+fn working_in(
+    entries: &[SessionEntry],
+    pool: &CapPool,
+    mut pool_of: impl FnMut(&Path) -> CapPool,
+) -> Vec<WorkingSession> {
+    let mut pools: BTreeMap<PathBuf, CapPool> = BTreeMap::new();
+    entries
+        .iter()
+        .filter(|entry| counts_as_working(&entry.state))
+        .filter(|entry| {
+            let of = pools
+                .entry(entry.project.clone())
+                .or_insert_with(|| pool_of(&entry.project));
+            of == pool
+        })
+        .map(|entry| WorkingSession {
+            session: entry.key,
+            title: entry.title.clone(),
+            project: entry.project.clone(),
+            item: entry.item.as_ref().and_then(|item| item.reference.clone()),
+        })
+        .collect()
 }
 
 /// The starters the user allowed to start sessions until the daemon restarts ("Allow for this chat" or "for this
 /// session").
 #[derive(Debug, Default)]
-pub struct Grants(std::sync::Mutex<BTreeSet<Starter>>);
+pub struct Grants {
+    allowed: std::sync::Mutex<BTreeSet<Starter>>,
+    /// Held by an agent's start from its last check of the cap until its session or chat exists, so parallel starts
+    /// can't all pass the same check.
+    creating: tokio::sync::Mutex<()>,
+}
 
 impl Grants {
     pub fn allow(&self, starter: Starter) {
-        lock(&self.0).insert(starter);
+        lock(&self.allowed).insert(starter);
     }
 
     pub fn allowed(&self, starter: Starter) -> bool {
-        lock(&self.0).contains(&starter)
+        lock(&self.allowed).contains(&starter)
     }
 }
 
@@ -288,19 +327,16 @@ impl Daemon {
             session::SessionKind::Thread | session::SessionKind::Session => Ok(StartingAgent {
                 starter: Starter::Session { session },
                 project: record.project,
-                limit: LimitKind::Project,
             }),
             session::SessionKind::Chat => {
                 let chat = self.chat_of_session(session).map_err(|_| StartRefusal::NotAStarter)?;
-                let (project, limit) = match chat.scope {
-                    ChatScope::Project { source } => (source, LimitKind::Project),
-                    ChatScope::Parent { source, .. } => (source, LimitKind::Parent),
+                let project = match chat.scope {
+                    ChatScope::Project { source } | ChatScope::Parent { source, .. } => source,
                     ChatScope::App => return Err(StartRefusal::NotAStarter),
                 };
                 Ok(StartingAgent {
                     starter: Starter::Chat { chat: chat.id },
                     project,
-                    limit,
                 })
             }
         }
@@ -322,7 +358,8 @@ impl Daemon {
         &self.session_starts
     }
 
-    /// Resolves and checks a start: the work, the settings, the placement, and the starter's limit. Nothing is created.
+    /// Resolves and checks a start: the work, the settings, the placement, and the cap on working sessions. Nothing is
+    /// created.
     pub async fn plan_start(
         self: &Arc<Self>,
         agent: &StartingAgent,
@@ -374,61 +411,35 @@ impl Daemon {
             gates,
             settings: request.settings,
         };
-        self.check_limit(agent.limit, &planned)?;
+        self.check_cap(&planned.project)?;
         Ok(planned)
     }
 
-    /// The starter's started Tasks that are still unfinished, when a new Task would pass its kind's `max_running`.
-    fn check_limit(&self, limit: LimitKind, planned: &PlannedStart) -> Result<(), StartRefusal> {
-        match planned.what {
-            Planned::Task { .. } => {}
-            Planned::Parent { .. } | Planned::Prompt => return Ok(()),
-        }
-        let table = self
-            .project_config(&planned.project)
-            .ok()
-            .and_then(|config| config.chats.ok())
-            .unwrap_or_default();
-        let max_running = max_running(limit, &table);
-        let running = self.running_starts(planned.starter);
-        match running.len() >= max_running as usize {
-            true => Err(StartRefusal::LimitReached { max_running, running }),
+    /// Refuses a start in `project` while its pool's working sessions reach its `max_working`.
+    fn check_cap(&self, project: &Path) -> Result<(), StartRefusal> {
+        let cap = self.working_cap(project);
+        let entries = self.all_session_entries();
+        let working = working_in(&entries, &cap.pool, |project| self.working_cap(project).pool);
+        match working.len() >= cap.max as usize {
+            true => Err(StartRefusal::LimitReached {
+                max_working: cap.max,
+                pool: cap.pool,
+                working,
+            }),
             false => Ok(()),
         }
     }
 
-    /// The sessions `starter` started for an item whose Task is unfinished (`holds_slot`).
-    pub fn running_starts(&self, starter: Starter) -> Vec<SessionKey> {
-        let started_by = session::StartedBy::from(starter);
-        self.records
-            .standalone()
-            .into_iter()
-            .filter(|record| record.started_by == started_by)
-            // An archived session's worker is gone: its work isn't the chat's to wait on.
-            .filter(|record| match &record.placement {
-                session::Placement::Source { .. }
-                | session::Placement::Worker {
-                    worker: session::WorkerPlacement::Active { .. } | session::WorkerPlacement::Pending { .. },
-                } => true,
-                session::Placement::Worker {
-                    worker: session::WorkerPlacement::Archived { .. },
-                } => false,
+    /// `project`'s cap: its configuration's, else the default in the global pool, so a project whose files can't be read
+    /// (or gone) still counts somewhere.
+    fn working_cap(&self, project: &Path) -> WorkingCap {
+        self.project_config(project)
+            .ok()
+            .and_then(|config| config.working_cap.ok())
+            .unwrap_or(WorkingCap {
+                max: DEFAULT_MAX_WORKING,
+                pool: CapPool::Global,
             })
-            .filter_map(|record| {
-                let item = record.item.as_ref()?;
-                let status = self
-                    .kept_tracker_item(&item.id)
-                    .and_then(|view| view.status)
-                    .map(|kept| kept.value);
-                let work = match self.work(&record.project, &item.id) {
-                    Some(work) => Work::Entity {
-                        pull_request: !work.pull_requests.is_empty(),
-                    },
-                    None => Work::NoEntity,
-                };
-                holds_slot(status.as_ref(), work).then_some(record.key)
-            })
-            .collect()
     }
 
     /// The item `reference` names in `project`: the relations' record first (its first prompt from the recorded kind),
@@ -481,8 +492,12 @@ impl Daemon {
         }
     }
 
-    /// Creates a planned start through the creation route, as the starter's.
+    /// Creates a planned start through the creation route, as the starter's. The cap is checked again first, under the
+    /// start lock held until the session or chat exists: the user's answer may have taken a while, and parallel starts
+    /// must not all pass one check.
     pub async fn make_start(self: &Arc<Self>, planned: PlannedStart) -> Result<Started, StartRefusal> {
+        let _creating = self.session_starts.creating.lock().await;
+        self.check_cap(&planned.project)?;
         let caller = Caller::Agent {
             starter: planned.starter,
         };
@@ -740,16 +755,137 @@ mod tests {
         assert!(matches!(resolve(malformed), Err(StartRefusal::Settings { .. })));
     }
 
-    /// Each limit kind reads its own setting; unset is the default.
+    fn record(key: SessionKey, project: &str, placement: session::Placement) -> session::Record {
+        session::Record {
+            key,
+            owner: Default::default(),
+            project: project.into(),
+            runtime: crate::launch::SessionRuntime::Sandbox,
+            reviewer: Default::default(),
+            gates: Default::default(),
+            started_by: Default::default(),
+            title: Some(format!("s{key}")),
+            item: Some(TrackerItem {
+                id: format!("github:o/r#{key}").parse().unwrap(),
+                reference: Some(format!("#{key}")),
+                title: "t".into(),
+                url: None,
+            }),
+            placement,
+            created_at: 0,
+            updated_at: 0,
+            message_at: None,
+        }
+    }
+
+    fn at_source(lifecycle: session::Lifecycle) -> session::Placement {
+        session::Placement::Source { lifecycle }
+    }
+
+    fn stopped() -> session::Placement {
+        at_source(session::Lifecycle::Stopped { file: "/f".into() })
+    }
+
+    fn entry(key: SessionKey, project: &str, state: ListedState) -> SessionEntry {
+        SessionEntry {
+            state,
+            ..SessionEntry::of(&record(key, project, stopped()), None, None, None).unwrap()
+        }
+    }
+
+    /// A listed state as the list builds it from `placement`.
+    fn listed(placement: session::Placement) -> ListedState {
+        SessionEntry::of(&record(1, "/p", placement), None, None, None)
+            .unwrap()
+            .state
+    }
+
+    fn live(status: SessionStatus) -> ListedState {
+        ListedState::Live {
+            live: session::LiveState {
+                status,
+                active_at: 0,
+                clients: 0,
+                pid: None,
+                pi_id: None,
+                pi_file: None,
+            },
+        }
+    }
+
+    /// Working and creating sessions count; idle ones, ones waiting for the user, stopping, stopped, and failed don't.
     #[test]
-    fn each_limit_kind_has_its_own_setting() {
-        let table: crate::config::tables::chats::ChatsTable =
-            toml::from_str("[project]\nmax_running = 1\n[parent]\nmax_running = 3").unwrap();
-        assert_eq!(max_running(LimitKind::Project, &table), 1);
-        assert_eq!(max_running(LimitKind::Parent, &table), 3);
+    fn only_working_and_creating_sessions_count() {
+        use session::{Lifecycle, Run, Step, StepError};
+        let creating = listed(at_source(Lifecycle::Creating {
+            run: Run::first(Default::default()),
+            step: Step::Launch,
+        }));
+        let failed = listed(at_source(Lifecycle::Failed {
+            run: Run::first(Default::default()),
+            step: Step::Launch,
+            error: StepError::Launch { message: "x".into() },
+        }));
+        for (state, counts) in [
+            (creating, true),
+            (live(SessionStatus::Working), true),
+            (live(SessionStatus::Idle), false),
+            (live(SessionStatus::NeedsInput), false),
+            (live(SessionStatus::Stopping), false),
+            (listed(stopped()), false),
+            (failed, false),
+        ] {
+            assert_eq!(counts_as_working(&state), counts, "{state:?}");
+        }
+    }
+
+    /// A pool counts only its own projects' working sessions, and names each.
+    #[test]
+    fn a_pool_counts_its_own_projects() {
+        let work = CapPool::Folder { path: "/u/work".into() };
+        let pool_of = |project: &Path| match project.starts_with("/u/work") {
+            true => work.clone(),
+            false => CapPool::Global,
+        };
+        let entries = [
+            entry(1, "/u/work/app", live(SessionStatus::Working)),
+            entry(2, "/u/work/api", live(SessionStatus::Working)),
+            entry(3, "/u/work/api", live(SessionStatus::Idle)),
+            entry(4, "/u/me/notes", live(SessionStatus::Working)),
+        ];
+        let at_work = working_in(&entries, &work, pool_of);
+        assert_eq!(at_work.iter().map(|w| w.session).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(at_work[0].item.as_deref(), Some("#1"));
+        assert_eq!(at_work[0].project, PathBuf::from("/u/work/app"));
+        let global = working_in(&entries, &CapPool::Global, pool_of);
+        assert_eq!(global.iter().map(|w| w.session).collect::<Vec<_>>(), vec![4]);
+    }
+
+    /// The refusal carries the cap, the pool, and the working sessions; its text names them for the agent.
+    #[test]
+    fn the_refusal_names_the_pool_and_its_sessions() {
+        let refusal = StartRefusal::LimitReached {
+            max_working: 2,
+            pool: CapPool::Folder { path: "/u/work".into() },
+            working: vec![WorkingSession {
+                session: 7,
+                title: None,
+                project: "/u/work/app".into(),
+                item: Some("#7".into()),
+            }],
+        };
         assert_eq!(
-            max_running(LimitKind::Project, &Default::default()),
-            DEFAULT_MAX_RUNNING
+            refusal.to_string(),
+            "1 sessions are working in /u/work (max 2); start more when some finish"
+        );
+        assert_eq!(
+            serde_json::to_value(&refusal).unwrap(),
+            serde_json::json!({
+                "kind": "limit_reached",
+                "max_working": 2,
+                "pool": {"kind": "folder", "path": "/u/work"},
+                "working": [{"session": 7, "project": "/u/work/app", "item": "#7"}],
+            })
         );
     }
 

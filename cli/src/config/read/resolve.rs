@@ -18,7 +18,9 @@ use crate::{
             tables::{
                 BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable, RulesTable,
                 SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
-                WebSearchTable, WorkersTable, Workflows, WorkflowsTable, forge::ForgeProvider,
+                WebSearchTable, WorkersTable, Workflows, WorkflowsTable,
+                forge::ForgeProvider,
+                sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
                 tracker::TrackerProvider,
             },
         },
@@ -86,6 +88,9 @@ pub struct Resolved {
     pub models: Section<ModelsTable>,
     #[serde(serialize_with = "section")]
     pub sessions: Section<SessionsTable>,
+    /// `[sessions] max_working` and the pool of the level that sets it: fails when a `[sessions]` file can't be read.
+    #[serde(skip)]
+    pub working_cap: Section<WorkingCap>,
     #[serde(serialize_with = "section")]
     pub chats: Section<ChatsTable>,
     /// Every level's servers.
@@ -173,6 +178,8 @@ impl Resolved {
             trust,
             models,
             sessions,
+            // Its error is `sessions`'.
+            working_cap: _,
             chats,
             mcp,
             mcp_global,
@@ -480,6 +487,38 @@ impl<'a> Docs<'a> {
         grants
     }
 
+    /// The nearest `[sessions] max_working` and where it's counted: the folder whose `.piton/` sets it, or the global
+    /// pool when only the global files set it (or none does).
+    fn working_cap(&self) -> Section<WorkingCap> {
+        let nearest = self
+            .parts::<SessionsTable>(Table::Sessions)?
+            .into_iter()
+            .rev()
+            .find_map(|(table, doc)| table.max_working.map(|max| (max, doc)));
+        Ok(match nearest {
+            None => WorkingCap {
+                max: DEFAULT_MAX_WORKING,
+                pool: CapPool::Global,
+            },
+            Some((max, doc)) => WorkingCap {
+                max,
+                pool: match doc.origin.level {
+                    LevelKind::Global => CapPool::Global,
+                    // `<folder>/.piton/config[.local].toml`.
+                    LevelKind::Parent | LevelKind::Repository => CapPool::Folder {
+                        path: doc
+                            .origin
+                            .path
+                            .parent()
+                            .and_then(Path::parent)
+                            .unwrap_or(&doc.origin.path)
+                            .to_path_buf(),
+                    },
+                },
+            },
+        })
+    }
+
     /// One part merged across the chain, farthest first, by its table's merge rule.
     fn merged<T: TableValue + Merge>(&self, table: Table) -> Section<T> {
         let mut merged = T::default();
@@ -751,6 +790,7 @@ fn read_chain(
         web_search: docs.merged(Table::WebSearch),
         trust: docs.merged(Table::Trust),
         models,
+        working_cap: docs.working_cap(),
         sessions,
         chats: docs.merged(Table::Chats),
         mcp,
@@ -1041,6 +1081,66 @@ mod tests {
 
     fn run(t: &Tree, ws: &Workspace, runtime: SessionRuntime) -> Result<Resolved, ConfigError> {
         resolve(ws, &t.paths, runtime, &GrantFilter::All)
+    }
+
+    /// The nearest `max_working` wins, and the folder whose files set it is its pool: the global files' (or none) the
+    /// global pool. A repository's committed value counts untrusted; its local file overrides it.
+    #[test]
+    fn the_working_cap_comes_with_the_pool_that_sets_it() {
+        let t = tree();
+        let work = t.home.join("work");
+        let repo = work.join("app");
+        let ws = source(repo.clone());
+        let cap = |filter: &GrantFilter| {
+            resolve(&ws, &t.paths, SessionRuntime::Sandbox, filter)
+                .unwrap()
+                .working_cap
+                .unwrap()
+        };
+        assert_eq!(
+            cap(&GrantFilter::All),
+            WorkingCap {
+                max: DEFAULT_MAX_WORKING,
+                pool: CapPool::Global
+            }
+        );
+        write(&t.global.join("config.toml"), "[sessions]\nmax_working = 4");
+        assert_eq!(
+            cap(&GrantFilter::All),
+            WorkingCap {
+                max: 4,
+                pool: CapPool::Global
+            }
+        );
+        write(&work.join(".piton/config.toml"), "[sessions]\nmax_working = 12");
+        assert_eq!(
+            cap(&GrantFilter::All),
+            WorkingCap {
+                max: 12,
+                pool: CapPool::Folder { path: work.clone() }
+            }
+        );
+        write(&repo.join(".piton/config.toml"), "[sessions]\nmax_working = 20");
+        let committed = WorkingCap {
+            max: 20,
+            pool: CapPool::Folder { path: repo.clone() },
+        };
+        assert_eq!(cap(&GrantFilter::All), committed);
+        assert_eq!(
+            cap(&GrantFilter::None),
+            committed,
+            "a cap grants nothing: trust doesn't gate it"
+        );
+        write(&repo.join(".piton/config.local.toml"), "[sessions]\nmax_working = 2");
+        assert_eq!(
+            cap(&GrantFilter::All),
+            WorkingCap {
+                max: 2,
+                pool: CapPool::Folder { path: repo.clone() }
+            }
+        );
+        write(&repo.join(".piton/config.local.toml"), "[sessions]\nmax_working = 0");
+        assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().working_cap.is_err());
     }
 
     #[test]
