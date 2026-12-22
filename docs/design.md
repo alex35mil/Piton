@@ -1560,7 +1560,7 @@ its folders closed: ↩ or a click opens or closes a folder (`project_picker.tog
 `project_picker.close_folder`), ← on a project selects its folder (`project_picker.select_parent_folder`), a click on a chevron toggles it. The
 arrows' actions give the keys back to the field's caret while a query is typed. A project listed above shows in the tree only inside an open folder. Every picker grows with its rows up
 to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree, by name and path (the path
-under the home folder), name matches first. Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
+under the home folder), the better match first and a name before an equally good path. Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
 (`project_picker.choose_project`, Choose Project) goes where the trigger goes, titled with it ("New Session", "Pick
 Tracker Issue…"); the other ways to start keep their keys, all but the one ↩ already is: ⌘↩
 (`open_prompt_in_new_worker`), ⌥↩ (`open_prompt_in_source`), ⌃↩ (`pick_tracker_issue`), ⌥⌘↩
@@ -2495,9 +2495,11 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Every picker and searchable menu searches the same way (`FuzzyMatch`): the query is split into words at whitespace,
   and a row matches when each word matches its title or one of its keywords (a session's project, checkout, and
   reference; a menu entry's second line and description), in any order: `piton setti` finds "Settings layout" in the
-  project Piton. A word matches a text that has its characters in order; word starts and runs score more. Rows with
-  more words in the title come first, then the higher score, then the list's order. A picker highlights each word where
-  it matched: in the title, else in the subtitle when that shows the keyword.
+  project Piton. A word matches a text that has its characters in order, and counts where it scores best. The score
+  is nucleo's (the matcher Zed's pickers use): points for each character, more at word starts and in runs, fewer for
+  gaps, so scattered letters rank low. Rows with the higher total come first, then those with more words in the title,
+  then the list's order. A picker highlights each word at its best match among the title and the keywords the subtitle
+  shows.
 - **Modals close with Esc and ⌘W,** every one: the palette, pickers (new session), sheets, the window's dialog
   (`ActionHandler.dialog`: the trust question, a new worker's protected files, Clear Context, Stop Session, Rename,
   Delete Session, Delete Worker, Refresh Credentials, a failure), a sheet's own dialog (the project History's delete

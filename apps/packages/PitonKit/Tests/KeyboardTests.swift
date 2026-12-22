@@ -519,8 +519,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(FuzzyMatch("pitonsetti", title: title, keywords: ["Piton Settings"]) != nil, "a word can skip a space")
 }
 
-/// More words in the title rank first, then the higher score; ties keep the list's order.
-@Test func fuzzyMatchingRanksTitleWordsFirst() {
+/// Between equal scores, more words in the title rank first; then ties keep the list's order.
+@Test func fuzzyMatchingRanksTheTitleFirstBetweenEquals() {
     let rows: [(title: String, keywords: [String])] = [
         ("Alpha", ["Piton", "Settings"]),
         ("Settings", ["Piton"]),
@@ -532,11 +532,35 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     }
     #expect(ranked("piton") == ["Piton settings", "Piton", "Alpha", "Settings"])
     #expect(ranked("piton settings") == ["Piton settings", "Settings", "Piton", "Alpha"])
-    // A scattered match in the title still ranks above a whole word in a keyword.
+}
+
+/// Letters scattered over a title rank below real matches, whichever field those are in, and are still found.
+@Test func fuzzyMatchingRanksScatteredLettersLast() {
+    let rows: [(title: String, project: String)] = [
+        ("Recover sessions stuck on Claude Code relay errors (image-only prompts, cache_control limit)", "Piton"),
+        ("Invalid Config Errors Spreading Across App", "Piton"),
+        ("Diagnosing odd server browser timeout", "vpn"),
+        ("Diagnose Google\u{2019}s Regional Detection Leaks", "vpn"),
+    ]
+    let ranked = FuzzyMatch.rank(rows, query: "vpn goo", title: \.title, keywords: { [$0.project] }).map(\.title)
+    #expect(ranked.prefix(2) == [rows[3].title, rows[2].title])
+    #expect(ranked.contains(rows[1].title))
     #expect(
         FuzzyMatch.rank(
-            [("Other", ["tool"]), ("the odd old lamp", [])], query: "tool", title: { $0.0 }, keywords: { $0.1 }
-        ).map(\.0) == ["the odd old lamp", "Other"])
+            [("the odd old lamp", []), ("Other", ["tool"])], query: "tool", title: { $0.0 }, keywords: { $0.1 }
+        ).map(\.0) == ["Other", "the odd old lamp"])
+}
+
+/// Consecutive letters beat gaps, short gaps beat long ones, and word starts beat the middle of a word.
+@Test func fuzzyMatchingScoresRunsGapsAndWordStarts() {
+    func ranked(_ query: String, _ titles: [String]) -> [String] {
+        FuzzyMatch.rank(titles, query: query, title: { $0 })
+    }
+    #expect(ranked("abc", ["axxxbxxxc", "axbxc", "abc"]) == ["abc", "axbxc", "axxxbxxxc"])
+    #expect(
+        ranked("log", ["catalog", "changeLog", "change-log", "change log"]).reversed() == [
+            "catalog", "changeLog", "change-log", "change log",
+        ])
 }
 
 @Test func theCacheKeepsTheHostsBlocks() throws {

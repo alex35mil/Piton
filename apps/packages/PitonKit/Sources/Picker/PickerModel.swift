@@ -339,8 +339,8 @@ public final class PickerModel {
     }
 
     /// The page's rows the query matches, best first, as one list: sections stop meaning much once the user narrows
-    /// by name. Rows with more of the query's words in the title rank first (a project's name above its folder path); a
-    /// row listed in two sections shows once, where it's first.
+    /// by name. The better match ranks first, a title's above an equal one in a keyword (a project's name above its folder
+    /// path); a row listed in two sections shows once, where it's first.
     private func ranked(_ query: String) -> [PickerItem] {
         var seen = Set<String>()
         let all = page.sections.flatMap(\.items).filter { item in
