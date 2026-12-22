@@ -941,11 +941,16 @@ no agent request chooses it. The app's chat has no project and gets no tool (`no
   session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
   the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports to the user. Only a parent's
   chat is a parent of what it starts; a session started by the project's chat or by another session has none.
-- **The limit:** a starter has at most its kind's `max_running` (`[chats.project]` for the project's chat and each
-  session, `[chats.parent]`, 3) started Task sessions holding a slot; past it,
-  `limit_reached {max_running, running}`. A session for an item holds one while it isn't archived and its item's
-  kept Status is before In Review (an unmapped one included); with no Status, while its entity has no pull request;
-  with no entity, never (`holds_slot`). Prompts and parents don't count.
+- **The limit:** a runaway guard, not a count of open work. An agent's start of any kind (a Task, a prompt, a
+  parent's chat) is refused while its project's pool has `[sessions] max_working` (8) sessions working:
+  `limit_reached {max_working, pool, working}`, each working session with its key, title, project, and item reference.
+  Working means listed `creating`, or `live` with status `working` (a session being woken with a message included);
+  idle, waiting for the user, stopping, stopped, failed, and archived don't count. Every record counts, whoever
+  started it, chats' own sessions included. The pool is the folder whose `.piton/` sets the nearest `max_working`
+  (`WorkingCap`, resolved with the project's configuration; untrusted committed values count, since a cap grants
+  nothing), else the global pool; a project whose configuration can't be read counts in the global pool. Checked in
+  `plan_start` (so a refused start never asks) and again in `make_start` under a daemon-wide lock held until the
+  session or chat exists. Starts from the apps and the CLI are never checked.
 - **The list:** a started session with no item is grouped under the parent whose chat started it.
 
 ### Threads
@@ -964,9 +969,9 @@ chat extension registers there:
 - **Memory:** the project's chat's (`memory_chat_of`): one memory, read and written by both. An entry a thread wrote
   cites the thread's file and turn; `chat.memory_source` finds it among the project's threads. `chat_state` answers
   the project's chat with `settings: {kind: "thread", memory}`: no stamps, carry-over, history, or safety net.
-- **Starts:** `start_session` as any session ("Agents start sessions"): its own limit under `[chats.project]
-  max_running` and its own "for this session" answer (`session::Starter::Session`), recorded as `started_by: session
-  {session}`. What it starts has no parent.
+- **Starts:** `start_session` as any session ("Agents start sessions"), under its project's `max_working`, with its
+  own "for this session" answer (`session::Starter::Session`), recorded as `started_by: session {session}`. What it
+  starts has no parent.
 - **Messages:** no parent, no children; it reaches the project's chat and any other agent of the project with
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
@@ -1081,7 +1086,7 @@ threads are no one's parent.
   Review only once its agent subscribed (`subscribe_to_child_events`, `unsubscribe_from_child_events`, over
   `message_send` `{kind: "subscribe" | "unsubscribe", events}`; refused `not_a_parent` elsewhere). Subscriptions are
   per chat, for all its children (`chats.child_events`, migration 17), and `chat_state` returns them; a parent driving
-  its Tasks subscribes to In Review, which frees a slot. Backlog, Todo, unmapped Statuses, a session's end, and a child
+  its Tasks subscribes to In Review, which wakes it when a Task stopped working. Backlog, Todo, unmapped Statuses, a session's end, and a child
   waiting for the user are never sent. Each change is sent once; a repeat sends nothing. The text names only the event
   ("Done.", "Failed: …"): the sender is the child.
 - **Loop limit:** messages between two agents are counted per pair, both ways, since the user last sent either of them

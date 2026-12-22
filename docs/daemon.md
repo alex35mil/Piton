@@ -747,11 +747,11 @@ and starts nothing. Only an Epic's or parent Task's chat follows what it starts;
 start work and forget it: what they start has no parent to report to (it can still write to them, below).
 
 ```toml
+[sessions]
+max_working = 8         # sessions working at once before an agent's start is refused
+
 [sessions.permissions]
 start_by_agent = "ask"   # ask (the default), allow, or deny; the nearest file wins
-
-[chats.project]          # and [chats.parent], each on its own; [chats.project]'s for sessions too
-max_running = 3          # unfinished Tasks one chat or session may have started at once
 ```
 
 On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until
@@ -759,10 +759,17 @@ the daemon restarts), always in this project (`.piton/config.local.toml`), every
 deny. Telling a chat to drive an Epic, it can ask for that permission up front, so you answer once and leave. A
 repository's committed `"allow"` counts only once you trust the repository.
 
-A started Task holds one of the chat's places until it's In Review or done, as its tracker Status says; with no
-Status (an issue off the Project board), until it has a pull request; with neither, it isn't counted, since nothing
-tells a finished session from one blocked on your answer. Past `max_running`, a start is refused and the chat starts
-more as earlier ones finish. Prompts and Epics don't count.
+`max_working` guards against an agent starting sessions in a loop; it isn't a limit on open work. It counts the
+sessions working right now (running a turn, or being created), whoever started them, yours included. Sessions that are
+idle or waiting for your answer cost nothing, however many there are. While the count is at `max_working`, an agent's
+start (a Task, a prompt, or an Epic) is refused with the working sessions listed, and the agent tells you; it starts
+more when some finish. Your own starts, from the apps or the CLI, are never refused.
+
+The folder whose files set `max_working` counts on its own. With `4` in the global `config.toml` and `12` in
+`~/work/.piton/config.toml`, a start in a project under `~/work` counts only the sessions working under `~/work`,
+against 12; a start anywhere else counts the rest, against 4. A project's own value makes it a pool of its own. A
+repository's committed value is the team's default, and its `config.local.toml` overrides it; it counts without trust,
+since a cap only limits.
 
 #### Agents message each other
 

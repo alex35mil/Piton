@@ -658,7 +658,7 @@ export type Started =
     | { kind: "chat"; chat: number }
     | { kind: "trust_needed" }
 
-/** Why the daemon didn't start it: its `kind`, and what it carries (`limit_reached` names the running sessions). */
+/** Why the daemon didn't start it: its `kind`, and what it carries (`limit_reached` names the sessions working in the pool). */
 export type StartRefusal = { kind: string } & Record<string, unknown>
 
 export type StartOutcome<T> =

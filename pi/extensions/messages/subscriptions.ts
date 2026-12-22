@@ -1,6 +1,6 @@
 // A chat's subscriptions to its children's events (`cli/src/agent/messages.rs`): beyond Done, Canceled, and failures,
 // which always reach it, a chat hears In Progress or In Review only once its agent subscribes. A parent driving its
-// Tasks subscribes to In Review, which frees a slot (`pi/workflows/references/driving.md`). Only an Epic's or a parent
+// Tasks subscribes to In Review, so a Task that stopped working wakes it (`pi/workflows/references/driving.md`). Only an Epic's or a parent
 // Task's chat hears its children's events; a project's chat and a thread are no one's parent.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"

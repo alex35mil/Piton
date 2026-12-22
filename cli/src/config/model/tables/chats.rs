@@ -46,21 +46,12 @@ pub struct RotatingChat {
     /// The chat's essential memory: a small file of preferences and facts loaded into every session.
     #[serde(skip_serializing_if = "Memory::is_empty")]
     pub memory: Memory,
-    /// A project's chat only (the app's starts no sessions): how many unfinished Tasks it may have started at once
-    /// (`start_session`). Each of the project's sessions (a thread, or a session in a worker) has the same limit, with
-    /// its own count. A Task holds its place until it's In Review or done. Default: 3.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_running: Option<u32>,
 }
 
 /// A parent's chat: one session, with pi's own compaction.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ParentChat {
-    /// How many unfinished Tasks the chat may have started at once (`start_session`). A Task holds its place until
-    /// it's In Review or done. Default: 3.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_running: Option<u32>,
     /// Whether each message carries its date and time, and the gap since the last one. Default: true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stamps: Option<bool>,
@@ -178,18 +169,6 @@ impl TableValue for ChatsTable {
     /// Counts of zero can't run a chat: a zero budget would rotate after every run, and a zero cap carries nothing.
     fn check(&self) -> Result<(), Issue> {
         let zero = |keys: &[&str]| Err(Issue::new(Key::of(keys), "must be more than 0"));
-        if self.app.max_running.is_some() {
-            return Err(Issue::new(
-                Key::of(&["chats", "app", "max_running"]),
-                "the app's chat starts no sessions: set it in [chats.project] or [chats.parent]",
-            ));
-        }
-        if self.project.max_running == Some(0) {
-            return zero(&["chats", "project", "max_running"]);
-        }
-        if self.parent.max_running == Some(0) {
-            return zero(&["chats", "parent", "max_running"]);
-        }
         for (scope, chat) in [("app", &self.app), ("project", &self.project)] {
             if chat.token_budget == Some(TokenBudget::Tokens(0)) {
                 return zero(&["chats", scope, "token_budget"]);
@@ -218,7 +197,6 @@ impl Merge for ChatsTable {
     fn merge(&mut self, n: Self) {
         self.app.merge(n.app);
         self.project.merge(n.project);
-        nearer(&mut self.parent.max_running, n.parent.max_running);
         nearer(&mut self.parent.stamps, n.parent.stamps);
         self.parent.memory.merge(n.parent.memory);
     }
@@ -235,7 +213,6 @@ impl RotatingChat {
         nearer(&mut self.history_search.hits, n.history_search.hits);
         nearer(&mut self.history_search.max_chars, n.history_search.max_chars);
         self.memory.merge(n.memory);
-        nearer(&mut self.max_running, n.max_running);
     }
 }
 
@@ -294,23 +271,14 @@ mod tests {
             "[app]\ncarry_over = { max_chars = 0 }",
             "[app]\nhistory_search = { hits = 0 }",
             "[parent]\nmemory = { budget = 0 }",
-            "[project]\nmax_running = 0",
-            "[parent]\nmax_running = 0",
-            "[app]\nmax_running = 1",
         ] {
             let table: ChatsTable = toml::from_str(bad).unwrap();
             assert!(table.check().is_err(), "{bad}");
         }
         assert!(toml::from_str::<ChatsTable>("[app]\nmemory = { write_mode = 'sometimes' }").is_err());
-    }
-
-    /// Each chat kind has its own limit, merged on its own.
-    #[test]
-    fn project_and_parent_chats_have_their_own_limit() {
-        let mut far: ChatsTable = toml::from_str("[project]\nmax_running = 1\n[parent]\nmax_running = 4").unwrap();
-        let near: ChatsTable = toml::from_str("[parent]\nmax_running = 3").unwrap();
-        far.merge(near);
-        far.check().unwrap();
-        assert_eq!((far.project.max_running, far.parent.max_running), (Some(1), Some(3)));
+        // The start limit is `[sessions] max_working` now.
+        for gone in ["[project]\nmax_running = 2", "[parent]\nmax_running = 2"] {
+            assert!(toml::from_str::<ChatsTable>(gone).is_err(), "{gone}");
+        }
     }
 }

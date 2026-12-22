@@ -1,5 +1,9 @@
-//! Defaults for new sessions (checkout, runtime, the complete model selection and each gate inherit independently), and
-//! `[sessions.permissions]`: whether a chat's agent may start sessions without asking the user.
+//! Defaults for new sessions (checkout, runtime, the complete model selection and each gate inherit independently),
+//! `[sessions.permissions]`: whether a chat's agent may start sessions without asking the user, and `max_working`: how
+//! many sessions may be working at once before an agent's start is refused, counted in the pool of the folder that sets
+//! it ([`WorkingCap`]).
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -42,6 +46,42 @@ pub struct SessionsTable {
     /// What a chat's agent may do with sessions without asking you.
     #[serde(skip_serializing_if = "SessionPermissions::is_empty")]
     pub permissions: SessionPermissions,
+    /// How many sessions may be working at once (running a turn, or being created) before an agent's start
+    /// (`start_session`) is refused. Every working session counts, yours included; idle ones and ones waiting for your
+    /// answer don't, and your own starts are never refused. The folder whose files set it counts on its own: its
+    /// projects' sessions, but not those of a folder below it that sets its own. A repository's committed value is the
+    /// team's default; its `config.local.toml` overrides it. Default: 8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_working: Option<u32>,
+}
+
+/// `max_working` when no file sets it.
+pub const DEFAULT_MAX_WORKING: u32 = 8;
+
+/// A project's cap on working sessions: the number, and the pool it's counted in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkingCap {
+    pub max: u32,
+    pub pool: CapPool,
+}
+
+/// Where a cap's sessions are counted: every project whose nearest `max_working` comes from the same place.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CapPool {
+    /// Nothing below the global files sets it.
+    Global,
+    /// The folder whose `.piton/` sets it (a parent folder, or a repository).
+    Folder { path: PathBuf },
+}
+
+impl std::fmt::Display for CapPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CapPool::Global => f.write_str("all projects without a cap of their own"),
+            CapPool::Folder { path } => write!(f, "{}", path.display()),
+        }
+    }
 }
 
 /// `[sessions.permissions]`: `"ask"` (unset), `"allow"`, or `"deny"`; the nearest level that sets it wins.
@@ -153,6 +193,10 @@ impl TableValue for SessionsTable {
             }
             Some(Selection::Inline(profile)) => profile.choice(keys).map(drop),
             Some(Selection::Named(_)) | None => Ok(()),
+        }?;
+        match self.max_working {
+            Some(0) => Err(Issue::new(Key::of(&["sessions", "max_working"]), "must be more than 0")),
+            Some(_) | None => Ok(()),
         }
     }
     fn ruled_keys(&self) -> Vec<(&'static str, Rule)> {
@@ -195,6 +239,7 @@ impl Merge for SessionsTable {
         nearer(&mut self.defaults.gates.submit, n.defaults.gates.submit);
         nearer(&mut self.defaults.gates.ship, n.defaults.gates.ship);
         nearer(&mut self.permissions.start_by_agent, n.permissions.start_by_agent);
+        nearer(&mut self.max_working, n.max_working);
     }
 }
 

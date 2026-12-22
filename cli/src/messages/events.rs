@@ -1,6 +1,6 @@
 //! A child's events the daemon reports to its parent itself, with no agent involved: its item's Status changed, or its
 //! session failed. A parent hears only what it acts on: Done, Canceled, and a failure always; another Status only when
-//! its chat subscribed to it ([`Subscriptions`]), as a parent driving its Tasks does for In Review, which frees a slot.
+//! its chat subscribed to it ([`Subscriptions`]), as a parent driving its Tasks does for In Review, to start more.
 //! What's sent wakes the parent, as an agent's message does. Each is sent once per change: a Status when the relations'
 //! kept value changes (so a restart or a read that confirms it sends nothing), a failure when it differs from the last
 //! one sent ([`LastSent`]). A child waiting for the user isn't one: no parent can answer it, and the user sees the
