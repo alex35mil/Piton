@@ -775,6 +775,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             message_at: None,
+            model: None,
         }
     }
 
