@@ -23,6 +23,15 @@ extension NSAttributedString.Key {
     static let pitonCodeLine = NSAttributedString.Key("piton.code-line")
 }
 
+extension NSMutableAttributedString {
+    /// Marks the whole visible character at `location` (a UTF-16 offset anywhere in it): an emoji or an accented letter
+    /// can take several units, and an attribute on only some of them splits it, so its parts are drawn alone.
+    func addAttribute(_ name: NSAttributedString.Key, value: Any, toCharacterAt location: Int) {
+        addAttribute(
+            name, value: value, range: (string as NSString).rangeOfComposedCharacterSequence(at: location))
+    }
+}
+
 /// A code line's gutter and band, drawn in the room the line's head indent leaves: its numbers right-aligned in their
 /// columns, its diff marker, and its change's band across the whole line. Never part of the text, so a selection and a
 /// copy have only the code.

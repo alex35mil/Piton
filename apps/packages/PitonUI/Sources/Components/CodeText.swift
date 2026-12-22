@@ -186,8 +186,7 @@ struct CodeText: TextSource {
             }
             if !last { output.append(NSAttributedString(string: "\n", attributes: [.font: style.font])) }
             output.addAttribute(
-                .pitonCodeLine, value: mark(line, layout: layout, style: style),
-                range: NSRange(location: start, length: 1))
+                .pitonCodeLine, value: mark(line, layout: layout, style: style), toCharacterAt: start)
         case .gap(let lines):
             paragraph.firstLineHeadIndent =
                 layout.code - (layout.marker.map { _ in style.digit + style.columnGap } ?? 0)
