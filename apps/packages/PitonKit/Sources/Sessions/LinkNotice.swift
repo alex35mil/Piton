@@ -1,8 +1,8 @@
 import Foundation
 
 /// What the apps show about the store's link over every screen: a line along the window's top edge and, under it, a
-/// chip with the words. One state, changed only by `next(_:)`; the view draws it and sends it events (the link changed,
-/// the user closed the chip or tapped the line, a deadline passed). See "Lost replies" in docs/design.md.
+/// chip with the words (`label`). One state, changed only by `next(_:)`; the view draws it and sends it events (the link
+/// changed, the user closed the chip or tapped the line, a deadline passed). See "Lost replies" in docs/design.md.
 public enum LinkNotice: Sendable, Equatable {
     /// Nothing shown: connected, or connecting for less than `Timing.connectingGrace`.
     case hidden
@@ -57,6 +57,22 @@ public enum LinkNotice: Sendable, Equatable {
         case closed
     }
 
+    /// What the chip says. The chip is one view for as long as there's a label: only its content changes with it.
+    public enum Label: Sendable, Equatable {
+        case problem(Problem)
+        /// Back after a problem.
+        case connected
+    }
+
+    /// What the chip says now; nil: no chip.
+    public var label: Label? {
+        switch self {
+        case .hidden, .pending, .showing(_, chip: .closed): nil
+        case .showing(let problem, chip: .open): .problem(problem)
+        case .recovered: .connected
+        }
+    }
+
     public enum Timing {
         /// How long connecting from nothing shown waits before it shows.
         public static let connectingGrace: Duration = .seconds(1)
@@ -94,7 +110,8 @@ public enum LinkNotice: Sendable, Equatable {
         case .closeChip:
             switch self {
             case .showing(let problem, _): return .showing(problem, chip: .closed)
-            case .hidden, .pending, .recovered: return self
+            case .recovered: return .hidden
+            case .hidden, .pending: return self
             }
         case .tapLine:
             switch self {
@@ -142,6 +159,25 @@ public enum LinkNotice: Sendable, Equatable {
             return .showing(problem, chip: problem.differs(from: shown) ? .open : chip)
         case .hidden, .pending, .recovered:
             return .showing(problem, chip: .open)
+        }
+    }
+}
+
+extension LinkNotice.Label {
+    /// The chip's words for the link to `endpoint` at `now`.
+    public func title(for endpoint: Endpoint, now: ContinuousClock.Instant = .now) -> String {
+        switch self {
+        case .problem(let problem): problem.title(for: endpoint, now: now)
+        case .connected: "Connected"
+        }
+    }
+
+    /// The details' sentence for the link to `endpoint`.
+    public func explanation(for endpoint: Endpoint) -> String {
+        switch (self, endpoint) {
+        case (.problem(let problem), _): problem.explanation(for: endpoint)
+        case (.connected, .remote): "Connected to Piton on \(endpoint.label) again."
+        case (.connected, .local): "Connected to this Mac's daemon again."
         }
     }
 }

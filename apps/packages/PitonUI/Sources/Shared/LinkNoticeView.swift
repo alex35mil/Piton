@@ -28,6 +28,10 @@ struct LinkNoticeView: View {
         .onChange(of: store.link, initial: true) { _, link in
             notice = notice.next(.link(link, now: .now))
         }
+        // The details go with the chip, so the next problem's chip doesn't come with them open.
+        .onChange(of: notice.label == nil) { _, gone in
+            if gone { details = false }
+        }
         // The notice changes by itself at its deadline (connecting's grace, recovery's end). The countdown to the next
         // try redraws each second without one: the chip's words read the clock.
         .task(id: notice.deadline) {
@@ -64,84 +68,99 @@ struct LinkNoticeView: View {
         }
     }
 
+    /// One view for every label, so the chip stays in place and only its content changes, from a problem to "Connected"
+    /// included: a `switch` with a chip per case would replace it.
     @ViewBuilder private var chip: some View {
-        switch notice {
-        case .hidden, .pending, .showing(_, chip: .closed):
-            EmptyView()
-        case .showing(let problem, chip: .open):
+        if let label = notice.label {
             LinkChip(
-                role: role(problem), title: { problem.title(for: store.endpoint, now: $0) }, ticks: ticks(problem),
-                open: { details = true }, close: { notice = notice.next(.closeChip) }
+                label: label, endpoint: store.endpoint,
+                open: { details = true }, retry: { store.wake(.user) },
+                close: { notice = notice.next(.closeChip) }
             )
             .popover(isPresented: $details) {
-                LinkDetails(store: store, problem: problem) { details = false }
+                LinkDetails(store: store, label: label) { details = false }
                     .presentationCompactAdaptation(.popover)
             }
             .transition(.opacity.combined(with: .move(edge: .top)))
-        case .recovered:
-            LinkChip(role: .success, title: { _ in "Connected" }, ticks: false, open: nil, close: nil)
-                .transition(.opacity)
-        }
-    }
-
-    private func role(_ problem: LinkNotice.Problem) -> Role {
-        switch problem {
-        case .connecting: .accent
-        case .unresponsive, .waiting, .retrying: .warning
-        case .offline: .danger
-        }
-    }
-
-    /// Whether the words change with the clock: a countdown to the next try.
-    private func ticks(_ problem: LinkNotice.Problem) -> Bool {
-        switch problem {
-        case .waiting(.counted): true
-        case .waiting(.short), .connecting, .unresponsive, .retrying, .offline: false
         }
     }
 }
 
-/// The chip: a dot in the state's color, the words, and ✕. Every chip has the same height: the ✕'s hit room reaches past
-/// the chip's edges instead of setting it. A tap on it opens the details.
+extension LinkNotice.Label {
+    /// The color of the chip's and the details' dot.
+    fileprivate var role: Role {
+        switch self {
+        case .problem(.connecting): .accent
+        case .problem(.unresponsive), .problem(.waiting), .problem(.retrying): .warning
+        case .problem(.offline): .danger
+        case .connected: .success
+        }
+    }
+}
+
+/// The chip: a dot in the state's color, the words, Retry while they count down to the next try, and on the Mac ✕; on
+/// touch a swipe up hides it instead. Every chip has the same height: the buttons' hit room reaches past the chip's
+/// edges instead of setting it. A tap on a problem's chip opens the details.
 private struct LinkChip: View {
-    let role: Role
-    /// The words at a time: a countdown reads the clock.
-    let title: (ContinuousClock.Instant) -> String
-    /// Whether `title` changes each second.
-    let ticks: Bool
-    let open: (() -> Void)?
-    let close: (() -> Void)?
+    let label: LinkNotice.Label
+    let endpoint: Endpoint
+    let open: () -> Void
+    let retry: () -> Void
+    let close: () -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: theme.space.s) {
-            PitonStatusDot(color: role.colors(theme).fg, label: title(.now))
-            if ticks {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in words(title(.now)) }
-            } else {
-                words(title(.now))
+            PitonStatusDot(color: label.role.colors(theme).fg, label: label.title(for: endpoint))
+            switch label {
+            case .problem(.waiting(.counted)):
+                TimelineView(.periodic(from: .now, by: 1)) { _ in words(label.title(for: endpoint)) }
+                retryButton
+            case .problem(.waiting(.short)), .problem(.connecting), .problem(.unresponsive), .problem(.retrying),
+                .problem(.offline), .connected:
+                words(label.title(for: endpoint))
             }
-            if let close {
+            #if os(macOS)
                 Button("Close", systemImage: "xmark", action: close)
                     .buttonStyle(PitonButton(.glyph, role: .quiet, size: .s))
                     .labelStyle(.iconOnly)
+                    // The system's tooltip: Piton's needs the window's `ActionHandler`, which this overlay is outside of.
                     .help("Hide until the connection changes")
                     .glyphEdge([.leading, .trailing, .vertical])
-            }
+            #endif
         }
         .padding(.horizontal, theme.space.m)
         .padding(.vertical, theme.space.s)
         .pitonShape(.l, fill: theme.color("overlay.background"), border: theme.hairline)
         .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
         .contentShape(Rectangle())
-        .onTapGesture { open?() }
+        .onTapGesture { tap?() }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(open == nil ? [] : .isButton)
-        .accessibilityHint(open == nil ? "" : "Shows the connection's details")
+        .accessibilityAddTraits(tap == nil ? [] : .isButton)
+        .accessibilityHint(tap == nil ? "" : "Shows the connection's details")
+        .pitonSwipeAway(close)
     }
 }
 
 extension LinkChip {
+    /// What a tap does: "Connected" has nothing more to say, and goes in a moment.
+    private var tap: (() -> Void)? {
+        switch label {
+        case .problem: open
+        case .connected: nil
+        }
+    }
+
+    /// Text alone, so it adds no height: the room around it that takes a tap reaches over the chip's padding.
+    private var retryButton: some View {
+        Button(action: retry) {
+            Text("Retry").padding(.vertical, theme.space.s)
+        }
+        .buttonStyle(PitonButton(.ghost, size: .s))
+        .padding(.vertical, -(theme.space.s + theme.length("control.small.padding.vertical")))
+        .padding(.horizontal, -theme.length("control.small.padding.horizontal") / 2)
+    }
+
     /// Digits keep their width, so a countdown doesn't make the chip jitter.
     fileprivate func words(_ text: String) -> some View {
         Text(text).font(theme.typography.content(.footnote)).foregroundStyle(theme.text).monospacedDigit()
@@ -168,17 +187,17 @@ private struct Pulse: View {
 /// this device, and Reconnect now.
 private struct LinkDetails: View {
     let store: Store
-    let problem: LinkNotice.Problem
+    let label: LinkNotice.Label
     let close: () -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.space.s) {
             HStack(spacing: theme.space.s) {
-                PitonStatusDot(color: color, label: heading)
+                PitonStatusDot(color: label.role.colors(theme).fg, label: heading)
                 Text(heading).font(theme.typography.content(.headline)).foregroundStyle(theme.text)
             }
-            Text(problem.explanation(for: store.endpoint))
+            Text(label.explanation(for: store.endpoint))
                 .font(theme.typography.content(.callout)).foregroundStyle(theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: theme.space.xs) {
@@ -187,15 +206,15 @@ private struct LinkDetails: View {
                 }
             }
             // Only where `wake` acts: waiting to retry (retries now) or a quiet connection (probes, and replaces it when
-            // slow). An attempt already running, or no network, has nothing to hurry.
+            // slow). An attempt already running, no network, or a connection that's back has nothing to hurry.
             switch store.link {
-            case .retrying, .unresponsive, .connected:
+            case .retrying, .unresponsive:
                 Button("Reconnect now") {
                     store.wake(.user)
                     close()
                 }
                 .buttonStyle(PitonButton(.outline, size: .s))
-            case .connecting, .offline:
+            case .connecting, .connected, .offline:
                 EmptyView()
             }
         }
@@ -206,17 +225,10 @@ private struct LinkDetails: View {
 
     /// The heading names the state without a countdown: the time of the next try is a fact below it.
     private var heading: String {
-        switch problem {
-        case .waiting: LinkNotice.Problem.retrying.title(for: store.endpoint)
-        case .connecting, .unresponsive, .retrying, .offline: problem.title(for: store.endpoint)
-        }
-    }
-
-    private var color: Color {
-        switch problem {
-        case .connecting: theme.accent.fg
-        case .unresponsive, .waiting, .retrying: theme.warning.fg
-        case .offline: theme.danger.fg
+        switch label {
+        case .problem(.waiting): LinkNotice.Problem.retrying.title(for: store.endpoint)
+        case .problem(.connecting), .problem(.unresponsive), .problem(.retrying), .problem(.offline), .connected:
+            label.title(for: store.endpoint)
         }
     }
 

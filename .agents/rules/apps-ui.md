@@ -11,7 +11,7 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
 - **Use the components.** Buttons are `PitonButton` styles, fields `PitonTextField`/`PitonSearchField`, lists
   `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
   tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls,
-  filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), badges, keycaps, shortcut fields
+  filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), a floating view swiped up out of sight on touch (`pitonSwipeAway`), badges, keycaps, shortcut fields
   (`PitonShortcutField`), settings pages (`PitonPage`, with an accessory in its head that stays while it scrolls; a long section pushes pages, never jumps within one), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), list and map editors (`PitonListEditor`, `PitonMapEditor`: entries on a nested
   panel, each row's own scope), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
