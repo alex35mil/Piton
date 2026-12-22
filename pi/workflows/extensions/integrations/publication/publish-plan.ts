@@ -6,7 +6,7 @@ import { type Static, Type } from "typebox"
 import { compile, parse } from "../../../../extensions/__lib/schema.js"
 import type { McpToolCatalog } from "../../../../extensions/__lib/mcp.js"
 import * as project from "../../../../extensions/__lib/project.js"
-import { readEntityStatus, resolveEntityDirectory } from "../../__lib/entity.js"
+import { type EntityStatus, readEntityStatus, resolveEntityDirectory } from "../../__lib/entity.js"
 import type { ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
 import { getMcpToolName, mcpResponsePayload } from "../../../../extensions/__lib/mcp.js"
 import { loadIntegrationRoles } from "../config.js"
@@ -66,11 +66,38 @@ const LinearLabelsValidator = compile(LinearPhaseInputSchema)
 export type PublishPlan = ReadRequired<"published" | "labels"> | Stop | Ready<{ gate: GateOutcome } | undefined>
 
 /** What a first publication's reply says after it, with the plan gate for a Task. */
-function firstThen(gate: GateOutcome | undefined): string {
-    const report =
-        "Report the publication in one line, with its URL. When the record reports a failed pin, say so in that line and never retry it."
-    return gate ? `${report} ${planGateThen(gate)}` : report
+function firstThen(status: EntityStatus, gate: GateOutcome | undefined): string {
+    return sentences(
+        "Report the publication in one line, with its URL. When the record reports a failed pin, say so in that line and never retry it.",
+        retitleOffer(status),
+        gate && planGateThen(gate),
+    )
 }
+
+/**
+ * What a Task's published plan says about its issue's title, which its PR takes (`submit_task`). It quotes no title: the
+ * recorded one follows a retitle only at submission. A parent's plan has none.
+ */
+function retitleOffer(status: EntityStatus): string | undefined {
+    switch (status.entity) {
+        case "epic":
+        case "parentTask":
+            return undefined
+        case "task":
+            break
+    }
+    const offer =
+        "When the issue's current title no longer says what the plan does, propose a new one to the user, since the PR takes it, and continue without waiting: no answer keeps the title. Once they agree,"
+    switch (status.parent.kind) {
+        case "none":
+            return `${offer} change the issue's title.`
+        case "epic":
+        case "task":
+            return `${offer} retitle the Task in its parent's Task list, and when the user accepts that list, change the issue's title too.`
+    }
+}
+
+const sentences = (...parts: (string | undefined)[]): string => parts.filter((part) => part !== undefined).join(" ")
 
 function planGateThen(gate: GateOutcome): string {
     return gateInstruction(
@@ -168,14 +195,18 @@ export async function publishPlan(
                 return {
                     state: "ready",
                     next: [{ ...recovered.mutation, record: record() }],
-                    then: firstThen(gate),
+                    then: firstThen(status, gate),
                     ...gateFacts,
                 }
             case "identified":
                 return {
                     state: "ready",
                     next: [],
-                    then: `The plan was already published: report it in one line with its URL, ${recovered.url}${"pin" in recovered && recovered.pin.state === "failed" ? ", and that pinning it failed (never retry it)" : ""}.${gate ? ` ${planGateThen(gate)}` : ""}`,
+                    then: sentences(
+                        `The plan was already published: report it in one line with its URL, ${recovered.url}${"pin" in recovered && recovered.pin.state === "failed" ? ", and that pinning it failed (never retry it)" : ""}.`,
+                        retitleOffer(status),
+                        gate && planGateThen(gate),
+                    ),
                     ...gateFacts,
                 }
             case "announced":
@@ -218,12 +249,15 @@ export async function publishPlan(
                 ? {
                       state: "ready",
                       next: [{ ...result.mutation, record: record() }],
-                      then: "The record returns the plan-update note as `mutation`: post it and record it the same way. Report the update in one line.",
+                      then: sentences(
+                          "The record returns the plan-update note as `mutation`: post it and record it the same way. Report the update in one line.",
+                          retitleOffer(status),
+                      ),
                   }
                 : {
                       state: "ready",
                       next: [{ ...result.mutation, record: record() }],
-                      then: firstThen(gate),
+                      then: firstThen(status, gate),
                       ...gateFacts,
                   }
         case "reads-required":

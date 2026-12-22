@@ -470,13 +470,12 @@ const tests = {
         // The session's facts name its chat, which turns the chat extension on.
         const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
         assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
-        // Its gates are the chat's: the defaults until the user changes them in the chat, then kept, read live.
+        // The app's chat has no gates to change: its session keeps the defaults.
         assert.deepEqual(facts.gates, { plan: false, submit: true, ship: true });
         const gates = { plan: true, submit: false, ship: false };
-        assert.deepEqual((await again.req("chat.set_gates", { chat, gates })).gates, gates);
-        assert.deepEqual((await agentRequest(pi.relay, pi.token, { type: "facts" })).gates, gates);
-        assert.deepEqual((await again.req("chat.open", { scope })).gates, gates, "kept until changed");
-        await assert.rejects(again.req("session.set_gates", { session: reopened.session.key, gates }), "the chat's own");
+        await assert.rejects(again.req("chat.set_gates", { chat, gates }), /only an Epic's or a parent Task's chat has gates/);
+        await assert.rejects(again.req("session.set_gates", { session: reopened.session.key, gates }), /follows its chat's gates/);
+        assert.deepEqual((await agentRequest(pi.relay, pi.token, { type: "facts" })).gates, facts.gates, "unchanged");
         // And the archive: the first session's turn is found and read back.
         const found = await until(
             () => agentRequest(pi.relay, pi.token, { type: "chat", op: { kind: "history_search", query: "solarized" } }),
@@ -565,12 +564,20 @@ const tests = {
         const scope = { kind: "parent", source: ctx.source, item: item(10) };
         const { chat, settings } = await c.req("chat.open", { scope });
         assert.equal(settings.kind, "parent");
-        await c.req("chat.send", { chat, message_id: "a", text: "hello" });
+        await c.req("chat.send", { chat, message_id: "a", text: "env" });
         const live = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live", "no parent session", 60000);
         assert.deepEqual(live.session.checkout, { kind: "worker", name: "10-epic-10" });
         assert.deepEqual((await c.req("sessions.list")).sessions.map((s) => s.key), [key], "only the recorder is listed");
+        // Its session's gates are the chat's: the defaults until the user changes them in the chat, then kept, read live.
+        const chatPi = await piChannel(c, chat, scope);
+        const gatesNow = async () => (await agentRequest(chatPi.relay, chatPi.token, { type: "facts" })).gates;
+        assert.deepEqual(await gatesNow(), { plan: false, submit: true, ship: true });
+        const gates = { plan: true, submit: false, ship: false };
+        assert.deepEqual((await c.req("chat.set_gates", { chat, gates })).gates, gates);
+        assert.deepEqual(await gatesNow(), gates);
+        assert.deepEqual((await c.req("chat.open", { scope })).gates, gates, "kept until changed");
+        await assert.rejects(c.req("session.set_gates", { session: live.session.key, gates }), /follows its chat's gates/);
         // A parent's chat doesn't clear.
-        await idle(c, scope);
         const clear = await c.reqRaw("chat.clear", { chat });
         assert.equal(clear.ok, false);
         assert.match(clear.error, /doesn't clear/);

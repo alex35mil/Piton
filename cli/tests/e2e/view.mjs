@@ -54,21 +54,23 @@ async function settled(c, project, options) {
     return key;
 }
 
-/// `options.roots: false` leaves `roots` out of the config, as for a user who hasn't set any. `options.agentApart` puts pi's
-/// agent folder outside the daemon's state folder, as a sandboxed launch (a title run, a new worker's Git) needs. pi's
-/// settings load the faux extension, so a title run (which loads only the model's provider extension) finds the faux
-/// model.
+/// `options.roots: false` leaves `roots` out of the config, as for a user who hasn't set any. The daemon's
+/// state folder is its socket's, and the sandbox closes it: it's apart from the projects and pi's agent folder, as a
+/// sandboxed launch (a title run, a new worker's Git) needs. pi's settings load the faux extension, so a title run (which
+/// loads only the model's provider extension) finds the faux model.
 function setup(options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-view-")));
     // Native apps start sessions only in checkouts under a root.
     const root = join(dir, "Projects");
     const ws = join(root, "ws");
-    const agent = options.agentApart ? realpathSync(mkdtempSync(join(tmpdir(), "piton-view-agent-"))) : join(dir, "agent");
+    const agent = join(dir, "agent");
+    const state = join(dir, "state");
     execFileSync("git", ["init", "-q", "-b", "main", ws]);
     mkdirSync(join(root, "group", "inner", ".git"), { recursive: true });
-    if (!options.agentApart) mkdirSync(agent);
+    mkdirSync(agent);
+    mkdirSync(state);
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
-    const socket = join(dir, "piton.sock");
+    const socket = join(state, "piton.sock");
     const config = writeConfig(dir, {
         daemon: {
             socket,
@@ -84,7 +86,7 @@ function setup(options = {}) {
         },
         host: { ...(options.roots === false ? {} : { roots: [root] }) },
     });
-    return { dir, root, ws, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
+    return { dir, root, ws, state, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
 }
 
 async function startDaemon(ctx) {
@@ -202,7 +204,7 @@ const tests = {
         await c.wait(() => c.model(key).items.some((i) => i.type === "tool" && i.status === "done") && c.model(key).state?.status === "idle", 20000);
         const tool = c.model(key).items.find((i) => i.type === "tool");
         const { token, socket, relay, childRelay, factVariables } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: tool.call_id })).content[0].text);
-        assert.equal(socket, join(ctx.dir, "agent.sock"));
+        assert.equal(socket, join(ctx.state, "agent.sock"));
         assert.match(token, /^[0-9a-f]{64}$/);
         assert.deepEqual(factVariables, [], "facts are asked, not inherited");
 
@@ -405,7 +407,6 @@ const tests = {
     },
 
     "tracker: the creation route's issues say why there are none, and a missing credential is named, never sent": {
-        setup: { agentApart: true },
         async run(ctx) {
         const c = viewClient(ctx, "mac");
         assert.deepEqual(await c.req("tracker.issues", { workspace: ctx.ws, list: "priority" }), { state: "no_tracker", reason: "absent" });
@@ -654,7 +655,7 @@ const tests = {
         const { draft } = await c.req("draft.attach", { draft: "rep-1", image: "x1", target, mime_type: "image/png", data: png, at: 1 });
         assert.deepEqual(draft.images.map((i) => i.id), ["x1"]);
         await c.req("draft.attach", { draft: "rep-1", image: "x2", target, mime_type: "image/png", data: png, at: 2 });
-        assert.equal(readdirSync(join(ctx.dir, "attachments", "rep-1")).length, 2);
+        assert.equal(readdirSync(join(ctx.state, "attachments", "rep-1")).length, 2);
         // An id that could name another file is refused.
         const bad = await c.reqRaw("draft.attach", { draft: "rep-1", image: "../x", target, mime_type: "image/png", data: png, at: 3 });
         assert.equal(bad.ok, false);
@@ -693,7 +694,7 @@ const tests = {
         assert.equal((await c.req("sessions.list")).drafts.length, 1, "images keep a draft without text");
         assert.deepEqual(await c.req("draft.detach", { draft: "img-1", image: draft.images[0].id }), {});
         assert.equal((await c.req("sessions.list")).drafts.length, 0);
-        const files = join(ctx.dir, "attachments", "img-1");
+        const files = join(ctx.state, "attachments", "img-1");
         assert.ok(!existsSync(files), "its files go with it");
 
         // A new session's first prompt takes its draft's images: pi gets them (the user item shows an image).
@@ -706,7 +707,7 @@ const tests = {
         await c.wait(() => c.model(session.key).items.some((i) => i.type === "assistant" && !i.streaming), 20000);
         const first = c.model(session.key).items.find((i) => i.type === "user");
         assert.ok(first.content.some((b) => b.type === "image"), JSON.stringify(first));
-        assert.ok(!existsSync(join(ctx.dir, "attachments", "img-2")), "sent: the images are gone");
+        assert.ok(!existsSync(join(ctx.state, "attachments", "img-2")), "sent: the images are gone");
 
         // A live session's message takes its box's images too, and ends its draft.
         const box = { kind: "session", session: session.key };
@@ -715,15 +716,15 @@ const tests = {
         await c.wait(() => c.model(session.key).items.filter((i) => i.type === "user").length >= 2, 20000);
         const second = c.model(session.key).items.filter((i) => i.type === "user")[1];
         assert.ok(second.content.some((b) => b.type === "image"), JSON.stringify(second));
-        for (let i = 0; i < 100 && existsSync(join(ctx.dir, "attachments", "img-3")); i++) await sleep(50);
-        assert.ok(!existsSync(join(ctx.dir, "attachments", "img-3")), "sent: the box's images are gone");
+        for (let i = 0; i < 100 && existsSync(join(ctx.state, "attachments", "img-3")); i++) await sleep(50);
+        assert.ok(!existsSync(join(ctx.state, "attachments", "img-3")), "sent: the box's images are gone");
 
         // A session has one draft: another device's image under its own key replaces the text draft, files and all.
         await c.req("draft.attach", { draft: "img-4", image: "d1", target: box, mime_type: "image/png", data: png, at: 8 });
         await c.req("draft.attach", { draft: "img-5", image: "e1", target: box, mime_type: "image/png", data: png, at: 9 });
         const entry = (await c.req("sessions.list")).sessions.find((s) => s.key === session.key);
         assert.equal(entry.draft.key, "img-5");
-        assert.ok(!existsSync(join(ctx.dir, "attachments", "img-4")), "the replaced draft's images are gone");
+        assert.ok(!existsSync(join(ctx.state, "attachments", "img-4")), "the replaced draft's images are gone");
 
         // A new session's draft made by an image takes later choices: retargeted, it's created with them.
         await c.req("draft.attach", { draft: "img-6", image: "f1", target, mime_type: "image/png", data: png, at: 10 });
@@ -1145,7 +1146,7 @@ const tests = {
         await c.req("session.stop", { session: session.key });
         await daemonLine((s) => s.awake === false && s.sessions === 0);
         const state = await c.req("daemon.state");
-        const { version, settings, theme, ...rest } = state.state;
+        const { version, settings, settings_sections, theme, ...rest } = state.state;
         // No client file and no theme files: the built-in theme, Light and Graphite following the system.
         assert.equal(theme.resolved.theme, "piton");
         assert.equal(theme.resolved.light.id, "light");
@@ -1156,12 +1157,18 @@ const tests = {
         assert.deepEqual(settings.find((s) => s.key === "keep_awake"), {
             key: "keep_awake",
             scope: "host",
+            title: "Keep Mac Awake",
+            description: "Hold the Mac awake while sessions are live, so the phone can reach them",
+            place: { section: "general", subsection: "Power", advanced: false },
             value: true,
             location: { kind: "file", placement: "shared" },
             value_type: { kind: "bool" },
             applies: { kind: "live" },
             editable: true,
         });
+        // Settings draws the entry under its place: the sections name it.
+        const general = settings_sections.find((s) => s.section === "general");
+        assert.ok(general?.subsections.some((s) => s.title === "Power"), JSON.stringify(settings_sections));
         assert.deepEqual(rest, {
             settings_error: null,
             credential_refresh: { state: "none" },
@@ -1345,7 +1352,6 @@ const tests = {
     },
 
     "the creation route: drafts survive a restart, submit runs the steps, failures keep the prompt, stopped sessions resume": {
-        setup: { agentApart: true },
         async run(ctx) {
         let daemon = ctx.daemon;
         const c0 = viewClient(ctx, "mac");
@@ -1548,7 +1554,6 @@ const tests = {
     },
 
     "the creation route in workers: an existing worker, a new one, any number of sessions in each": {
-        setup: { agentApart: true },
         async run(ctx) {
         // A real repository with an origin, so workers can be created.
         const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
