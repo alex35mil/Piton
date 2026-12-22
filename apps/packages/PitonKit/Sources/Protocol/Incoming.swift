@@ -153,14 +153,22 @@ public struct SessionGroup: Decodable, Sendable, Hashable, Identifiable {
     public let parent: Parent
     /// The parent's chat, the group's head; nil when it has none yet.
     public let chat: ChatID?
+    /// Unix milliseconds: its chat's creation, else its oldest session's. A top-level group's place in the list.
+    public let createdAt: UInt64
     /// What it holds: its own and its children's sessions, and nested groups.
     public let children: [Child]
 
     public var id: String { parent.id }
 
-    public init(parent: Parent, chat: ChatID?, children: [Child]) {
+    private enum CodingKeys: String, CodingKey {
+        case parent, chat, children
+        case createdAt = "created_at"
+    }
+
+    public init(parent: Parent, chat: ChatID?, createdAt: UInt64, children: [Child]) {
         self.parent = parent
         self.chat = chat
+        self.createdAt = createdAt
         self.children = children
     }
 

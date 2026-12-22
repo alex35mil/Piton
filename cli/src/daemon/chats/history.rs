@@ -242,6 +242,7 @@ mod tests {
         Chat {
             id: 1,
             scope: ChatScope::App,
+            created_at: 0,
             session: Some(9),
             chain,
             place: crate::chat::Place::Listed,

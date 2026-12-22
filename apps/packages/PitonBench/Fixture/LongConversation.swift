@@ -142,7 +142,7 @@ public struct LongConversation: Sendable {
             "title": .string(title),
             "state": .string("live"),
             "status": .string(status.rawValue), "active_at": .integer(time), "clients": .integer(1),
-            "updated_at": .integer(time), "message_at": .integer(time),
+            "created_at": .integer(time), "updated_at": .integer(time), "message_at": .integer(time),
         ]
         if let draft {
             fields["draft"] = .object([

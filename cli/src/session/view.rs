@@ -4057,6 +4057,7 @@ mod tests {
                         kind: crate::relations::ParentKind::Epic,
                     },
                     chat: Some(3),
+                    created_at: 1_793_330_000_000,
                     children: vec![
                         crate::session::groups::GroupChild::Session { session: 7 },
                         crate::session::groups::GroupChild::Session { session: 8 },
@@ -4069,6 +4070,7 @@ mod tests {
                                     kind: crate::relations::ParentKind::Task,
                                 },
                                 chat: None,
+                                created_at: 1,
                                 children: vec![
                                     crate::session::groups::GroupChild::Session { session: 9 },
                                     crate::session::groups::GroupChild::Session { session: 10 },
@@ -4082,6 +4084,7 @@ mod tests {
                     crate::daemon::ChatEntry {
                         chat: 1,
                         scope: crate::chat::ChatScope::App,
+                        created_at: 1,
                         name: "Piton".into(),
                         parent: None,
                         session: None,
@@ -4093,6 +4096,7 @@ mod tests {
                     crate::daemon::ChatEntry {
                         chat: 2,
                         scope: crate::chat::ChatScope::Project { source: "/Users/me/Projects/app".into() },
+                        created_at: 1,
                         name: "app's agent".into(),
                         parent: None,
                         session: chat_session.clone(),
@@ -4116,6 +4120,7 @@ mod tests {
                                 url: None,
                             },
                         },
+                        created_at: 1_793_330_000_000,
                         name: "Login rework".into(),
                         parent: Some(crate::relations::ParentKind::Epic),
                         session: None,

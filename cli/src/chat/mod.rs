@@ -264,6 +264,8 @@ pub struct ChainLink {
 pub struct Chat {
     pub id: ChatId,
     pub scope: ChatScope,
+    /// When it was first saved, Unix milliseconds; never changes.
+    pub created_at: u64,
     /// The session that runs it; none before its first prompt (and after its session was removed).
     pub session: Option<SessionKey>,
     /// Its pi files, oldest first; the last one is current while it has no `ended_at`.
@@ -422,6 +424,7 @@ mod tests {
         Chat {
             id: 1,
             scope: ChatScope::App,
+            created_at: 0,
             session: None,
             chain: Vec::new(),
             place: Place::Listed,

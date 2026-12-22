@@ -26,6 +26,7 @@ pub struct Hit {
 /// A `chats` row as stored, without its chain.
 struct ChatRow {
     scope: String,
+    created_at: i64,
     session: Option<i64>,
     retired_at: Option<i64>,
     gates: Option<String>,
@@ -90,15 +91,16 @@ impl State {
         let row: Option<ChatRow> = self
             .conn()
             .query_row(
-                "SELECT scope, session, retired_at, gates, models FROM chats WHERE id = ?1",
+                "SELECT scope, created_at, session, retired_at, gates, models FROM chats WHERE id = ?1",
                 params![id as i64],
                 |row| {
                     Ok(ChatRow {
                         scope: row.get(0)?,
-                        session: row.get(1)?,
-                        retired_at: row.get(2)?,
-                        gates: row.get(3)?,
-                        models: row.get(4)?,
+                        created_at: row.get(1)?,
+                        session: row.get(2)?,
+                        retired_at: row.get(3)?,
+                        gates: row.get(4)?,
+                        models: row.get(5)?,
                     })
                 },
             )
@@ -106,6 +108,7 @@ impl State {
             .map_err(|source| sqlite(self.path(), source))?;
         let Some(ChatRow {
             scope,
+            created_at,
             session,
             retired_at,
             gates,
@@ -125,6 +128,7 @@ impl State {
         Ok(Some(Chat {
             id,
             scope: serde_json::from_str(&scope).map_err(|e| self.chat_encoding(format!("chat scope: {e}")))?,
+            created_at: created_at as u64,
             session: session.map(|key| key as SessionKey),
             chain: self.chain(id)?,
             place: match retired_at {
@@ -434,7 +438,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
         let mut chat = state.chat_for(&ChatScope::App, 1).unwrap();
-        assert_eq!(state.chat_for(&ChatScope::App, 2).unwrap().id, chat.id);
+        let again = state.chat_for(&ChatScope::App, 2).unwrap();
+        assert_eq!((again.id, again.created_at), (chat.id, 1), "created once");
         let project = state.chat_for(&ChatScope::Project { source: "/p".into() }, 3).unwrap();
         assert_ne!(project.id, chat.id);
         assert!(state.chat_known(&ChatScope::App).unwrap());
