@@ -37,6 +37,8 @@
 
         // MARK: ConversationListView
 
+        var scrollView: PlatformView? { view }
+
         var visible: CGRect {
             CGRect(origin: CGPoint(x: 0, y: view.contentOffset.y), size: view.bounds.size)
         }

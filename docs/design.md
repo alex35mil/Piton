@@ -1650,6 +1650,7 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   keeps the end or the place.
 - **Position:** `ConversationPosition` (PitonKit) decides who moves it, over real heights: `following` its end,
   `scrolling` while the user's scroll moves it (only the user's: a wheel, a trackpad, the scroll bar, a drag, momentum),
+  `gliding` while a keyboard step moves it (below),
   `reading` at a place, an entry and the visible top's offset into it (`ReadingSpot`), and `opening` while earlier
   pages load toward a saved spot whose item isn't loaded (shown at the end meanwhile, up to 10 pages). A user's scroll
   or a move coming to rest at the end follows; elsewhere it reads. Only the user's scroll, the keyboard's moves, the ↓
@@ -1678,7 +1679,12 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
 - **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
   it sizes are measured again when that height changes.
 - **Keyboard:** by a line (a body line and the theme's line spacing) or 15, to the first or last response of the latest
-  turn, or to the bottom. A move that ends at the end follows; any other reads.
+  turn, or to the bottom. A move that ends at the end follows; any other reads. The steps glide (`ScrollGlider`, which
+  the sidebar's scroll keys use too): a critically damped spring moves the list a frame at a time, and a press during a
+  glide adds to the distance left and keeps the speed, so a held key moves evenly. The glide holds a distance, not a
+  target offset, so rows measured or landing above change nothing; one that reaches the end goes to the end as it
+  grows. Anything that takes the position out of `gliding` ends it. The jumps to a response or the bottom are instant,
+  as every step is with Reduce Motion on.
 - **Touch:** copy buttons always show (there's no hover); a pending or queued card's menu is its menu button's (there's
   no right-click); a tooltip shows on a tap and hides after a few seconds, as `pitonTooltip` does on touch.
 
@@ -2436,7 +2442,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and
-  sessions, a project's stopped sessions only while they're unfolded. In `prompt`, Send or Steer ↩ (`send_or_steer`) and Send
+  sessions, a project's stopped sessions only while they're unfolded. Scroll Sidebar Up and Down ⌃⌥⌘↑ and ⌃⌥⌘↓, by the
+  conversation's 15 lines, in the window for the same reason. In `prompt`, Send or Steer ↩ (`send_or_steer`) and Send
   or Follow Up ⌥↩ (`send_or_follow_up`), and Edit Last Queued Message ↑ (`edit_last_queued`), which runs only in an empty box
   with a queued message to open: otherwise ↑ goes on to the box (the caret). Cancel Editing Queued Message Esc
   (`cancel_edit`) runs only while a queued message is open in the box, as its Cancel does: otherwise, or while an input

@@ -257,6 +257,8 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "app.select_previous_session",
         "Selects the previous row in the sidebar.",
     ),
+    ("app.scroll_sidebar_up", "Scrolls the sidebar up 15 lines."),
+    ("app.scroll_sidebar_down", "Scrolls the sidebar down 15 lines."),
     ("picker.show_actions", "Lists the selected row's actions."),
     ("picker.show_menu", "Opens the picker's own menu."),
     (

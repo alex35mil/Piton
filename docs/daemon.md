@@ -330,7 +330,8 @@ defaults:
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_parent_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
-  `switch_session` (⌘T), `select_next_session`, and `select_previous_session`.
+  `switch_session` (⌘T), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
+  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
 - **`floating_chat.`:** `switch_chat` (⌘T: a picker of the chats, nearest first) and `open_in_window` (⇧⌘↩).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).

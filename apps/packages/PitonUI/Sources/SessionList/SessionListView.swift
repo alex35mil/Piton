@@ -78,10 +78,14 @@ struct SessionListView: View {
             // No scroll bar, as the conversation and the session's widgets: with a mouse connected the Mac's scroll bars are
             // always shown and take room.
             .scrollIndicators(.never)
+            // Where the keys that scroll it find its scroll view.
+            .background(SidebarAnchor(scroller: actions.sidebar))
             .background(GridBackground())
             #if os(macOS)
                 .onChange(of: selection) { _, key in
-                    if let key { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(key) } }
+                    guard let key else { return }
+                    actions.sidebar.stop()
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(key) }
                 }
             #endif
         }

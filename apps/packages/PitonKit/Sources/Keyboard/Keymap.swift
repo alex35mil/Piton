@@ -441,6 +441,9 @@ public struct Keymap: Sendable, Hashable {
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
             (KeySequence(KeyChord(.down, [.option])), .action(.selectNextSession)),
             (KeySequence(KeyChord(.up, [.option])), .action(.selectPreviousSession)),
+            // The conversation's ⌥⌘ and the arrows, with ⌃ for the sidebar.
+            (KeySequence(KeyChord(.up, [.control, .option, .command])), .action(.scrollSidebarUp)),
+            (KeySequence(KeyChord(.down, [.control, .option, .command])), .action(.scrollSidebarDown)),
         ]),
         // The floating chat's, over the window's: ⌘T switches the chat it shows rather than the window's session.
         KeymapBlock(

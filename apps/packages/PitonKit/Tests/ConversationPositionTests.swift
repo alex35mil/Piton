@@ -145,6 +145,43 @@ private func following() -> ConversationPosition {
     #expect(position.mode == .reading(place: place))
 }
 
+/// A keyboard step glides: the visible top is kept, not the end, the button shows on the way up, and the spot is saved
+/// at rest.
+@Test func aStepGlides() {
+    var position = following()
+    #expect(position.handle(.gliding(toEnd: false)) == nil)
+    #expect(position.mode == .gliding(toEnd: false))
+    #expect(position.keeps == .top)
+    #expect(position.offersBottom)
+    #expect(position.saving == .unchanged)
+    _ = position.handle(.hasEarlier(true))
+    #expect(position.handle(.nearTop) == .loadEarlier)
+    _ = position.handle(.loadedEarlier(.loaded(more: true)))
+    #expect(position.mode == .gliding(toEnd: false), "older history doesn't end it")
+    _ = position.handle(.gliding(toEnd: true))
+    #expect(!position.offersBottom)
+    _ = position.handle(.landed(atEnd: true, place: place))
+    #expect(position.mode == .following)
+}
+
+/// Whatever else moves the list takes over from a glide.
+@Test func othersTakeOverAGlide() {
+    var gliding = following()
+    _ = gliding.handle(.gliding(toEnd: false))
+    var position = gliding
+    _ = position.handle(.userScrolling)
+    #expect(position.mode == .scrolling(atEnd: false))
+    position = gliding
+    #expect(position.handle(.follow) == .toEnd)
+    #expect(position.mode == .following)
+    position = gliding
+    #expect(position.handle(.move(.bottom)) == .toEnd)
+    #expect(position.mode == .following)
+    position = gliding
+    _ = position.handle(.landed(atEnd: false, place: place))
+    #expect(position.mode == .reading(place: place))
+}
+
 /// Older history loads near the top, once at a time; a failed load waits for the user's next scroll.
 @Test func olderHistory() {
     var position = following()

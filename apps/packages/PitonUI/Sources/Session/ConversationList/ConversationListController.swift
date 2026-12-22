@@ -10,7 +10,7 @@ import PitonKit
 /// The platform's list (`ConversationListView`: the Mac's table, iOS's collection view) draws the rows and reports
 /// its geometry and the user's scrolls; everything it decides is here.
 @MainActor
-final class ConversationListController {
+final class ConversationListController: GlidingScroll {
     let view: any ConversationListView
     private(set) var rows: [ConversationRow] = []
     private var index: [RowID: Int] = [:]
@@ -27,6 +27,9 @@ final class ConversationListController {
     private var bottomInset: CGFloat { boxRoom ?? 0 }
     /// The list moving itself: its own scrolls aren't the user's.
     private var moving = false
+    /// Moves the list for the keyboard's steps, while the position is `gliding`.
+    private(set) lazy var glider = ScrollGlider(self, reducesMotion: reducesMotion)
+    private let reducesMotion: @MainActor () -> Bool
     /// Whether the list has a real frame to place its rows in. A return rebuilds the conversation's view, so the list
     /// is shown before it has one: until then it holds what it was asked to reach, and reads no place from its view
     /// (its offsets are among rows laid out in no space).
@@ -47,8 +50,12 @@ final class ConversationListController {
     var loadEarlier: (@MainActor () -> Void)?
     var scrolledFromTop: (@MainActor (CGFloat) -> Void)?
 
-    init(style: RowStyle, view: any ConversationListView) {
+    init(
+        style: RowStyle, view: any ConversationListView,
+        reducesMotion: @escaping @MainActor () -> Bool = ScrollGlider.systemReducesMotion
+    ) {
         self.style = style
+        self.reducesMotion = reducesMotion
         self.view = view
         view.list = self
     }
@@ -57,6 +64,7 @@ final class ConversationListController {
 
     /// Shows `session`'s `rows`, starting as `start` says (its kept place, a saved spot, or its end).
     func show(session: SessionRows, rows: [ConversationRow], start: ConversationPosition.Start) {
+        glider.stop()
         self.session = session
         session.use(style)
         layouts = RowLayouts(context: session.context, style: style)
@@ -187,11 +195,16 @@ final class ConversationListController {
         let before = position
         let action = position.handle(event)
         log(event, from: before, action: action)
+        // Whatever took the list over from a glide ends it.
+        switch position.mode {
+        case .gliding: break
+        case .following, .scrolling, .reading, .opening: glider.stop()
+        }
         if let action { perform(action) }
         if position != before { changed?(position) }
         switch event {
         case .hasEarlier, .loadedEarlier: askIfNearTop()
-        case .follow, .userScrolling, .userIdle, .landed, .move, .nearTop, .located: break
+        case .follow, .userScrolling, .userIdle, .gliding, .landed, .move, .nearTop, .located: break
         }
     }
 
@@ -203,7 +216,9 @@ final class ConversationListController {
     ) {
         switch event {
         case .nearTop where action == nil && position == before: return
-        case .follow, .userScrolling, .userIdle, .landed, .move, .nearTop, .hasEarlier, .loadedEarlier, .located: break
+        case .follow, .userScrolling, .userIdle, .gliding, .landed, .move, .nearTop, .hasEarlier, .loadedEarlier,
+            .located:
+            break
         }
         let session = session.map { "\($0.session)" } ?? "none"
         let action = action.map { "\($0)" } ?? "none"
@@ -254,11 +269,15 @@ final class ConversationListController {
             land()
         case .by(let points):
             let visible = view.visible
-            let target = visible.minY + points
-            // The rows the move brings into view, measured before it lands there.
+            let target = visible.minY + glider.distanceLeft + points
+            // The rows the move brings into view, measured before it goes there; what shows stays where it is.
+            let kept = keeping()
             measure(from: max(target - visible.height, 0), to: target + visible.height * 2)
-            scrollTo(target)
-            land()
+            restore(kept)
+            switch glider.move(by: points) {
+            case .landed: land()
+            case .gliding(let toEnd): handle(.gliding(toEnd: toEnd))
+            }
         case .loadEarlier:
             loadEarlier?()
         }
@@ -268,6 +287,14 @@ final class ConversationListController {
     private func land() {
         handle(.landed(atEnd: atEnd, place: place()))
     }
+
+    // MARK: GlidingScroll
+
+    var glideOffset: CGFloat { view.visible.minY }
+    var glideRange: ClosedRange<CGFloat> { 0...furthest }
+    var glideView: PlatformView? { view.scrollView }
+    func glide(to offset: CGFloat) { scrollTo(offset) }
+    func glideRested() { land() }
 
     // MARK: What the platform's list reports
 
@@ -557,6 +584,8 @@ struct RowDrawing {
 protocol ConversationListView: AnyObject {
     /// The controller it reports to.
     var list: ConversationListController? { get set }
+    /// The scrolling view itself, whose display paces a glide; nil for a list without views (a test's).
+    var scrollView: PlatformView? { get }
     /// What shows of the content: its top is how far the list is scrolled; its size is the list's, the prompt box's
     /// room included.
     var visible: CGRect { get }

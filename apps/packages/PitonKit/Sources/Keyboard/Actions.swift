@@ -209,6 +209,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case switchSession = "app.switch_session"
     case selectNextSession = "app.select_next_session"
     case selectPreviousSession = "app.select_previous_session"
+    /// The session list, up or down by `AppAction.scrollStep` of the conversation's lines, wherever focus is.
+    case scrollSidebarUp = "app.scroll_sidebar_up"
+    case scrollSidebarDown = "app.scroll_sidebar_down"
     /// A picker's selected row: every action, in a menu.
     case showPickerActions = "picker.show_actions"
     /// A picker's own menu: what it offers besides the rows (filters, other places), when it has one.
@@ -313,7 +316,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// Inside the floating chat: the chat it shows, in the window instead.
     case openFloatingChatInWindow = "floating_chat.open_in_window"
 
-    /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll.
+    /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll, and the sidebar's actions too.
     public static let scrollStep = 15
 
     public var id: Self { self }
@@ -340,6 +343,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .switchSession: "Switch Session…"
         case .selectNextSession: "Next Session"
         case .selectPreviousSession: "Previous Session"
+        case .scrollSidebarUp: "Scroll Sidebar Up"
+        case .scrollSidebarDown: "Scroll Sidebar Down"
         case .showPickerActions: "Show Actions"
         case .showPickerMenu: "Show Menu"
         case .showSession: "Show Session"
@@ -416,7 +421,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
-            .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+            .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
+            .showSession, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .selectParentFolder,
@@ -454,7 +460,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
-            .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .openTrackerPromptInNewWorker,
+            .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
+            .showSession, .openTrackerPromptInNewWorker,
             .selectNextTab,
             .selectPreviousTab, .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel,
             .changeThinking,
@@ -491,7 +498,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat, .openProjectChat,
             .openParentChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
             .openCommandPalette,
-            .switchSession, .selectNextSession, .selectPreviousSession,
+            .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .sendOrSteer,
@@ -517,7 +524,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
-            .selectPreviousSession, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+            .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
+            .showSession, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .toggleFolder, .copyAbsolutePath,

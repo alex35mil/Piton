@@ -44,6 +44,8 @@ public final class ActionHandler {
     var promptBox = PromptBoxState()
     /// The conversation's keys: the last move asked for, which the conversation on screen makes.
     private(set) var scrollRequest: ScrollRequest?
+    /// Scrolls the session list for the keys.
+    let sidebar = SidebarScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
     private(set) var unfoldedProjects: Set<String> = []
     /// The palette is open, with the focus path it was opened from: it lists and runs what that path allows.
@@ -233,6 +235,8 @@ public final class ActionHandler {
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
         case .selectNextSession, .selectPreviousSession: return !sessionOrder.isEmpty
+        // The session list on screen, with nothing over it.
+        case .scrollSidebarUp, .scrollSidebarDown: return modals.isEmpty && inspector == nil && sidebar.canScroll
         // The open picker's, while it's the topmost modal: its own moves (menus, folders, tabs), or the selected row's
         // or the page menu's entry for it (a row without one does nothing).
         case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
@@ -305,6 +309,8 @@ public final class ActionHandler {
         case .switchSession: switchingSession = true
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
+        case .scrollSidebarUp: sidebar.scroll(lines: -AppAction.scrollStep)
+        case .scrollSidebarDown: sidebar.scroll(lines: AppAction.scrollStep)
         case .openGates: promptRequests.gates += 1
         case .openModels: promptRequests.models.open(.overview)
         case .changeModel: promptRequests.models.open(.list(ModelMenu.Spot(agent: .main, setting: .model)))
