@@ -144,6 +144,8 @@ struct PitonMenuList: View {
                 }
                 ScrollViewReader { proxy in
                     FittedScroll(min: 0, max: listMax, indicators: false) {
+                        // Ranked once here, not for every row.
+                        let shown = shown
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                                 // A new group: a rule after the one before it, as far from the rows as their highlight is

@@ -192,17 +192,17 @@ struct PitonPicker: View {
     }
 
     private func row(_ item: PickerItem) -> some View {
-        // Where the query matched, as the ranking found it. nil: a row the host found by its own search, which may not
-        // match by characters at all.
-        let match = FuzzyMatch(model.query, title: item.title, keywords: item.keywords)
+        // Where the query matched. nil: a row the host found by its own search, which may not match by characters at all.
+        let highlights = FuzzyMatch(model.query, title: item.title, keywords: item.keywords)?
+            .highlights(subtitle: item.subtitle)
         return Button {
             model.click(item.id, modifiers: Self.heldModifiers)
         } label: {
             PitonRow(
                 item.title, subtitle: item.subtitle, systemImage: item.systemImage,
                 selected: item.id == model.selectedID,
-                highlight: match?.titleHighlight ?? [],
-                subtitleHighlight: item.subtitle.flatMap { match?.highlight(inSubtitle: $0) } ?? []
+                highlight: highlights?.title ?? [],
+                subtitleHighlight: highlights?.subtitle ?? []
             ) {
                 ForEach(Array(item.accessories.enumerated()), id: \.offset) { _, accessory in
                     self.accessory(accessory)

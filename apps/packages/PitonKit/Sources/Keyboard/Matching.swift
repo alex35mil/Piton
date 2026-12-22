@@ -87,46 +87,46 @@ public struct KeymapCache {
 
 /// A search's match with one row, in every picker and searchable menu: each of the query's words (split at whitespace)
 /// matches the row's title or one of its keywords, in any order. A word matches a text when its characters appear there
-/// in order, ignoring case; characters at word starts and runs of consecutive characters score more. A word the title
-/// matches counts there, whatever the keywords hold.
+/// in order, ignoring case, and counts where it scores best (`FuzzyScore`): letters scattered over a title don't hide a
+/// whole word in a keyword.
 public struct FuzzyMatch {
-    /// One word's match in one text: its score, and the offsets of the characters it found, in order.
-    private struct Found {
-        let score: Int
-        let offsets: [Int]
+    /// A text of the row that a word can match.
+    private enum Field {
+        case title
+        case keyword(String)
     }
 
-    /// Where a word matched.
-    private enum Place {
-        case title(Found)
-        /// Not in the title: every keyword that matches it, best first. Never empty.
-        case keywords([(keyword: String, found: Found)])
+    private struct FieldMatch {
+        let field: Field
+        let score: FuzzyScore
     }
 
     private let title: String
-    private let places: [Place]
+    /// Each word's matches: the title's first, then the keywords' in their order. Never empty.
+    private let words: [[FieldMatch]]
 
     /// nil: a word matches neither the title nor a keyword. A query without words matches everything.
     public init?(_ query: String, title: String, keywords: [String] = []) {
-        var places: [Place] = []
-        for word in query.split(whereSeparator: \.isWhitespace) {
+        let query = query.split(whereSeparator: \.isWhitespace)
+        let fields =
+            query.isEmpty
+            ? []
+            : [(Field.title, SearchedText(title))] + keywords.map { (Field.keyword($0), SearchedText($0)) }
+        var words: [[FieldMatch]] = []
+        for word in query {
             let word = Array(word.lowercased())
-            if let found = Self.best(word, in: title) {
-                places.append(.title(found))
-                continue
+            let matches = fields.compactMap { field, text in
+                FuzzyScore(word, in: text).map { FieldMatch(field: field, score: $0) }
             }
-            let matching = keywords.compactMap { keyword in
-                Self.best(word, in: keyword).map { (keyword: keyword, found: $0) }
-            }
-            guard !matching.isEmpty else { return nil }
-            places.append(.keywords(matching.sorted { $0.found.score > $1.found.score }))
+            guard !matches.isEmpty else { return nil }
+            words.append(matches)
         }
         self.title = title
-        self.places = places
+        self.words = words
     }
 
-    /// `items` matching `query`, best first: more words matched in the title, then the higher score (the sum of each
-    /// word's best); ties keep their order.
+    /// `items` matching `query`, best first: the higher score (the sum of each word's best), then more words that count
+    /// in the title; ties keep their order.
     public static func rank<T>(
         _ items: [T], query: String, title: (T) -> String, keywords: (T) -> [String] = { _ in [] }
     ) -> [T] {
@@ -139,45 +139,48 @@ public struct FuzzyMatch {
             .map(\.item)
     }
 
-    private var rank: (titleWords: Int, score: Int) {
-        places.reduce(into: (titleWords: 0, score: 0)) { rank, place in
-            switch place {
-            case .title(let found):
-                rank.titleWords += 1
-                rank.score += found.score
-            case .keywords(let matching):
-                rank.score += matching[0].found.score
+    private var rank: (score: Int, titleWords: Int) {
+        words.compactMap(Self.best).reduce(into: (score: 0, titleWords: 0)) { rank, match in
+            rank.score += match.score.points
+            switch match.field {
+            case .title: rank.titleWords += 1
+            case .keyword: break
             }
         }
     }
 
-    /// The title's characters to highlight, in order: where its words matched.
-    public var titleHighlight: [String.Index] {
-        let offsets = places.flatMap { place -> [Int] in
-            switch place {
-            case .title(let found): return found.offsets
-            case .keywords: return []
-            }
+    /// The best-scoring match; the first of equals, so the title before a keyword.
+    private static func best(_ matches: [FieldMatch]) -> FieldMatch? {
+        matches.reduce(nil) { best, match in
+            guard let best, best.score.points >= match.score.points else { return match }
+            return best
         }
-        return Self.indices(offsets, in: title)
     }
 
-    /// The characters of the row's subtitle to highlight, in order: each word the title doesn't match, at the best
-    /// matching keyword the subtitle shows. A word whose keywords it doesn't show isn't highlighted.
-    public func highlight(inSubtitle subtitle: String) -> [String.Index] {
-        let offsets = places.flatMap { place -> [Int] in
-            switch place {
-            case .title: return []
-            case .keywords(let matching):
-                for (keyword, found) in matching {
-                    guard let shown = subtitle.range(of: keyword) else { continue }
-                    let start = subtitle.distance(from: subtitle.startIndex, to: shown.lowerBound)
-                    return found.offsets.map { start + $0 }
+    /// The characters to highlight in the row's two lines, in order: each word at its best match among the title and the
+    /// keywords the subtitle shows. A word that only matches keywords it doesn't show isn't highlighted.
+    public func highlights(subtitle: String?) -> (title: [String.Index], subtitle: [String.Index]) {
+        let subtitle = subtitle ?? ""
+        var titleOffsets: [Int] = []
+        var subtitleOffsets: [Int] = []
+        for matches in words {
+            let visible = matches.filter { match in
+                switch match.field {
+                case .title: true
+                case .keyword(let keyword): subtitle.contains(keyword)
                 }
-                return []
+            }
+            guard let match = Self.best(visible) else { continue }
+            switch match.field {
+            case .title:
+                titleOffsets += match.score.offsets
+            case .keyword(let keyword):
+                guard let shown = subtitle.range(of: keyword) else { continue }
+                let start = subtitle.distance(from: subtitle.startIndex, to: shown.lowerBound)
+                subtitleOffsets += match.score.offsets.map { start + $0 }
             }
         }
-        return Self.indices(offsets, in: subtitle)
+        return (Self.indices(titleOffsets, in: title), Self.indices(subtitleOffsets, in: subtitle))
     }
 
     /// `offsets` as indices of `text`, in order, each once (two words can match the same characters).
@@ -185,30 +188,191 @@ public struct FuzzyMatch {
         let indices = Array(text.indices)
         return Set(offsets).sorted().map { indices[$0] }
     }
+}
 
-    /// The best of every place the word's first character starts, each continued greedily. `word` is lowercased.
-    private static func best(_ word: [Character], in text: String) -> Found? {
-        // Lowercased one character at a time, so offsets stay the text's (a character can lowercase to several).
-        let chars = text.map { Character($0.lowercased().first.map(String.init) ?? String($0)) }
-        return chars.indices.filter { chars[$0] == word.first }
-            .compactMap { match(word, in: chars, from: $0) }
-            .max { $0.score < $1.score }
+/// A text prepared for matching: what `FuzzyScore` compares, and what each character adds for its place.
+private struct SearchedText {
+    /// Lowercased one character at a time, so offsets stay the text's (a character can lowercase to several).
+    let characters: [Character]
+    let bonuses: [Int]
+
+    init(_ text: String) {
+        let original = Array(text)
+        characters = original.map(Self.lowercased)
+        bonuses = WordStart.bonuses(original)
     }
 
-    private static func match(_ word: [Character], in chars: [Character], from start: Int) -> Found? {
-        var score = 0
-        var offsets: [Int] = []
-        var index = start
-        var previous: Int?
-        for wanted in word {
-            guard index < chars.count, let found = chars[index...].firstIndex(of: wanted) else { return nil }
-            score += 1
-            if found == 0 || !(chars[found - 1].isLetter || chars[found - 1].isNumber) { score += 3 }
-            if let previous, found == previous + 1 { score += 2 }
-            offsets.append(found)
-            previous = found
-            index = found + 1
+    private static func lowercased(_ character: Character) -> Character {
+        if let ascii = character.asciiValue {
+            return (65...90).contains(ascii) ? Character(UnicodeScalar(ascii + 32)) : character
         }
-        return Found(score: score, offsets: offsets)
+        return character.lowercased().first ?? character
+    }
+
+    /// Whether the characters of `word` appear in order: a quick no for most texts.
+    func contains(_ word: [Character]) -> Bool {
+        var wanted = word[...]
+        for character in characters where character == wanted.first {
+            wanted.removeFirst()
+        }
+        return wanted.isEmpty
+    }
+}
+
+/// How well one word matches one text, at the best placement of its characters. Scored as nucleo does (Helix's matcher,
+/// which Zed's pickers use): points for each character, more at a word's start and in a run, fewer for each gap.
+private struct FuzzyScore {
+    let points: Int
+    /// The characters found, in order.
+    let offsets: [Int]
+
+    private static let character = 16
+    /// The least a character that continues a run adds; a run keeps the bonus it started with when that's more.
+    private static let run = 4
+    private static let gapStart = 3
+    private static let gapExtension = 1
+    /// How much more the word's first character's bonus counts.
+    private static let firstCharacterFactor = 2
+
+    /// The best placement of the word's characters so far that ends at one offset.
+    private struct Placement {
+        let points: Int
+        /// The bonus its current run carries on.
+        let runBonus: Int
+        /// Where the character before is.
+        let previous: Int?
+    }
+
+    /// nil: `text` doesn't have the characters of `word` (lowercased, not empty) in order.
+    init?(_ word: [Character], in text: SearchedText) {
+        guard !word.isEmpty, text.contains(word) else { return nil }
+        let chars = text.characters
+        let bonuses = text.bonuses
+
+        // One row per character of the word: its placements by offset, each from the best of the row before.
+        var rows: [[Placement?]] = [
+            chars.indices.map { offset in
+                guard chars[offset] == word[0] else { return nil }
+                return Placement(
+                    points: Self.character + bonuses[offset] * Self.firstCharacterFactor, runBonus: bonuses[offset],
+                    previous: nil)
+            }
+        ]
+        for wanted in word.dropFirst() {
+            rows.append(Self.row(placing: wanted, after: rows[rows.count - 1], in: chars, bonuses: bonuses))
+        }
+
+        var end: (offset: Int, points: Int)?
+        for (offset, placement) in rows[rows.count - 1].enumerated() {
+            guard let placement, placement.points > end?.points ?? -1 else { continue }
+            end = (offset, placement.points)
+        }
+        guard let end else { return nil }
+        points = end.points
+        var offsets: [Int] = []
+        var next: Int? = end.offset
+        for row in rows.reversed() {
+            guard let offset = next else { break }
+            offsets.append(offset)
+            next = row[offset]?.previous
+        }
+        self.offsets = offsets.reversed()
+    }
+
+    /// The placements of the word's next character, `wanted`, after those of the one before it.
+    private static func row(
+        placing wanted: Character, after before: [Placement?], in chars: [Character], bonuses: [Int]
+    ) -> [Placement?] {
+        var row = [Placement?](repeating: nil, count: chars.count)
+        // The best placement that ends with at least one character between it and the current offset, less the gap.
+        var gap: (points: Int, end: Int)?
+        for offset in chars.indices.dropFirst() {
+            if let open = gap { gap = (max(0, open.points - gapExtension), open.end) }
+            if offset >= 2, let placement = before[offset - 2] {
+                let points = max(0, placement.points - gapStart)
+                if points > gap?.points ?? -1 { gap = (points, offset - 2) }
+            }
+            guard chars[offset] == wanted else { continue }
+            let bonus = bonuses[offset]
+            let skipped = gap.map {
+                Placement(points: $0.points + character + bonus, runBonus: bonus, previous: $0.end)
+            }
+            let continued = before[offset - 1].map { placement in
+                let runBonus = max(placement.runBonus, run, bonus >= WordStart.standard ? bonus : 0)
+                return Placement(
+                    points: placement.points + character + max(runBonus, bonus), runBonus: runBonus,
+                    previous: offset - 1)
+            }
+            if let skipped, skipped.points >= continued?.points ?? 0 {
+                row[offset] = skipped
+            } else {
+                row[offset] = continued
+            }
+        }
+        return row
+    }
+}
+
+/// What a character adds to a score for its place: at the start of a word, or inside one.
+private enum WordStart {
+    static let standard = 8
+    private static let afterSpace = 10
+    private static let afterDelimiter = 9
+    /// A capital in camelCase, or the first digit of a number.
+    private static let inner = 5
+
+    private enum Kind {
+        case space, delimiter, symbol, lowercase, uppercase, letter, digit
+
+        init(_ character: Character) {
+            // ASCII first: the Unicode properties below are slow to look up, and a search asks for every character.
+            if let ascii = character.asciiValue {
+                switch ascii {
+                case 97...122: self = .lowercase
+                case 65...90: self = .uppercase
+                case 48...57: self = .digit
+                case 9...13, 32: self = .space
+                default: self = "/,:;|".contains(character) ? .delimiter : .symbol
+                }
+            } else if character.isWhitespace {
+                self = .space
+            } else if character.isNumber {
+                self = .digit
+            } else if character.isLowercase {
+                self = .lowercase
+            } else if character.isUppercase {
+                self = .uppercase
+            } else if character.isLetter {
+                self = .letter
+            } else {
+                self = .symbol
+            }
+        }
+    }
+
+    /// What each character of `text` adds.
+    static func bonuses(_ text: [Character]) -> [Int] {
+        var previous = Kind.space
+        return text.map { character in
+            let kind = Kind(character)
+            defer { previous = kind }
+            return bonus(kind, after: previous)
+        }
+    }
+
+    private static func bonus(_ kind: Kind, after previous: Kind) -> Int {
+        switch kind {
+        case .space: return afterSpace
+        case .delimiter: return 0
+        case .symbol: return standard
+        case .lowercase, .uppercase, .letter, .digit: break
+        }
+        switch (previous, kind) {
+        case (.space, _): return afterSpace
+        case (.delimiter, _): return afterDelimiter
+        case (.symbol, _): return standard
+        case (.lowercase, .uppercase), (.lowercase, .digit), (.uppercase, .digit), (.letter, .digit): return inner
+        case (.lowercase, _), (.uppercase, _), (.letter, _), (.digit, _): return 0
+        }
     }
 }
