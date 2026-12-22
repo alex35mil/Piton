@@ -168,7 +168,8 @@ private func stoppedSession() throws -> SessionEntry {
         "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
         "reviewer": .object(["kind": .string("follow")]),
         "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
-        "updated_at": .integer(7), "state": .string("stopped"), "title": .string("Fix login"),
+        "created_at": .integer(7), "updated_at": .integer(7), "state": .string("stopped"),
+        "title": .string("Fix login"),
         "workspace": .string("/p/app.workers/fix"),
         "checkout": .object(["kind": .string("worker"), "name": .string("fix")]),
     ]).decode(SessionEntry.self)

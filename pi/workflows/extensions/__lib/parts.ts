@@ -79,6 +79,14 @@ export function partsStarted(branch: string): TaskParts {
     return { shipped: [], current: { state: "working", branch } }
 }
 
+/**
+ * The parts record of a whole Task whose PR merged and whose work goes on (its issue reopened): that PR, from the
+ * Task's own branch, is its first merged part, and the Task is between parts.
+ */
+export function partsFromMergedTask(branch: string, pullRequest: ShippedPart["pullRequest"], title: string): TaskParts {
+    return { shipped: [{ branch, title, pullRequest, outcome: "merged" }], current: { state: "between" } }
+}
+
 /** The next state of a Task in parts after an event, or a typed refusal. */
 export function nextParts(parts: TaskParts, event: PartEvent): TaskParts {
     const current = parts.current

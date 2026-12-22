@@ -26,6 +26,7 @@ pub use self::settings::{
     AppliesInfo, CODE_FONT, EffectiveOption as SettingEffectiveOption, EntryInfo as SettingEntryInfo,
     Location as SettingLocation, Merge as SettingMerge, OptionSource as SettingOptionSource,
     Overridden as SettingOverridden, Place as SettingPlace, Section as SettingsSection, TEXT_FONT, ValueType,
+    customizations as theme_customizations, theme_tokens,
 };
 pub use self::{
     protocol::{DaemonState, ModelsFor, ResumeTarget, SendModeWire, TrustDecisionWire, ViewEnvelope, ViewRequest},
@@ -640,7 +641,26 @@ fn handle(
         ViewRequest::SessionToolOutput { session, call_id } => {
             ask(find(session), |reply| SessionCmd::ToolOutput { call_id, reply })
         }
-        ViewRequest::SessionImage { session, image } => ask(find(session), |reply| SessionCmd::Image { image, reply }),
+        ViewRequest::SessionImage { session, image } => {
+            // A chat's earlier file serves its own images; the running view serves the rest.
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    if let Some(found) = daemon.chat_image(session, image).await {
+                        return found;
+                    }
+                    let handle = daemon
+                        .session(session)
+                        .ok_or_else(|| format!("no live session {session}"))?;
+                    let (reply, rx) = oneshot::channel();
+                    if handle.tx.send(SessionCmd::Image { image, reply }).is_err() {
+                        return Err("session ended".to_string());
+                    }
+                    rx.await.map_err(|_| "session ended".to_string())?
+                }
+                .boxed(),
+            )
+        }
         ViewRequest::SessionFileReview { session, dialog } => {
             let handle = match find(session) {
                 Ok(handle) => handle,

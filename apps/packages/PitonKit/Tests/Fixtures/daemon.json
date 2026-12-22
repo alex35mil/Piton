@@ -722,7 +722,7 @@
           "control.disabled.opacity": 0.35,
           "control.icon.glyph": 15.0,
           "control.icon.size": 38.0,
-          "control.icon.weight": "semibold",
+          "control.icon.weight": "bold",
           "control.padding.horizontal": 14.0,
           "control.padding.vertical": 8.0,
           "control.pressed.opacity": 0.6,
@@ -773,14 +773,14 @@
           "picker.height": 0.9,
           "picker.rows.min": 3.0,
           "prompt.control.height": 28.0,
-          "prompt.gap": 12.0,
+          "prompt.gap": 14.0,
           "prompt.image.size": 80.0,
           "prompt.lines.max": 10.0,
           "prompt.padding": 8.0,
           "queued.border.dash": 4.0,
           "row.hover.border.width": 0.0,
           "row.inset": 8.0,
-          "row.padding.horizontal": 12.0,
+          "row.padding.horizontal": 14.0,
           "row.padding.vertical": 8.0,
           "row.radius": 2.5,
           "row.selected.border.width": 0.0,
@@ -791,7 +791,7 @@
           "shape.corner": "round",
           "space.base": 4.0,
           "space.l": 16.0,
-          "space.m": 12.0,
+          "space.m": 14.0,
           "space.s": 8.0,
           "space.xl": 24.0,
           "space.xs": 4.0,
@@ -800,7 +800,9 @@
           "tint.opacity": 0.14,
           "toast.duration": 2.4,
           "toggle.height": 20.0,
-          "toggle.width": 34.0
+          "toggle.width": 34.0,
+          "tooltip.shadow.radius": 12.0,
+          "tooltip.shadow.y": 4.0
         },
         "light": {
           "id": "light",
@@ -892,7 +894,9 @@
             "tile.selected.indicator.color": "#006E86",
             "toggle.knob.color": "#FFFFFF",
             "toggle.off.background": "#14171A2E",
-            "toggle.on.background": "#006E86"
+            "toggle.on.background": "#006E86",
+            "tooltip.background": "#FFFFFF",
+            "tooltip.shadow.color": "#0000000F"
           }
         },
         "dark": {
@@ -900,8 +904,8 @@
           "name": "Midnight",
           "appearance": "dark",
           "colors": {
-            "color.accent.fg": "#00F0FF",
-            "color.accent.fill": "#00F0FF",
+            "color.accent.fg": "#7AE7FF",
+            "color.accent.fill": "#7AE7FF",
             "color.accent.on-fill": "#0B0C0E",
             "color.backdrop": "#000000CC",
             "color.border": "#FFFFFF21",
@@ -948,7 +952,7 @@
             "color.warning.on-fill": "#0B0C0E",
             "field.background": "#131518",
             "field.border.color": "#131518",
-            "field.focused.border.color": "#00F0FFB3",
+            "field.focused.border.color": "#7AE7FFB3",
             "field.placeholder.color": "#FFFFFF87",
             "field.raised.background": "#08090A",
             "field.raised.border.color": "#08090A",
@@ -970,10 +974,10 @@
             "queued.paused.color": "#FFD60A",
             "queued.text.color": "#FFFFFF94",
             "row.hover.background": "#FFFFFF0A",
-            "row.hover.border.color": "#00F0FF00",
+            "row.hover.border.color": "#7AE7FF00",
             "row.selected.background": "#FFFFFF14",
-            "row.selected.border.color": "#00F0FF00",
-            "row.selected.indicator.color": "#00F0FF",
+            "row.selected.border.color": "#7AE7FF00",
+            "row.selected.indicator.color": "#7AE7FF",
             "row.selected.text.color": "#FFFFFFEB",
             "section.border.color": "#111316",
             "segmented.background": "#0B0C0E",
@@ -982,10 +986,12 @@
             "tile.background": "#141619",
             "tile.nested.background": "#0E1012",
             "tile.selected.background": "#1D2025",
-            "tile.selected.indicator.color": "#00F0FF",
+            "tile.selected.indicator.color": "#7AE7FF",
             "toggle.knob.color": "#FFFFFF",
             "toggle.off.background": "#FFFFFF2E",
-            "toggle.on.background": "#00F0FF"
+            "toggle.on.background": "#7AE7FF",
+            "tooltip.background": "#202428",
+            "tooltip.shadow.color": "#00000073"
           }
         }
       },
@@ -1039,6 +1045,2003 @@
               "appearance": "light"
             }
           ]
+        }
+      ],
+      "tokens": [
+        {
+          "key": "font.headline.size",
+          "title": "Headline Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Headlines: a dialog's title.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "font.callout.size",
+          "title": "Callout Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Callouts: a tool's name, a detail.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "font.footnote.size",
+          "title": "Footnote Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Footnotes: data, diff lines.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "font.caption.size",
+          "title": "Caption Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Captions: metadata, buttons, output.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "font.label.size",
+          "title": "Label Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Small uppercase labels, everywhere: the session list's project headers, a card's place and state, the session's widget titles, a message's sender and time, `TOOL CALLS`, menu sections; and the badges, chips, and small buttons beside them.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "session-list.card.title.size",
+          "title": "Session Card Title Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "A session's name on its card in the session list, and a draft card's first line.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "session.widget.text.size",
+          "title": "Widget Text Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "The session's widgets: their rows' and meters' labels (Window, 5-hour, Weekly). Their values, figures, and notes keep their proportion to it.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "conversation.message.text.size",
+          "title": "Message Text Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "A message's text in the conversation, its inline code included; its headings and tables keep their proportion to it.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "conversation.code.text.size",
+          "title": "Code Block Text Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Code in the conversation: a message's code blocks and a tool call's diff. A tool's input and output keep their proportion to it.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "menu.row.text.size",
+          "title": "Menu Text Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "A menu's entries: a select's options, a picker's ⌘K actions, the prompt box's model choices. Their second lines keep their proportion to it.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "settings.text.size",
+          "title": "Settings Text Size",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Settings' rows and section list: a setting's title and its control's text. Its descriptions, values, section headers, and the page's title keep their proportion to it.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "font.line-spacing",
+          "title": "Line Spacing",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Extra space between wrapped lines in the session list and conversations.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "font.label.tracking",
+          "title": "Label Letter Spacing",
+          "group": "text",
+          "group_title": "Text",
+          "group_colors": false,
+          "summary": "Letter spacing of small uppercase labels.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.base",
+          "title": "Base Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The spacing unit; the scale below follows it.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.xs",
+          "title": "Extra Small Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "Extra small spacing.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.s",
+          "title": "Small Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "Small spacing.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.m",
+          "title": "Medium Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "Medium spacing: inside a panel.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.l",
+          "title": "Large Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "Large spacing: around a screen's content.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.xl",
+          "title": "Extra Large Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "Extra large spacing.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "space.xxl",
+          "title": "Largest Spacing",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The largest spacing: onboarding's margins.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "border.width",
+          "title": "Border Width",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "Hairline width.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "marker.width",
+          "title": "Marker Width",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The colored bar on a panel's leading edge.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "grid.step",
+          "title": "Grid Step",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The canvas grid's cell size.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "grid.line-width",
+          "title": "Grid Line Width",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The canvas grid's line width.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "layout.panel.width",
+          "title": "Side Panel Width",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The side panel beside a session's conversation column, which holds the session's widgets.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "layout.column.min.width",
+          "title": "Conversation Minimum Width",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The narrowest the conversation column gets beside the side panel; narrower, the panel isn't shown.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "panel.padding",
+          "title": "Floating Panel Padding",
+          "group": "spacing_and_layout",
+          "group_title": "Spacing and Layout",
+          "group_colors": false,
+          "summary": "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.padding.horizontal",
+          "title": "Control Horizontal Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Horizontal padding inside a text button.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.padding.vertical",
+          "title": "Control Vertical Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Vertical padding inside a text button.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.tracking",
+          "title": "Control Letter Spacing",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Letter spacing of a text button's uppercase title.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.icon.size",
+          "title": "Icon Button Size",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "An icon button's side.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.icon.glyph",
+          "title": "Icon Button Symbol Size",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "The symbol inside an icon button.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.icon.weight",
+          "title": "Icon Button Symbol Weight",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "The weight of the symbol inside an icon button.",
+          "advanced": true,
+          "token_type": {
+            "kind": "font_weight",
+            "names": [
+              "regular",
+              "medium",
+              "semibold",
+              "bold"
+            ]
+          }
+        },
+        {
+          "key": "control.pressed.opacity",
+          "title": "Pressed Opacity",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "A control's opacity while pressed.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "control.disabled.opacity",
+          "title": "Disabled Opacity",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "A disabled control's opacity.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "control.small.padding.horizontal",
+          "title": "Small Control Horizontal Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Horizontal padding inside a small button.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "control.small.padding.vertical",
+          "title": "Small Control Vertical Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Vertical padding inside a small button.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "tint.opacity",
+          "title": "Tint Opacity",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "How strongly a role tints a badge's or a banner's background, 0...1.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "field.focused.border.width",
+          "title": "Focused Field Border Width",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "The focus ring's width.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "field.padding.horizontal",
+          "title": "Field Horizontal Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Horizontal padding inside a text field.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "field.padding.vertical",
+          "title": "Field Vertical Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Vertical padding inside a text field.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "keycap.padding.horizontal",
+          "title": "Keycap Padding",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "Horizontal padding inside a keycap.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "toggle.width",
+          "title": "Toggle Width",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "A toggle's width.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "toggle.height",
+          "title": "Toggle Height",
+          "group": "controls",
+          "group_title": "Controls",
+          "group_colors": false,
+          "summary": "A toggle's height.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.padding.horizontal",
+          "title": "Row Horizontal Padding",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "Horizontal padding inside a row.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.padding.vertical",
+          "title": "Row Vertical Padding",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "Vertical padding inside a row.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.radius",
+          "title": "Row Corner Radius",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "A row highlight's corners: concentric with its overlay when the gap allows, else half the overlay's.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.inset",
+          "title": "Row Inset",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "Space between a row's highlight and the edges of its list.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.selected.border.width",
+          "title": "Selected Row Border Width",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "The selected row's outline width. 0: none.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.selected.indicator.width",
+          "title": "Selected Row Indicator Width",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "That bar's width. 0: none.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "row.hover.border.width",
+          "title": "Hovered Row Border Width",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "That outline's width. 0: none.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "tile.selected.indicator.width",
+          "title": "Selected Card Indicator Width",
+          "group": "lists_and_cards",
+          "group_title": "Lists and Cards",
+          "group_colors": false,
+          "summary": "That bar's width: the session list's project marker's, so the selected card's bar lines up with it.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "overlay.width",
+          "title": "Overlay Width",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "An overlay's width: the command palette, a picker.",
+          "advanced": false,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "tooltip.shadow.radius",
+          "title": "Tooltip Shadow Spread",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "How far a tooltip's shadow spreads.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "tooltip.shadow.y",
+          "title": "Tooltip Shadow Offset",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "How far down a tooltip's shadow falls.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "picker.rows.min",
+          "title": "Picker Minimum Rows",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "A picker's list is at least this many rows tall, so a short list doesn't jump as it narrows.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "picker.height",
+          "title": "Picker Height",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "A picker grows with its rows up to this share of the window's height, its offset from the top included; past it, its list scrolls.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "menu.rows.max",
+          "title": "Menu Maximum Rows",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "A menu grows with its entries up to this many; past it, it scrolls.",
+          "advanced": false,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "menu.width.min",
+          "title": "Menu Minimum Width",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "A picker's menu (⌘K, ⇧⌘K) is at least this wide.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "menu.width.max",
+          "title": "Menu Maximum Width",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "A picker's menu grows with its widest entry up to this width; past it, entries are cut short.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "overlay.offset",
+          "title": "Overlay Offset",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "How far below the window's top an overlay sits.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "toast.duration",
+          "title": "Toast Duration",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "Seconds a toast stays before it fades.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "prompt.lines.max",
+          "title": "Prompt Maximum Lines",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "A prompt box's text grows with its lines up to this many; past it, it scrolls.",
+          "advanced": false,
+          "token_type": {
+            "kind": "number"
+          }
+        },
+        {
+          "key": "prompt.padding",
+          "title": "Prompt Padding",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "Inside a prompt box: around its images, text, and controls.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "prompt.gap",
+          "title": "Prompt Gap",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "Between a prompt box's images, its text, and its controls.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "prompt.image.size",
+          "title": "Prompt Image Size",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "A prompt box's image thumbnails' side.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "prompt.control.height",
+          "title": "Prompt Control Height",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "The height of every control in a prompt box's buttons row: its selects and its buttons alike.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "queued.border.dash",
+          "title": "Queued Message Dash",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "The length of a queued message's outline's dashes, and of the gaps between them.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length"
+          }
+        },
+        {
+          "key": "color.ink",
+          "title": "Ink",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "The foreground base: text, lines, and the grid are it at lower opacity.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.surface.base",
+          "title": "Background",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "The background behind every screen.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.surface.raised",
+          "title": "Raised Surface",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "A step up from the base: cards, rows, the composer, buttons. Far enough from it to read without an outline.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.surface.overlay",
+          "title": "Overlay Surface",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Another step up: the user's messages, dialogs, the command palette.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.text.primary",
+          "title": "Text",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Main text.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.text.secondary",
+          "title": "Secondary Text",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Secondary text: details, output.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.text.tertiary",
+          "title": "Tertiary Text",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Labels, hints, idle and stopped states: still 4.5:1 on every surface.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.border",
+          "title": "Border",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Hairlines: panel borders and rules.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.separator",
+          "title": "Separator",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Between rows on a panel (a settings section's): fainter than a border, as the system's lists draw them.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.grid",
+          "title": "Grid",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "The canvas's grid lines.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.backdrop",
+          "title": "Backdrop",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Behind the Mac's image viewer, over the whole screen.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.glow",
+          "title": "Glow",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "How much a status dot glows: its alpha is the glow's strength; transparent turns it off.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.scrim",
+          "title": "Scrim",
+          "group": "surfaces_and_text",
+          "group_title": "Surfaces and Text",
+          "group_colors": true,
+          "summary": "Behind an overlay over the window: the command palette.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.accent.fg",
+          "title": "Accent",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "The accent: selection, focus, primary actions, a working session.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.accent.fill",
+          "title": "Accent Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "A filled accent element.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.accent.on-fill",
+          "title": "Text on Accent Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Text and icons on an accent fill.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.success.fg",
+          "title": "Success",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Done: a tool's result, a finished step, added lines.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.success.fill",
+          "title": "Success Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "A filled success element.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.success.on-fill",
+          "title": "Text on Success Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Text and icons on a success fill.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.info.fg",
+          "title": "Info",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Information: an informational notice.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.info.fill",
+          "title": "Info Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "A filled info element.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.info.on-fill",
+          "title": "Text on Info Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Text and icons on an info fill.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.warning.fg",
+          "title": "Warning",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Needs input, host mode, a connection being retried.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.warning.fill",
+          "title": "Warning Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "A filled warning element.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.warning.on-fill",
+          "title": "Text on Warning Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Text and icons on a warning fill.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.danger.fg",
+          "title": "Danger",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Errors, destructive actions, stopping, removed lines.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.danger.fill",
+          "title": "Danger Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "A filled danger element: deeper than the text red, so white on it reads at 4.5:1.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.danger.on-fill",
+          "title": "Text on Danger Fill",
+          "group": "role_colors",
+          "group_title": "Role Colors",
+          "group_colors": true,
+          "summary": "Text and icons on a danger fill.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.keyword",
+          "title": "Keywords",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: keywords.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.type",
+          "title": "Types",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: types and constructors.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.module",
+          "title": "Modules",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: module and namespace paths.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.function",
+          "title": "Functions",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: functions and methods.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.variable",
+          "title": "Variables",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: variables and parameters.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.property",
+          "title": "Properties",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: properties, fields, and keys.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.constant",
+          "title": "Constants",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: constants and booleans.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.number",
+          "title": "Numbers",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: numbers.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.string",
+          "title": "Strings",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: strings.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.escape",
+          "title": "Escapes",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: escape sequences in strings.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.comment",
+          "title": "Comments",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: comments.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.operator",
+          "title": "Operators",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: operators.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.punctuation",
+          "title": "Punctuation",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: brackets and delimiters.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.tag",
+          "title": "Tags",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: markup tags.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.attribute",
+          "title": "Attributes",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: attributes and annotations.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.label",
+          "title": "Labels",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: labels.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.heading",
+          "title": "Headings",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: Markdown headings.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "color.syntax.link",
+          "title": "Links",
+          "group": "code_colors",
+          "group_title": "Code Colors",
+          "group_colors": true,
+          "summary": "Code: Markdown links.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "row.selected.background",
+          "title": "Selected Row Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The selected row's background: a neutral wash of the ink.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "row.selected.border.color",
+          "title": "Selected Row Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The selected row's outline.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "row.selected.indicator.color",
+          "title": "Selected Row Indicator",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The bar at the selected row's leading edge.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "row.selected.text.color",
+          "title": "Selected Row Text",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The selected row's primary line.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "row.hover.background",
+          "title": "Hovered Row Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The background of the row under the pointer.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "row.hover.border.color",
+          "title": "Hovered Row Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The outline of the row under the pointer.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "tile.background",
+          "title": "Card Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A tile's fill: a session card, a session widget.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "tile.selected.background",
+          "title": "Selected Card Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The selected tile's fill.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "tile.selected.indicator.color",
+          "title": "Selected Card Indicator",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The bar at the selected tile's leading edge: its only accent.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "meter.normal.color",
+          "title": "Meter",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A widget meter's bar while its value is in no warning or danger zone: neutral and quieter than its label, so a colored bar means look here.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "tile.nested.background",
+          "title": "Nested Card Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A parent's tile in the session list, holding its children's cards: a step deeper than a card.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "field.background",
+          "title": "Field Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A text field's background on the page: a step from it, so the field reads by its fill (the search above a list).",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "field.raised.background",
+          "title": "Field Background on Panel",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A text field's background on a raised panel (a settings row): a step under the panel, so it reads as sunk in.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "field.border.color",
+          "title": "Field Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A text field's outline at rest: its own fill by default, so it shows none; set a color to draw one. On a raised panel the field's outline is `field.raised.border.color`.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "field.raised.border.color",
+          "title": "Field Border on Panel",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A text field's outline at rest on a raised panel: its own fill by default, so it shows none.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "field.focused.border.color",
+          "title": "Focused Field Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A focused text field's outline: its focus ring.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "field.placeholder.color",
+          "title": "Placeholder",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A text field's placeholder.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "keycap.background",
+          "title": "Keycap Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A keycap's fill: a step over the raised surface, so it reads in a field and on a panel, without an outline.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "keycap.overlay.background",
+          "title": "Keycap Background in Overlay",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A keycap's fill on an overlay (a picker's footer, a menu, the command palette): a tint of the foreground over the surface, so it reads on the overlay and on a menu, in light and dark.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "keycap.border.color",
+          "title": "Keycap Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A keycap's outline: its own fill by default, so it shows none; set a color to draw one.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "keycap.text.color",
+          "title": "Keycap Text",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A keycap's symbol on a page or a panel.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "keycap.overlay.text.color",
+          "title": "Keycap Text in Overlay",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A keycap's symbol on an overlay, where the surface under it is lighter: a step brighter, so it stays readable.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "section.border.color",
+          "title": "Section Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A section panel's outline where it steps up from the page: the panel's own fill by default, so it shows none and the panel reads by its fill, as the system's grouped lists; set a color to draw one.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "toggle.off.background",
+          "title": "Toggle Off",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A toggle's track while off.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "toggle.on.background",
+          "title": "Toggle On",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A toggle's track while on.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "toggle.knob.color",
+          "title": "Toggle Knob",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A toggle's knob.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "segmented.background",
+          "title": "Segmented Control Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A segmented control's track.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "segmented.selected.background",
+          "title": "Selected Segment Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The chosen segment.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "segmented.selected.text.color",
+          "title": "Selected Segment Text",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The chosen segment's title.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "overlay.background",
+          "title": "Overlay Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The command palette's and a picker's background.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "overlay.border.color",
+          "title": "Overlay Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The command palette's and a picker's outline: its own fill by default, so it shows none; set a color to draw one.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "menu.background",
+          "title": "Menu Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A menu's background: a step above the picker it opens over, so its edges show.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "menu.border.color",
+          "title": "Menu Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A menu's and a floating bubble's outline (a select's options, the shortcut recorder): its own fill by default, so it shows none; set a color to draw one.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "tooltip.background",
+          "title": "Tooltip Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A tooltip's fill: the menus' surface. A tooltip has no outline; its shadow sets it off.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "tooltip.shadow.color",
+          "title": "Tooltip Shadow",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A tooltip's shadow: its alpha is the shadow's strength; transparent turns it off.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "prompt.border.color",
+          "title": "Prompt Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A prompt box's outline, focused or not: neutral, so the box doesn't compete with what's selected.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "prompt.control.background",
+          "title": "Prompt Control Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A prompt box's controls' background: neutral and muted.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "prompt.control.text",
+          "title": "Prompt Control Text",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A prompt box's controls' text and symbols.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "queued.border.color",
+          "title": "Queued Message Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A queued message's dashed outline.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "queued.text.color",
+          "title": "Queued Message Text",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "A queued message's text: dimmer than a sent one's.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "queued.paused.color",
+          "title": "Paused Queue Divider",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The queue's divider after an abort, while what waits is kept.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "markdown.code.background",
+          "title": "Inline Code Background",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "Inline code's fill: a wash of the ink, so it stands out on every surface and a selection shows through it.",
+          "advanced": false,
+          "token_type": {
+            "kind": "color"
+          }
+        }
+      ],
+      "customizations": [
+        {
+          "target": {
+            "kind": "every_theme"
+          },
+          "token": "space.m",
+          "setting": {
+            "key": "appearance.tokens.\"space.m\"",
+            "scope": "client",
+            "value": 14,
+            "location": {
+              "kind": "devices",
+              "sections": {
+                "default": 12,
+                "mac": 14
+              },
+              "section": "mac"
+            },
+            "value_type": {
+              "kind": "token",
+              "token_type": {
+                "kind": "length"
+              }
+            },
+            "applies": {
+              "kind": "live"
+            },
+            "editable": true,
+            "place": {
+              "section": "theme",
+              "subsection": "Spacing and Layout",
+              "advanced": true
+            },
+            "title": "Medium Spacing",
+            "description": "Medium spacing: inside a panel."
+          }
+        },
+        {
+          "target": {
+            "kind": "theme",
+            "theme": "piton"
+          },
+          "token": "control.icon.weight",
+          "setting": {
+            "key": "appearance.overrides.piton.tokens.\"control.icon.weight\"",
+            "scope": "client",
+            "value": "bold",
+            "location": {
+              "kind": "devices",
+              "sections": {
+                "default": "bold"
+              },
+              "section": "default"
+            },
+            "value_type": {
+              "kind": "token",
+              "token_type": {
+                "kind": "font_weight",
+                "names": [
+                  "regular",
+                  "medium",
+                  "semibold",
+                  "bold"
+                ]
+              }
+            },
+            "applies": {
+              "kind": "live"
+            },
+            "editable": true,
+            "place": {
+              "section": "theme",
+              "subsection": "Controls",
+              "advanced": true
+            },
+            "title": "Icon Button Symbol Weight",
+            "description": "The weight of the symbol inside an icon button."
+          }
+        },
+        {
+          "target": {
+            "kind": "palette",
+            "theme": "piton",
+            "palette": "midnight"
+          },
+          "token": "color.accent.fg",
+          "setting": {
+            "key": "appearance.overrides.piton.palettes.midnight.\"color.accent.fg\"",
+            "scope": "client",
+            "value": "#7AE7FF",
+            "location": {
+              "kind": "devices",
+              "sections": {
+                "default": "#7AE7FF"
+              },
+              "section": "default"
+            },
+            "value_type": {
+              "kind": "token",
+              "token_type": {
+                "kind": "color"
+              }
+            },
+            "applies": {
+              "kind": "live"
+            },
+            "editable": true,
+            "place": {
+              "section": "theme",
+              "subsection": "Role Colors",
+              "advanced": false
+            },
+            "title": "Accent",
+            "description": "The accent: selection, focus, primary actions, a working session."
+          }
         }
       ]
     },

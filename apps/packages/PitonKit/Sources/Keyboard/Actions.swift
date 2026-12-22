@@ -540,7 +540,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
 
 /// Who owns a chord on a device before any binding does.
 public enum ChordOwner: Sendable, Hashable {
-    /// The system takes it before the app sees it (⌘Tab, ⌘Space, screenshots): a binding would never run.
+    /// The system keeps it from the app on iPhone and iPad (⌘Space, ⌘Tab, text editing's): a binding would never run.
+    /// Never on the Mac: a shortcut macOS or another app holds never reaches the recorder, and one that reaches it is
+    /// free, whatever macOS's defaults are.
     case system
     /// A standard command the app's menus or text editing give it (⇧⌘G Find Previous, ⌘C Copy). On the Mac the
     /// app's key handler sees every key first, so a binding takes the key over; without one, the command has it again.
@@ -553,7 +555,6 @@ extension ClientDevice {
         let tables = ChordTables.shared
         switch self {
         case .mac:
-            if tables.macSystem.contains(chord) { return .system }
             return (tables.macMenus[chord] ?? tables.editing[chord]).map(ChordOwner.standard)
         case .iphone, .ipad:
             // The window registers its shortcuts with the system, which keeps text editing's: they stay the system's
@@ -568,7 +569,6 @@ private struct ChordTables: Sendable {
     static let shared = ChordTables()
 
     let editing: [KeyChord: String]
-    let macSystem: Set<KeyChord>
     let macMenus: [KeyChord: String]
     let mobileSystem: Set<KeyChord>
 
@@ -578,12 +578,6 @@ private struct ChordTables: Sendable {
         editing = [
             KeyChord(.z, cmd): "Undo", KeyChord(.z, shiftCmd): "Redo", KeyChord(.x, cmd): "Cut",
             KeyChord(.c, cmd): "Copy", KeyChord(.v, cmd): "Paste", KeyChord(.a, cmd): "Select All",
-        ]
-        macSystem = [
-            KeyChord(.tab, cmd), KeyChord(.grave, cmd), KeyChord(.space, cmd), KeyChord(.q, [.control, .command]),
-            KeyChord(.escape, [.option, .command]), KeyChord(.digit3, shiftCmd), KeyChord(.digit4, shiftCmd),
-            KeyChord(.digit5, shiftCmd), KeyChord(.left, [.control]), KeyChord(.right, [.control]),
-            KeyChord(.up, [.control]), KeyChord(.down, [.control]),
         ]
         macMenus = [
             KeyChord(.q, cmd): "Quit", KeyChord(.h, cmd): "Hide", KeyChord(.h, [.option, .command]): "Hide Others",

@@ -100,8 +100,9 @@ struct GenericSettingRow: View {
             }
         case (true, .textList), (true, .choiceList), (true, .map):
             SettingEditor(store: store, setting: setting)
-        // A setting with a control of its own elsewhere (the session's widgets), or read only: its value.
-        case (false, _), (true, .sessionWidgets):
+        // A setting with a control of its own elsewhere (the session's widgets, a theme customization), or read only:
+        // its value.
+        case (false, _), (true, .sessionWidgets), (true, .token):
             PitonSettingRow<EmptyView, SettingReachMenu>(
                 setting, store: store, trailing: .value(setting.valueType.text(setting.value)))
         }

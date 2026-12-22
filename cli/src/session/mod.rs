@@ -65,13 +65,18 @@ pub use self::{
     },
     started_by::{StartedBy, Starter},
     task::spawn,
-    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Item, ItemId, ViewId, chat_base},
+    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Image, ImageId, Item, ItemId, ViewId, chat_base},
 };
 
 /// A pi file's conversation as the view's items, numbered from `first_id`, for a file no pi runs (a chat's earlier
 /// session).
 pub fn file_items(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Value {
     View::file_items(key, file, first_id)
+}
+
+/// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+pub fn file_image(key: SessionKey, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
+    View::file_image(key, file, first_id, image)
 }
 use self::{
     arrivals::Answer,
@@ -203,6 +208,10 @@ pub enum Internal {
     Entries,
     /// The context window's use and the session's totals, for its widgets.
     SessionStats,
+    /// The session's model again after pi replaced its conversation: pi starts the new one on its launch's model.
+    SetModel(crate::pi::models::ModelRef),
+    /// The session's thinking level again, after [`Internal::SetModel`] (which clamps the level to the model's).
+    SetThinking(crate::pi::models::ThinkingLevel),
 }
 
 impl Internal {
@@ -212,6 +221,8 @@ impl Internal {
             Internal::State => "get_state",
             Internal::Entries => "get_entries",
             Internal::SessionStats => "get_session_stats",
+            Internal::SetModel(_) => "set_model",
+            Internal::SetThinking(_) => "set_thinking_level",
         }
     }
 
@@ -220,6 +231,10 @@ impl Internal {
             Internal::State | Internal::Entries | Internal::SessionStats => {
                 json!({"id": id, "type": self.kind()})
             }
+            Internal::SetModel(model) => {
+                json!({"id": id, "type": self.kind(), "provider": model.provider, "modelId": model.id})
+            }
+            Internal::SetThinking(level) => json!({"id": id, "type": self.kind(), "level": level.as_str()}),
         }
     }
 }
@@ -536,6 +551,8 @@ pub struct Identity {
     pub name: Option<String>,
     /// Unix milliseconds of the conversation's newest message, once it has one.
     pub message_at: Option<u64>,
+    /// The model and thinking level pi runs with, once its `get_state` said them.
+    pub model: Option<crate::pi::models::SessionModel>,
 }
 
 /// Called by a session task when it ends, and when its status changes.

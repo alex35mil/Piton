@@ -33,11 +33,11 @@ use serde::{Deserialize, Serialize};
 
 pub use self::{
     expression::Value,
-    tokens::{CornerStyle, FontWeight, TOKENS, TokenSource, TokenType, token_named},
+    tokens::{CornerStyle, FontWeight, TOKENS, Token, TokenGroup, TokenSource, TokenType, token_named},
 };
 use self::{
     expression::{Expression, evaluate},
-    tokens::{CORNER_STYLE, Token, TokenKey},
+    tokens::{CORNER_STYLE, TokenKey},
 };
 use super::client::{Device, PerDevice};
 
@@ -124,9 +124,11 @@ name = "Piton"
 "session-list.card.title.size" = { mac = "{font.body.size} * 0.9375" }
 "session.widget.text.size" = { mac = "{font.body.size} * 0.875" }
 
+# Graphite's gray canvas shows a tooltip's shadow more than Midnight's near-black: a softer one.
 [palettes.graphite]
 name = "Graphite"
 appearance = "dark"
+tokens = { "tooltip.shadow.color" = "#0000001F" }
 
 [palettes.midnight]
 name = "Midnight"
@@ -153,6 +155,7 @@ appearance = "light"
 "color.danger.on-fill" = "#FFFFFF"
 "color.grid" = "{color.ink} @ 0.035"
 "color.scrim" = "#0000002E"
+"tooltip.shadow.color" = "#0000000F"
 "color.glow" = "#FFFFFF00"
 "color.accent.fg" = "#006E86"
 "color.success.fg" = "#0E7543"
@@ -358,50 +361,75 @@ pub enum Place {
     Palette,
 }
 
+impl Place {
+    /// Whether a token of `token_type` is set here.
+    pub fn takes(self, token_type: TokenType) -> bool {
+        match self {
+            Place::Theme => !token_type.in_palette(),
+            Place::Palette => token_type.in_palette(),
+        }
+    }
+}
+
 /// Checks values set at `at`: each names a token that belongs there, with a value of its type.
 pub fn check_values(at: &str, values: &TokenValues, place: Place) -> Result<(), ThemeError> {
     for (key, value) in values {
-        let token = token_named(key).ok_or_else(|| ThemeError::UnknownToken {
-            at: at.to_string(),
-            key: key.clone(),
-        })?;
-        match token.source {
-            TokenSource::Set { .. } => {}
-            TokenSource::ByCornerStyle(per_style) => {
-                return Err(ThemeError::Derived {
-                    at: at.to_string(),
-                    key: key.clone(),
-                    chamfer: per_style.chamfer,
-                    round: per_style.round,
-                });
-            }
-        }
-        let fits = match place {
-            Place::Theme => !token.token_type.in_palette(),
-            Place::Palette => token.token_type.in_palette(),
-        };
-        if !fits {
-            return Err(ThemeError::WrongPlace {
-                at: at.to_string(),
-                key: key.clone(),
-                kind: token.token_type.name(),
-                rule: match place {
-                    Place::Theme => "colors are set in a palette",
-                    Place::Palette => "a palette sets colors only",
-                },
-            });
-        }
+        let token = settable_token(at, key, place)?;
         for section in crate::config::DeviceSection::ALL {
             if let Some(raw) = value.get(section) {
-                Expression::parse(raw, token.token_type).map_err(|e| ThemeError::InvalidValue {
-                    at: at.to_string(),
-                    key: key.clone(),
-                    reason: e.to_string(),
-                })?;
+                check_raw(at, token, raw)?;
             }
         }
     }
     Ok(())
+}
+
+/// Checks one value set at `at` for `key`: the token exists, may be set there, and `raw` has its type.
+pub fn check_value(at: &str, key: &str, raw: &toml::Value, place: Place) -> Result<&'static Token, ThemeError> {
+    let token = settable_token(at, key, place)?;
+    check_raw(at, token, raw)?;
+    Ok(token)
+}
+
+/// The token named `key`, when it can be set at `at` (a `place`).
+fn settable_token(at: &str, key: &str, place: Place) -> Result<&'static Token, ThemeError> {
+    let token = token_named(key).ok_or_else(|| ThemeError::UnknownToken {
+        at: at.to_string(),
+        key: key.to_string(),
+    })?;
+    match token.source {
+        TokenSource::Set { .. } => {}
+        TokenSource::ByCornerStyle(per_style) => {
+            return Err(ThemeError::Derived {
+                at: at.to_string(),
+                key: key.to_string(),
+                chamfer: per_style.chamfer,
+                round: per_style.round,
+            });
+        }
+    }
+    match place.takes(token.token_type) {
+        true => Ok(token),
+        false => Err(ThemeError::WrongPlace {
+            at: at.to_string(),
+            key: key.to_string(),
+            kind: token.token_type.name(),
+            rule: match place {
+                Place::Theme => "colors are set in a palette",
+                Place::Palette => "a palette sets colors only",
+            },
+        }),
+    }
+}
+
+fn check_raw(at: &str, token: &Token, raw: &toml::Value) -> Result<(), ThemeError> {
+    Expression::parse(raw, token.token_type)
+        .map(drop)
+        .map_err(|e| ThemeError::InvalidValue {
+            at: at.to_string(),
+            key: token.key.to_string(),
+            reason: e.to_string(),
+        })
 }
 
 /// A theme as the selects list it.
@@ -614,7 +642,7 @@ fn wire(value: &Value) -> Option<ValueWire> {
 }
 
 /// Whether a palette, a theme, or the user can set `token`.
-fn settable(token: &Token) -> bool {
+pub fn settable(token: &Token) -> bool {
     match token.source {
         TokenSource::Set { .. } => true,
         TokenSource::ByCornerStyle(_) => false,

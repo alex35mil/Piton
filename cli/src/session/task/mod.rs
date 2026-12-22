@@ -219,6 +219,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         context_sent: None,
         queue_sent: None,
         settles: spec.settles,
+        restoring: None,
     };
     tokio::spawn(task.run(
         child,
@@ -334,6 +335,9 @@ struct SessionTask {
     queue_sent: Option<Value>,
     /// Whether each settled run's context is reported (`Hooks::settled`): a chat's session.
     settles: bool,
+    /// The model pi is being set back to after it replaced its conversation (`Internal::SetModel`, then
+    /// `Internal::SetThinking`): until that's done, it's still the session's model, whatever pi's state says.
+    restoring: Option<crate::pi::models::SessionModel>,
 }
 
 struct Watcher {
@@ -705,7 +709,7 @@ impl SessionTask {
     fn internal(&mut self, command: Internal) {
         match command {
             Internal::Entries => self.view.begin_reset(),
-            Internal::State | Internal::SessionStats => {}
+            Internal::State | Internal::SessionStats | Internal::SetModel(_) | Internal::SetThinking(_) => {}
         }
         self.next_internal += 1;
         let id = format!("piton:i:{}", self.next_internal);
@@ -720,6 +724,9 @@ impl SessionTask {
         if kind == "agent_settled" {
             self.lifts_settled();
             self.context_moved();
+            // An extension may have changed the model during the run (`pi.setModel`), which pi reports with no event:
+            // read it, so the record keeps the session's model.
+            self.internal(Internal::State);
             // A chat's rotation is decided between runs: only when nothing waits in the queue for the next one.
             if self.settles && self.view.queue_mut().messages().is_empty() {
                 self.next_internal += 1;
@@ -771,13 +778,14 @@ impl SessionTask {
         }
     }
 
-    /// Tells the daemon pi's file, name, and newest message time when any changed.
+    /// Tells the daemon pi's file, name, newest message time, and model when any changed.
     fn report_identity(&mut self) {
         let file = lock(&self.shared).file.clone().map(PathBuf::from);
         let identity = Identity {
             file,
             name: self.view.session_name().map(str::to_string),
             message_at: self.view.last_message_at(),
+            model: self.restoring.clone().or_else(|| self.view.session_model()),
         };
         if self.identity.as_ref() != Some(&identity) {
             self.identity = Some(identity.clone());

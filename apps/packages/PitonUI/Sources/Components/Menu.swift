@@ -17,7 +17,8 @@ struct MenuEntry: Identifiable {
     var chosen = false
     let run: () -> Void
 
-    /// What a search matches: the title, and the subtitle after it.
+    /// What a search matches besides the title: the title, subtitle, and description as one text, so a word can run
+    /// across them.
     var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
@@ -27,7 +28,7 @@ extension EnvironmentValues {
     /// Where the anchor's middle is from a window menu's leading edge: a bubble points its arrow there.
     @Entry var windowMenuAnchorX: CGFloat? = nil
     /// Which side of its control a window menu opened on: a bubble's arrow points the other way.
-    @Entry var windowMenuSide: WindowMenu.Side = .above
+    @Entry var windowMenuSide: AnchorSide = .above
 }
 
 /// The keys an open menu takes before the window's (its keymap, Esc and ⌘W closing it): a menu with keys of its own,
@@ -143,6 +144,8 @@ struct PitonMenuList: View {
                 }
                 ScrollViewReader { proxy in
                     FittedScroll(min: 0, max: listMax, indicators: false) {
+                        // Ranked once here, not for every row.
+                        let shown = shown
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                                 // A new group: a rule after the one before it, as far from the rows as their highlight is
@@ -309,7 +312,8 @@ struct PitonMenuList: View {
     }
 
     private var shown: [MenuEntry] {
-        typed.isEmpty || !searchable ? entries : FuzzyMatch.rank(entries, query: typed, title: \.searched)
+        typed.isEmpty || !searchable
+            ? entries : FuzzyMatch.rank(entries, query: typed, title: \.title, keywords: { [$0.searched] })
     }
 
     private func move(_ offset: Int) -> KeyPress.Result {

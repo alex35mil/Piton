@@ -477,10 +477,71 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
 /// The best match's characters, for highlighting: the same match the score ranked by (word starts preferred).
 @Test func matchedCharactersAreTheBestMatch() {
     let path = "Projects/personal/tooling/Piton"
-    let found = FuzzyMatch.matched("tool", in: path) ?? []
+    let found = FuzzyMatch("tool", title: path)?.highlights(subtitle: nil).title ?? []
     #expect(String(found.map { path[$0] }) == "tool")
     #expect(
         path.distance(from: path.startIndex, to: found[0]) == 18, "the word start, not an earlier scattered t-o-o-l")
-    #expect(FuzzyMatch.matched("zz", in: path) == nil)
-    #expect(FuzzyMatch.matched("", in: path) == [])
+    #expect(FuzzyMatch("zz", title: path) == nil)
+    #expect(FuzzyMatch("", title: path)?.highlights(subtitle: nil).title == [])
+    // The best placement, not the first letters that fit.
+    let title = "a big abc"
+    let run = FuzzyMatch("abc", title: title)?.highlights(subtitle: nil).title ?? []
+    #expect(run.map { title.distance(from: title.startIndex, to: $0) } == [6, 7, 8])
+}
+
+/// A session's row is found by words of its title and its project, checkout, and reference together, in any order.
+@MainActor @Test func aSearchSpansTheTitleAndTheKeywords() {
+    func session(_ id: String, _ title: String, _ keywords: [String]) -> PickerItem {
+        PickerItem(id: id, title: title, keywords: keywords, actions: [])
+    }
+    let model = PickerModel(
+        PickerPage(
+            context: .sessionPicker, title: "Switch",
+            sections: [
+                PickerSection(
+                    nil,
+                    items: [
+                        session("login", "Fix login", ["Piton", "#12"]),
+                        session("other", "Settings page", ["Kiddo", "#7"]),
+                        session(
+                            "settings", "Settings layout, organization, and shared components", ["Piton", "#696"]),
+                    ])
+            ]), keymap: mac)
+    for query in ["piton setti", "setti piton", "piton 696"] {
+        model.query = query
+        #expect(model.items.map(\.id) == ["settings"], "\(query)")
+    }
+    model.query = "piton zzz"
+    #expect(model.items.isEmpty)
+}
+
+/// Each word is highlighted at its best match among the title and the keywords the subtitle shows.
+@Test func highlightsSplitBetweenTheTitleAndTheSubtitle() throws {
+    let title = "Settings layout"
+    let subtitle = "Piton \u{00b7} #696"
+    let keywords = ["Piton", "696-settings-layout", "#696"]
+    func marked(_ query: String) throws -> [String] {
+        let match = try #require(FuzzyMatch(query, title: title, keywords: keywords))
+        let highlights = match.highlights(subtitle: subtitle)
+        return [
+            String(highlights.title.map { title[$0] }), String(highlights.subtitle.map { subtitle[$0] }),
+        ]
+    }
+    #expect(try marked("piton setti") == ["Setti", "Piton"])
+    #expect(try marked("setti piton") == ["Setti", "Piton"])
+    #expect(try marked("piton 696") == ["", "Piton696"], "the reference it shows, not the checkout it doesn't")
+    #expect(try marked("ton") == ["", "ton"])
+    #expect(try marked("t") == ["t", ""], "a title word isn't marked in the subtitle")
+    #expect(try marked("696-s") == ["", ""], "only in the checkout, which the subtitle doesn't show")
+    #expect(try marked("set settings") == ["Settings", ""], "characters two words share are marked once")
+
+    // A whole project name, not the same letters scattered over the title.
+    let scattered = try #require(FuzzyMatch("vpn", title: "Move past naming", keywords: ["vpn"]))
+        .highlights(subtitle: "vpn")
+    #expect(scattered.title.isEmpty && scattered.subtitle.count == 3)
+    // The checkout scores best but isn't shown: the title's own match is marked.
+    let camel = "Fix FuzzyMatch"
+    let hidden = try #require(FuzzyMatch("match", title: camel, keywords: ["fix-fuzzy-match"]))
+        .highlights(subtitle: "Piton")
+    #expect(String(hidden.title.map { camel[$0] }) == "Match")
 }

@@ -57,10 +57,11 @@ let package = Package(
             dependencies: ["Mermaid"],
             path: "packages/Mermaid/Tests"
         ),
-        // PitonUI's window logic that needs no window: the action handler's keys.
+        // PitonUI's window logic that needs no window: the action handler's keys. The conversation's row layout is checked
+        // over the bench's long conversation.
         .testTarget(
             name: "PitonUITests",
-            dependencies: ["PitonUI", "PitonKit"],
+            dependencies: ["PitonUI", "PitonKit", "PitonBenchFixture"],
             path: "packages/PitonUI/Tests"
         ),
         // The conversation bench (`mise run apps:bench`, docs/development.md): never part of an app.

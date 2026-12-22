@@ -1,6 +1,6 @@
 //! pi's own session files, read-only: where pi keeps a workspace's sessions, and a summary of each file (its id,
 //! working folder, name, first user message, and last change), so a project lists the conversations it had, recorded
-//! by Piton or not. The rules are pi 1.10's, unchanged since 1.5 (`SessionManager.list`, `getDefaultSessionDir`;
+//! by Piton or not; and the model a file last chose ([`selection`]). The rules are pi 1.10's, unchanged since 1.5 (`SessionManager.list`, `getDefaultSessionDir`;
 //! `docs/session-format.md`).
 
 use std::{
@@ -169,6 +169,50 @@ pub fn summarize(file: &Path, modified: u64) -> Option<Summary> {
     Some(summary)
 }
 
+/// The model and thinking level `file`'s conversation last chose explicitly: the last `model_change` and
+/// `thinking_level_change` on its current branch (from its last entry, along `parentId`, as pi opens it). Assistant
+/// messages don't count: after pi fell back to another model, they name that one. Each is `None` when the branch has
+/// none, and both when the file can't be read.
+pub fn selection(file: &Path) -> crate::pi::models::MainModel {
+    use crate::pi::models::{MainModel, ModelRef, ThinkingLevel};
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return MainModel::default();
+    };
+    let entries: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry.get("type").and_then(Value::as_str) != Some("session"))
+        .collect();
+    let by_id: std::collections::HashMap<&str, &Value> = entries
+        .iter()
+        .filter_map(|entry| Some((entry.get("id")?.as_str()?, entry)))
+        .collect();
+    let mut found = MainModel::default();
+    let mut seen = std::collections::HashSet::new();
+    let mut at = entries.last();
+    while let Some(entry) = at {
+        let text = |key: &str| entry.get(key).and_then(Value::as_str);
+        match text("type") {
+            Some("model_change") if found.model.is_none() => {
+                if let (Some(provider), Some(id)) = (text("provider"), text("modelId")) {
+                    found.model = Some(ModelRef::new(provider, id));
+                }
+            }
+            Some("thinking_level_change") if found.thinking.is_none() => {
+                found.thinking = text("thinkingLevel").and_then(ThinkingLevel::parse);
+            }
+            Some(_) | None => {}
+        }
+        if found.model.is_some() && found.thinking.is_some() {
+            break;
+        }
+        at = text("parentId")
+            .filter(|parent| seen.insert(*parent))
+            .and_then(|parent| by_id.get(parent).copied());
+    }
+    found
+}
+
 /// The first non-empty line of a message's content (a string, or text blocks), at most 80 characters.
 fn first_line(content: &Value) -> Option<String> {
     let text = match content {
@@ -230,6 +274,30 @@ mod tests {
             folder(&workspace, &env, home, true),
             (PathBuf::from("/env/sessions"), true)
         );
+    }
+
+    #[test]
+    fn a_files_selection_is_its_branchs_last_explicit_choice() {
+        use crate::pi::models::{ModelRef, ThinkingLevel};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.jsonl");
+        let lines = [
+            r#"{"type":"session","version":3,"id":"s","timestamp":"t","cwd":"/w"}"#,
+            r#"{"type":"model_change","id":"1","parentId":null,"provider":"claude-code","modelId":"opus"}"#,
+            r#"{"type":"thinking_level_change","id":"2","parentId":"1","thinkingLevel":"high"}"#,
+            r#"{"type":"model_change","id":"3","parentId":"2","provider":"faux","modelId":"abandoned"}"#,
+            // A branch from 2: the change on 3 isn't on it. Its answer names the model pi fell back to.
+            r#"{"type":"message","id":"4","parentId":"2","message":{"role":"user","content":"hi"}}"#,
+            r#"{"type":"message","id":"5","parentId":"4","message":{"role":"assistant","provider":"anthropic","model":"opus"}}"#,
+            "not json",
+        ];
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let found = selection(&file);
+        assert_eq!(found.model, Some(ModelRef::new("claude-code", "opus")));
+        assert_eq!(found.thinking, Some(ThinkingLevel::High));
+        std::fs::write(&file, [lines[0], lines[4]].join("\n")).unwrap();
+        assert_eq!(selection(&file), Default::default());
+        assert_eq!(selection(&dir.path().join("missing.jsonl")), Default::default());
     }
 
     #[test]

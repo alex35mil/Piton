@@ -179,8 +179,31 @@ private struct EditorRowView<Controls: View, Scope: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        // The name, its controls, Remove, and the scope on one line; the description and notes across the row under
+        // them, as every settings row has them.
+        VStack(alignment: .leading, spacing: 2) {
+            line
+            if row.description != nil || !row.notes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let description = row.description {
+                        Text(description)
+                            .font(theme.typography.content(.settings(.detail)))
+                            .foregroundStyle(theme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(row.notes, id: \.self) { SettingNoteView(note: $0) }
+                }
+            }
+        }
+        .settingRowFrame()
+        .opacity(row.muted ? 0.55 : 1)
+        .onAppear { text = row.text }
+        .onChange(of: row.text) { _, new in text = new }
+    }
+
+    private var line: some View {
         HStack(alignment: .center, spacing: theme.space.m) {
-            VStack(alignment: .leading, spacing: 2) {
+            Group {
                 switch (row.name, row.rename) {
                 case (.field, .some(let rename)):
                     PitonTextField("", text: $text, mono: true)
@@ -200,13 +223,6 @@ private struct EditorRowView<Controls: View, Scope: View>: View {
                 case (.badge, _):
                     PitonBadge(row.text, lettering: .verbatim, size: .settings(.text))
                 }
-                if let description = row.description {
-                    Text(description)
-                        .font(theme.typography.content(.settings(.detail)))
-                        .foregroundStyle(theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                ForEach(row.notes, id: \.self) { SettingNoteView(note: $0) }
             }
             Spacer(minLength: theme.space.s)
             row.controls()
@@ -220,10 +236,6 @@ private struct EditorRowView<Controls: View, Scope: View>: View {
                 }
             }
         }
-        .settingRowFrame()
-        .opacity(row.muted ? 0.55 : 1)
-        .onAppear { text = row.text }
-        .onChange(of: row.text) { _, new in text = new }
     }
 }
 

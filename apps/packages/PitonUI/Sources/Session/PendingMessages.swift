@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// Where a pending message stands, as its card's header shows it, and its menu: what the prompt box's tray offered.
-/// Drawn by the card it lands as: a `UserView` while the agent is idle, a queued card while it works.
+/// Drawn by the card it lands as (`TailRows`): a user message's while the agent is idle, a queued one's while it works.
 @MainActor
 struct PendingStatus {
     /// What its header says after its time.
@@ -22,12 +22,6 @@ struct PendingStatus {
     let help: String
 
     var hasMenu: Bool { !entries.isEmpty }
-
-    /// Its status in its header.
-    var label: PendingLabel { PendingLabel(status: self) }
-
-    /// Its menu button.
-    var menuButton: PendingMenuButton { PendingMenuButton(status: self) }
 
     /// Its entries as the window's menu runs them: each closes the menu first.
     func closing(_ actions: ActionHandler) -> [MenuEntry] {
@@ -90,48 +84,6 @@ struct PendingStatus {
         }
         entries.append(MenuEntry(id: "delete", title: "Delete", systemImage: "trash", role: .danger, run: delete))
         return PendingStatus(shown: shown, entries: entries, help: "Edit or delete")
-    }
-}
-
-/// A pending message's status in its header: a spinner while it goes, else why it doesn't.
-struct PendingLabel: View {
-    let status: PendingStatus
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        switch status.shown {
-        case .sending:
-            PitonSpinner(.inline, tone: .accent, label: "Sending")
-        case .notSent:
-            Text("Not sent").font(theme.typography.data(.label)).foregroundStyle(theme.dim).lineLimit(1)
-        case .refused:
-            Text("Refused").font(theme.typography.data(.label)).foregroundStyle(theme.danger.fg).lineLimit(1)
-        }
-    }
-}
-
-/// A pending message's menu button, in its card's top-right corner. Its hit room reaches into the card's padding.
-struct PendingMenuButton: View {
-    let status: PendingStatus
-    @State private var frame: CGRect = .zero
-    @Environment(ActionHandler.self) private var actions
-
-    var body: some View {
-        Button("Actions", systemImage: "ellipsis") { open() }
-            .buttonStyle(PitonButton(.glyph, role: .quiet))
-            .pitonTooltip(status.help, tap: .containerTaps)
-            .fixedSize()
-            .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .global)
-            } action: {
-                frame = $0
-            }
-            .glyphEdge([.trailing, .vertical])
-    }
-
-    private func open() {
-        let list = PitonMenuList(entries: status.closing(actions), width: .actions, close: { actions.menu = nil })
-        actions.menu = WindowMenu(anchor: frame, side: .below, content: AnyView(list))
     }
 }
 

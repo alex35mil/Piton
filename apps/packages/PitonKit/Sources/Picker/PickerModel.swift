@@ -29,8 +29,9 @@ public struct PickerAction: Identifiable {
     }
 }
 
-/// A row of a picker: a primary line, an optional secondary line under it, trailing details, the words a search
-/// matches besides the title, its kind (in a picker whose rows come in kinds), and its actions in their declared order.
+/// A row of a picker: a primary line, an optional secondary line under it, trailing details, the texts a search
+/// matches its words in besides the title, its kind (in a picker whose rows come in kinds), and its actions in their
+/// declared order.
 public struct PickerItem: Identifiable {
     public let id: String
     public let title: String
@@ -120,7 +121,7 @@ public struct PickerSection: Identifiable {
 
 /// How a picker searches.
 public enum PickerSearch {
-    /// The picker ranks its own rows by the query (`FuzzyMatch` over titles and keywords).
+    /// The picker ranks its own rows by the query, each of its words in a row's title or keywords (`FuzzyMatch`).
     case local
     /// The same ranking, and the query handed over as it's typed (a host search after a pause): what the owner finds
     /// comes back as `found`, listed under the page's matches. Each row shows once: a found row the ranking already
@@ -338,8 +339,8 @@ public final class PickerModel {
     }
 
     /// The page's rows the query matches, best first, as one list: sections stop meaning much once the user narrows
-    /// by name. A title match ranks above any keyword match (a project's name above its folder path); a row listed in
-    /// two sections shows once, where it's first.
+    /// by name. The better match ranks first, a title's above an equal one in a keyword (a project's name above its folder
+    /// path); a row listed in two sections shows once, where it's first.
     private func ranked(_ query: String) -> [PickerItem] {
         var seen = Set<String>()
         let all = page.sections.flatMap(\.items).filter { item in
@@ -348,14 +349,7 @@ public final class PickerModel {
             case .browsing: false
             }
         }
-        return all.enumerated()
-            .compactMap { offset, item -> (PickerItem, Int, Int)? in
-                if let title = FuzzyMatch.score(query, in: item.title) { return (item, 1_000 + title, offset) }
-                let keywords = item.keywords.compactMap { FuzzyMatch.score(query, in: $0) }
-                return keywords.max().map { (item, $0, offset) }
-            }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }
-            .map(\.0)
+        return FuzzyMatch.rank(all, query: query, title: \.title, keywords: \.keywords)
     }
 
     /// The page's tabs as shown: only without a query. A search covers every tab's rows, so they don't apply then.

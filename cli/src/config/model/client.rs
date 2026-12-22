@@ -642,6 +642,96 @@ impl AppearanceGroup {
             palette_tokens: overrides.map(|o| &o.palettes),
         }
     }
+
+    /// Every token override the file sets, with where it applies, in the file's order: every theme's, then each theme's
+    /// own and its palettes'.
+    pub fn customizations(&self) -> Vec<(CustomizationTarget, &str, &PerDevice<toml::Value>)> {
+        let mut found: Vec<(CustomizationTarget, &str, &PerDevice<toml::Value>)> = self
+            .tokens
+            .iter()
+            .map(|(key, value)| (CustomizationTarget::EveryTheme, key.as_str(), value))
+            .collect();
+        for (theme, overrides) in &self.overrides {
+            let target = CustomizationTarget::Theme { theme: theme.clone() };
+            found.extend(
+                overrides
+                    .tokens
+                    .iter()
+                    .map(|(key, value)| (target.clone(), key.as_str(), value)),
+            );
+            for (palette, colors) in &overrides.palettes {
+                let target = CustomizationTarget::Palette {
+                    theme: theme.clone(),
+                    palette: palette.clone(),
+                };
+                found.extend(colors.iter().map(|(key, value)| (target.clone(), key.as_str(), value)));
+            }
+        }
+        found
+    }
+}
+
+/// Where a token override applies: every theme (any token but colors), one theme (the same), or one of a theme's
+/// palettes (colors only). Settings calls each override a customization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CustomizationTarget {
+    /// `[appearance.tokens]`.
+    EveryTheme,
+    /// `[appearance.overrides.<theme>.tokens]`.
+    Theme { theme: String },
+    /// `[appearance.overrides.<theme>.palettes.<palette>]`.
+    Palette { theme: String, palette: String },
+}
+
+impl CustomizationTarget {
+    /// Where its values go: a palette takes colors, the others everything else.
+    pub fn place(&self) -> super::theme::Place {
+        match self {
+            CustomizationTarget::EveryTheme | CustomizationTarget::Theme { .. } => super::theme::Place::Theme,
+            CustomizationTarget::Palette { .. } => super::theme::Place::Palette,
+        }
+    }
+
+    /// The key of `token`'s override here, as its parts: `appearance.overrides.neon.palettes.night."color.accent.fg"`.
+    pub fn key(&self, token: &str) -> crate::config::KeyPath {
+        let mut parts: Vec<String> = vec!["appearance".into()];
+        match self {
+            CustomizationTarget::EveryTheme => parts.push("tokens".into()),
+            CustomizationTarget::Theme { theme } => parts.extend(["overrides".into(), theme.clone(), "tokens".into()]),
+            CustomizationTarget::Palette { theme, palette } => {
+                parts.extend(["overrides".into(), theme.clone(), "palettes".into(), palette.clone()]);
+            }
+        }
+        parts.push(token.to_string());
+        crate::config::KeyPath::new(parts)
+    }
+
+    /// The target and token of an override's key, when `key` is one: the inverse of [`Self::key`].
+    pub fn parse(key: &crate::config::KeyPath) -> Option<(Self, &str)> {
+        match key.parts() {
+            [appearance, tokens, token] if appearance == "appearance" && tokens == "tokens" => {
+                Some((CustomizationTarget::EveryTheme, token.as_str()))
+            }
+            [appearance, overrides, theme, tokens, token]
+                if appearance == "appearance" && overrides == "overrides" && tokens == "tokens" =>
+            {
+                Some((CustomizationTarget::Theme { theme: theme.clone() }, token.as_str()))
+            }
+            [appearance, overrides, theme, palettes, palette, token]
+                if appearance == "appearance" && overrides == "overrides" && palettes == "palettes" =>
+            {
+                Some((
+                    CustomizationTarget::Palette {
+                        theme: theme.clone(),
+                        palette: palette.clone(),
+                    },
+                    token.as_str(),
+                ))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -335,11 +335,13 @@ struct Script {
             var current = scroller
             for _ in 0..<5 {
                 window.press(.up)
-                current = try await window.waitShown(after: current, phase: phase.rawValue).scroller
+                current = try await window.waitShown(after: current, session: Self.other, phase: phase.rawValue)
+                    .scroller
                 try await Task.sleep(for: .milliseconds(500))
                 let pressed = Usage.now(main: mainThread)
                 window.press(.down)
-                let shown = try await window.waitShown(after: current, phase: phase.rawValue)
+                let shown = try await window.waitShown(
+                    after: current, session: LongConversation.session, phase: phase.rawValue)
                 current = shown.scroller
                 seconds.append(pressed.wall.seconds(to: shown.at))
                 instructions.append(Usage.now(main: mainThread).instructions(since: pressed))
@@ -352,11 +354,11 @@ struct Script {
                     instructions: instructions.sorted()[instructions.count / 2]))
         case .opening:
             window.press(.up)
-            let other = try await window.waitShown(after: scroller, phase: phase.rawValue).scroller
+            let other = try await window.waitShown(after: scroller, session: Self.other, phase: phase.rawValue).scroller
             try await Task.sleep(for: .milliseconds(500))
             let pressed = ContinuousClock.now
             window.press(.up)
-            let shown = try await window.waitShown(after: other, phase: phase.rawValue)
+            let shown = try await window.waitShown(after: other, session: Self.busy, phase: phase.rawValue)
             // Auto-load fills the screen meanwhile; waitShown already waited 1 s of it.
             try await Task.sleep(for: .seconds(2))
             return .opened(
@@ -370,9 +372,12 @@ struct Script {
             var current = scroller
             var moved: Double = 0
             var seconds: [Double] = []
-            for up in Self.distances {
+            // The session ⌥↓ goes to from each: the one below it, the busy session for the first.
+            var below = Self.busy
+            for (index, up) in Self.distances.enumerated() {
+                let reading = Self.reading[index]
                 window.press(.up)
-                current = try await window.waitShown(after: current, phase: phase.rawValue).scroller
+                current = try await window.waitShown(after: current, session: reading, phase: phase.rawValue).scroller
                 try await Task.sleep(for: .seconds(1))
                 var left = up
                 while left > 0 {
@@ -384,11 +389,12 @@ struct Script {
                 try await Task.sleep(for: .seconds(1))
                 let before = window.rows(current)
                 window.press(.down)
-                current = try await window.waitShown(after: current, phase: phase.rawValue).scroller
+                current = try await window.waitShown(after: current, session: below, phase: phase.rawValue).scroller
                 try await Task.sleep(for: .milliseconds(400))
                 let pressed = ContinuousClock.now
                 window.press(.up)
-                let back = try await window.waitShown(after: current, phase: phase.rawValue)
+                let back = try await window.waitShown(after: current, session: reading, phase: phase.rawValue)
+                below = reading
                 current = back.scroller
                 seconds.append(pressed.seconds(to: back.at))
                 moved = max(moved, window.shift(from: before, to: window.rows(current)))

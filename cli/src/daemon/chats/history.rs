@@ -93,6 +93,39 @@ impl Daemon {
         let page = tokio::task::spawn_blocking(move || earlier_page(key, &chat, position, before, limit)).await;
         Some(page.map_err(|e| e.to_string()))
     }
+
+    /// An image of a chat session's earlier file, by the id its history page gave it (`session.image`), read from that
+    /// file. `None` for a session that isn't a chat's, or an id in the current file's range or after: the running view
+    /// serves those.
+    pub(crate) async fn chat_image(&self, key: SessionKey, image: session::ImageId) -> Option<Result<Value, String>> {
+        let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
+            return None;
+        };
+        let chat = match lock(&self.state).chat(chat) {
+            Ok(Some(chat)) => chat,
+            Ok(None) | Err(_) => return None,
+        };
+        let position = earlier_position(&chat, image)?;
+        let link = chat.chain.get(position).cloned();
+        let found = tokio::task::spawn_blocking(move || {
+            link.and_then(|link| session::file_image(key, &link.file, chat_base(position), image))
+        })
+        .await;
+        Some(match found {
+            Ok(Some(image)) => serde_json::to_value(image).map_err(|e| e.to_string()),
+            Ok(None) => Err(format!("no image {image}")),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+}
+
+/// The place in the chain of the earlier file whose range holds `image`; `None` for an id in the current file's range
+/// or after.
+fn earlier_position(chat: &Chat, image: session::ImageId) -> Option<usize> {
+    if image >= chat_base(current_position(chat)) {
+        return None;
+    }
+    usize::try_from((image / CHAT_SESSION_IDS).checked_sub(1)?).ok()
 }
 
 /// How the chat's session `key` numbers its view as it launches (`Daemon::chat_numbering`).
@@ -209,6 +242,7 @@ mod tests {
         Chat {
             id: 1,
             scope: ChatScope::App,
+            created_at: 0,
             session: Some(9),
             chain,
             place: crate::chat::Place::Listed,
@@ -270,6 +304,21 @@ mod tests {
                 earlier: false
             }
         );
+    }
+
+    #[test]
+    fn an_earlier_image_is_found_in_its_files_range() {
+        let mut first = link("/a", 1, true, None);
+        first.ended_at = Some(5);
+        let chat = chat(vec![first, link("/b", 5, true, Some(Rotation::Clear))]);
+        assert_eq!(earlier_position(&chat, chat_base(0) + CHAT_SESSION_IDS / 2), Some(0));
+        assert_eq!(earlier_position(&chat, chat_base(1) - 1), Some(0));
+        assert_eq!(
+            earlier_position(&chat, chat_base(1)),
+            None,
+            "the current file's: the live view's"
+        );
+        assert_eq!(earlier_position(&chat, 1), None, "below every range");
     }
 
     #[test]

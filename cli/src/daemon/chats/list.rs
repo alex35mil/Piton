@@ -13,8 +13,12 @@ use serde::Serialize;
 use super::super::{Caller, Daemon};
 use crate::{
     chat::{Chat, ChatId, ChatScope},
-    relations::{ParentKind, ParentRecord, TrackerItemId},
-    session::{self, SessionEntry, groups::ParentChats, lock},
+    relations::{ParentKind, ParentRecord},
+    session::{
+        self, SessionEntry,
+        groups::{GroupHead, ParentChats},
+        lock,
+    },
 };
 
 /// One chat in the apps' list.
@@ -22,6 +26,10 @@ use crate::{
 pub struct ChatEntry {
     pub chat: ChatId,
     pub scope: ChatScope,
+    /// When it was created, Unix milliseconds: a parent's group takes its place from it (`session::groups`), and the
+    /// apps get it with the group.
+    #[serde(skip)]
+    pub created_at: u64,
     /// What the apps call it.
     pub name: String,
     /// A parent's chat's kind (Epic or parent Task), from the project's relations; none for the others, and for a
@@ -111,6 +119,7 @@ impl Daemon {
                     ChatScope::App | ChatScope::Parent { .. } => false,
                 },
                 chat: chat.id,
+                created_at: chat.created_at,
                 scope: chat.scope,
             })
             .collect();
@@ -129,10 +138,16 @@ impl Daemon {
         entries
             .iter()
             .filter_map(|entry| match &entry.scope {
-                ChatScope::Parent { source, item } => Some(((source.clone(), item.id.clone()), entry.chat)),
+                ChatScope::Parent { source, item } => Some((
+                    (source.clone(), item.id.clone()),
+                    GroupHead {
+                        chat: entry.chat,
+                        created_at: entry.created_at,
+                    },
+                )),
                 ChatScope::App | ChatScope::Project { .. } => None,
             })
-            .collect::<std::collections::BTreeMap<(PathBuf, TrackerItemId), ChatId>>()
+            .collect()
     }
 
     /// The favorites' source checkouts, as the configuration names them; a favorite that isn't a checkout under the
@@ -283,6 +298,7 @@ mod tests {
         let chat = Chat {
             id: 1,
             scope: ChatScope::App,
+            created_at: 0,
             session: None,
             chain: vec![link(Some(5)), link(Some(9)), link(None)],
             place: crate::chat::Place::Listed,

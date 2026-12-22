@@ -190,6 +190,25 @@ impl Tx<'_> {
         Ok(self.shape(row)?.map(|shape| shape.kind()))
     }
 
+    /// The order a Task's next part PR takes: one past its last part's, from 1. Only a Task has parts.
+    fn next_part(&self, row: &WorkflowEntityRow) -> Result<i64> {
+        match self.kind(row)? {
+            Some(WorkflowEntityKind::Task) => {}
+            Some(WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask) | None => {
+                return Err(RelationRefusal::NotAPartTask.into());
+            }
+        }
+        let last: Option<i64> = self
+            .tx
+            .query_row(
+                "SELECT MAX(part) FROM pull_requests WHERE workflow_entity = ?1",
+                params![row.id],
+                |r| r.get(0),
+            )
+            .map_err(|e| self.sql(e))?;
+        Ok(last.unwrap_or(0) + 1)
+    }
+
     /// An entity's children, planned and started, in plan order (unplanned ones last, by when they were recorded).
     fn children(&self, parent: i64) -> Result<Vec<WorkflowEntityRow>> {
         let mut statement = self
@@ -917,7 +936,8 @@ impl State {
     }
 
     /// Records a pull request the entity at `directory` opened: a part's gets the next part order. The same pull request
-    /// again changes nothing.
+    /// again changes nothing, except that a Task's whole-work PR recorded again as a part (a Task reopened in parts after
+    /// it merged) becomes its next part.
     pub fn record_pull_request(
         &self,
         source: &Path,
@@ -939,7 +959,25 @@ impl State {
             .optional()
             .map_err(|e| tx.sql(e))?;
         match owner {
-            Some(owner) if owner == row.id => {}
+            Some(owner) if owner == row.id => {
+                let existing: Option<i64> = tx
+                    .tx
+                    .query_row(
+                        "SELECT part FROM pull_requests WHERE repository = ?1 AND number = ?2",
+                        params![pull.repository.as_str(), pull.number as i64],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| tx.sql(e))?;
+                if let (None, Some(title)) = (existing, &pull.part) {
+                    let order = tx.next_part(&row)?;
+                    tx.tx
+                        .execute(
+                            "UPDATE pull_requests SET part = ?3, part_title = ?4 WHERE repository = ?1 AND number = ?2",
+                            params![pull.repository.as_str(), pull.number as i64, order, title],
+                        )
+                        .map_err(|e| tx.sql(e))?;
+                }
+            }
             Some(_) => {
                 return Err(RelationRefusal::PullRequestElsewhere {
                     repository: pull.repository.clone(),
@@ -948,22 +986,9 @@ impl State {
                 .into());
             }
             None => {
-                let part = match (&pull.part, tx.kind(&row)?) {
-                    (None, _) => None,
-                    (Some(title), Some(WorkflowEntityKind::Task)) => {
-                        let last: Option<i64> = tx
-                            .tx
-                            .query_row(
-                                "SELECT MAX(part) FROM pull_requests WHERE workflow_entity = ?1",
-                                params![row.id],
-                                |r| r.get(0),
-                            )
-                            .map_err(|e| tx.sql(e))?;
-                        Some((last.unwrap_or(0) + 1, title.clone()))
-                    }
-                    (Some(_), Some(WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask) | None) => {
-                        return Err(RelationRefusal::NotAPartTask.into());
-                    }
+                let part = match &pull.part {
+                    None => None,
+                    Some(title) => Some((tx.next_part(&row)?, title.clone())),
                 };
                 tx.tx
                     .execute(
@@ -1925,6 +1950,41 @@ mod tests {
         assert!(epic.pull_requests.is_empty());
     }
 
+    /// A Task reopened in parts after its whole-work PR merged: that PR, recorded again as a part, becomes part 1, and the
+    /// next part's PR part 2. Recording it again changes nothing.
+    #[test]
+    fn a_whole_tasks_pr_becomes_its_first_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let source = Path::new(SOURCE);
+        state.start_workflow_entity(source, &task(30, None), 1, 1).unwrap();
+        let parts = |view: &WorkflowEntityView| {
+            view.pull_requests
+                .iter()
+                .map(|p| (p.number, p.part.clone().map(|p| (p.order, p.title))))
+                .collect::<Vec<_>>()
+        };
+        let whole = state
+            .record_pull_request(source, Path::new("tasks/30-t"), &pull(7, None), 1)
+            .unwrap();
+        assert_eq!(parts(&whole), [(7, None)]);
+        let reopened = state
+            .record_pull_request(source, Path::new("tasks/30-t"), &pull(7, Some("First")), 2)
+            .unwrap();
+        assert_eq!(parts(&reopened), [(7, Some((1, "First".into())))]);
+        state
+            .record_pull_request(source, Path::new("tasks/30-t"), &pull(7, Some("Other")), 3)
+            .unwrap();
+        let next = state
+            .record_pull_request(source, Path::new("tasks/30-t"), &pull(8, Some("Second")), 4)
+            .unwrap();
+        assert_eq!(
+            parts(&next),
+            [(7, Some((1, "First".into()))), (8, Some((2, "Second".into())))],
+            "a part keeps its order and title"
+        );
+    }
+
     /// A Task changes shape, parent, and directory in place: its PRs follow it.
     #[test]
     fn changes_keep_the_entity() {
@@ -2391,6 +2451,7 @@ mod tests {
             created_at: 5,
             updated_at: 5,
             message_at: None,
+            model: None,
         };
         state.create_session(&record(1, Some(item(1)))).unwrap();
         state.create_session(&record(2, None)).unwrap();

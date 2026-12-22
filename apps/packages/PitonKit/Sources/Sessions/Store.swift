@@ -1670,10 +1670,10 @@ public final class Store {
         }
     }
 
-    /// Newest first by creation, whatever the state, so a session never moves as it works, waits, or stops. Session
-    /// keys increase with creation time (the daemon seeds them from the clock and counts up), so the key is the order.
+    /// Newest first by creation, whatever the state, so a session never moves as it works, waits, or stops; of two
+    /// created at once, the later key first.
     nonisolated static func order(_ a: SessionEntry, _ b: SessionEntry) -> Bool {
-        a.key > b.key
+        (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
     /// The session picker's rows (⌘T): the live sessions and chats needing input, the drafts of sessions not created yet,
@@ -1851,7 +1851,8 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
     public let sessions: [SessionEntry]
     /// Its sessions not created yet, newest first.
     public let drafts: [Draft]
-    /// The list gathers each group at its newest session's position, then appends groups with only a chat.
+    /// The list's rows: its groups and the sessions in none, together, newest first by creation. A group keeps its place
+    /// as its children's sessions come and go.
     public let rows: [ProjectRow]
 
     public var id: String { path }
@@ -1918,26 +1919,27 @@ public enum ProjectRow: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// `sessions` (in the list's order) with each daemon group gathered where its first session is, then the groups that
-    /// hold no session here but have a chat. Membership and nesting are the daemon's; a group with neither is left out.
+    /// The daemon's groups and the `sessions` in none, newest first by creation; of those created at once, the sessions
+    /// first, each in the order given. A group's creation is the daemon's (its parent's chat's, else its oldest
+    /// session's), never its newest session's, so starting or removing a child's session doesn't move it. Membership and
+    /// nesting are the daemon's too; a group with neither a session here nor a chat is left out.
     static func rows(
         _ sessions: [SessionEntry], groups: [SessionGroup], chats: [ChatID: ChatEntry] = [:]
     ) -> [ProjectRow] {
         let byKey = Dictionary(uniqueKeysWithValues: sessions.map { ($0.key, $0) })
-        let groupOf: [SessionKey: SessionGroup] = groups.reduce(into: [:]) { index, group in
-            for key in group.keys { index[key] = group }
+        let grouped = Set(groups.flatMap(\.keys))
+        let loose = sessions.filter { !grouped.contains($0.key) }
+            .map { (createdAt: $0.createdAt, row: ProjectRow.session($0)) }
+        let gathered = groups.compactMap { group in
+            GroupedSessions(group, sessions: byKey, chats: chats)
+                .map { (createdAt: group.createdAt, row: ProjectRow.group($0)) }
         }
-        var placed = Set<String>()
-        let withSessions = sessions.compactMap { session -> ProjectRow? in
-            guard let group = groupOf[session.key] else { return .session(session) }
-            guard placed.insert(group.parent.id).inserted else { return nil }
-            return GroupedSessions(group, sessions: byKey, chats: chats).map(ProjectRow.group)
-        }
-        // A group with none of these sessions shows only for its chat.
-        let chatOnly = groups.filter { !placed.contains($0.parent.id) && $0.chat != nil }.compactMap {
-            GroupedSessions($0, sessions: byKey, chats: chats).map(ProjectRow.group)
-        }
-        return withSessions + chatOnly
+        return (loose + gathered).enumerated()
+            .sorted { a, b in
+                a.element.createdAt != b.element.createdAt
+                    ? a.element.createdAt > b.element.createdAt : a.offset < b.offset
+            }
+            .map(\.element.row)
     }
 }
 

@@ -140,6 +140,7 @@ export const expectedWorkflowTools = [
     "cleanup_incoming_pr_checkout",
     "set_task_kind",
     "mark_task_in_parts",
+    "reopen_task_in_parts",
     "record_task_part",
     "drop_task_part",
     "discard_task_part",

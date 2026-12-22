@@ -282,10 +282,11 @@ private let decoder = JSONDecoder()
     let chats = [app, project, epic, task, other]
     // Epic #10 holds session 7 and parent Task #20, which holds session 8.
     let nested = SessionGroup(
-        parent: .init(id: "github:o/r#20", reference: "#20", title: "T", kind: .task), chat: 4, children: [.session(8)])
+        parent: .init(id: "github:o/r#20", reference: "#20", title: "T", kind: .task), chat: 4, createdAt: 0,
+        children: [.session(8)])
     let groups = [
         SessionGroup(
-            parent: .init(id: item.id, reference: "#10", title: "Epic", kind: .epic), chat: 3,
+            parent: .init(id: item.id, reference: "#10", title: "Epic", kind: .epic), chat: 3, createdAt: 0,
             children: [.session(7), .group(nested)])
     ]
     let targets = { (focus: Store.FloatingFocus) in
@@ -455,10 +456,10 @@ private let decoder = JSONDecoder()
     #expect(state.setting(.host, "socket")?.editable == false)
     // Client settings are per device section: every section the file sets, and the one in effect here.
     #expect(
-        state.setting(.client, ClientPreference.textFont.key)?.location
+        state.setting(.client, ThemeFont.text.key)?.location
             == .devices(sections: [.default: .string("Inter"), .ipad: .string("Berkeley Mono")], section: .default))
-    #expect(state.setting(.client, ClientPreference.codeFont.key)?.location == .devices(sections: [:], section: nil))
-    #expect(state.setting(.client, ClientPreference.codeFont.key)?.value == .null)
+    #expect(state.setting(.client, ThemeFont.code.key)?.location == .devices(sections: [:], section: nil))
+    #expect(state.setting(.client, ThemeFont.code.key)?.value == .null)
     // The theme the host resolved for this device: Midnight for dark, and every theme for the selects.
     let theme = try #require(state.theme.resolved)
     #expect(theme.theme == "piton" && theme.mode == .system)
@@ -466,11 +467,37 @@ private let decoder = JSONDecoder()
     #expect(theme.dark.colors["color.surface.base"] == "#0B0C0E")
     #expect(theme.tokens["font.body.size"] == .number(16))
     #expect(theme.tokens["font.mono.family"] == .families(["system-mono"]))
-    #expect(theme.tokens["control.icon.weight"] == .name("semibold"))
+    // Piton's own override, resolved.
+    #expect(theme.tokens["control.icon.weight"] == .name("bold"))
     #expect(theme.tokens["shape.corner"] == .name("round"))
     #expect(state.theme.error == nil)
     #expect(state.theme.contrast == ["Night: labels and hints reads at 3.1:1 (needs 4.5:1)"])
     #expect(state.theme.themes.map(\.id) == ["neon", "piton"])
+    // The tokens the user can set, and the overrides in effect (Piton with Midnight; Neon's waits, unlisted).
+    let accent = try #require(state.theme.tokens.first { $0.key == "color.accent.fg" })
+    #expect(accent.title == "Accent" && accent.tokenType == .color && accent.groupTitle == "Role Colors")
+    #expect(!accent.advanced)
+    #expect(state.theme.tokens.first { $0.key == "control.icon.weight" }?.advanced == true)
+    #expect(state.theme.tokens.first { $0.key == "control.icon.weight" }?.tokenType.inPalette == false)
+    #expect(!state.theme.tokens.contains { $0.key == "font.body.family" || $0.key == "corner.m" })
+    #expect(
+        state.theme.customizations.map(\.target) == [
+            .everyTheme, .theme("piton"), .palette(theme: "piton", palette: "midnight"),
+        ])
+    let spacing = try #require(state.theme.customizations.first)
+    #expect(spacing.setting.key == CustomizationTarget.everyTheme.key("space.m"))
+    #expect(spacing.setting.valueType == .token(.length) && spacing.setting.title == "Medium Spacing")
+    #expect(spacing.setting.place.subsection == "Spacing and Layout")
+    #expect(
+        spacing.setting.location == .devices(sections: [.default: .integer(12), .mac: .integer(14)], section: .mac))
+    let midnight = state.theme.customizations[2]
+    #expect(midnight.setting.value == .string("#7AE7FF"))
+    #expect(
+        midnight.setting.key
+            == CustomizationTarget.palette(theme: "piton", palette: "midnight").key("color.accent.fg"))
+    #expect(
+        state.theme.customizations[1].setting.valueType
+            == .token(.fontWeight(names: ["regular", "medium", "semibold", "bold"])))
     #expect(ThemeColor(hex: "#FFFFFF21")?.alpha == 33.0 / 255)
     #expect(state.setting(.project, "workers.skip")?.value == .array([.string(".build")]))
     // Per-entry settings list each file's entries: a key in both files is two, the shared one overridden.
@@ -552,7 +579,7 @@ private let decoder = JSONDecoder()
             "runtime": .string("sandbox"),
             "reviewer": .object(["kind": .string("follow")]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
-            "updated_at": .integer(Int64(key)),
+            "created_at": .integer(Int64(key)), "updated_at": .integer(Int64(key)),
             "checkout": worker.map { .object(["kind": .string("worker"), "name": .string($0)]) }
                 ?? .object(["kind": .string("source")]),
         ]
@@ -595,9 +622,9 @@ private let decoder = JSONDecoder()
     #expect(groups[1].sessionCount == 1)
 
     let task = SessionGroup(
-        parent: .init(id: "github:me/app#20", reference: "#20", title: "API", kind: .task), chat: nil,
+        parent: .init(id: "github:me/app#20", reference: "#20", title: "API", kind: .task), chat: nil, createdAt: 3,
         children: [.session(3), .session(4)])
-    // Creating a worker moves neither the session nor a group placed by that session.
+    // Creating a worker moves neither the session nor its group.
     let pending = try session(
         4, "/p/app", nil,
         [
@@ -616,7 +643,7 @@ private let decoder = JSONDecoder()
     // Epic #10, headed by its chat 7, with its own earlier session 1, a Task's session 2, and parent Task #20
     // (no chat) holding its own session 3 and its subtask's session 4. Each session appears once.
     let epic = SessionGroup(
-        parent: .init(id: "github:me/app#10", reference: "#10", title: "Rollout", kind: .epic), chat: 7,
+        parent: .init(id: "github:me/app#10", reference: "#10", title: "Rollout", kind: .epic), chat: 7, createdAt: 1,
         children: [.session(1), .session(2), .group(task)])
     let epicChat = ChatEntry(
         chat: 7,
@@ -667,7 +694,7 @@ private let decoder = JSONDecoder()
     #expect(drawn.filtered { _ in false }?.sessions == [], "its chat keeps the Epic's group")
     #expect(nested.filtered { _ in false } == nil, "no session and no chat: gone")
     #expect(grouped.sessionCount == 5)
-    // A group with no session here shows for its chat alone, after the sessions; a favorite with nothing running is
+    // A group with no session here shows for its chat alone, by its own creation; a favorite with nothing running is
     // listed for its chat.
     let chatOnly = Store.group(
         [try session(5, "/p/app", nil, live("working"))], groups: [epic],
@@ -761,6 +788,49 @@ private let decoder = JSONDecoder()
     #expect(picked[2].project == "/p/new", "a draft's project is its new session's")
 }
 
+/// A project's groups and loose sessions share one order, newest first by creation, and a group's place is its own: its
+/// children's sessions starting and going away leave the project's top-level rows where they were.
+@Test func aGroupKeepsItsPlaceAsItsSessionsComeAndGo() throws {
+    func session(_ key: SessionKey, createdAt: Int64) throws -> SessionEntry {
+        try JSON.object([
+            "key": .integer(Int64(key)), "kind": .string("session"), "project": .string("/p/app"),
+            "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+            "gates": Gates.defaults.json,
+            "created_at": .integer(createdAt), "updated_at": .integer(createdAt),
+            "checkout": .object(["kind": .string("worker"), "name": .string("w\(key)")]), "state": .string("stopped"),
+        ]).decode(SessionEntry.self)
+    }
+    let item = SessionItem(id: "github:me/app#10", reference: "#10", title: "Epic")
+    let chat = ChatEntry(chat: 7, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
+    func rows(_ sessions: [SessionEntry], group children: [SessionKey], createdAt: UInt64, chats: [ChatEntry])
+        -> [String]
+    {
+        let group = SessionGroup(
+            parent: .init(id: item.id, reference: "#10", title: "Epic", kind: .epic), chat: chats.first?.chat,
+            createdAt: createdAt, children: children.map(SessionGroup.Child.session))
+        return Store.group(sessions, groups: [group], chats: chats).flatMap(\.rows).map(\.id)
+    }
+    // Loose sessions from before and after the Epic's chat (created at 200). Keys count up from the daemon's start, so
+    // they're far from the times.
+    let older = try session(1, createdAt: 100)
+    let newer = try session(2, createdAt: 300)
+    let first = try session(3, createdAt: 400)
+    let second = try session(4, createdAt: 500)
+    let placed = ["session:2", "group:github:me/app#10", "session:1"]
+    #expect(rows([older, newer], group: [], createdAt: 200, chats: [chat]) == placed, "only its chat")
+    #expect(rows([older, newer, first], group: [3], createdAt: 200, chats: [chat]) == placed, "its first session")
+    #expect(rows([older, newer, first, second], group: [3, 4], createdAt: 200, chats: [chat]) == placed, "another")
+    #expect(rows([older, newer, first], group: [3], createdAt: 200, chats: [chat]) == placed, "the newest removed")
+    // Only a new top-level row goes above it.
+    let latest = try session(5, createdAt: 600)
+    #expect(
+        rows([older, newer, first, latest], group: [3], createdAt: 200, chats: [chat]) == ["session:5"] + placed)
+    // No chat: the daemon gives its oldest session's creation, and a newer one doesn't move it.
+    let early = try session(6, createdAt: 200)
+    #expect(rows([older, newer, early], group: [6], createdAt: 200, chats: []) == placed)
+    #expect(rows([older, newer, early, second], group: [6, 4], createdAt: 200, chats: []) == placed)
+}
+
 @Test func decodesSessionsAndReplies() throws {
     guard case .sessions(let list) = try decoder.decode(Incoming.self, from: fixture("sessions.json")) else {
         Issue.record("not a session list")
@@ -807,6 +877,7 @@ private let decoder = JSONDecoder()
     #expect(list.groups[0].parent.kind == .epic)
     #expect(list.groups[0].parent.reference == "#10")
     #expect(list.groups[0].chat == 3)
+    #expect(list.groups[0].createdAt == 1_793_330_000_000, "its chat's")
     #expect(list.groups[0].keys == [7, 8, 9, 10], "its own, its Task's, and a parent Task's group, nested")
     guard case .group(let nested) = list.groups[0].children[2] else {
         Issue.record("expected a nested group")

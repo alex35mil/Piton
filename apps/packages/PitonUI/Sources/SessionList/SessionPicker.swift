@@ -4,9 +4,9 @@ import SwiftUI
 /// The session picker (⌘T): one list of the chats, live sessions, and drafts (`Store.switchable`): what needs the user
 /// first (needing input, then drafts), then working, then idle, then the chats that aren't running, the latest activity
 /// first within each. A row is its title (a draft's first line, a chat's name) over its project and, when it's for
-/// one, its tracker item's reference (`app · #12`), with its kind tag and status on the right; a search matches the
-/// title, then the project, the checkout, and the reference. ↩ shows the session or chat, or opens the draft. The list
-/// is taken as the picker opens, so rows don't move under the user while they choose.
+/// one, its tracker item's reference (`app · #12`), with its kind tag and status on the right; a search matches
+/// each of its words in the title, the project, the checkout, or the reference (`FuzzyMatch`). ↩ shows the session or
+/// chat, or opens the draft. The list is taken as the picker opens, so rows don't move under the user while they choose.
 struct SessionPicker: View {
     let handler: ActionHandler
     @State private var model: PickerModel

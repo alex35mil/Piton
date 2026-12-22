@@ -26,8 +26,10 @@ import {
     discardPart,
     markTaskInParts,
     recordClosedPart,
+    reopenTaskInParts,
     startNextPart,
 } from "../workflows/extensions/deliverable/parts.ts"
+import { beginPullRequestCreation } from "../workflows/extensions/integrations/creation.ts"
 import { pullRequestState } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 import { recordResourceIds } from "../workflows/extensions/integrations/resource-ids/resource-ids.ts"
 import { readEntity, saveEntity } from "../workflows/extensions/__lib/entity.ts"
@@ -204,12 +206,19 @@ async function recordPartPullRequest(root: string, directory: string, number: nu
 }
 
 // An exact pull_request_read get of a part's PR.
-function partRead(number: number, branch: string, sha: string, state: "open" | "merged" | "closed") {
+function partRead(
+    number: number,
+    branch: string,
+    sha: string,
+    state: "open" | "merged" | "closed",
+    title = `PR ${number}`,
+) {
     return {
         tool: fixtureToolName("github", "pull_request_read"),
         arguments: { method: "get", owner: "example", repo: "project", pullNumber: number },
         response: {
             number,
+            title,
             html_url: `https://github.com/example/project/pull/${number}`,
             state: state === "open" ? "open" : "closed",
             draft: false,
@@ -248,6 +257,7 @@ describe("Deliverable branch cleanup", () => {
             "ship_task",
             "set_task_kind",
             "mark_task_in_parts",
+            "reopen_task_in_parts",
             "record_task_part",
             "drop_task_part",
             "discard_task_part",
@@ -598,6 +608,89 @@ describe("Deliverable branch cleanup", () => {
             assert.ok(fs.existsSync(path.join(directory, "parts", "02-risky-change")))
             // Only pushed part branches had settings to remove, each with the user's grant.
             assert.ok(settings.every((argv) => argv.slice(0, 4).join(" ") === "git config --local --remove-section"))
+        } finally {
+            fs.rmSync(parent, { recursive: true, force: true })
+        }
+    })
+
+    it("reopens a Task whose PR merged in parts: that PR is part 1, the follow-up part 2", async () => {
+        const { parent, root } = repository()
+        try {
+            const work = await submittedTask(root)
+            const directory = path.join(root, work.directory)
+            const tools = workflowMcpCatalog("github")
+            const reader: Parameters<typeof reopenTaskInParts>[2] = (scope, evidence, number) =>
+                pullRequestState(scope, evidence, number, tools)
+            commitBranch(root, work.branch)
+            fs.writeFileSync(path.join(directory, "result.md"), "# Result\n\n## Overview\n\n- First fix.\n")
+            for (const round of ["plan-001", "final-001"])
+                fs.mkdirSync(path.join(directory, "reviews", round), { recursive: true })
+            const head = git(root, ["rev-parse", work.branch])
+
+            // Only a merged PR becomes the first part; a Task with a whole-work PR can't be marked anew.
+            for (const state of ["open", "closed"] as const)
+                await assert.rejects(
+                    reopenTaskInParts(
+                        root,
+                        { entityDir: work.directory, evidence: partRead(7, work.branch, head, state) },
+                        reader,
+                    ),
+                    new RegExp(`is ${state}, not merged`),
+                )
+            await assert.rejects(markTaskInParts(root, work.directory), /already has PR intent/)
+
+            squashMerge(root, work)
+            const reopened = await reopenTaskInParts(
+                root,
+                { entityDir: work.directory, evidence: partRead(7, work.branch, head, "merged", "First fix") },
+                reader,
+            )
+            assert.equal(reopened.state, "between")
+            assert.equal(reopened.shipped.archive, path.join("parts", "01-cleanup"))
+            const status = (await readEntity(directory)).status
+            assert.equal(status.entity === "task" && status.forge, undefined)
+            assert.deepEqual(status.entity === "task" && status.parts, {
+                shipped: [
+                    {
+                        branch: work.branch,
+                        title: "First fix",
+                        pullRequest: { number: 7, url: "https://github.com/example/project/pull/7" },
+                        outcome: "merged",
+                    },
+                ],
+                current: { state: "between" },
+            })
+            // The first fix's result and final round are part 1's; the follow-up needs its own.
+            assert.deepEqual(fs.readdirSync(path.join(directory, "parts", "01-cleanup", "reviews")), ["final-001"])
+            assert.equal(fs.existsSync(path.join(directory, "result.md")), false)
+            assert.deepEqual(fs.readdirSync(path.join(directory, "reviews")), ["plan-001"])
+            await assert.rejects(
+                reopenTaskInParts(
+                    root,
+                    { entityDir: work.directory, evidence: partRead(7, work.branch, head, "merged") },
+                    reader,
+                ),
+                /already ships in parts/,
+            )
+
+            // The follow-up is the next part, and its PR is part 2.
+            await startNextPart(root, { entityDir: work.directory, slug: "follow-up" })
+            await assert.rejects(
+                beginPullRequestCreation(root, work.directory, { partTitle: "Follow-up fix" }, tools),
+                /requires a finished final review/,
+            )
+            await recordPartPullRequest(root, work.directory, 8, "Follow-up fix")
+            assert.deepEqual(
+                (await readEntity(directory)).pullRequests.map((pull) => [
+                    pull.number,
+                    pull.part?.order,
+                    pull.part?.title,
+                ]),
+                [
+                    [7, 1, "First fix"],
+                    [8, 2, "Follow-up fix"],
+                ],
+            )
         } finally {
             fs.rmSync(parent, { recursive: true, force: true })
         }

@@ -57,6 +57,9 @@ pub struct Record {
     /// Unix milliseconds of its conversation's newest message, as its live pi last reported it; `None` until it has one.
     /// Kept here so a restart or a stop doesn't lose when the conversation last moved.
     pub message_at: Option<u64>,
+    /// The model and thinking level it runs with, as its live pi last reported them; `None` until its pi reported one.
+    /// Every launch passes it, so pi never picks another (docs/pi-findings.md, "Resuming a session's model").
+    pub model: Option<crate::pi::models::SessionModel>,
 }
 
 impl Record {
@@ -181,6 +184,8 @@ pub struct SessionEntry {
     /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<ListedDraft>,
+    /// Unix milliseconds of its creation: the list's order. Its key isn't a time: keys count up from the daemon's start.
+    pub created_at: u64,
     /// Unix milliseconds of its last change.
     pub updated_at: u64,
     /// Unix milliseconds of its conversation's newest message; absent until it has one.
@@ -283,6 +288,7 @@ impl SessionEntry {
             state,
             choice: record.placement.choice().filter(|c| !c.is_empty()).cloned(),
             draft,
+            created_at: record.created_at,
             updated_at: record.updated_at,
             message_at: record.message_at,
             // The daemon's to count: `daemon/route.rs` fills it.
@@ -332,6 +338,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             message_at: None,
+            model: None,
         }
     }
 

@@ -12,9 +12,10 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
   tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls,
   filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), badges, keycaps, shortcut fields
-  (`PitonShortcutField`), settings pages (`PitonPage`), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
+  (`PitonShortcutField`), settings pages (`PitonPage`, with `pinned` for a view of the content that stays in sight once scrolled past), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), list and map editors (`PitonListEditor`, `PitonMapEditor`: entries on a nested
-  panel, each row's own scope), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
+  panel, each row's own scope), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
+  (`PitonColorWell`: a hex field and a swatch that opens the system's color picker), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
   `ActionHandler.dialog`, a sheet's over its content), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,
   spacing, corners, and borders come from the theme (`@Environment(\.theme)`), never literals. Surfaces are levels
@@ -27,6 +28,16 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   presentation (a sheet, a popover) is fine; what's drawn in it is Piton's. Where iOS shows a navigation bar, a
   screen's title goes through `barTitle` (`Shared/NavigationTitle.swift`): left-aligned on the iPad, as each screen
   chose on the iPhone. The iPad's settings pages put their title there too (`PageTitlePlace.navigationBar`).
+- **The conversation history is AppKit and UIKit.** It's an AppKit list of AppKit rows on the Mac and a UIKit list of
+  UIKit rows on iOS (`Session/ConversationList/`), laid out without views so the list owns its heights
+  (`.agents/rules/apps-structure.md`). Its rows look like the components they stand for: `RowSurface` draws a card's or
+  a banner's shape as `pitonShape` and `PitonCard` do, `RowMeasures` sizes badges, banners, image strips, and outline
+  buttons as `PitonBadge`, `PitonBanner`, and `PitonButton` are sized, all from the same theme tokens and rebuilt when
+  the theme changes. On touch they behave as the components do there: no hover, a card's menu through its menu button,
+  a tooltip on a tap. They reuse the components' AppKit/UIKit
+  views (`TextKitView`, the code and diagram blocks, `SpinnerView`, `EdgeLightView`) and the window's menu
+  (`WindowMenu` with `PitonMenuList`). A row that needs something the folder lacks gets it there, matching the SwiftUI
+  component; never a SwiftUI view hosted in a row.
 - **Missing a component? Build it first.** When a screen needs something the library doesn't have, add the component
   (or extend one) in `Components/`, themed by tokens, then use it. Never inline a one-off look in the screen.
 - **Touching a screen moves it on.** A change to a screen that still uses default chrome moves the part it touches onto

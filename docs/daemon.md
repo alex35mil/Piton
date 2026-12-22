@@ -251,6 +251,7 @@ dark_palette = { default = "night", ipad = "midnight" }  # unset: the theme's de
 "font.body.size" = 15
 [appearance.overrides.neon.palettes.night]    # one theme's palette: colors
 "color.accent.fg" = "#7AE7FF"
+# Settings > Theme lists every token of the theme in use by readable name, and a change writes these overrides.
 
 [layout]
 column_max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get;
@@ -311,10 +312,12 @@ inside that, `inspector`, `picker` with each picker's own inside it: `session_pi
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
-On the Mac you may bind any key but the ones the system takes before the app (⌘Tab, ⌘Space, the screenshot keys, ⌃ +
-arrows). A key a standard command has (⌘C Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns
-which command it takes over, and removing your binding gives the key back. On iPhone and iPad the text-editing keys
-(⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
+On the Mac you may bind any key. A shortcut macOS or another app holds (⌘Tab, Spotlight, Mission Control, a
+launcher's hotkey) never reaches the app, so Settings can't record it and a binding on it doesn't fire; turn it off in
+System Settings › Keyboard › Keyboard Shortcuts (or the other app) to free the key. A key a standard command has (⌘C
+Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns which command it takes over, and removing your
+binding gives the key back. On iPhone and iPad ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and the text-editing keys (⌘Z,
+⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
 
 An action is named `<context>.<verb>_<object>`: the context it runs in, then what it does. It can be bound in its
 context or one inside it, never elsewhere: the file fails on `project_picker.toggle_folder` in a `tracker_picker` block,
@@ -388,9 +391,11 @@ A client setting is one value for every device, or a table of device sections: `
 `mobile` (iPhone and iPad), `iphone`, `ipad`. The most specific section that applies wins: a Mac reads `mac`, then
 `default`; an iPhone `iphone`, then `mobile`, then `default`; an iPad likewise with `ipad`. With no section for a
 device, the app's default applies. Unset, the fonts are the theme's. A font override may also be a list of families
-in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. Settings > Theme sets a font's scope
-(Every device, Every Mac, iPhone and iPad, Every iPhone or iPad, or only this device, kept in the app); choosing a
-section there also removes the narrower sections that would hide it on that device.
+in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. The file
+keeps only the family's name: each device has its own copy of the font (installed on the Mac, imported on iPhone and
+iPad), and Settings > Theme says when this device lacks it. Settings > Theme also sets the text size
+(`"font.body.size"`, 10 to 24 pt), which most sizes and spacing follow. Each row's scope icon moves its value to
+another device section; choosing a section also removes the narrower sections that would hide it on that device.
 
 ### Themes
 
@@ -585,6 +590,11 @@ main = "claude-code/opus:high"
 reviewer = "openai-codex/gpt-6.3-astra:xhigh"
 titles = "claude-code/haiku:off"
 ```
+
+These choose a new session's models. After that, a session keeps the model and thinking level it runs with, as you
+last set them, through stops, daemon restarts, and new conversations. If that model becomes unavailable (its provider
+is logged out, for example), the session stays on it and its next prompt fails with pi's error. Pick another model
+for the session to continue.
 
 ### Gates
 

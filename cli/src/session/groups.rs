@@ -11,6 +11,8 @@
 //!   with no item that the parent's chat started is the parent's too.
 //! - A group's head is the parent's chat when it has one; else the apps draw a header from the parent's kind,
 //!   reference, and title.
+//! - A group's creation time is its place in the apps' list: its parent's chat's, so children starting and going away
+//!   never move it. Without a chat it's its oldest session's, nested groups' included.
 //! - A group exists when it holds a session (its own or a nested group's) or its parent has a chat.
 //! - Groups never cross projects: a parent's records are its source checkout's.
 //! - A thread (a session at the source, `SessionKind::Thread`) is in no parent's group: the apps list it under its
@@ -27,7 +29,15 @@ use crate::{
 };
 
 /// The parents' chats, by source checkout and the parent's item.
-pub type ParentChats = BTreeMap<(std::path::PathBuf, TrackerItemId), ChatId>;
+pub type ParentChats = BTreeMap<(std::path::PathBuf, TrackerItemId), GroupHead>;
+
+/// A parent's chat as its group's head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupHead {
+    pub chat: ChatId,
+    /// Unix milliseconds.
+    pub created_at: u64,
+}
 
 /// One group of the session list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +46,9 @@ pub struct SessionGroup {
     /// The parent's chat, drawn as the group's head; absent when the parent has none yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatId>,
+    /// Unix milliseconds: its chat's creation, else its oldest session's (nested groups' included), else, holding only
+    /// nested chats, the oldest of those.
+    pub created_at: u64,
     /// What it holds: its children's sessions, and its child parents' groups (a parent Task under an Epic).
     pub children: Vec<GroupChild>,
 }
@@ -117,7 +130,7 @@ impl Tree<'_> {
     }
 
     /// `parent`'s chat, when it has one.
-    fn chat_of(&self, parent: &ParentRecord) -> Option<ChatId> {
+    fn head_of(&self, parent: &ParentRecord) -> Option<GroupHead> {
         self.chats
             .get(&(self.project.to_path_buf(), parent.item.clone()))
             .copied()
@@ -131,7 +144,8 @@ impl Tree<'_> {
             .sessions
             .iter()
             .filter(|s| item_of(s).as_ref() == Some(&parent.item));
-        let chat = self.chat_of(parent);
+        let head = self.head_of(parent);
+        let chat = head.map(|head| head.chat);
         let children_sessions = self.sessions.iter().filter(|s| match item_of(s) {
             Some(item) => {
                 item != parent.item
@@ -157,9 +171,11 @@ impl Tree<'_> {
                 children.push(GroupChild::Group { group: Box::new(group) });
             }
         }
-        if children.is_empty() && chat.is_none() {
-            return None;
-        }
+        // Neither a chat nor a child: no group.
+        let created_at = head
+            .map(|head| head.created_at)
+            .or_else(|| self.oldest_session(&children))
+            .or_else(|| oldest_nested(&children))?;
         Some(SessionGroup {
             parent: GroupParent {
                 id: parent.item.to_string(),
@@ -168,9 +184,34 @@ impl Tree<'_> {
                 kind: parent.kind,
             },
             chat,
+            created_at,
             children,
         })
     }
+
+    /// When the oldest session of `children` was created, nested groups' included.
+    fn oldest_session(&self, children: &[GroupChild]) -> Option<u64> {
+        children
+            .iter()
+            .filter_map(|child| match child {
+                GroupChild::Session { session } => {
+                    self.sessions.iter().find(|s| s.key == *session).map(|s| s.created_at)
+                }
+                GroupChild::Group { group } => self.oldest_session(&group.children),
+            })
+            .min()
+    }
+}
+
+/// When the oldest group directly in `children` was created.
+fn oldest_nested(children: &[GroupChild]) -> Option<u64> {
+    children
+        .iter()
+        .filter_map(|child| match child {
+            GroupChild::Session { .. } => None,
+            GroupChild::Group { group } => Some(group.created_at),
+        })
+        .min()
 }
 
 #[cfg(test)]
@@ -210,9 +251,10 @@ mod tests {
                     },
                 },
             },
-            created_at: 0,
+            created_at: 100 + key,
             updated_at: 0,
             message_at: None,
+            model: None,
         };
         SessionEntry::of(&record, None, None, None).unwrap()
     }
@@ -230,6 +272,10 @@ mod tests {
 
     fn app(records: Vec<ParentRecord>) -> BTreeMap<std::path::PathBuf, Vec<ParentRecord>> {
         BTreeMap::from([(std::path::PathBuf::from("/p/app"), records)])
+    }
+
+    fn head(chat: ChatId, created_at: u64) -> GroupHead {
+        GroupHead { chat, created_at }
     }
 
     fn no_chats() -> ParentChats {
@@ -289,6 +335,7 @@ mod tests {
         );
         let epic = &groups[0];
         assert_eq!(epic.chat, None);
+        assert_eq!(epic.created_at, 101, "no chat: its oldest session's");
         assert_eq!(
             epic.children,
             [
@@ -305,6 +352,7 @@ mod tests {
                             kind: ParentKind::Task,
                         },
                         chat: None,
+                        created_at: 104,
                         children: vec![GroupChild::Session { session: 4 }, GroupChild::Session { session: 5 }],
                     })
                 },
@@ -323,8 +371,8 @@ mod tests {
             parent("github:me/app#30", ParentKind::Epic, &["github:me/app#31"]),
         ]);
         let chats = ParentChats::from([
-            (("/p/app".into(), "github:me/app#10".parse().unwrap()), 7),
-            (("/p/app".into(), "github:me/app#30".parse().unwrap()), 9),
+            (("/p/app".into(), "github:me/app#10".parse().unwrap()), head(7, 50)),
+            (("/p/app".into(), "github:me/app#30".parse().unwrap()), head(9, 60)),
         ]);
         let groups = groups(&[session(2, "/p/app", Some("github:me/app#11"))], &records, &chats);
         assert_eq!(groups.len(), 2);
@@ -332,6 +380,36 @@ mod tests {
         assert_eq!(groups[0].children, [GroupChild::Session { session: 2 }]);
         assert_eq!(groups[1].chat, Some(9), "a chat alone makes the group");
         assert!(groups[1].children.is_empty());
+        assert_eq!(groups[1].created_at, 60);
+    }
+
+    /// A group's creation time is its chat's, whatever sessions its children start or lose; without a chat it's the
+    /// oldest session's, a nested group's included.
+    #[test]
+    fn a_group_is_as_old_as_its_chat_else_as_its_oldest_session() {
+        let records = app(vec![
+            parent(
+                "github:me/app#10",
+                ParentKind::Epic,
+                &["github:me/app#11", "github:me/app#20"],
+            ),
+            parent("github:me/app#20", ParentKind::Task, &["github:me/app#21"]),
+        ]);
+        let first = session(2, "/p/app", Some("github:me/app#21"));
+        let second = session(3, "/p/app", Some("github:me/app#11"));
+        let created = |sessions: &[SessionEntry], chats: &ParentChats| groups(sessions, &records, chats)[0].created_at;
+        // Newer than its sessions, as a chat created after them is: still the chat's.
+        let chats = ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), head(7, 500))]);
+        for sessions in [vec![], vec![first.clone()], vec![first.clone(), second.clone()]] {
+            assert_eq!(created(&sessions, &chats), 500, "{} sessions", sessions.len());
+        }
+        let both = [second.clone(), first];
+        assert_eq!(created(&both, &no_chats()), 102, "the nested Task's is the oldest");
+        assert_eq!(created(&[second], &no_chats()), 103);
+        // Only the nested Task has a chat: the Epic still goes by its oldest session, and by that chat with none.
+        let nested = ParentChats::from([(("/p/app".into(), "github:me/app#20".parse().unwrap()), head(8, 500))]);
+        assert_eq!(created(&both, &nested), 102);
+        assert_eq!(created(&[], &nested), 500);
     }
 
     /// A thread is listed under its project's chat, never in a parent's group, even with a parent's item.
@@ -358,7 +436,7 @@ mod tests {
     #[test]
     fn a_parent_chat_s_itemless_starts_join_its_group() {
         let records = app(vec![parent("github:me/app#10", ParentKind::Epic, &[])]);
-        let chats = ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), 7)]);
+        let chats = ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), head(7, 50))]);
         let started = |key, chat| SessionEntry {
             started_by: StartedBy::Chat { chat },
             ..session(key, "/p/app", None)
@@ -419,12 +497,12 @@ mod tests {
                 ParentKind::Epic,
                 &["github:me/app#11"],
             )]),
-            &ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), 7)]),
+            &ParentChats::from([(("/p/app".into(), "github:me/app#10".parse().unwrap()), head(7, 50))]),
         );
         assert_eq!(
             serde_json::to_value(&groups[0]).unwrap(),
             serde_json::json!({"parent": {"id": "github:me/app#10", "reference": "#10",
-                "title": "parent github:me/app#10", "kind": "epic"}, "chat": 7,
+                "title": "parent github:me/app#10", "kind": "epic"}, "chat": 7, "created_at": 50,
                 "children": [{"kind": "session", "session": 2}]})
         );
     }

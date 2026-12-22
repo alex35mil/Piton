@@ -584,8 +584,9 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `chat {chat}` for a session a chat's agent started, or `session {session}` for one a standalone session's agent (a
   thread's, or a worker session's) started, "Agents start sessions" below), the project (its
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
-  and last changed, and its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
-  a restart). Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
+  and last changed, its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
+  a restart), and the model and thinking level it runs with (`model`, as its pi last reported them: see Models).
+  Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
   largest saved one. A project has any number of sessions, in its source checkout and in each of its workers, at once.
   A session exists from its submit on: until then its prompt is a draft (below).
 - **The kind** (`SessionKind`, `Record::kind`, the list entry's `kind`) is derived, never stored: a chat's session is
@@ -636,8 +637,14 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `choice` goes with the first run (`Run::First`, or a pending worker until it's created) to its launch.
 - **Models** (`pi/models.rs`): a first run's `choice` (`{model?, thinking?, reviewer, titles?}`)
   launches pi with `--provider provider --model id` and `--thinking level`, also on the file a failed first run's pi
-  saved (pi takes `--model` over the file's own); a stopped session's resume passes neither and keeps its file's. A
-  failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
+  saved (pi takes `--model` over the file's own). A session keeps the model it runs with for its whole life: its
+  record holds the model and thinking level its pi last reported (`get_state`, read after every command that can
+  change them and after each settled run), and every resume passes them, so pi never picks another (left to itself,
+  pi restores a file's model only when that provider counts as logged in at that moment: docs/pi-findings.md,
+  "Resuming a session's model"). A model that isn't available fails visibly: its prompt is refused. A record from
+  before it kept a model resumes with its file's last explicit choice. pi starts a replaced conversation
+  (`new_session`, `switch_session`, `fork`, `clone`) on its launch's model, so the session task sets the session's
+  model and level on it again. A failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
   still alive after refusing the first prompt, the retry applies model and thinking by RPC first. A live
   session takes a complete choice with `session.choose` too (the apps send every pick and profile this way): its pi
   takes Main's model, then its level (pi's `set_model` and `set_thinking_level`, which record the change in the
@@ -806,8 +813,8 @@ The `view` protocol's requests:
   session takes them from its next turn (through `session.choose`); otherwise the next session the chat starts
   launches with them, and a stopped one resumes with them (`--model` and `--thinking`, which win over the model its
   file last used), whoever resumes it: a message, another agent's message, a daemon restart. A `session.choose` on a
-  chat's session is the chat's choice too. pi starts a rotation's new conversation at its own default model, so after
-  each rotation the daemon sets the chat's models on its pi again. A chat's entry and `chat.open` carry its `models`
+  chat's session is the chat's choice too. pi starts a rotation's new conversation on its launch's model, so its
+  session task sets the session's model and level on it again, as after any replacement (see Models). A chat's entry and `chat.open` carry its `models`
   (its own, else `[sessions.defaults] models` from its scope's configuration: the global file for the app's chat).
   `models.list {chat}` lists them: its live session's pi's, else where it runs (the app's folder, the project, a
   parent's worker, or the project before it has one). An agent's start of a parent's unused chat keeps the models it
@@ -820,7 +827,8 @@ apps scroll a chat with the paging any session has. Each file of the chain numbe
 (its place in the chain, `session::chat_base`), so an earlier file's items sort before a later one's. The snapshot's
 window is the current file's; its `first_id` is the range's start, so a session with no messages yet still pages back.
 `conversation.history` on a chat session pages past the current file into the earlier ones, newest first, rebuilding
-each from its entries. Between two files a `rotation` item (`{started_at, reason?}`: when the newer file started, and
+each from its entries; its images are numbered in its range too and `session.image` reads them from the file (see
+"Images"). Between two files a `rotation` item (`{started_at, reason?}`: when the newer file started, and
 why) sits right before the newer file's first item. A session the chat extension started with earlier exchanges
 carried over shows them as one `carry_over` item (`{exchanges: [{user, assistant}], ended}`), from the extension's
 message details, not its text.
@@ -986,8 +994,9 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 - **One conversation:** scrolling up pages into the chat's earlier sessions ("One conversation across sessions"
   above). A `rotation` item is a dated divider with why the new session started: "cleared" (in the accent), "long
   conversation", or "after a pause"; the sentence is its tooltip, on a hover on the Mac or a tap on touch
-  (`RotationDivider`). A `carry_over` item is
-  one folded line, "Carried over N exchanges", that unfolds to them (`CarryOverView`).
+  (`RowBuilder.rotationDivider`). A `carry_over` item is
+  one folded line, "Carried over N exchanges", that unfolds to them (`RowBuilder.carryOver`, both in
+  `Session/ConversationList/HistoryRows.swift`).
 - **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
   is working) shows in the same dialog.
@@ -1088,7 +1097,7 @@ threads are no one's parent.
   a live idle one with messages about to wake it is listed `working`, so it doesn't look done before their run starts
   (`messages::Waiting`, by `Message::wakes`); held ones count in `messages_waiting` but leave it idle. The view state
   lists them, read-only, each as it will show once delivered (`messages: [{id, kind, to?, from, text, sent_at, state}]`).
-- **In the apps** (`Session/AgentMessageView.swift`): an `agent_message` item shows each message as a card with its
+- **In the apps** (`RowBuilder.agentMessages`, `Session/ConversationList/HistoryRows.swift`): an `agent_message` item shows each message as a card with its
   sender, which opens the sending session or chat (a notice's: the child's), what it is (message, question, answer,
   notice, with a bell for a notice), and when it was sent. Waiting ones are the same cards after the queue, where the
   batch lands, marked "arriving" (or "waits for you" while held); the delivered item replaces them in place.
@@ -1317,7 +1326,10 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 - **Images:** no image data travels in items, changes, or `session.tool_output`. Each pi image block, at any depth,
   becomes `{type: "image", image: <id>, mime_type}`, and `session.image` returns one image's data. A pasted screenshot
   is about 1 MB of base64 (pi keeps prompt images up to about 4.5 MB): inline, a few of them would make every snapshot
-  that large. Ids are per session and live until the next reset. The apps accept messages up to 16 MiB; URLSession's
+  that large. Ids are per session and live until the next reset. A chat session numbers its images in its file's range
+  (`session::chat_base`), as its items; an earlier file's rebuild numbers its images from the range's upper half
+  (`chat_file_images` in `session/view.rs`), apart from any id the file's live view gave out, and `session.image` with such an
+  id reads the image from that file (`Daemon::chat_image`). The apps accept messages up to 16 MiB; URLSession's
   default, 1 MiB, failed the whole connection on one large `session.image` reply (2026-11-10).
 - **Changes:** `append {item}`, `replace {item}`, `delta {item, index, field: text|thinking, text}` (streaming),
   `state {state}`, `reset` (conversation replaced; a new snapshot follows).
@@ -1425,10 +1437,10 @@ arrive out of request order.
 
 | Request | Data |
 | --- | --- |
-| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
+| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
-| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.skip`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`; a choice or a value is `{name, description?}`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `settings_error` |
-| `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section |
+| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.skip`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `session_widgets` with `names`, `token` with `token_type`; a choice or a value is `{name, description?}`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length`, `number`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
+| `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
 | `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "rename", to}` (a map key or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
 | `workspaces.tree` | `{roots, truncated}`; see "Workspace roots" |
@@ -1478,9 +1490,9 @@ A session's `project` is its source checkout, and its `checkout` is `{kind: "sou
 sandbox (the worker's `agent.source` git config, accepted only for the `<repo>.workers/<name>` layout next to
 `<repo>`), so clients never parse folder names: a repository whose own name ends in `.workers` stays a project. The
 apps list projects by name. Each project shows its chat and threads, then its drafts (sessions not created yet),
-then its other sessions. Threads and other sessions each appear newest first by creation (session keys increase
-with creation time). Neither state nor checkout affects that order, so creating a worker moves neither the session
-nor its parent group. Stopped sessions fold under one row. Since the order doesn't show what needs the
+then its other sessions, with its parents' groups among them. Threads appear newest first by creation, and so do the
+other sessions and the groups, in one order (a session's `created_at`, and a group's own: "Nesting" below). Neither
+state nor checkout affects that order, so creating a worker moves neither the session nor its parent group. Stopped sessions fold under one row. Since the order doesn't show what needs the
 user, each project's header has one pill per reason, each in its status dot's color and shown only above zero: the
 sessions needing input (warning) and the failed ones (danger); then its session count and its menu (New Session,
 History) under a `…`. An icon-only control (`PitonButton`'s `.glyph`) has the same hit room on all four sides of its
@@ -1523,8 +1535,11 @@ group nested in the Epic's, so every session appears once. The daemon decides th
 (`groups`, `session/groups.rs`): from each project's work relations (`State::parents`: started Epics and parent Tasks
 with their children's items in plan order, planned and started) and the parents' chats; a session goes to its nearest
 parent (a subtask's parent Task, not that Task's Epic), a session for a parent's own item to that parent, and a group
-exists when it holds a session or its parent has a chat. The apps place a top-level group where its first session would
-be, and one with only its chat after the project's sessions (`ProjectRow`, `GroupedSessions`), and decide nothing else;
+exists when it holds a session or its parent has a chat. A group's `created_at` is its parent's chat's, so the group
+keeps its place as its children's sessions start, stop, and go away: only new top-level rows appear above it. A group
+whose parent has no chat takes its oldest listed session's, and can move when that session is removed or a chat is
+created. The apps order the top-level groups and the sessions in none together, newest first by creation (`ProjectRow`,
+`GroupedSessions`), and decide nothing else;
 each card's context menu is the system's, on the card (on touch its long press lifts the card's shape, not the row);
 on touch the rows are a native list (its row selection, swipe actions), on the Mac a plain stack in a scroll view, so a
 right-click and the menu's outline are the card's own and a group's hairlines run unbroken; a project's
@@ -1538,8 +1553,8 @@ activity first (a live session's `active_at`, a draft's last edit, a chat's last
 takes its session's status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is
 the title (a draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's
 reference (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft) and its status in the status's
-color on the right; a search matches the title, then the project, the checkout, and the reference. ↩ shows the
-session or chat, or opens the draft. The list is taken as the picker opens, so rows don't move while choosing.
+color on the right; a search matches each of its words in the title, the project, the checkout, or the reference. ↩
+shows the session or chat, or opens the draft. The list is taken as the picker opens, so rows don't move while choosing.
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
 project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
@@ -1552,8 +1567,8 @@ fields (↓ does the same); ⌥N would have taken typing ˜ and ñ. The projects
 its folders closed: ↩ or a click opens or closes a folder (`project_picker.toggle_folder`), → opens it and ← closes it (`project_picker.open_folder`,
 `project_picker.close_folder`), ← on a project selects its folder (`project_picker.select_parent_folder`), a click on a chevron toggles it. The
 arrows' actions give the keys back to the field's caret while a query is typed. A project listed above shows in the tree only inside an open folder. Every picker grows with its rows up
-to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree: name matches first, then path matches (the path
-under the home folder). Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
+to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree, by name and path (the path
+under the home folder), the better match first and a name before an equally good path. Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
 (`project_picker.choose_project`, Choose Project) goes where the trigger goes, titled with it ("New Session", "Pick
 Tracker Issue…"); the other ways to start keep their keys, all but the one ↩ already is: ⌘↩
 (`open_prompt_in_new_worker`), ⌥↩ (`open_prompt_in_source`), ⌃↩ (`pick_tracker_issue`), ⌥⌘↩
@@ -1602,102 +1617,72 @@ its focus. Esc, any other key, removing the last image, a click in the box, a me
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
 
-The box floats over the conversation's bottom (a bottom safe-area inset) with nothing behind it but the screen's canvas, so
+The box floats over the conversation's bottom with nothing behind it but the screen's canvas, so
 the conversation shows through around it. A band behind it, tinted or frosted, never matched the canvas and its grid
 lines. A new or failed session's box sits on its screen's canvas. The conversation's visible part ends at the box's top:
 as the box grows or shrinks, it shrinks or grows. The conversation's cards and the box share one inset (`space.l`) and one
 conversation column (`inConversationColumn`, below), so their edges line up. Every
 surface's outline is drawn inside its edge (`pitonShape` uses `strokeBorder`): centered on the edge, the outer half of
 a translucent outline sat outside the fill, and a card's outline showed through it under the box.
-One state decides who moves the conversation (`ConversationScroll`), and the view applies its commands to one scroll position:
+The conversation history is an AppKit list on the Mac (an `NSTableView` in `ConversationTable`) and a UIKit list on
+iOS (a `UICollectionView` in `ConversationCollection`, its layout `RowStackLayout`), both under one controller
+(`ConversationListController`) and hosted by `ConversationList`. Their rows are AppKit or UIKit views too, over TextKit 2
+text, drawn from the same theme tokens as the SwiftUI components (`Session/ConversationList/`). The rest of the screen
+(the box, the heading, the panels) stays SwiftUI. It replaced a SwiftUI `ScrollView` and `LazyVStack`, whose end was an
+estimate for the rows it hadn't drawn: a return with new content could settle at that estimate with nothing laid out
+there, a blank conversation no scroll command recovered (#791). The list owns its rows' heights instead:
 
-- **Opening:** a session opened for the first time is hidden while it settles at its end (the snapshot arriving, items
-  measuring themselves), and shows once its geometry has rested 300 ms, already at the end: it no longer visibly
-  scrolls there. In an AppKit probe switching between two sessions, 120 ms showed a couple of frames short of the end
-  on every switch; 300 ms showed none. A session streaming faster than that never rests: it shows at most 1 s after
-  its snapshot, following its end. Both waits are unstructured tasks, not view tasks: on the iPhone the split view
-  cancels the detail's view tasks while it stays on screen, which left the conversation hidden for good. Until the
-  snapshot arrives, a spinner shows over the hidden conversation.
-  A change of mode is logged (`scroll` category, debug).
-- **Switching back:** the app keeps the history (and images) of the last 5 sessions it stopped watching. Switching to
-  one shows it at once, following its end (the scroll view's initial offset anchored at the bottom), with no hidden
-  wait, and catches it up in one update ("Resume" under "Session view"). The bench's `switching` phase measures its
-  first frame 0 pt short of where it settles. Stopping watching still happens on every switch: watching costs the host
-  (streamed changes, the session widgets' Git, tracker, and forge work). A kept session that stops or ends is let go.
+- **Heights without views:** each row is a tree of parts (text, lines of labels, cards, boxes, scroll boxes, images,
+  rules, buttons; `RowNode`), built from its entry (`RowBuilder`) and placed at the column's width (`RowPlacer`):
+  text measured with TextKit 2 as its view lays it out, a line of labels as tall as a label draws. The row view only
+  draws the placed parts, so a row is as tall as it draws (`RowLayoutTests`). A streaming message measures only its
+  changed pieces. Both platforms place the same parts; only the views that draw them differ.
+- **Kept per session:** each shown session's heights by width and its rows' state (open folds, a diagram showing its
+  source, a fetched full output, a diff) are kept per window while the store keeps its model (`ConversationRowCache`,
+  pruned with `Store.shown`). The app keeps the history (and images) of the last 5 sessions it stopped watching, and
+  catches a kept session up in one update when it's shown again ("Resume" under "Session view"). A new view of a
+  session (another run) starts anew. A theme or font change remeasures in the new style, the place kept.
+- **Opening and returning:** the list measures from its last row up until two screens are real, then shows at its
+  end in the same pass: no hidden wait. Until the snapshot comes, the spinner shows in the column. A return shows the
+  kept heights at once, at its reading spot or its end. The window rebuilds the conversation's view on a return (on
+  the iPhone, the compact split view pushes it), so the list holds where it's going until its first real frame, then
+  measures around it and goes there. A catch-up that lands after measures what changed and
+  keeps the end or the place.
+- **Position:** `ConversationPosition` (PitonKit) decides who moves it, over real heights: `following` its end,
+  `scrolling` while the user's scroll moves it (only the user's: a wheel, a trackpad, the scroll bar, a drag, momentum),
+  `reading` at a place, an entry and the visible top's offset into it (`ReadingSpot`), and `opening` while earlier
+  pages load toward a saved spot whose item isn't loaded (shown at the end meanwhile, up to 10 pages). A user's scroll
+  or a move coming to rest at the end follows; elsewhere it reads. Only the user's scroll, the keyboard's moves, the ↓
+  button, and a send change the mode; the list's own measuring never does. The keyboard's moves, the ↓ button, and a
+  send stop the user's scroll in progress (a drag, a flick's or a trackpad's momentum), so it doesn't carry the list on
+  and its late end changes nothing; the list's own corrections keep it going. The list acts on a command (↓, a send,
+  a keyboard move) and shows its session inside SwiftUI's update of its host, where a change to `SessionView`'s state
+  is dropped, so what it reports there (its mode, its offset) reaches `SessionView` after the update; what it reports
+  from the user's scroll goes at once.
 - **Where the user was reading:** a session left reading returns to the same line, on every device, for as long as the
-  app runs (`Store.readingSpots`, dropped when the session ends). A spot is an entry and how far the visible top is into
-  it (`ReadingSpot`), not a content y: a lazy stack estimates the heights of entries it hasn't drawn, differently in
-  each view, and a probe restoring a spot by y landed about 400 pt off. It's kept with the view its item is of
-  (`SavedSpot`): ids mean something only in one view. It's saved as the conversation changes (the user's scroll at
-  rest, a keyboard move, a spot placed), never as the view goes away, which the iPhone's split view reports while the
-  detail still shows. Coming back, the conversation opens hidden and:
-  - **finds the spot:** the entry that holds its item now (`SessionModel.locate`: a run's id can change when its items
-    are grouped anew, its calls' ids don't). An item older than what's loaded (the model was let go, and the snapshot
-    doesn't reach back that far) loads earlier pages, hidden, one at a time, up to 10 (500 entries). The opening's waits
-    don't run meanwhile. A spot of another view, not found, past the bound, or a failed page opens at the end.
-  - **starts at its entry:** the scroll view's initial position is the entry's top, not the conversation's end, and once
-    the entry is found after the scroll view started (the snapshot came, or a page loaded toward it), the hidden scroll
-    view is made again starting there. Started at the end, the entry sat among heights the lazy stack only estimated for
-    rows it hadn't drawn: the scroll to it landed where they put it, the entry never laid out, and the conversation
-    opened at its end or far from the spot (#636: the bench's `restoring` phase showed 900 pt off, out of view; 0 after).
-  - **scrolls to its entry,** and sends that scroll again every 30 ms until the entry reports a frame from within the
-    view. iOS ignores the initial position while the split view pushes the conversation (a simulator probe: it opens at
-    the top, also when the scroll view is made again after the push), so the iPhone reaches the entry this way. iOS drops a scroll sent while the compact split view pushes the conversation: in a probe on the iPhone
-    simulator, one sent on appear, its first geometry, or its view task never landed, and the same scroll 30–40 ms
-    later did. The iPhone's log showed every return falling back to the end this way. The iPad and the Mac took the
-    first scroll.
-  - **adds the offset, unclamped:** while the stack measures the entries below, the content's end is an estimate (a Mac
-    log: a spot 2,300 pt into its entry, the end at 2,319, then 11,724 two seconds later). Clamping the spot to it took
-    that end for the spot and followed. Short of the spot, it goes as far as the content reaches and places the spot as
-    the content grows. When the opening settles first, it shows reading there, never following, and the next rest ends
-    the wait: a spot that's really past the end (a tool block that reopened collapsed) reads from where the content
-    ends.
-  The `scroll` log (debug) records each step: `spot saved` (the entry, offset, its top, the content height), `spot seek`
-  (each scroll to the entry, the first and every fifth resend, with the entry's frame or none), and `spot placed`.
-  A session left following has no spot and opens following.
-- **Following:** after that it follows, staying at its end as the conversation streams, items measure themselves
-  after they show (markdown, images), and the box resizes. Every scroll to the end goes to the lazy stack's last row
-  (`ConversationEnd`, the room below the last card), not to the scroll view's bottom edge. The edge is the end the stack
-  estimates for rows it hasn't laid out. In an AppKit probe, a far jump there (the ↓ button, a send while scrolled up)
-  landed on the end with no row laid out, a blank window, in 6 of 12 conversations; to the row it showed the last rows
-  in all 12, with the prompt box and the toolbar's insets too (#660). Each scroll to the end can bring other rows into
-  the stack, which estimate the end anew. That usually settles, but sometimes the end cycles: about 1,000 scrolls a
-  second until AppKit aborted the app (a Mac crash), and in the probe 6 of 180 short conversations looped this way to
-  the edge (none to the row). So following also watches its chase (`EndChase`): an end that comes back after a
-  different one, 8 times before the geometry rests, holds it. It doesn't scroll again until the geometry rests 300 ms
-  or the content grows past the cycle's ends (a streaming reply, which never rests), then catches up once and follows
-  as before. While held it still counts as following (no ↓ button). The `scroll` log names the chase (`chase=`) on
-  each line, and logs the hold and its release.
-  An expanded tool block takes at most part of the visible height (`conversationHeight`). That's the scroll view's
-  frame (the area above the box), which the content's height doesn't change, so it can't feed back into the following.
-- **Scrolling:** while the user scrolls (a wheel, a trackpad, a drag, its momentum: the scroll view's phase), nothing
-  else moves it.
-- **Reading:** the user left it away from its end. New content arrives below without moving it, and when the box
-  resizes the conversation scrolls by as much, so its bottom edge's content stays where it was. (A bottom scroll anchor for
-  size changes doesn't do this when the frame itself shrinks: checked in an AppKit probe.) A ↓ button above the box, as far
-  above it as the send button is inside it (`prompt.padding`): in a regular-width window (the Mac, an iPad) its
-  trailing edge in line with the send button's, in a compact one (the iPhone, a narrow iPad window) centered. It's on
-  the box's own surface and outline (`PromptControl`'s
-  `floatingIcon`), goes back to the end and follows again, as do scrolling back to the end and sending a message.
-- **Older history** loads by itself: within one visible height of the top, with more above (`has_more`), the next
-  `conversation.history` page is asked for, one at a time, with a spinner over the conversation's top meanwhile (an
-  overlay, so nothing moves). It's asked for on a geometry change, and once as an opening conversation shows: one shorter
-  than its frame (a run of more than 400 calls opens on its newest calls, one block) has no geometry change after to ask.
-  A failed load waits for the user's next scroll. When the page goes in above, the spot at
-  the visible top is placed again as a returning session's is: to its entry, then its offset once the entry reports a
-  frame from within the view. A frame reported before the entry is in view is among estimated heights (a page of 50 put
-  the reading entry about 10,000 pt short of where it laid out) and is ignored. The bench's `loading` phase measures
-  each page landing 0 pt from what was shown (900, the whole view, with the earlier button).
-- **Keyboard:** the conversation's actions scroll it by a line (the content font's line, measured) or 15, put the first
-  or last agent response of the latest turn at the top, or go to the bottom. A move that ends at the end follows; any
-  other reads. A revealed entry that isn't laid out is scrolled to, then placed as a spot.
+  app runs (`Store.readingSpots`, dropped when the session ends). The spot is kept with the view its item is of
+  (`SavedSpot`): ids mean something only in one view. It's found by the entry that holds its item now
+  (`SessionModel.locate`: a run's id can change when its items are grouped anew). It's saved as the list's mode changes,
+  never as the view goes away, which the iPhone's split view reports while the detail still shows. A spot of another
+  view, not found, or past the bound opens at the end.
+- **The place holds:** rows above the place that change height (measured as they come into view, older history
+  landing, a fold opening) move the offset by as much in the same pass, so what shows doesn't move; a width change
+  (a resize, a rotation) remeasures around the place first; the box growing keeps the content at its bottom edge.
+- **The ↓ button** sits above the box, as far above it as the send button is inside it (`prompt.padding`): in a
+  regular-width window (the Mac, an iPad) its trailing edge in line with the send button's, in a compact one (the
+  iPhone, a narrow iPad window) centered. It's on the box's own surface and outline (`PromptControl`'s
+  `floatingIcon`), and goes back to the end and follows again, as do scrolling back to the end and sending a message.
+- **Older history** is asked for once the visible top is within a screen of the content's top, by the user's scroll or
+  a keyboard move, and once as a conversation shorter than its frame shows. A spinner shows over the top while it
+  loads; a failed load waits for the user's next scroll.
+- **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
+  it sizes are measured again when that height changes.
+- **Keyboard:** by a line (a body line and the theme's line spacing) or 15, to the first or last response of the latest
+  turn, or to the bottom. A move that ends at the end follows; any other reads.
+- **Touch:** copy buttons always show (there's no hover); a pending or queued card's menu is its menu button's (there's
+  no right-click); a tooltip shows on a tap and hides after a few seconds, as `pitonTooltip` does on touch.
 
-Only the user's scroll and keyboard moves change the mode: the scroll view reports a phase for a wheel, a trackpad, a drag, the scroll
-bar, and a page key alike (checked in an AppKit probe), and where that movement leaves the conversation decides. Geometry
-alone never does: a lazy conversation shifts its own offset as items measure themselves, and content that grows under the
-end as a scroll comes to rest would otherwise leave it short. The end is `content − containerSize`: SwiftUI's container
-size is already without the toolbar's inset. A conversation shorter than its frame is never scrolled: scrolling it anyway
-fed back into layout until AppKit gave up on the window. On touch with
+On touch with
 no hardware keyboard, a menu without search (+, a short plain select) doesn't take focus, so the keyboard stays as
 it was while it's open. A searchable menu focuses its field. With a hardware keyboard (an iPad's), menus take
 the arrows and ↩ as on the Mac. Without a hardware keyboard, a tap anywhere on the history hides the on-screen
@@ -1832,9 +1817,15 @@ widget with nothing to show is left out.
 A click anywhere on a widget's header switches its mode; its mark is a flat chevron (about 41°, flatter than SF Symbols'
 `chevron.down`) that bends into a flat line when Extended. A widget whose extended form would show nothing more (a Work widget without a plan,
 checks, children, or History to add; a Diff widget without files or a footer; `SessionWidget.extends(in:)`) has no
-chevron and its header switches nothing. Tooltips are Piton's, drawn over the window in the menus' colors and never
-taking a click: on the Mac after the pointer rests briefly, gone when it leaves; a click on the view, or a tap on touch,
-toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac
+chevron and its header switches nothing. Tooltips are Piton's, drawn over the window and never taking a click: a bubble
+(`tooltip.background`, the menus' surface; no outline; a shadow, `tooltip.shadow.*`, softer on Graphite's and
+Light's lighter canvases than on Midnight's) sized to its text, which wraps at
+320 pt, with a small pointer at its view. It sits below the view, or above it, pointer flipped, when there's no room
+below; it never covers the view and stays inside the window, and when the window's edge moves it sideways its pointer
+still points at the view. On the Mac it shows after the pointer rests briefly and is gone once the pointer is off the
+view: the window's tooltip layer watches the pointer itself, so a tooltip also ends when its view scrolls away under a
+still pointer, is hidden or replaced, or the window loses focus, even when its view never hears the pointer leave. A
+click on the view, or a tap on touch, toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac
 shows it on hover alone: a mode-switching header's age and warning mark (a tap on touch still toggles them), a link
 row's cut label (on touch the tap opens the link). A text cut off with … shows in full in one, only while it's cut. The Work and Limits headers show their last update as an age (`2m ago`), the time in its tooltip
 (`Updated 10:42`); the age ticks every minute, like a session card's time (`PitonWidgetNote`). On the Mac the pointer turns into a hand over a clickable row or header. A widget whose facts are old (the Work widget after a failed tracker or
@@ -2281,7 +2272,8 @@ call the view it declared: a review's signoff, counts, and findings, as below, w
 lines), likewise; `edit` and `write` their path and diff in `PitonCode` (the first 20 rows until expanded).
 A call that declared a view draws it instead of its kind: a review shows its signoff as a badge with its findings'
 counts and each finding with its severity badge, id, and title, opening to its problem, use case, impact, resolution,
-and any decision it needs. One view (`ToolCallView`) picks the renderer: the declared view, else the call's kind. A
+and any decision it needs. One place (`RowBuilder.callView`, `Session/ConversationList/ToolRows.swift`) picks the renderer: the declared
+view, else the call's kind. A
 block keeps its expanded state while calls join it, including when an earlier history page continues it. PitonKit
 groups the items (`ConversationEntry`) and works out a block's progress (`ToolRun.progress`) as they change; the views
 only draw them. Durations read as the core words them (`Durations`, pinned to `runs::human` by the `durations.json`
@@ -2351,6 +2343,16 @@ and controls `control.<part or state>.<property>`
   font family tokens, and Settings > Theme's Shape section (corners chamfered or rounded, and each size: controls,
   overlays, panels) the every-theme overrides of `shape.corner` and the sizes of the style in effect
   (`corner.chamfer.*` or `corner.round.*`); switching style shows that style's sizes. Unset, the theme's apply.
+  Every other token shows in Settings > Theme as the theme in use draws it, in sections by area (the token catalog's
+  `group`, each token by its `title`), the common tokens shown and the rest under Advanced (the catalog's
+  `advanced`): sizes and names first, then the colors, each section one or the other. A row shows its value (the
+  user's override, else the theme's) with the control its type takes: a hex field and a swatch that opens the
+  system's color picker (the Mac's color panel, iOS's color sheet), a number field, or a select of names; an
+  expression shows as its text. A change writes the override, per device through its scope column, and Reset removes
+  it: for every theme (`[appearance.tokens]`), as Fonts and Shape do, or for a color, the palette it's in. When the
+  theme draws light and dark with two palettes, a switch before the color sections picks which one's colors they
+  show; it opens on the one in use, writes nothing, and stays in sight once scrolled past. Overrides for other themes and palettes do nothing on this device and aren't shown; a row
+  whose token the theme in use also sets for itself says that value wins.
 - **Resolution** is the daemon's: per token, the user's override for the theme (or palette), the every-theme override,
   the theme's chain, the default; references, functions, types, and cycles checked. Each client gets its device's
   resolved theme (both palettes) in `daemon.state` and caches it for offline start; the app picks the palette for the
@@ -2377,9 +2379,11 @@ glass behind them. The apps draw no system alerts: every question is a `PitonDia
 ⌘W").
 
 Fonts (Settings > Theme): a text font and a code font, each the system font or any family available to the app,
-scaled with Dynamic Type; they apply over any theme. Each is set through the host (`config.client.toml`, for every
-device or per device section, the value for this device cached for offline start) or kept on this device only; a theme
-names families in order of preference, and a family a device lacks falls through to the next, then the system font. The Mac lists its installed fonts. On the phone, fonts the user owns
+scaled with Dynamic Type; they apply over any theme, with the text size they derive from. Each is set through the host
+(`config.client.toml`, for every device or per device section, cached in the resolved theme for offline start). The
+host keeps only the family's name; the font itself is each device's own, and Settings says when this device lacks the
+one its section names. A theme names families in order of preference, and a family a device lacks falls through to the
+next, then the system font. The Mac lists its installed fonts. On iPhone and iPad, fonts the user owns
 (a paid one like Berkeley Mono can't be bundled) are imported from .otf/.ttf files: copied into the app's Application
 Support and registered for the process at launch. Fonts installed system-wide through configuration-profile apps need
 the "Use Installed Fonts" entitlement, which the app doesn't have.
@@ -2471,14 +2475,16 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
   default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
   checks every path and kind).
-- **Who owns a chord** (`ClientDevice.owner(of:)`): the system's (⌘Tab, ⌘Space, screenshots, ⌃ + arrows on the Mac)
-  reach no app, so a binding on one isn't bound. The standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
+- **Who owns a chord** (`ClientDevice.owner(of:)`): on the Mac no chord is the system's. A shortcut macOS or another
+  app holds (⌘Tab, Spotlight, screenshots, Mission Control, a launcher's hotkey) never reaches the app, so the
+  recorder can't catch it; a key that reaches the recorder is free, whatever macOS's defaults are, and is saved. The
+  standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
   the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
   sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
   removing it gives the key back. Open Gates' default, ⇧⌘G, takes Find Previous (Piton has no Find). The window's
   own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
-  iOS, where the window's shortcuts are registered with the system, text editing's keys stay the system's. Shortcuts
-  the user defined in System Settings aren't read.
+  iOS, where the window's shortcuts are registered with the system, ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and text
+  editing's keys stay the system's, so a binding on one isn't bound. System Settings' shortcuts aren't read.
 - **Command palette** (⌘P; a toolbar button on iOS): a picker over what can run on the focus path it was opened
   from, each action a row with every shortcut it has there as keycaps; ↩ (`command_palette.run_command`) runs it.
 - **Pickers** (`PitonPicker`, its state `PickerModel` in PitonKit): a search field over sectioned two-line rows,
@@ -2494,6 +2500,14 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   goes back a step (a step keeps its own query and selection), else closes; ⌘W closes. The topmost picker registers
   with the window's `ActionHandler`, which gives it keys before the modal stack, while it's the topmost modal; on iOS
   its chords are hidden shortcuts, a key whose action gives it back only while that action can run.
+  Every picker and searchable menu searches the same way (`FuzzyMatch`): the query is split into words at whitespace,
+  and a row matches when each word matches its title or one of its keywords (a session's project, checkout, and
+  reference; a menu entry's second line and description), in any order: `piton setti` finds "Settings layout" in the
+  project Piton. A word matches a text that has its characters in order, and counts where it scores best. The score
+  is nucleo's (the matcher Zed's pickers use): points for each character, more at word starts and in runs, fewer for
+  gaps, so scattered letters rank low. Rows with the higher total come first, then those with more words in the title,
+  then the list's order. A picker highlights each word at its best match among the title and the keywords the subtitle
+  shows.
 - **Modals close with Esc and ⌘W,** every one: the palette, pickers (new session), sheets, the window's dialog
   (`ActionHandler.dialog`: the trust question, a new worker's protected files, Clear Context, Stop Session, Rename,
   Delete Session, Delete Worker, Refresh Credentials, a failure), a sheet's own dialog (the project History's delete
@@ -2571,7 +2585,7 @@ Four stores, each with one job; every value has exactly one home.
 | --- | --- | --- | --- |
 | Config files | `.piton/` and `.agents/` in the repository and its parent folders; the global tier `$XDG_CONFIG_HOME/piton/` | what you decide, preferences included; travels through dotfiles and repositories | the user; the daemon for app edits to the global files and for approved protected writes |
 | State database | `~/.local/state/piton/piton.db` | facts about this host and what happened on it: `host_id`, the user's trust decision per repository, sessions and their drafts, recent projects. No preferences | the daemon |
-| Client storage | each app's container | hosts it connects to, a device's own preference values, imported fonts, log capture, unsent work | that app |
+| Client storage | each app's container | hosts it connects to, cached host values for offline start, imported fonts, log capture, unsent work | that app |
 | Memory | the daemon | live pis, session views, temporary switches, pending protected writes | the daemon |
 
 Piton never touches pi's own files (`<agent-dir>`: settings, auth, sessions, trust), except to write a change to one
@@ -2753,8 +2767,8 @@ file or placement rules involved.
 - **Shared unless Local, or by device.** Each host preference has one Local checkbox where its file has a local one. Unchecked, a host
   preference lives in `config.host.toml` (every host through dotfiles); checked, in `config.host.local.toml` (this
   host). A client preference has a scope instead: a device section of `config.client.toml` (every device, every Mac,
-  iPhone and iPad, every iPhone, every iPad; each client gets its device's value and caches it for offline start), or
-  only this device, in that app. A client choice a client can't honor (a font it lacks) falls back there only.
+  iPhone and iPad, every iPhone, every iPad; each client gets its device's value and caches it for offline start). A
+  client choice a client can't honor (a font it lacks) falls back there only.
 - **The apps' settings list** (`daemon.state` `settings`) shows global config keys, each with `key` as written in its
   file, `scope` (`host`, `client`, or `project` for the global `config.toml`), its `location` (the file of the pair
   that sets it; for a client setting, every device section set and the one in effect on the asking device), its type,

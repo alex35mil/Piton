@@ -118,6 +118,23 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(ClientDevice.mac.owner(of: try chord("command+w")) == .standard("Close"))
 }
 
+/// macOS's default shortcuts aren't refused on the Mac: a user who freed ⌃↓ or ⌘Space binds it and it runs. iPhone and
+/// iPad still refuse the system's keys.
+@Test func macBindsWhatMacOSDefaultsUse() throws {
+    let file = [
+        wire([("control+down", .action("app.start_session")), ("command+space", .action("app.switch_session"))])
+    ]
+    let mac = Keymap(file: file, device: .mac)
+    #expect(mac.resolve(try seq("control+down"), on: window) == .action(.startSession))
+    #expect(mac.resolve(try seq("command+space"), on: window) == .action(.switchSession))
+    let iphone = Keymap(file: file, device: .iphone)
+    #expect(iphone.resolve(try seq("command+space"), on: window) == .unbound)
+    #expect(
+        iphone.resolved(on: window).contains {
+            $0.binding.sequence == (try? seq("command+space")) && $0.issues == [.systemKey]
+        })
+}
+
 @Test func theDaemonsBlocksDecode() throws {
     let url = try #require(Bundle.module.url(forResource: "daemon.json", withExtension: nil, subdirectory: "Fixtures"))
     let message = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: url))
@@ -381,10 +398,15 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         others(keymap.check(try seq("command+p"), for: .startSession, in: .app, scope: .allDevices))
             == [.openCommandPalette])
-    // ⌘E is a standard command's on the Mac only: a binding may take it over there too. ⌘Space is the system's.
+    // ⌘E is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
+    // the Mac (a key that reaches the recorder is free); ⌘Space and ⌃↓ are still the system's on iPhone and iPad.
     #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, scope: .allDevices) == .ok)
     #expect(
-        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .allDevices) == .systemKey(.mac))
+        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .device(.mac)) == .ok)
+    #expect(keymap.check(try seq("control+down"), for: .startSession, in: .app, scope: .device(.mac)) == .ok)
+    #expect(
+        keymap.check(try seq("command+space"), for: .startSession, in: .app, scope: .allDevices)
+            == .systemKey(.iphone))
     // Text editing's keys stay the system's on iOS.
     #expect(
         keymap.check(try seq("command+c"), for: .startSession, in: .app, scope: .device(.iphone))
@@ -479,9 +501,66 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 
 @Test func fuzzyMatchingRanksWordStartsAndRuns() {
     let titles = ["Previous Session", "Stop Session", "New Session", "Next Session"]
-    #expect(FuzzyMatch.score("xyz", in: "New Session") == nil)
+    #expect(FuzzyMatch("xyz", title: "New Session") == nil)
     #expect(FuzzyMatch.rank(titles, query: "ns", title: { $0 }).first == "New Session")
     #expect(FuzzyMatch.rank(titles, query: "session", title: { $0 }) == titles)
+    #expect(FuzzyMatch.rank(titles, query: " ", title: { $0 }) == titles, "no words: every title")
+}
+
+/// Each word matches the title or a keyword, in any order; one that matches nothing excludes the row.
+@Test func fuzzyMatchingTakesEachWordInTheTitleOrAKeyword() {
+    let title = "Settings layout"
+    let keywords = ["Piton", "#696"]
+    for query in ["piton setti", "setti piton", " piton  696 ", "piton", "layout settings"] {
+        #expect(FuzzyMatch(query, title: title, keywords: keywords) != nil, "\(query)")
+    }
+    #expect(FuzzyMatch("piton zzz", title: title, keywords: keywords) == nil)
+    #expect(FuzzyMatch("pitonsetti", title: title, keywords: keywords) == nil, "one word stays in one text")
+    #expect(FuzzyMatch("pitonsetti", title: title, keywords: ["Piton Settings"]) != nil, "a word can skip a space")
+}
+
+/// Between equal scores, more words in the title rank first; then ties keep the list's order.
+@Test func fuzzyMatchingRanksTheTitleFirstBetweenEquals() {
+    let rows: [(title: String, keywords: [String])] = [
+        ("Alpha", ["Piton", "Settings"]),
+        ("Settings", ["Piton"]),
+        ("Piton settings", []),
+        ("Piton", ["Settings"]),
+    ]
+    func ranked(_ query: String) -> [String] {
+        FuzzyMatch.rank(rows, query: query, title: \.title, keywords: \.keywords).map(\.title)
+    }
+    #expect(ranked("piton") == ["Piton settings", "Piton", "Alpha", "Settings"])
+    #expect(ranked("piton settings") == ["Piton settings", "Settings", "Piton", "Alpha"])
+}
+
+/// Letters scattered over a title rank below real matches, whichever field those are in, and are still found.
+@Test func fuzzyMatchingRanksScatteredLettersLast() {
+    let rows: [(title: String, project: String)] = [
+        ("Recover sessions stuck on Claude Code relay errors (image-only prompts, cache_control limit)", "Piton"),
+        ("Invalid Config Errors Spreading Across App", "Piton"),
+        ("Diagnosing odd server browser timeout", "vpn"),
+        ("Diagnose Google\u{2019}s Regional Detection Leaks", "vpn"),
+    ]
+    let ranked = FuzzyMatch.rank(rows, query: "vpn goo", title: \.title, keywords: { [$0.project] }).map(\.title)
+    #expect(ranked.prefix(2) == [rows[3].title, rows[2].title])
+    #expect(ranked.contains(rows[1].title))
+    #expect(
+        FuzzyMatch.rank(
+            [("the odd old lamp", []), ("Other", ["tool"])], query: "tool", title: { $0.0 }, keywords: { $0.1 }
+        ).map(\.0) == ["Other", "the odd old lamp"])
+}
+
+/// Consecutive letters beat gaps, short gaps beat long ones, and word starts beat the middle of a word.
+@Test func fuzzyMatchingScoresRunsGapsAndWordStarts() {
+    func ranked(_ query: String, _ titles: [String]) -> [String] {
+        FuzzyMatch.rank(titles, query: query, title: { $0 })
+    }
+    #expect(ranked("abc", ["axxxbxxxc", "axbxc", "abc"]) == ["abc", "axbxc", "axxxbxxxc"])
+    #expect(
+        ranked("log", ["catalog", "changeLog", "change-log", "change log"]).reversed() == [
+            "catalog", "changeLog", "change-log", "change log",
+        ])
 }
 
 @Test func theCacheKeepsTheHostsBlocks() throws {

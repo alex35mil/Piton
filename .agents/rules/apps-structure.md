@@ -26,7 +26,37 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     view, `InspectorFrame` every kind shares, and each kind's content), `Chats/` (a chat's sidebar row and its
     parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
+  - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
+    platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),
+    `ConversationListController` (the list's rows, heights, and place, over either platform's view through
+    `ConversationListView`), `ConversationRows` (a session's rows and what's kept for them), `PartViews` (a row's views
+    of one kind, by part), `RowContext` (the rows' own state), `RowNode` (a row as a tree of
+    parts), `RowBuilder` (the dispatch from a row to its tree, and parts several kinds share) with one extension file
+    per kind of row (`MessageRows`, `ToolRows`, `HistoryRows`, `TailRows`), `RowPlacer` (placing a tree at a width),
+    `TextMeasurer`, `RowLayout`, `RowStyle` (the theme's fonts and colors for rows), `RowSurface` and `RowMeasures`
+    (the theme's shapes and the badges', banners', image strips', and buttons' measurements), and `Symbols`. `macOS/`
+    holds the AppKit list and row views (`ConversationTable`, `MessageRowView`, `RowTextView`, `RowLineView`,
+    `RowControls`); `iOS/` the UIKit ones (`ConversationCollection` with its `RowStackLayout`, and the same row views by
+    the same names). A type both platforms have under one name keeps its name in both files, which take the platform
+    as a suffix (`MessageRowView.macOS.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
+    of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
+    `RowNode`, `RowPlacer`, and each platform's row view.
   - `Shared/`: views several features use that aren't components.
+- **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says
+  it.
+  - **SwiftUI is the default.** Screens and the component library (`Components/`) are SwiftUI.
+  - **A component backed by an AppKit/UIKit view** keeps that view in the component's own file, beside the SwiftUI
+    form that wraps it (`SpinnerView` in `Spinner.swift`, `TextKitView` in `TextView.swift`).
+  - **A feature drawn in AppKit/UIKit** keeps its views in its feature folder: what both platforms share at its root,
+    AppKit-only code in `macOS/`, UIKit-only code in `iOS/` (named by the OS, as `#if os(...)` and the app targets
+    are). One SwiftUI file at the folder's edge hosts it
+    (`NSViewRepresentable`, `UIViewRepresentable`); nothing else in the folder is SwiftUI. Today that's the
+    conversation history (`Session/ConversationList/`). It reuses the components' AppKit/UIKit views (the spinner, the
+    text view, code blocks); views only it uses stay in the folder.
+  - **Names say what a thing is, never its framework.** An AppKit/UIKit view takes the `View` suffix (`SpinnerView`,
+    `RowLineView`) or its role (`CopyButton`). `Piton…` names a component of the design system. `Platform…` is only for
+    type aliases that stand for the OS's type in shared code (`PlatformColor` is `NSColor` on the Mac, `UIColor` on
+    iOS).
 - **Mermaid** and **ElkSwift** (`apps/packages/Mermaid/`, `apps/packages/ElkSwift/`): vendored code, each with its
   `LICENSE` and `NOTICES.md` shipped as resources. Mermaid (beautiful-mermaid-swift) is owned: change it as needed,
   mark each change with a `Piton:` comment, and list it in its `NOTICES.md`; its public surface is only `MermaidDiagram`,
