@@ -165,7 +165,7 @@ struct NewSessionView: View {
             selection: Binding(get: { prompt.session.checkout }, set: { retarget($0) }),
             options: [(CheckoutChoice.newWorker, "New worker"), (.source, "Source")]
                 + workers.map { (CheckoutChoice.worker($0.name), $0.name) },
-            icon: .system("arrow.triangle.branch"), opening: actions.promptRequests.checkout)
+            look: .prompt(role: nil), icon: .system("arrow.triangle.branch"), opening: actions.promptRequests.checkout)
     }
 
     /// Sandbox or host; host in the warning color, the one control that isn't neutral: it's a choice to notice.
@@ -179,8 +179,9 @@ struct NewSessionView: View {
                     apply(session)
                 }),
             options: [(SessionRuntime.sandbox, "Sandbox"), (.host, "Host")],
+            look: .prompt(role: prompt.session.runtime == .sandbox ? nil : .warning),
             icon: .system(prompt.session.runtime == .sandbox ? "lock.shield" : "exclamationmark.shield"),
-            role: prompt.session.runtime == .sandbox ? nil : .warning, opening: actions.promptRequests.runtime)
+            opening: actions.promptRequests.runtime)
     }
 
     private func retarget(_ checkout: CheckoutChoice) {

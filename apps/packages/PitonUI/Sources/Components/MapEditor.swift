@@ -14,7 +14,7 @@ struct MapEditorRow<Scope: View>: Identifiable {
     let value: String
     var notes: [SettingNote] = []
     var muted = false
-    var scope: (() -> Scope)?
+    var scope: SettingRowScope<Scope>?
     /// The key renamed; whether it took effect.
     let rename: (String) async -> Bool
     let setValue: (String) -> Void
@@ -40,15 +40,15 @@ struct PitonMapEditor<Scope: View>: View {
             title, description: description,
             rows: rows.map { row in
                 EditorRow(
-                    id: row.id, text: row.key, notes: row.notes, muted: row.muted,
-                    controls: { select(Binding(get: { row.value }, set: { row.setValue($0) })) }, scope: row.scope,
+                    id: row.id, text: row.key, value: title(row.value), notes: row.notes, muted: row.muted,
+                    selects: [select(Binding(get: { row.value }, set: { row.setValue($0) }))], scope: row.scope,
                     rename: row.rename, remove: row.remove)
             },
             add: .draft(
                 placeholder: placeholder,
-                controls: {
+                selects: [
                     select(Binding(get: { draftValue ?? values.first?.name ?? "" }, set: { draftValue = $0 }))
-                },
+                ],
                 commit: { key in
                     add(key, draftValue ?? values.first?.name ?? "")
                     draftValue = nil
@@ -57,10 +57,14 @@ struct PitonMapEditor<Scope: View>: View {
             scoped: scoped)
     }
 
-    private func select(_ value: Binding<String>) -> some View {
-        PitonSelect(
+    private func title(_ value: String) -> String {
+        values.first { $0.name == value }?.title ?? value
+    }
+
+    private func select(_ value: Binding<String>) -> SettingSelect {
+        SettingSelect(
             selection: value,
-            options: .given(values.map { SelectOption(value: $0.name, title: $0.title, description: $0.description) }),
-            label: .text(values.first { $0.name == value.wrappedValue }?.title ?? value.wrappedValue))
+            options: values.map { SelectOption(value: $0.name, title: $0.title, description: $0.description) },
+            label: title(value.wrappedValue))
     }
 }

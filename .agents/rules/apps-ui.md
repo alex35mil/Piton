@@ -12,7 +12,7 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
   tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, toggles, segmented controls,
   filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), badges, keycaps, shortcut fields
-  (`PitonShortcutField`), settings pages (`PitonPage`, with `pinned` for a view of the content that stays in sight once scrolled past), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
+  (`PitonShortcutField`), settings pages (`PitonPage`, with an accessory in its head that stays while it scrolls; a long section pushes pages, never jumps within one), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), list and map editors (`PitonListEditor`, `PitonMapEditor`: entries on a nested
   panel, each row's own scope), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
   (`PitonColorWell`: a hex field and a swatch that opens the system's color picker), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
@@ -20,6 +20,12 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,
   spacing, corners, and borders come from the theme (`@Environment(\.theme)`), never literals. Surfaces are levels
   (`SurfaceLevel`: base, raised, overlay): a view draws one step above the `surfaceLevel` it sits on.
+- **A settings row says what kind of control it has; it never lays itself out for the phone.** `PitonSettingRow` draws
+  both widths from its `SettingTrailing`: `.control` only for what fits a phone's row (a toggle, a button),
+  `.select` for one of a few values (`SettingSelect`: a dropdown, or on the phone the value and a page of options),
+  `.wide` with a short value for anything wider (a stepper, a segmented control, a field), which a compact row moves to
+  the setting's page. A control that sizes itself reads `settingControlPlace` to take the page's width there. What the
+  setting is doing now is `status`, not the description, which a compact row doesn't show.
 - **No default system chrome in a Piton surface:** no `.borderedProminent`/`.bordered` buttons, system `Menu` or
   `Picker` styles, `List`/`Form` default rows, `.toolbar` items drawn as the system's (Liquid Glass) buttons,
   `.navigationTitle` as a screen's title, `.alert` or `.confirmationDialog`, `ProgressView` spinners (`PitonSpinner`

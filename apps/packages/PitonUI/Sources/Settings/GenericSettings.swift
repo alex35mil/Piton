@@ -7,18 +7,12 @@ import SwiftUI
 struct GenericSettings<Content: View>: View {
     let store: Store
     let section: SettingsSection
-    @Binding var subsection: String?
-    var chips = false
     @ViewBuilder var content: () -> Content
     @Environment(\.theme) private var theme
 
     var body: some View {
         let places = SettingsPlaces(store.daemon?.settings ?? [], section: section, drawn: Self.drawn(section))
-        PitonPage(
-            settingsTitle(section, store), lead: section.lead,
-            anchors: SettingsPage.anchors(section, store: store, connection: .none), selection: $subsection,
-            chips: chips
-        ) {
+        PitonPage(settingsTitle(section, store), lead: section.lead) {
             if let error = store.daemon?.settingsError {
                 PitonBanner(error, role: .danger, systemImage: "exclamationmark.triangle")
                 Text("The host keeps its last good values until the file is fixed.")
@@ -38,7 +32,6 @@ struct GenericSettings<Content: View>: View {
                 .padding(.top, 40)
             }
         }
-        .settingsProblems(store)
     }
 
     /// The keys a section's own views draw, left out of its generic rows.
@@ -61,9 +54,7 @@ struct GenericSubsections: View {
 
     var body: some View {
         ForEach(places.subsections) { subsection in
-            PitonSection(
-                subsection.title, caption: settingsCaption(section, subsection.title, store), anchor: subsection.title
-            ) {
+            PitonSection(subsection.title, caption: settingsCaption(section, subsection.title, store)) {
                 ForEach(subsection.basic) { GenericSettingRow(store: store, setting: $0) }
             } advanced: {
                 ForEach(subsection.advanced) { GenericSettingRow(store: store, setting: $0) }
@@ -79,25 +70,26 @@ struct GenericSettingRow: View {
     let store: Store
     let setting: Setting
     @State private var saving = false
-    @Environment(\.theme) private var theme
 
     var body: some View {
         switch (setting.editable, setting.valueType) {
         case (true, .bool):
             PitonSettingRow(setting, store: store, trailing: .control(toggle))
         case (true, .choice(let options)):
-            PitonSettingRow(setting, store: store, trailing: .control(select(options)))
-        case (true, .integer(let min, let max, let step, let unit)):
-            PitonSettingRow(
-                setting, store: store, trailing: .control(stepper(min: min, max: max, step: step, unit: unit)))
-        case (true, .text), (true, .duration):
-            VStack(alignment: .leading, spacing: 0) {
-                PitonSettingRow(setting, store: store, trailing: .control(EmptyView()))
-                TextSettingField(
-                    text: setting.valueType.text(setting.value), parse: setting.valueType.parse(_:), save: save(_:)
-                )
-                .padding([.horizontal, .bottom], theme.space.m)
+            PitonSettingRow<EmptyView, SettingReachMenu>(setting, store: store, trailing: .select(select(options)))
+        case (true, .integer(let min, _, _, _)):
+            if let amount = setting.valueType.amount {
+                PitonSettingRow(
+                    setting, store: store,
+                    trailing: .number(setting.title, value: number(unset: min), amount: amount))
             }
+        case (true, .text), (true, .duration):
+            let text = setting.valueType.text(setting.value)
+            PitonSettingRow(
+                setting, store: store,
+                trailing: .wide(
+                    TextSettingField(text: text, parse: setting.valueType.parse(_:), save: save(_:)),
+                    value: .text(text.isEmpty ? "Default" : text)))
         case (true, .textList), (true, .choiceList), (true, .map):
             SettingEditor(store: store, setting: setting)
         // A setting with a control of its own elsewhere (the session's widgets, a theme customization), or read only:
@@ -115,32 +107,27 @@ struct GenericSettingRow: View {
             .disabled(saving)
     }
 
-    /// A whole number within its range; unset, it starts from the range's start. Each step is saved.
-    private func stepper(min: Int, max: Int, step: Int, unit: String?) -> some View {
-        PitonStepper(
-            setting.title,
-            value: Binding(
-                get: {
-                    switch setting.value {
-                    case .integer(let value): Int(value)
-                    case .null, .bool, .number, .string, .array, .object: min
-                    }
-                },
-                set: { save(.integer(Int64($0))) }),
-            in: min...max, step: step, unit: unit
-        )
-        .disabled(saving)
+    /// The whole number set, or `unset`. Each step is saved, and quick ones add up, so its control stays enabled while
+    /// one is being saved.
+    private func number(unset: Int) -> Binding<Int> {
+        Binding(
+            get: {
+                switch setting.value {
+                case .integer(let value): Int(value)
+                case .null, .bool, .number, .string, .array, .object: unset
+                }
+            },
+            set: { save(.integer(Int64($0))) })
     }
 
-    private func select(_ options: [SettingChoice]) -> some View {
+    private func select(_ options: [SettingChoice]) -> SettingSelect {
         let value = setting.value.string ?? ""
-        return PitonSelect(
+        return SettingSelect(
             selection: Binding(get: { value }, set: { save(.string($0)) }),
-            options: .given(
-                options.map { SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description) }),
-            label: .text(value.capitalized)
-        )
-        .disabled(saving)
+            options: options.map {
+                SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description)
+            },
+            label: value.capitalized, isEnabled: !saving)
     }
 
     private func save(_ value: JSON) {
@@ -159,15 +146,25 @@ struct TextSettingField: View {
     let save: (JSON) -> Void
     @State private var draft = ""
     @Environment(\.theme) private var theme
+    @Environment(\.settingControlPlace) private var place
+
+    /// Room for a path or a command beside the title on a row; the page's width on a setting's page.
+    private var width: CGFloat? {
+        switch place {
+        case .row: 280
+        case .page: nil
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: theme.space.s) {
+        HStack(spacing: theme.space.s) {
             PitonTextField("Default", text: $draft, axis: .vertical, lines: 1...8, mono: true)
                 .onSubmit(commit)
             Button("Save", action: commit)
                 .buttonStyle(PitonButton(.outline, size: .s))
                 .disabled(draft == text || parse(draft) == nil)
         }
+        .frame(width: width)
         .onAppear { draft = text }
         .onChange(of: text) { _, new in draft = new }
     }

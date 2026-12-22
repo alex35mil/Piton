@@ -26,7 +26,8 @@
             let rows = (1...count).map { SelectOption(value: $0, title: "Choice \($0)") }
             func select(opening: Int, inset: CGFloat) -> some View {
                 PitonSelect(
-                    selection: .constant(1), options: .given(rows), label: .text("Choice 1"), opening: opening
+                    selection: .constant(1), options: .given(rows), label: .text("Choice 1"),
+                    look: .prompt(role: nil), opening: opening
                 )
                 .padding(.leading, inset)
                 .frame(width: 600, height: 500, alignment: .bottomLeading)

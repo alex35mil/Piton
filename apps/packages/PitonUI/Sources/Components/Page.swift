@@ -7,111 +7,75 @@ enum PageTitlePlace {
     case page, navigationBar
 }
 
+/// Where a page is in its navigation stack: a pushed one has a way back.
+enum PagePlace {
+    case root, pushed
+}
+
 extension EnvironmentValues {
     /// Where the pages below put their titles.
     @Entry var pageTitlePlace = PageTitlePlace.page
+    @Entry var pagePlace = PagePlace.root
+    /// A problem the pages below show over their content, whichever of them is pushed.
+    @Entry var pageProblem: PageProblem?
 }
 
-/// One subsection a page can scroll to: its id (the section's `pageAnchor`) and its title, for a sidebar's rows or the
-/// page's chips.
-struct PageAnchor: Hashable, Identifiable {
-    let id: String
-    let title: String
+/// Something that went wrong, as a banner over a page until it's dismissed.
+struct PageProblem {
+    let message: String
+    let dismiss: () -> Void
 }
 
-/// A settings page: a head Piton draws (its title, an optional lead, optionally the subsections as chips that jump to
-/// each, and an optional accessory under them that stays while the page scrolls: a search and its filters), over a
-/// scrolling column of sections on the base surface. The head gains a hairline once content scrolls
-/// under it. `selection` names a subsection to scroll to; as the reader scrolls, the page sets it to the subsection at
-/// the top, so a sidebar highlights where the reader is. On iOS the navigation bar keeps only its back button: the page
-/// draws its own title.
+/// A settings page: a head Piton draws (its title, an optional lead, and an optional accessory under them that stays
+/// while the page scrolls: a search and its filters, a switch), over a scrolling column of sections on the base surface.
+/// The head gains a hairline once content scrolls under it. On iOS the navigation bar keeps only its back button: the
+/// page draws its own title. The Mac's window has no bar, so a pushed page (`pushedPage`) draws its back button beside
+/// its title. On a compact width, the page's settings rows take the compact layout (`SettingRowLayout`).
 struct PitonPage<Content: View, Accessory: View>: View {
     let title: String
     var lead: String?
-    var anchors: [PageAnchor]
-    var selection: Binding<String?>?
-    var chips: Bool
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var content: () -> Content
     @State private var scrolled = false
-    /// Where the content's pin marker (`pagePin`) is, in the page's scroll space: `pinned` shows under the head once
-    /// it's above the page's top.
-    @State private var pinTop: CGFloat?
-    /// What stays in sight once the content scrolls past its place (`pagePin` marks the place).
-    var pinned: AnyView?
-    /// A scroll the page was asked for, while it runs: the subsections it passes aren't the reader's.
-    @State private var requested: String?
-    /// The last subsection the page reported from scrolling, so reporting it doesn't scroll back to it.
-    @State private var reported: String?
     @Environment(\.theme) private var theme
     @Environment(\.pageTitlePlace) private var titlePlace
+    @Environment(\.pagePlace) private var place
+    @Environment(\.pageProblem) private var problem
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.dismiss) private var dismiss
 
     init(
-        _ title: String, lead: String? = nil, anchors: [PageAnchor] = [], selection: Binding<String?>? = nil,
-        chips: Bool = false, @ViewBuilder accessory: @escaping () -> Accessory,
+        _ title: String, lead: String? = nil, @ViewBuilder accessory: @escaping () -> Accessory,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.lead = lead
-        self.anchors = anchors
-        self.selection = selection
-        self.chips = chips
         self.accessory = accessory
         self.content = content
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                head(proxy)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: theme.space.xl) {
-                        content()
-                    }
-                    .frame(maxWidth: Self.maxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, theme.space.xl)
-                    .padding(.top, theme.space.s)
-                    .padding(.bottom, theme.space.xxl)
-                    .environment(\.surfaceLevel, .base)
+        VStack(spacing: 0) {
+            head
+            ScrollView {
+                VStack(alignment: .leading, spacing: theme.space.xl) {
+                    content()
                 }
-                .coordinateSpace(.named(PageSpace.name))
-                .onPreferenceChange(PagePinKey.self) { pinTop = $0 }
-                // Once the pin's place has scrolled above the page's top, `pinned` stays there, over the content.
-                .overlay(alignment: .top) {
-                    if let pinned, let pinTop, pinTop < 0 {
-                        VStack(spacing: 0) {
-                            pinned
-                                .frame(maxWidth: Self.maxWidth, alignment: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, theme.space.xl)
-                                .padding(.vertical, theme.space.s)
-                                .background(theme.surface(.base))
-                            PitonDivider()
-                        }
-                    }
-                }
-                // A field's keyboard goes as the page scrolls (Return in a field also ends editing): with no keyboard key
-                // to hide it, an iPhone's would stay up.
-                .scrollDismissesKeyboard(.interactively)
-                .onScrollGeometryChange(for: Bool.self) {
-                    $0.contentOffset.y + $0.contentInsets.top > 1
-                } action: {
-                    scrolled = $1
-                }
-                .onPreferenceChange(AnchorOffsets.self) { offsets in
-                    guard requested == nil, let selection else { return }
-                    // The last subsection whose top has reached the page's top (a little slack), else the first.
-                    let top =
-                        anchors.last { (offsets[$0.id] ?? .infinity) <= Self.slack }?.id ?? anchors.first?.id
-                    guard let top, top != selection.wrappedValue else { return }
-                    reported = top
-                    selection.wrappedValue = top
-                }
+                .frame(maxWidth: Self.maxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, theme.space.xl)
+                .padding(.top, theme.space.s)
+                .padding(.bottom, theme.space.xxl)
+                .environment(\.surfaceLevel, .base)
+                .environment(\.settingRowLayout, SettingRowLayout(width: width))
             }
-            .onChange(of: selection?.wrappedValue) { _, target in
-                guard let target, target != reported else { return }
-                scroll(to: target, proxy)
+            // A field's keyboard goes as the page scrolls (Return in a field also ends editing): with no keyboard key
+            // to hide it, an iPhone's would stay up.
+            .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: Bool.self) {
+                $0.contentOffset.y + $0.contentInsets.top > 1
+            } action: {
+                scrolled = $1
             }
         }
         .background(theme.surface(.base).ignoresSafeArea())
@@ -122,9 +86,17 @@ struct PitonPage<Content: View, Accessory: View>: View {
             // The window has no title bar: the head's top row takes its place, under the traffic lights.
             .ignoresSafeArea(.container, edges: .top)
         #endif
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let problem {
+                PitonBanner(problem.message, role: .danger, dismiss: problem.dismiss)
+                    .padding(.horizontal, theme.space.l)
+                    .padding(.vertical, theme.space.s)
+                    .background(theme.base)
+            }
+        }
     }
 
-    private func head(_ proxy: ScrollViewProxy) -> some View {
+    private var head: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: theme.space.xs) {
                 #if os(macOS)
@@ -133,7 +105,11 @@ struct PitonPage<Content: View, Accessory: View>: View {
                         // At the row's foot, so the lead under it reads with it.
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
-                            HStack(spacing: 0) {
+                            HStack(spacing: theme.space.s) {
+                                switch place {
+                                case .root: EmptyView()
+                                case .pushed: back
+                                }
                                 titleText
                                 Spacer(minLength: 0)
                             }
@@ -150,21 +126,6 @@ struct PitonPage<Content: View, Accessory: View>: View {
                         .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                if chips, anchors.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: theme.space.xs) {
-                            ForEach(anchors) { anchor in
-                                Button(anchor.title) {
-                                    reported = nil
-                                    selection?.wrappedValue = anchor.id
-                                    scroll(to: anchor.id, proxy)
-                                }
-                                .buttonStyle(PitonButton(.outline, role: .quiet, size: .s))
-                            }
-                        }
-                    }
-                    .padding(.top, theme.space.xs)
                 }
                 if Accessory.self != EmptyView.self {
                     accessory()
@@ -183,6 +144,22 @@ struct PitonPage<Content: View, Accessory: View>: View {
         .background(theme.surface(.base))
     }
 
+    private var back: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: theme.typography.points(.settings(.text)), weight: .semibold))
+                .foregroundStyle(theme.secondary)
+                // The title's height, and room to hit.
+                .padding(.trailing, theme.space.xs)
+                .frame(minHeight: theme.typography.points(.settings(.title)) * 1.25)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back")
+    }
+
     /// The navigation bar's title: the page's where the bar carries it, else none (the page draws its own).
     private var navigationTitle: String {
         switch titlePlace {
@@ -198,91 +175,23 @@ struct PitonPage<Content: View, Accessory: View>: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func scroll(to id: String, _ proxy: ScrollViewProxy) {
-        requested = id
-        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .top) }
-        Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            requested = nil
-            reported = id
-        }
-    }
-
     /// Wide enough for a label and its control side by side, never a line too long to read.
     private static var maxWidth: CGFloat { 720 }
-    /// How far below the page's top a subsection still counts as reached: its header's padding.
-    private static var slack: CGFloat { 24 }
 }
 
 extension PitonPage where Accessory == EmptyView {
-    init(
-        _ title: String, lead: String? = nil, anchors: [PageAnchor] = [], selection: Binding<String?>? = nil,
-        chips: Bool = false, @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.init(
-            title, lead: lead, anchors: anchors, selection: selection, chips: chips, accessory: { EmptyView() },
-            content: content)
-    }
-}
-
-/// The page's scroll space: anchored sections report their top in it.
-enum PageSpace {
-    static let name = "piton.page"
-}
-
-/// The top of the content's pin marker (`pagePin`), in the page's scroll space.
-private struct PagePinKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
-
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        value = value ?? nextValue()
-    }
-}
-
-extension PitonPage {
-    /// The same page, with `view` staying in sight under its head once the content scrolls past the view marked
-    /// `pagePin()` (the same view, drawn in its place in the content).
-    func pinned(_ view: some View) -> PitonPage {
-        var page = self
-        page.pinned = AnyView(view)
-        return page
-    }
-}
-
-/// Each anchored section's top in the page's scroll space.
-struct AnchorOffsets: PreferenceKey {
-    static let defaultValue: [String: CGFloat] = [:]
-
-    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
-        value.merge(nextValue()) { $1 }
+    init(_ title: String, lead: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title, lead: lead, accessory: { EmptyView() }, content: content)
     }
 }
 
 extension View {
-    /// This view's place in a page's content is where the page's `pinned` view stays in sight from, once scrolled past
-    /// (one per page).
-    func pagePin() -> some View {
-        background {
-            GeometryReader { geometry in
-                Color.clear.preference(key: PagePinKey.self, value: geometry.frame(in: .named(PageSpace.name)).minY)
-            }
-        }
-    }
-
-    /// This view is the page's subsection `id`: the page scrolls to it, and reports it once its top reaches the page's
-    /// top.
-    @ViewBuilder func pageAnchor(_ id: String?) -> some View {
-        if let id {
-            self
-                .id(id)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(
-                            key: AnchorOffsets.self, value: [id: geometry.frame(in: .named(PageSpace.name)).minY])
-                    }
-                }
-        } else {
-            self
-        }
+    /// This page is pushed on a navigation stack: on the Mac it draws its own way back, in place of the system's button,
+    /// which would sit in a title bar the window doesn't have.
+    func pushedPage() -> some View {
+        environment(\.pagePlace, .pushed)
+            #if os(macOS)
+                .navigationBarBackButtonHidden()
+            #endif
     }
 }

@@ -518,7 +518,7 @@
         "title": "Theme",
         "subsections": [
           {
-            "title": "Colors",
+            "title": "Appearance",
             "caption": "config.client.toml › [appearance]"
           },
           {
@@ -924,8 +924,8 @@
             "color.success.fill": "#4DE08F",
             "color.success.on-fill": "#0B0C0E",
             "color.surface.base": "#0B0C0E",
-            "color.surface.overlay": "#171A1D",
-            "color.surface.raised": "#111316",
+            "color.surface.overlay": "#1A1D21",
+            "color.surface.raised": "#15181B",
             "color.syntax.attribute": "#E5CC7A",
             "color.syntax.comment": "#A4A4A4",
             "color.syntax.constant": "#E9889B",
@@ -954,10 +954,10 @@
             "field.border.color": "#131518",
             "field.focused.border.color": "#7AE7FFB3",
             "field.placeholder.color": "#FFFFFF87",
-            "field.raised.background": "#08090A",
-            "field.raised.border.color": "#08090A",
-            "keycap.background": "#181A1F",
-            "keycap.border.color": "#181A1F",
+            "field.raised.background": "#202529",
+            "field.raised.border.color": "#202529",
+            "keycap.background": "#333A41",
+            "keycap.border.color": "#333A41",
             "keycap.overlay.background": "#FFFFFF17",
             "keycap.overlay.text.color": "#FFFFFF94",
             "keycap.text.color": "#FFFFFF87",
@@ -979,13 +979,13 @@
             "row.selected.border.color": "#7AE7FF00",
             "row.selected.indicator.color": "#7AE7FF",
             "row.selected.text.color": "#FFFFFFEB",
-            "section.border.color": "#111316",
+            "section.border.color": "#15181B",
             "segmented.background": "#0B0C0E",
-            "segmented.selected.background": "#171A1D",
+            "segmented.selected.background": "#1A1D21",
             "segmented.selected.text.color": "#FFFFFFEB",
-            "tile.background": "#141619",
-            "tile.nested.background": "#0E1012",
-            "tile.selected.background": "#1D2025",
+            "tile.background": "#17191D",
+            "tile.nested.background": "#101215",
+            "tile.selected.background": "#23262D",
             "tile.selected.indicator.color": "#7AE7FF",
             "toggle.knob.color": "#FFFFFF",
             "toggle.off.background": "#FFFFFF2E",
@@ -1057,7 +1057,10 @@
           "summary": "Headlines: a dialog's title.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1069,7 +1072,10 @@
           "summary": "Callouts: a tool's name, a detail.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1081,7 +1087,10 @@
           "summary": "Footnotes: data, diff lines.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1093,7 +1102,10 @@
           "summary": "Captions: metadata, buttons, output.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1105,7 +1117,10 @@
           "summary": "Small uppercase labels, everywhere: the session list's project headers, a card's place and state, the session's widget titles, a message's sender and time, `TOOL CALLS`, menu sections; and the badges, chips, and small buttons beside them.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1117,7 +1132,10 @@
           "summary": "A session's name on its card in the session list, and a draft card's first line.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1129,7 +1147,10 @@
           "summary": "The session's widgets: their rows' and meters' labels (Window, 5-hour, Weekly). Their values, figures, and notes keep their proportion to it.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1141,7 +1162,10 @@
           "summary": "A message's text in the conversation, its inline code included; its headings and tables keep their proportion to it.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1153,7 +1177,10 @@
           "summary": "Code in the conversation: a message's code blocks and a tool call's diff. A tool's input and output keep their proportion to it.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1165,7 +1192,10 @@
           "summary": "A menu's entries: a select's options, a picker's ⌘K actions, the prompt box's model choices. Their second lines keep their proportion to it.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1177,7 +1207,10 @@
           "summary": "Settings' rows and section list: a setting's title and its control's text. Its descriptions, values, section headers, and the page's title keep their proportion to it.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 6.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1189,7 +1222,10 @@
           "summary": "Extra space between wrapped lines in the session list and conversations.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1201,7 +1237,10 @@
           "summary": "Letter spacing of small uppercase labels.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.1,
+            "unit": "pt"
           }
         },
         {
@@ -1213,7 +1252,10 @@
           "summary": "The spacing unit; the scale below follows it.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1225,7 +1267,10 @@
           "summary": "Extra small spacing.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1237,7 +1282,10 @@
           "summary": "Small spacing.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1249,7 +1297,10 @@
           "summary": "Medium spacing: inside a panel.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1261,7 +1312,10 @@
           "summary": "Large spacing: around a screen's content.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1273,7 +1327,10 @@
           "summary": "Extra large spacing.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1285,7 +1342,10 @@
           "summary": "The largest spacing: onboarding's margins.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1297,7 +1357,10 @@
           "summary": "Hairline width.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1309,7 +1372,10 @@
           "summary": "The colored bar on a panel's leading edge.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1321,7 +1387,10 @@
           "summary": "The canvas grid's cell size.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1333,7 +1402,10 @@
           "summary": "The canvas grid's line width.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1345,7 +1417,10 @@
           "summary": "The side panel beside a session's conversation column, which holds the session's widgets.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 10.0,
+            "unit": "pt"
           }
         },
         {
@@ -1357,7 +1432,10 @@
           "summary": "The narrowest the conversation column gets beside the side panel; narrower, the panel isn't shown.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 10.0,
+            "unit": "pt"
           }
         },
         {
@@ -1369,7 +1447,10 @@
           "summary": "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1381,7 +1462,10 @@
           "summary": "Horizontal padding inside a text button.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1393,7 +1477,10 @@
           "summary": "Vertical padding inside a text button.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1405,7 +1492,10 @@
           "summary": "Letter spacing of a text button's uppercase title.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.1,
+            "unit": "pt"
           }
         },
         {
@@ -1417,7 +1507,10 @@
           "summary": "An icon button's side.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1429,7 +1522,10 @@
           "summary": "The symbol inside an icon button.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1459,7 +1555,10 @@
           "summary": "A control's opacity while pressed.",
           "advanced": true,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.05
           }
         },
         {
@@ -1471,7 +1570,10 @@
           "summary": "A disabled control's opacity.",
           "advanced": true,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.05
           }
         },
         {
@@ -1483,7 +1585,10 @@
           "summary": "Horizontal padding inside a small button.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1495,7 +1600,10 @@
           "summary": "Vertical padding inside a small button.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1507,7 +1615,10 @@
           "summary": "How strongly a role tints a badge's or a banner's background, 0...1.",
           "advanced": true,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01
           }
         },
         {
@@ -1519,7 +1630,10 @@
           "summary": "The focus ring's width.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1531,7 +1645,10 @@
           "summary": "Horizontal padding inside a text field.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1543,7 +1660,10 @@
           "summary": "Vertical padding inside a text field.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1555,7 +1675,10 @@
           "summary": "Horizontal padding inside a keycap.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1567,7 +1690,10 @@
           "summary": "A toggle's width.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1579,7 +1705,10 @@
           "summary": "A toggle's height.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1591,7 +1720,10 @@
           "summary": "Horizontal padding inside a row.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1603,7 +1735,10 @@
           "summary": "Vertical padding inside a row.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1615,7 +1750,10 @@
           "summary": "A row highlight's corners: concentric with its overlay when the gap allows, else half the overlay's.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1627,7 +1765,10 @@
           "summary": "Space between a row's highlight and the edges of its list.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1639,7 +1780,10 @@
           "summary": "The selected row's outline width. 0: none.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1651,7 +1795,10 @@
           "summary": "That bar's width. 0: none.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1663,7 +1810,10 @@
           "summary": "That outline's width. 0: none.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1675,7 +1825,10 @@
           "summary": "That bar's width: the session list's project marker's, so the selected card's bar lines up with it.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 0.5,
+            "unit": "pt"
           }
         },
         {
@@ -1687,7 +1840,10 @@
           "summary": "An overlay's width: the command palette, a picker.",
           "advanced": false,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 10.0,
+            "unit": "pt"
           }
         },
         {
@@ -1699,7 +1855,10 @@
           "summary": "How far a tooltip's shadow spreads.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1711,7 +1870,10 @@
           "summary": "How far down a tooltip's shadow falls.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1723,7 +1885,9 @@
           "summary": "A picker's list is at least this many rows tall, so a short list doesn't jump as it narrows.",
           "advanced": true,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 1.0,
+            "step": 1.0
           }
         },
         {
@@ -1735,7 +1899,10 @@
           "summary": "A picker grows with its rows up to this share of the window's height, its offset from the top included; past it, its list scrolls.",
           "advanced": true,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 0.1,
+            "max": 1.0,
+            "step": 0.05
           }
         },
         {
@@ -1747,7 +1914,9 @@
           "summary": "A menu grows with its entries up to this many; past it, it scrolls.",
           "advanced": false,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 1.0,
+            "step": 1.0
           }
         },
         {
@@ -1759,7 +1928,10 @@
           "summary": "A picker's menu (⌘K, ⇧⌘K) is at least this wide.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 10.0,
+            "unit": "pt"
           }
         },
         {
@@ -1771,7 +1943,10 @@
           "summary": "A picker's menu grows with its widest entry up to this width; past it, entries are cut short.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 10.0,
+            "unit": "pt"
           }
         },
         {
@@ -1783,7 +1958,10 @@
           "summary": "How far below the window's top an overlay sits.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1795,7 +1973,10 @@
           "summary": "Seconds a toast stays before it fades.",
           "advanced": true,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 0.2,
+            "step": 0.2,
+            "unit": "s"
           }
         },
         {
@@ -1807,7 +1988,9 @@
           "summary": "A prompt box's text grows with its lines up to this many; past it, it scrolls.",
           "advanced": false,
           "token_type": {
-            "kind": "number"
+            "kind": "number",
+            "min": 1.0,
+            "step": 1.0
           }
         },
         {
@@ -1819,7 +2002,10 @@
           "summary": "Inside a prompt box: around its images, text, and controls.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1831,7 +2017,10 @@
           "summary": "Between a prompt box's images, its text, and its controls.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1843,7 +2032,10 @@
           "summary": "A prompt box's image thumbnails' side.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1855,7 +2047,10 @@
           "summary": "The height of every control in a prompt box's buttons row: its selects and its buttons alike.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1867,7 +2062,10 @@
           "summary": "The length of a queued message's outline's dashes, and of the gaps between them.",
           "advanced": true,
           "token_type": {
-            "kind": "length"
+            "kind": "length",
+            "min": 0.0,
+            "step": 1.0,
+            "unit": "pt"
           }
         },
         {
@@ -1900,7 +2098,7 @@
           "group": "surfaces_and_text",
           "group_title": "Surfaces and Text",
           "group_colors": true,
-          "summary": "A step up from the base: cards, rows, the composer, buttons. Far enough from it to read without an outline.",
+          "summary": "A step up from the base: settings panels, the prompt box, tool calls, buttons. Far enough from it to read without an outline.",
           "advanced": false,
           "token_type": {
             "kind": "color"
@@ -1912,7 +2110,7 @@
           "group": "surfaces_and_text",
           "group_title": "Surfaces and Text",
           "group_colors": true,
-          "summary": "Another step up: the user's messages, dialogs, the command palette.",
+          "summary": "Another step up: a box inside a panel, the agent's questions; pickers and dialogs by default.",
           "advanced": false,
           "token_type": {
             "kind": "color"
@@ -2948,7 +3146,10 @@
             "value_type": {
               "kind": "token",
               "token_type": {
-                "kind": "length"
+                "kind": "length",
+                "min": 0.0,
+                "step": 1.0,
+                "unit": "pt"
               }
             },
             "applies": {

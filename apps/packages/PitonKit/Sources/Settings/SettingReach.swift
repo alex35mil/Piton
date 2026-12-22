@@ -58,8 +58,12 @@ public struct SettingReach: Equatable, Sendable {
     public let options: [Option]
     /// Other device sections' values, broadest first; empty for a host or project setting.
     public let elsewhere: [Elsewhere]
+    /// Where Reset writes `null`: only where the value in effect here comes from, so a broader one or the default
+    /// applies after it. Nil when no file sets it, or the apps can't change it.
+    public let reset: SettingTarget?
 
     public init(_ setting: Setting, on device: ClientDevice) {
+        reset = setting.editable ? Self.reset(setting.location) : nil
         switch setting.location {
         // Each entry has its own file (`SettingEntries`): the setting as a whole has nothing to move.
         case .entries:
@@ -100,5 +104,46 @@ public struct SettingReach: Equatable, Sendable {
                 }
             }
         }
+    }
+
+    private static func reset(_ location: SettingLocation) -> SettingTarget? {
+        switch location {
+        // Each entry is removed on its own.
+        case .entries: nil
+        // The file isn't named: naming one moves the key there, which with `null` clears both files.
+        case .file(let placement): placement.map { _ in .file(local: nil) }
+        case .devices(_, let section): section.map(SettingTarget.section)
+        }
+    }
+}
+
+/// One removal a reset sends: `settings.set` with `null` for `key` at `target`.
+public struct SettingRemoval: Equatable, Sendable {
+    public let key: String
+    public let target: SettingTarget
+
+    public init(key: String, target: SettingTarget) {
+        self.key = key
+        self.target = target
+    }
+
+    /// What resetting the theme on `device` removes, in order: first the palette choices that apply to this device from
+    /// the theme's own section or a narrower one, since they name the removed theme's palettes; then the theme. A palette
+    /// from a broader section stays: it belongs to the theme that applies next. Empty when there's no theme to reset.
+    public static func theme(_ theme: Setting, palettes: [Setting], on device: ClientDevice) -> [SettingRemoval] {
+        guard let target = SettingReach(theme, on: device).reset, case .section(let section) = target else {
+            return []
+        }
+        let removed = device.sections.drop { $0 != section }
+        let choices = palettes.flatMap { palette -> [SettingRemoval] in
+            switch palette.location {
+            case .file, .entries: []
+            case .devices(let sections, _):
+                removed.filter { sections[$0] != nil }.map {
+                    SettingRemoval(key: palette.key, target: .section($0))
+                }
+            }
+        }
+        return choices + [SettingRemoval(key: theme.key, target: target)]
     }
 }

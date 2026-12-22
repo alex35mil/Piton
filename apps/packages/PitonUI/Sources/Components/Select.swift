@@ -74,6 +74,14 @@ enum SelectLabel: Equatable {
     case loading
 }
 
+/// How a select's control looks, by what it's among: each caller says which.
+enum SelectLook {
+    /// In a prompt box's row, as its other controls (`PromptControl`), in a role's color or neutral.
+    case prompt(role: Role?)
+    /// Among a page's fields and steppers: their surface, a stepper's height.
+    case field
+}
+
 /// Choose one of several values from a control showing the chosen one: Piton's select. Its options open in a
 /// `PitonMenuList` over everything (`WindowMenu`), the one the picker's ⌘K opens: ↑↓ and ↩, Esc
 /// closes. `label` is what the control shows (the chosen option's title, a default's, or a spinner), with an optional leading
@@ -85,7 +93,7 @@ struct PitonSelect<Value: Hashable>: View {
     let label: SelectLabel
     /// What the control leads with.
     var icon: PitonSymbol?
-    var role: Role?
+    let look: SelectLook
     var title: String?
     var open: () -> Void = {}
     /// A key's request to open it: each new value opens it.
@@ -96,14 +104,15 @@ struct PitonSelect<Value: Hashable>: View {
     @Environment(ActionHandler.self) private var actions
 
     init(
-        selection: Binding<Value>, options: SelectOptions<Value>, label: SelectLabel, icon: PitonSymbol? = nil,
-        role: Role? = nil, title: String? = nil, opening: Int = 0, open: @escaping () -> Void = {}
+        selection: Binding<Value>, options: SelectOptions<Value>, label: SelectLabel, look: SelectLook,
+        icon: PitonSymbol? = nil, title: String? = nil, opening: Int = 0,
+        open: @escaping () -> Void = {}
     ) {
         _selection = selection
         self.options = options
         self.label = label
+        self.look = look
         self.icon = icon
-        self.role = role
         self.title = title
         self.opening = opening
         self.open = open
@@ -111,19 +120,18 @@ struct PitonSelect<Value: Hashable>: View {
 
     /// A select over fixed options, showing the chosen one's title.
     init(
-        selection: Binding<Value>, options: [(Value, String)], icon: PitonSymbol? = nil, role: Role? = nil,
+        selection: Binding<Value>, options: [(Value, String)], look: SelectLook, icon: PitonSymbol? = nil,
         opening: Int = 0
     ) {
         let given = options.map { SelectOption(value: $0.0, title: $0.1) }
         self.init(
             selection: selection, options: .given(given),
-            label: .text(given.first { $0.value == selection.wrappedValue }?.title ?? ""), icon: icon, role: role,
+            label: .text(given.first { $0.value == selection.wrappedValue }?.title ?? ""), look: look, icon: icon,
             opening: opening)
     }
 
     var body: some View {
-        Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
-            .buttonStyle(PromptControl(role: role))
+        trigger
             .help(title ?? helpText)
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
@@ -135,6 +143,14 @@ struct PitonSelect<Value: Hashable>: View {
             // The menu follows the options as they load.
             .onChange(of: optionsID) { if isShown { show() } }
             .onChange(of: opening) { if isEnabled { show() } }
+    }
+
+    @ViewBuilder private var trigger: some View {
+        let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
+        switch look {
+        case .prompt(let role): button.buttonStyle(PromptControl(role: role))
+        case .field: button.buttonStyle(SelectField(open: isShown))
+        }
     }
 
     @State private var shownID: UUID?
@@ -192,6 +208,40 @@ struct PitonSelect<Value: Hashable>: View {
             return WindowMenu(anchor: frame, placement: .roomier, content: AnyView(MenuFailure(message: message)))
         }
     }
+}
+
+/// A select's control on a field's surface, a stepper's height; ringed as a focused field while its menu is open.
+private struct SelectField: ButtonStyle {
+    let open: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Drawn(configuration: configuration, open: open)
+    }
+
+    private struct Drawn: View {
+        let configuration: Configuration
+        let open: Bool
+        @Environment(\.theme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(theme.typography.content(.footnote))
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                .padding(.horizontal, theme.length("field.padding.horizontal"))
+                .frame(height: theme.fieldControlHeight)
+                .fieldSurface(focused: open, padded: false)
+                .contentShape(PitonShape(.s, in: theme))
+                .opacity(
+                    isEnabled ? (configuration.isPressed ? theme.control.pressed : 1) : theme.control.disabled)
+        }
+    }
+}
+
+extension Theme {
+    /// The height of a control on a field's surface: a stepper, a select.
+    var fieldControlHeight: CGFloat { typography.points(.footnote) * 2.25 }
 }
 
 /// What a prompt control shows: an optional leading symbol, its value (or a spinner while nothing names it), and the

@@ -82,8 +82,8 @@ pub enum ValueType {
     /// A theme token's value (a customization): `token` names its type, which decides the control (a color, a number,
     /// a font, a keyword).
     Token {
-        #[serde(rename = "token_type", serialize_with = "customization::token_type")]
-        token: crate::config::TokenType,
+        #[serde(rename = "token_type")]
+        token: customization::TokenValueType,
     },
 }
 
@@ -549,11 +549,11 @@ pub static CATALOG: &[CatalogEntry] = &[
     ),
     // Theme
     // Unset (`null`): the built-in theme, the system's appearance, the theme's palettes and fonts.
-    client("appearance.theme", at(Theme, "Colors"), "Theme", Text),
+    client("appearance.theme", at(Theme, "Appearance"), "Theme", Text),
     catalog_entry_of(
         Scope::Client,
         "appearance.mode",
-        at(Theme, "Colors"),
+        at(Theme, "Appearance"),
         "Mode",
         ValueType::Choice {
             options: &Choice::plain_all(["system", "light", "dark"]),
@@ -561,8 +561,13 @@ pub static CATALOG: &[CatalogEntry] = &[
         Live,
         |_| json!("system"),
     ),
-    client("appearance.dark_palette", at(Theme, "Colors"), "Dark Palette", Text),
-    client("appearance.light_palette", at(Theme, "Colors"), "Light Palette", Text),
+    client("appearance.dark_palette", at(Theme, "Appearance"), "Dark Palette", Text),
+    client(
+        "appearance.light_palette",
+        at(Theme, "Appearance"),
+        "Light Palette",
+        Text,
+    ),
     // The user's fonts: overrides of the font tokens for every theme.
     client(TEXT_FONT, at(Theme, "Fonts"), "Text Font", Text),
     client(CODE_FONT, at(Theme, "Fonts"), "Code Font", Text),

@@ -1453,7 +1453,7 @@ arrive out of request order.
 | --- | --- |
 | `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
-| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.skip`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `session_widgets` with `names`, `token` with `token_type`; a choice or a value is `{name, description?}`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length`, `number`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
+| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.skip`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `session_widgets` with `names`, `token` with `token_type`; a choice or a value is `{name, description?}`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
 | `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "rename", to}` (a map key or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
@@ -2197,13 +2197,33 @@ device's host address), and a section without its own design yet shows its setti
 
 Each section is one page (`PitonPage`) on the base surface: its title and a line under it, drawn by Piton (no
 `.navigationTitle`), over a column of subsections (`PitonSection`), each a raised panel of rows with its table as a
-faint caption and its advanced settings folded at the bottom of the same panel. A row (`PitonSettingRow`) has a label
-with an optional description, the setting's warning and a pending restart under it, a control, a value, or an arrow at
-the trailing edge (a whole number's stepper keeps to its range), and the setting's scope in a fixed last column: one icon that opens a menu of where the value
+faint caption and its advanced settings folded at the bottom of the same panel. A row (`PitonSettingRow`) has two columns:
+a label with an optional description, the setting's warning, and a pending restart under it; and, centered on them, a
+control, a value, or an arrow at the trailing edge, then the setting's scope in a fixed last column: one icon that opens a menu of where the value
 applies (`SettingReach`). A host or project setting is Shared (globe, the file dotfiles keep) or Local (house, the
 `.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
 values other devices set, each removable. A setting no file sets offers no move. Keyboard edits its whole keymap for
-all devices or this one.
+all devices or this one. Every number is edited with one control (`PitonStepper`): one shape with −, a field to type
+it in with its unit, and +; on a phone's page it sits straight on the panel. A
+row's dropdown shares its surface (a field's) and height (`SelectLook.field`). The daemon says each number's range, step, and unit (`SettingAmount`; a theme token's is its
+catalog's `Amount`) and refuses a number out of range. Quick taps add up before the host confirms them. A theme
+number's field also takes an expression, which then shows as text in a plain field.
+
+At compact width (the iPhone, a narrow iPad window) a page's rows take the compact layout (`SettingRowLayout`, which
+`PitonPage` sets from its width; a dialog's rows stay regular): a title, at most one short line (a warning, what the
+setting is doing now, or another note), and one accessory. A switch or a button stays on the row. A
+select (`SettingSelect`, a dropdown at regular width) shows its value and a chevron, and the setting's page lists its
+options with what each does, the chosen one checked; an entry's page lists its selects' options the same way. A wide
+control (a stepper, a segmented control, a field, a color well; `SettingTrailing.wide`) leaves it: the row shows the
+value in effect and a chevron. A tap opens the setting's own page (`SettingPage`): its control at the page's width, its
+notes and description in full, where it applies as checked choices, the values other devices set, each removable, and
+Reset. Reset removes only the value in effect (`SettingReach.reset`), so a broader one or the default applies; the
+theme's also removes the palette choices from the same device section or a narrower one, which name its palettes
+(`SettingRemoval.theme`). While no file sets a value there's nothing to move, so its page has no Applies To, and
+a switch's or button's row with nothing else to show opens no page. A list or map is a row that opens a page of its
+entries, with no count (a number on a row is always a value), each entry with a page of its own, and Add opens a page
+for the new one, or of what can be added, each with what it is (`ListEditorPage`); renaming, moving, or removing an entry goes back to the list. A Keyboard action's row opens a page with its shortcut fields. A refused change shows over whichever
+page is open.
 
 Lists and maps are edited as rows (`PitonListEditor`, `PitonMapEditor`): a header row with the setting's title and Add
 at its trailing end, then the entries on a panel of their own under it, each with its remove button. Add, Remove, and
@@ -2225,10 +2245,12 @@ global files only; a project's own files aren't edited from it.
 
 Only the container differs. The Mac has a Settings window (⌘,, also in the menu bar item) that follows System
 Settings' sidebar (215 pt) in a wider fixed width (860 pt, for rows with controls beside their labels) and a resizable height from 800 pt, and Esc closes it, after anything
-inside that uses Esc first (a search field, an open select). Its sidebar lists the sections under their groups, the
-selected one with its subsections under it: a click scrolls the page there, scrolling moves the highlight, and ↑ ↓
-move between sections. The phone has a Settings tab next to Sessions: the sections as rows under their groups, each
-pushing its page, whose subsections show as chips under the title. Before an address is set, the phone opens on
+inside that uses Esc first (a search field, an open select). Its sidebar lists the sections under their groups, and
+↑ ↓ move between them; it never unfolds, so rows keep their places. A section is one page that scrolls, with no jumping
+within it; one with more than that holds (Theme's tokens) has rows that push pages of their own, and choosing a section
+always leads to its first page. A pushed page draws its own back button beside its title, since the window has no title
+bar for the system's. The phone has a Settings tab next to Sessions: the sections as rows under their groups, each
+pushing its page. Before an address is set, the phone opens on
 Connection. The tab bar shows only at the top level, not inside a conversation. The iPad, when its window is wide
 enough for two columns, has no tab bar: one split view whose sidebar switches between the sessions and the settings
 sections (as the Mac's) with a Sessions | Settings switcher at its bottom, and whose content is the selected session or
@@ -2354,7 +2376,7 @@ and controls `control.<part or state>.<property>`
   token it skips comes from the chain, ending at the tokens' defaults. A value can be per device section.
 - **The built-in `piton` theme** is Graphite (a dark gray canvas #272B30, panels #2D3238 and #34393F, neon cyan as
   the only accent, green for done, red for errors and stopping, yellow for needs-input and the host runtime) and Midnight
-  (the original near-black #0B0C0E / #111316 / #171A1D), both dark, and Light: near-black ink #14171A on a cool gray
+  (near-black #0B0C0E, panels #15181B and #1A1D21; its pickers and menus keep darker steps of their own), both dark, and Light: near-black ink #14171A on a cool gray
   canvas #E8EBEE with lighter panels, the accent and status colors deepened to about 5:1 against the canvas (cyan
   #006E86), white text on an accent fill, and no glow on status dots. With no choice the apps follow the system:
   Light, or Graphite. Its corners are rounded: 5 pt on controls, overlays, and panels (`chamfer` brings back
@@ -2367,15 +2389,15 @@ and controls `control.<part or state>.<property>`
   font family tokens, and Settings > Theme's Shape section (corners chamfered or rounded, and each size: controls,
   overlays, panels) the every-theme overrides of `shape.corner` and the sizes of the style in effect
   (`corner.chamfer.*` or `corner.round.*`); switching style shows that style's sizes. Unset, the theme's apply.
-  Every other token shows in Settings > Theme as the theme in use draws it, in sections by area (the token catalog's
-  `group`, each token by its `title`), the common tokens shown and the rest under Advanced (the catalog's
-  `advanced`): sizes and names first, then the colors, each section one or the other. A row shows its value (the
+  Every other token shows in Settings > Theme as the theme in use draws it: a row per area (the token catalog's
+  `group`), under Sizes and Layout or Colors, opens the area's page, each token by its `title`, the common ones shown and the rest under Advanced (the catalog's
+  `advanced`). A row shows its value (the
   user's override, else the theme's) with the control its type takes: a hex field and a swatch that opens the
-  system's color picker (the Mac's color panel, iOS's color sheet), a number field, or a select of names; an
+  system's color picker (the Mac's color panel, iOS's color sheet), the number control, or a select of names; an
   expression shows as its text. A change writes the override, per device through its scope column, and Reset removes
   it: for every theme (`[appearance.tokens]`), as Fonts and Shape do, or for a color, the palette it's in. When the
-  theme draws light and dark with two palettes, a switch before the color sections picks which one's colors they
-  show; it opens on the one in use, writes nothing, and stays in sight once scrolled past. Overrides for other themes and palettes do nothing on this device and aren't shown; a row
+  theme draws light and dark with two palettes, a switch in a color page's head picks which one's colors it
+  shows; it opens on the one in use, writes nothing, and keeps its choice from one color page to the next. Overrides for other themes and palettes do nothing on this device and aren't shown; a row
   whose token the theme in use also sets for itself says that value wins.
 - **Resolution** is the daemon's: per token, the user's override for the theme (or palette), the every-theme override,
   the theme's chain, the default; references, functions, types, and cycles checked. Each client gets its device's
@@ -2542,7 +2564,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Menus** show each action's first single-chord shortcut on the focused path, recomputed as focus moves; on iPadOS
   they're what the ⌘-hold overlay lists. The palette and Settings show sequences too.
 - **Settings > Keyboard** (`KeyboardSettings`, `KeyboardRow`; the Mac's and the iPad's): one list of every action on this device, grouped by
-  context (the page's subsections), under a head of two rows: the search, then the filter chips (All, Conflicts
+  context, under a head of two rows: the search, then the filter chips (All, Conflicts
   with a count, Changed) at the start and the scope switch (All Devices, or This Mac, iPad, or iPhone) at the end. The search (`KeymapSearch`) takes name words and
   key terms: modifier words (`cmd`, `shift`, `opt`, `alt`, `ctrl`), `enter`, `esc`, symbols (`⇧⌘`, `⌘R`), and a key
   named right after one (`opt w`); every name word must be in the title and, with key terms, one shortcut must have
@@ -2563,7 +2585,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   defaults to its own fill (`section.border.color`, `field.border.color`, `field.raised.border.color`,
   `keycap.border.color`, `menu.border.color`, `overlay.border.color`), so it shows none until a theme sets a color.
   Fills are relative to what they sit on: a field on the page is a step up from it (`field.background`), one on a
-  raised panel a step down into it (`field.raised.background`), as the Environment widget's boxes in their card. A
+  raised panel a step down into it (`field.raised.background`; in Midnight, whose panels are near black, a step up), as the Environment widget's boxes in their card. A
   panel's rows, a widget's, a menu's groups, and a picker's footer are split by the fainter `color.separator`. A toggle
   in the bubble's top-right corner (`ellipsis.rectangle`) records ↩, Esc, ⌘W, and ⌫ as keys from then on, at any
   point in a sequence. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its

@@ -6,40 +6,29 @@ import SwiftUI
 /// is yet), with its scope at the row's end. Each sits in the subsection the daemon places it in.
 struct LayoutChoice: View {
     let store: Store
-    @Environment(\.theme) private var theme
 
     var body: some View {
         if let cards = store.daemon?.setting(.client, LayoutPreferences.sessionCardsKey) {
             PitonSection(placing: cards, store: store) {
                 PitonSettingRow(
                     cards, store: store,
-                    trailing: .control(
+                    trailing: .wide(
                         PitonSegmented(selection: cardsBinding, options: [(.normal, "Normal"), (.compact, "Compact")])
-                            .fixedSize()))
+                            .fixedSizeOnRow(),
+                        value: .text(cardsBinding.wrappedValue.rawValue.capitalized)))
             }
         }
-        if let width = store.daemon?.setting(.client, LayoutPreferences.columnMaxWidthKey) {
+        if let width = store.daemon?.setting(.client, LayoutPreferences.columnMaxWidthKey),
+            let amount = width.valueType.amount
+        {
             PitonSection(placing: width, store: store) {
-                PitonSettingRow(width, store: store, trailing: .control(widthControl))
+                PitonSettingRow(
+                    width, store: store,
+                    trailing: .number(width.title, value: widthBinding, amount: amount),
+                    resetTitle: "Use Default Width")
             }
         }
     }
-
-    private var widthControl: some View {
-        HStack(spacing: theme.space.s) {
-            if isSet {
-                Button("Use the default width", systemImage: "arrow.counterclockwise") {
-                    write(.null, to: LayoutPreferences.columnMaxWidthKey)
-                }
-                .buttonStyle(PitonButton(.icon, role: .quiet, size: .s))
-                .help("Use the default width")
-            }
-            PitonStepper(
-                "Column Width", value: widthBinding, in: LayoutPreferences.columnMaxWidthRange, step: 20, unit: "pt")
-        }
-    }
-
-    private var isSet: Bool { store.daemon.flatMap(LayoutPreferences.columnMaxWidth(in:)) != nil }
 
     /// The host's cards for this device, or the default.
     private var cardsBinding: Binding<SessionCards> {

@@ -207,12 +207,6 @@ private struct RowSymbolSize: ViewModifier {
 extension Theme {
     /// A row's symbol column (`PitonRow`'s `systemImage`), at its text's size.
     func rowSymbolWidth(_ text: RowText) -> CGFloat { typography.points(text.title) * 1.25 }
-
-    /// Where a row's title starts, from the list's edge: the row's inset and padding, its symbol column, and the gap
-    /// after it. Rows nested under one (a settings section's subsections) line up their text here.
-    func rowTitleLeading(_ text: RowText) -> CGFloat {
-        length("row.inset") + length("row.padding.horizontal") + rowSymbolWidth(text) + space.m
-    }
 }
 
 extension PitonRow {

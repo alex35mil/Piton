@@ -70,7 +70,7 @@ public final class Store {
     /// The chats: the app's first, then by name, as the daemon lists them.
     public private(set) var chats: [ChatEntry] = []
     /// Daemon-wide state (keep-awake); nil until the daemon sends it. Setting it updates the key bindings.
-    public private(set) var daemon: DaemonState? {
+    public internal(set) var daemon: DaemonState? {
         didSet {
             guard let daemon else { return }
             keymapBlocks = daemon.keyboardShortcuts

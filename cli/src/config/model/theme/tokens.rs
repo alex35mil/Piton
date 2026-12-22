@@ -136,6 +136,76 @@ impl FontWeight {
     }
 }
 
+/// How a length's or a number's value is changed in Settings: its range, how much a tap on + or − moves it, and the
+/// unit after it. An expression isn't held to the range.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Amount {
+    pub min: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    pub step: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<&'static str>,
+}
+
+/// The catalog's amounts are finite, so every one equals itself (a test checks).
+impl Eq for Amount {}
+
+impl Amount {
+    const fn points(min: f64, step: f64) -> Self {
+        Self {
+            min,
+            max: None,
+            step,
+            unit: Some("pt"),
+        }
+    }
+
+    /// A share of a whole, from `min` to 1.
+    const fn share(min: f64, step: f64) -> Self {
+        Self {
+            min,
+            max: Some(1.0),
+            step,
+            unit: None,
+        }
+    }
+
+    /// Whether `value` is in the range.
+    pub fn takes(self, value: f64) -> bool {
+        value >= self.min && self.max.is_none_or(|max| value <= max)
+    }
+}
+
+/// A length, a point at a time.
+const POINTS: Amount = Amount::points(0.0, 1.0);
+/// A text size: never too small to see.
+const TEXT: Amount = Amount::points(6.0, 1.0);
+/// A line's or a thin bar's width, a corner that's often half a point.
+const THIN: Amount = Amount::points(0.0, 0.5);
+/// Letter spacing.
+const TRACKING: Amount = Amount::points(0.0, 0.1);
+/// The width of something as wide as a panel.
+const WIDE: Amount = Amount::points(0.0, 10.0);
+const OPACITY: Amount = Amount::share(0.0, 0.05);
+/// A faint opacity, where a small change shows.
+const TINT: Amount = Amount::share(0.0, 0.01);
+/// A share of the window: never nothing.
+const WINDOW_SHARE: Amount = Amount::share(0.1, 0.05);
+/// A number of rows or lines: at least one.
+const COUNT: Amount = Amount {
+    min: 1.0,
+    max: None,
+    step: 1.0,
+    unit: None,
+};
+const SECONDS: Amount = Amount {
+    min: 0.2,
+    max: None,
+    step: 0.2,
+    unit: Some("s"),
+};
+
 /// Where a token's value comes from.
 #[derive(Debug, Clone, Copy)]
 pub enum TokenSource {
@@ -239,6 +309,8 @@ pub struct Token {
     /// Its name in Settings, in words: "Accent Fill", not `color.accent.fill`.
     pub title: &'static str,
     pub token_type: TokenType,
+    /// How a length or a number is changed; `None` for every other type.
+    pub amount: Option<Amount>,
     pub source: TokenSource,
     /// What it colors or sizes, in a sentence.
     pub summary: &'static str,
@@ -253,6 +325,26 @@ impl Token {
             advanced: false,
             ..self
         }
+    }
+
+    /// The same token, changed by `amount` rather than its type's own.
+    const fn by(self, amount: Amount) -> Token {
+        Token {
+            amount: Some(amount),
+            ..self
+        }
+    }
+}
+
+/// A type's own amount: a length is changed a point at a time. A number has none of its own: each names its (`by`).
+const fn amount_of(token_type: TokenType) -> Option<Amount> {
+    match token_type {
+        TokenType::Length => Some(POINTS),
+        TokenType::Number
+        | TokenType::Color
+        | TokenType::FontFamily
+        | TokenType::FontWeight
+        | TokenType::Keyword(_) => None,
     }
 }
 
@@ -269,6 +361,7 @@ const fn token(
         group,
         title,
         token_type,
+        amount: amount_of(token_type),
         source: TokenSource::Set { default },
         summary,
         advanced: true,
@@ -289,6 +382,7 @@ const fn corner(
         group,
         title,
         token_type: Length,
+        amount: amount_of(Length),
         source: TokenSource::ByCornerStyle(PerCornerStyle { chamfer, round }),
         summary,
         advanced: true,
@@ -322,7 +416,8 @@ pub static TOKENS: &[Token] = &[
         "Raised Surface",
         Color,
         "\"lighten({color.surface.base}, 3.5%)\"",
-        "A step up from the base: cards, rows, the composer, buttons. Far enough from it to read without an outline.",
+        "A step up from the base: settings panels, the prompt box, tool calls, buttons. Far enough from it to read \
+         without an outline.",
     ).basic(),
     token(
         "color.surface.overlay",
@@ -330,7 +425,7 @@ pub static TOKENS: &[Token] = &[
         "Overlay Surface",
         Color,
         "\"lighten({color.surface.base}, 5.5%)\"",
-        "Another step up: the user's messages, dialogs, the command palette.",
+        "Another step up: a box inside a panel, the agent's questions; pickers and dialogs by default.",
     ).basic(),
     token(
         "color.text.primary",
@@ -698,7 +793,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "16",
         "Body text, scaled with Dynamic Type. Most sizes and spacing follow it.",
-    ),
+    ).by(TEXT),
     token(
         "font.headline.size",
         TokenGroup::Text,
@@ -706,7 +801,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 1.0625\"",
         "Headlines: a dialog's title.",
-    ),
+    ).by(TEXT),
     token(
         "font.callout.size",
         TokenGroup::Text,
@@ -714,7 +809,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 0.9375\"",
         "Callouts: a tool's name, a detail.",
-    ),
+    ).by(TEXT),
     token(
         "font.footnote.size",
         TokenGroup::Text,
@@ -722,7 +817,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 0.8125\"",
         "Footnotes: data, diff lines.",
-    ),
+    ).by(TEXT),
     token(
         "font.caption.size",
         TokenGroup::Text,
@@ -730,7 +825,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 0.75\"",
         "Captions: metadata, buttons, output.",
-    ),
+    ).by(TEXT),
     token(
         "font.label.size",
         TokenGroup::Text,
@@ -740,7 +835,7 @@ pub static TOKENS: &[Token] = &[
         "Small uppercase labels, everywhere: the session list's project headers, a card's place and state, the \
          session's widget titles, a message's sender and time, `TOOL CALLS`, menu sections; and the badges, \
          chips, and small buttons beside them.",
-    ),
+    ).by(TEXT),
     token(
         "session-list.card.title.size",
         TokenGroup::Text,
@@ -748,7 +843,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size}\"",
         "A session's name on its card in the session list, and a draft card's first line.",
-    ).basic(),
+    ).by(TEXT).basic(),
     token(
         "session.widget.text.size",
         TokenGroup::Text,
@@ -757,7 +852,7 @@ pub static TOKENS: &[Token] = &[
         "\"{font.body.size} * 0.9375\"",
         "The session's widgets: their rows' and meters' labels (Window, 5-hour, Weekly). Their values, \
          figures, and notes keep their proportion to it.",
-    ),
+    ).by(TEXT),
     token(
         "conversation.message.text.size",
         TokenGroup::Text,
@@ -766,7 +861,7 @@ pub static TOKENS: &[Token] = &[
         "\"{font.body.size}\"",
         "A message's text in the conversation, its inline code included; its headings and tables keep their \
          proportion to it.",
-    ).basic(),
+    ).by(TEXT).basic(),
     token(
         "conversation.code.text.size",
         TokenGroup::Text,
@@ -775,7 +870,7 @@ pub static TOKENS: &[Token] = &[
         "\"{font.body.size} * 0.8125\"",
         "Code in the conversation: a message's code blocks and a tool call's diff. A tool's input and output keep \
          their proportion to it.",
-    ).basic(),
+    ).by(TEXT).basic(),
     token(
         "menu.row.text.size",
         TokenGroup::Text,
@@ -784,7 +879,7 @@ pub static TOKENS: &[Token] = &[
         "\"{font.body.size} * 0.8125\"",
         "A menu's entries: a select's options, a picker's ⌘K actions, the prompt box's model choices. Their second \
          lines keep their proportion to it.",
-    ),
+    ).by(TEXT),
     token(
         "settings.text.size",
         TokenGroup::Text,
@@ -793,7 +888,7 @@ pub static TOKENS: &[Token] = &[
         "\"{font.body.size}\"",
         "Settings' rows and section list: a setting's title and its control's text. Its descriptions, values, \
          section headers, and the page's title keep their proportion to it.",
-    ).basic(),
+    ).by(TEXT).basic(),
     token(
         "font.line-spacing",
         TokenGroup::Text,
@@ -809,7 +904,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "1.6",
         "Letter spacing of small uppercase labels.",
-    ),
+    ).by(TRACKING),
     // Spacing.
     token(
         "space.base",
@@ -955,7 +1050,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "1",
         "Hairline width.",
-    ),
+    ).by(THIN),
     token(
         "marker.width",
         TokenGroup::SpacingAndLayout,
@@ -963,7 +1058,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "2",
         "The colored bar on a panel's leading edge.",
-    ),
+    ).by(THIN),
     token(
         "grid.step",
         TokenGroup::SpacingAndLayout,
@@ -979,7 +1074,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "0.5",
         "The canvas grid's line width.",
-    ),
+    ).by(THIN),
     // Controls.
     token(
         "control.padding.horizontal",
@@ -1004,7 +1099,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "1.2",
         "Letter spacing of a text button's uppercase title.",
-    ),
+    ).by(TRACKING),
     token(
         "control.icon.size",
         TokenGroup::Controls,
@@ -1036,7 +1131,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "0.6",
         "A control's opacity while pressed.",
-    ),
+    ).by(OPACITY),
     token(
         "control.disabled.opacity",
         TokenGroup::Controls,
@@ -1044,7 +1139,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "0.35",
         "A disabled control's opacity.",
-    ),
+    ).by(OPACITY),
     token(
         "control.small.padding.horizontal",
         TokenGroup::Controls,
@@ -1068,7 +1163,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "0.14",
         "How strongly a role tints a badge's or a banner's background, 0...1.",
-    ),
+    ).by(TINT),
     // Rows: lists, menus, pickers. Each state is layers: a zero width or a transparent color is off.
     token(
         "row.padding.horizontal",
@@ -1095,7 +1190,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"max({corner.m} - {row.inset}, {corner.m} * 0.5)\"",
         "A row highlight's corners: concentric with its overlay when the gap allows, else half the overlay's.",
-    ),
+    ).by(THIN),
     token(
         "row.inset",
         TokenGroup::ListsAndCards,
@@ -1127,7 +1222,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "0",
         "The selected row's outline width. 0: none.",
-    ),
+    ).by(THIN),
     token(
         "row.selected.indicator.color",
         TokenGroup::ComponentColors,
@@ -1143,7 +1238,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "0",
         "That bar's width. 0: none.",
-    ),
+    ).by(THIN),
     token(
         "row.selected.text.color",
         TokenGroup::ComponentColors,
@@ -1175,7 +1270,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "0",
         "That outline's width. 0: none.",
-    ),
+    ).by(THIN),
     // Tiles: the session list's cards and the session's widgets, solid surfaces without an outline.
     token(
         "tile.background",
@@ -1208,7 +1303,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{marker.width}\"",
         "That bar's width: the session list's project marker's, so the selected card's bar lines up with it.",
-    ),
+    ).by(THIN),
     token(
         "meter.normal.color",
         TokenGroup::ComponentColors,
@@ -1275,7 +1370,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{border.width}\"",
         "The focus ring's width.",
-    ),
+    ).by(THIN),
     token(
         "field.placeholder.color",
         TokenGroup::ComponentColors,
@@ -1433,7 +1528,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 36\"",
         "An overlay's width: the command palette, a picker.",
-    ).basic(),
+    ).by(WIDE).basic(),
     token(
         "overlay.background",
         TokenGroup::ComponentColors,
@@ -1508,7 +1603,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "3",
         "A picker's list is at least this many rows tall, so a short list doesn't jump as it narrows.",
-    ),
+    ).by(COUNT),
     token(
         "picker.height",
         TokenGroup::OverlaysAndMenus,
@@ -1516,7 +1611,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "0.9",
         "A picker grows with its rows up to this share of the window's height, its offset from the top included; past it, its list scrolls.",
-    ),
+    ).by(WINDOW_SHARE),
     token(
         "menu.rows.max",
         TokenGroup::OverlaysAndMenus,
@@ -1524,7 +1619,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "8",
         "A menu grows with its entries up to this many; past it, it scrolls.",
-    ).basic(),
+    ).by(COUNT).basic(),
     token(
         "menu.width.min",
         TokenGroup::OverlaysAndMenus,
@@ -1532,7 +1627,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 20\"",
         "A picker's menu (⌘K, ⇧⌘K) is at least this wide.",
-    ),
+    ).by(WIDE),
     token(
         "menu.width.max",
         TokenGroup::OverlaysAndMenus,
@@ -1540,7 +1635,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 30\"",
         "A picker's menu grows with its widest entry up to this width; past it, entries are cut short.",
-    ),
+    ).by(WIDE),
     token(
         "prompt.lines.max",
         TokenGroup::PromptAndMessages,
@@ -1548,7 +1643,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "10",
         "A prompt box's text grows with its lines up to this many; past it, it scrolls.",
-    ).basic(),
+    ).by(COUNT).basic(),
     token(
         "prompt.border.color",
         TokenGroup::ComponentColors,
@@ -1654,7 +1749,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 20\"",
         "The side panel beside a session's conversation column, which holds the session's widgets.",
-    ),
+    ).by(WIDE),
     token(
         "layout.column.min.width",
         TokenGroup::SpacingAndLayout,
@@ -1662,7 +1757,7 @@ pub static TOKENS: &[Token] = &[
         Length,
         "\"{font.body.size} * 25\"",
         "The narrowest the conversation column gets beside the side panel; narrower, the panel isn't shown.",
-    ).basic(),
+    ).by(WIDE).basic(),
     token(
         "overlay.offset",
         TokenGroup::OverlaysAndMenus,
@@ -1686,7 +1781,7 @@ pub static TOKENS: &[Token] = &[
         Number,
         "2.4",
         "Seconds a toast stays before it fades.",
-    ),
+    ).by(SECONDS),
 ];
 
 /// The token named `key`.
@@ -1711,6 +1806,27 @@ mod tests {
                 token.group.title()
             );
             assert!(TokenGroup::ORDER.contains(&token.group));
+        }
+    }
+
+    /// Every length and number says how Settings changes it, with a usable range, and nothing else does.
+    #[test]
+    fn every_number_has_its_amount() {
+        for token in TOKENS {
+            let numeric = match token.token_type {
+                TokenType::Length | TokenType::Number => true,
+                TokenType::Color | TokenType::FontFamily | TokenType::FontWeight | TokenType::Keyword(_) => false,
+            };
+            assert_eq!(token.amount.is_some(), numeric, "{}", token.key);
+            if let Some(amount) = token.amount {
+                assert!(amount.min.is_finite() && amount.step.is_finite() && amount.step > 0.0);
+                assert!(amount.max.is_none_or(|max| max.is_finite() && max > amount.min));
+            }
+            if let (Some(amount), TokenSource::Set { default }) = (token.amount, token.source)
+                && let Ok(value) = default.parse::<f64>()
+            {
+                assert!(amount.takes(value), "{}'s default is out of its range", token.key);
+            }
         }
     }
 

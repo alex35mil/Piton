@@ -1,34 +1,18 @@
 import PitonKit
 import SwiftUI
 
-/// Settings > Theme: how the apps look, in the subsections the daemon places its settings in. Colors (the theme, light
+/// Settings > Theme: how the apps look, in the subsections the daemon places its settings in. Appearance (the theme, light
 /// or dark, and the palette for each), Fonts (the text and code fonts and the text size, with a preview), Font Files
-/// (iPhone and iPad: fonts imported into the app), and Shape (the corners); then every other token of the theme in use,
-/// by area, its colors last (`TokenSections`). Every value is the host's (`config.client.toml`), written to the device
-/// section in effect here, with its scope at the row's end. The Dark/Light switch before the color sections picks which
-/// palette's colors they show: it opens on the one in use, changes only the page, and stays in sight once scrolled
-/// past. Before the host has reported its settings, the page says it isn't connected.
+/// (iPhone and iPad: fonts imported into the app), and Shape (the corners); then every other token of the theme in use as
+/// a row per area, each with a page of its own (`TokenAreas`). Every value is the host's (`config.client.toml`), written
+/// to the device section in effect here, with its scope at the row's end. Before the host has reported its settings, the
+/// page says it isn't connected.
 struct ThemeSettings: View {
     let store: Store
-    @Binding var subsection: String?
-    var chips = false
-    /// The palette whose colors the token sections show; nil until chosen: the one in use.
-    @State private var shown: PitonKit.Appearance?
-    @State private var system = SystemAppearance.shared
-    @Environment(\.theme) private var theme
 
     var body: some View {
         if let daemon = store.daemon {
-            let appearance = Binding(
-                get: {
-                    shown ?? ThemeTokenSections.initial(daemon.theme.resolved, systemAppearance: system.appearance)
-                },
-                set: { shown = $0 })
-            let choices = ThemeTokenSections(daemon.theme, appearance: appearance.wrappedValue).appearances
-            PitonPage(
-                settingsTitle(.theme, store), lead: SettingsSection.theme.lead,
-                anchors: Self.anchors(daemon), selection: $subsection, chips: chips
-            ) {
+            PitonPage(settingsTitle(.theme, store), lead: SettingsSection.theme.lead) {
                 if let error = daemon.settingsError {
                     PitonBanner(error, role: .danger, systemImage: "exclamationmark.triangle")
                 }
@@ -38,27 +22,11 @@ struct ThemeSettings: View {
                     FontFilesSection()
                 #endif
                 ShapeSettings(store: store, daemon: daemon)
-                TokenSections(store: store, daemon: daemon, appearance: appearance)
+                TokenAreas(store: store, daemon: daemon)
             }
-            .pinned(PaletteSwitch(choices: choices, appearance: appearance))
-            .settingsProblems(store)
         } else {
             NotConnectedPage(section: .theme, store: store)
         }
-    }
-
-    /// The subsections the page shows, in the daemon's order, with Font Files after Fonts on iPhone and iPad.
-    static func anchors(_ daemon: DaemonState?) -> [PageAnchor] {
-        let placed = SettingsPlaces(daemon?.settings ?? [], section: .theme).subsections.map(\.title)
-        var titles: [String] = []
-        for title in placed {
-            titles.append(title)
-            #if os(iOS)
-                if title == FontSettings.subsection { titles.append(FontFilesSection.title) }
-            #endif
-        }
-        titles += TokenSections.anchors(daemon)
-        return titles.map { PageAnchor(id: $0, title: $0) }
     }
 }
 
@@ -89,7 +57,7 @@ struct ClientValues {
     }
 }
 
-/// Colors: the theme, light or dark, and the theme's palette for each appearance. Changing the theme drops the palette
+/// Appearance: the theme, light or dark, and the theme's palette for each appearance. Changing the theme drops the palette
 /// choices, which name the old theme's palettes; choosing the theme's default palette removes the choice.
 struct ColorSettings: View {
     let store: Store
@@ -113,9 +81,12 @@ struct ColorSettings: View {
                         "Hard to Read", description: "Some colors may be hard to read.",
                         notes: daemon.theme.contrast.map { .note($0, .warning) })
                 }
-                PitonSettingRow(themeSetting, store: store, trailing: .control(themeSelect(values)))
+                PitonSettingRow<EmptyView, SettingReachMenu>(
+                    themeSetting, store: store, trailing: .select(themeSelect(values)),
+                    reset: { resetTheme(themeSetting, values) })
                 if let mode = values.setting(Self.modeKey) {
-                    PitonSettingRow(mode, store: store, trailing: .control(modeSelect(values)))
+                    PitonSettingRow<EmptyView, SettingReachMenu>(
+                        mode, store: store, trailing: .select(modeSelect(values)))
                 }
                 paletteRow(.dark, values)
                 paletteRow(.light, values)
@@ -130,8 +101,8 @@ struct ColorSettings: View {
         return themes.first { $0.id == id }
     }
 
-    private func themeSelect(_ values: ClientValues) -> some View {
-        PitonSelect(
+    private func themeSelect(_ values: ClientValues) -> SettingSelect {
+        SettingSelect(
             selection: Binding(
                 get: { selected(values)?.id ?? "piton" },
                 set: { id in
@@ -150,8 +121,18 @@ struct ColorSettings: View {
         _ = await values.set(Self.themeKey, id == "piton" ? .null : .string(id))
     }
 
-    private func modeSelect(_ values: ClientValues) -> some View {
-        PitonSelect(
+    /// Puts the theme back, with the palette choices that name its palettes (`SettingRemoval.theme`).
+    private func resetTheme(_ setting: Setting, _ values: ClientValues) {
+        let palettes = [PitonKit.Appearance.light, .dark].compactMap { values.setting(Self.paletteKey($0)) }
+        Task {
+            for removal in SettingRemoval.theme(setting, palettes: palettes, on: ClientDevice.current) {
+                guard await store.setSetting(.client, removal.key, to: .null, target: removal.target) else { return }
+            }
+        }
+    }
+
+    private func modeSelect(_ values: ClientValues) -> SettingSelect {
+        SettingSelect(
             selection: Binding(
                 get: { values.string(Self.modeKey).flatMap(AppearanceMode.init(rawValue:)) ?? .system },
                 set: { values.write(Self.modeKey, $0 == .system ? .null : .string($0.rawValue)) }),
@@ -164,10 +145,10 @@ struct ColorSettings: View {
         let key = Self.paletteKey(appearance)
         let options = selected(values)?.palettes.filter { $0.appearance == appearance } ?? []
         if let setting = values.setting(key), !options.isEmpty {
-            PitonSettingRow(
+            PitonSettingRow<EmptyView, SettingReachMenu>(
                 setting, store: store,
-                trailing: .control(
-                    PitonSelect(
+                trailing: .select(
+                    SettingSelect(
                         selection: Binding(
                             get: { values.string(key) },
                             set: { values.write(key, $0.map(JSON.string) ?? .null) }),
@@ -196,43 +177,37 @@ struct ShapeSettings: View {
         let values = ClientValues(store: store, daemon: daemon)
         if let style = values.setting(Self.styleKey) {
             PitonSection(placing: style, store: store) {
-                PitonSettingRow(style, store: store, trailing: .control(styleSelect(values)))
+                PitonSettingRow<EmptyView, SettingReachMenu>(
+                    style, store: store, trailing: .select(styleSelect(values)))
             } advanced: {
                 ForEach(CornerSize.allCases, id: \.self) { size in
-                    if let setting = values.setting(Self.sizeKey(size, theme.cornerStyle)) {
+                    if let setting = values.setting(Self.sizeKey(size, theme.cornerStyle)),
+                        let amount = setting.valueType.amount
+                    {
                         PitonSettingRow(
                             setting, store: store, description: Self.detail(size),
-                            trailing: .control(sizeControl(size, values)))
+                            trailing: .number(setting.title, value: sizeBinding(size, values), amount: amount),
+                            resetTitle: "Reset to Theme's Size")
                     }
                 }
             }
         }
     }
 
-    private func styleSelect(_ values: ClientValues) -> some View {
-        PitonSelect(
+    private func styleSelect(_ values: ClientValues) -> SettingSelect {
+        SettingSelect(
             selection: Binding(
                 get: { values.string(Self.styleKey) },
                 set: { values.write(Self.styleKey, $0.map(JSON.string) ?? .null) }),
             options: [(String?.none, "Theme's Default"), ("chamfer", "Chamfered"), ("round", "Rounded")])
     }
 
-    /// The size's stepper, with a reset while it's set: the theme's size again.
-    private func sizeControl(_ size: CornerSize, _ values: ClientValues) -> some View {
+    /// The size in the style in effect: the theme's until set.
+    private func sizeBinding(_ size: CornerSize, _ values: ClientValues) -> Binding<Int> {
         let key = Self.sizeKey(size, theme.cornerStyle)
-        return HStack(spacing: theme.space.s) {
-            if values.integer(key) != nil {
-                PitonRowAction(title: "Reset to Theme's Size", systemImage: PitonRowAction.resetSymbol) {
-                    values.write(key, .null)
-                }
-            }
-            PitonStepper(
-                values.setting(key)?.title ?? "Size",
-                value: Binding(
-                    get: { values.integer(key) ?? Int(theme.corner(size, of: theme.cornerStyle).rounded()) },
-                    set: { values.write(key, .integer(Int64($0))) }),
-                in: 0...24, unit: "pt")
-        }
+        return Binding(
+            get: { values.integer(key) ?? Int(theme.corner(size, of: theme.cornerStyle).rounded()) },
+            set: { values.write(key, .integer(Int64($0))) })
     }
 
     /// The override of `size` in `style`: `appearance.tokens."corner.round.m"`.

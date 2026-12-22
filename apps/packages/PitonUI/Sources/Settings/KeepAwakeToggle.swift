@@ -22,8 +22,8 @@ public struct KeepAwakeToggle: View {
     public var body: some View {
         switch setting {
         case .some(let setting):
-            // Its description is what it's doing now, live, in place of the daemon's.
-            PitonSettingRow(setting, store: store, description: detail, trailing: .control(toggle.labelsHidden()))
+            // What it's doing now, live, in place of the daemon's description; a compact row's page has both.
+            PitonSettingRow(setting, store: store, status: detail, trailing: .control(toggle.labelsHidden()))
         case nil:
             toggle
         }

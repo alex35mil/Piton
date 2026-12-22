@@ -4,7 +4,7 @@ import SwiftUI
 /// Settings > Workspace's session widgets: which widgets the session's view shows, in what order, and which start
 /// extended. The host's (`config.client.toml`, `[session] widgets`): each change writes the whole list to the device
 /// section in effect here (every device when none is yet), as the layout's choices are. The list is one setting, so its
-/// scope is on the first row, which says how many show.
+/// scope is on the first row.
 struct WidgetChoice: View {
     let store: Store
     @Environment(\.theme) private var theme
@@ -12,14 +12,20 @@ struct WidgetChoice: View {
     var body: some View {
         if let setting = store.daemon?.setting(.client, SessionWidgetPreferences.key) {
             PitonSection(placing: setting, store: store) {
-                PitonSettingRow<EmptyView, SettingReachMenu>(
-                    setting, store: store,
-                    trailing: .value("\(list.widgets.count) of \(SessionWidget.allCases.count) shown"))
+                PitonSettingRow<EmptyView, SettingReachMenu>(setting, store: store, trailing: .none)
                 ForEach(SessionWidget.allCases) { widget in
-                    PitonSettingRow(widget.title, description: widget.detail, trailing: .control(controls(widget)))
+                    PitonSettingRow(
+                        widget.title, description: widget.detail,
+                        trailing: .wide(controls(widget), value: .text(summary(widget))))
                 }
             }
         }
+    }
+
+    /// What a compact row says: hidden, or shown and how.
+    private func summary(_ widget: SessionWidget) -> String {
+        guard list.widgets.contains(widget) else { return "Hidden" }
+        return list.extended.contains(widget) ? "Extended" : "Shown"
     }
 
     private func controls(_ widget: SessionWidget) -> some View {
@@ -29,17 +35,17 @@ struct WidgetChoice: View {
                 Button("Move up", systemImage: "chevron.up") { write(list.moving(widget, by: -1)) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
                     .disabled(shown == 0)
-                    .help("Move up")
+                    .pitonTooltip("Move Up")
                 Button("Move down", systemImage: "chevron.down") { write(list.moving(widget, by: 1)) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
                     .disabled(shown == list.entries.count - 1)
-                    .help("Move down")
+                    .pitonTooltip("Move Down")
             }
             if widget.extends {
                 PitonSegmented(
                     selection: extended(widget), options: [(false, "Default"), (true, "Extended")]
                 )
-                .fixedSize()
+                .fixedSizeOnRow()
                 .disabled(shown == nil)
             }
             Toggle(widget.title, isOn: shownBinding(widget))

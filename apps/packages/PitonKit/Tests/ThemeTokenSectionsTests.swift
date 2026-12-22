@@ -73,10 +73,11 @@ private func row(_ sections: ThemeTokenSections, _ key: String) throws -> ThemeT
 }
 
 @Test func aTokenValueIsParsedForItsType() {
-    #expect(TokenType.length.parse("14") == .integer(14))
-    #expect(TokenType.number.parse("0.6") == .number(0.6))
-    #expect(TokenType.length.parse("{font.body.size} * 1.2") == .string("{font.body.size} * 1.2"))
-    #expect(TokenType.length.parse("wide") == nil)
+    let amount = SettingAmount(min: 0, max: nil, step: 1)
+    #expect(TokenType.length(amount).parse("14") == .integer(14))
+    #expect(TokenType.number(amount).parse("0.6") == .number(0.6))
+    #expect(TokenType.length(amount).parse("{font.body.size} * 1.2") == .string("{font.body.size} * 1.2"))
+    #expect(TokenType.length(amount).parse("wide") == nil)
     #expect(TokenType.color.parse(" #7AE7FF ") == .string("#7AE7FF"))
     #expect(TokenType.fontWeight(names: ["regular", "bold"]).parse("bold") == .string("bold"))
     #expect(TokenType.fontWeight(names: ["regular", "bold"]).parse("heavy") == nil)

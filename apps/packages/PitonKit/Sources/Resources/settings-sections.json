@@ -31,7 +31,7 @@
       "title": "Theme",
       "subsections": [
         {
-          "title": "Colors",
+          "title": "Appearance",
           "caption": "config.client.toml › [appearance]"
         },
         {
@@ -227,7 +227,7 @@
       "title": "Theme",
       "subsections": [
         {
-          "title": "Colors",
+          "title": "Appearance",
           "caption": "config.client.toml › [appearance]"
         },
         {
@@ -416,7 +416,7 @@
       "title": "Theme",
       "subsections": [
         {
-          "title": "Colors",
+          "title": "Appearance",
           "caption": "config.client.toml › [appearance]"
         },
         {

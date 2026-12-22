@@ -1,11 +1,13 @@
 import PitonKit
 import SwiftUI
 
-/// One action in Settings › Keyboard: its title, and at the trailing edge one line per shortcut, `[+] [field] [row
-/// action]`, the + on the last line only. An action with no shortcut has one empty field. Under them, across the row:
-/// its notes (a kind note, shadowing, taken defaults), then each conflict the action's binding wins, with Swap and
-/// Replace.
+/// One action in Settings › Keyboard: its title with its notes under it (a kind note, taken defaults), and centered on
+/// them at the trailing edge one line per shortcut, `[+] [field] [row action]`, the + on the last line only. An action
+/// with no shortcut has one empty field. Across the row under both: each conflict the action's binding wins, with Swap
+/// and Replace.
 /// The row only shows the model's states (`KeymapShortcuts`) and reports intents to its page.
+///
+/// On a compact page, the row shows the shortcuts as text and opens the action's page, which has the fields and the rest.
 struct KeyboardRow: View {
     let action: AppAction
     let shortcuts: KeymapShortcuts
@@ -15,52 +17,96 @@ struct KeyboardRow: View {
     let alternate: Bool
     let problem: String?
     let intent: (KeyboardSettings.Intent) -> Void
+    /// Takes the keys while a field records. The compact row's page draws it: the page under it can't take keys.
+    let recorder: () -> AnyView
     /// The last field's frame in the window, beside the visible +: the bubble for a new shortcut points at it.
     @State private var addFrame: CGRect = .zero
     @Environment(\.theme) private var theme
+    @Environment(\.settingRowLayout) private var layout
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let list = shortcuts.shortcuts(for: action)
+        switch layout {
+        case .regular: regular(list)
+        case .compact:
+            let keys = list.filter { $0.binding != nil }.map { KeyEquivalents.display($0.sequence) }
+            PitonSettingRow(
+                action.title, notes: compactNotes(list),
+                trailing: .page(keys.isEmpty ? "None" : keys.joined(separator: ", ")) { AnyView(page(list)) })
+        }
+    }
+
+    /// What a compact row's one line picks from: a refused edit, then a conflict.
+    private func compactNotes(_ list: [KeymapShortcut]) -> [SettingNote] {
+        if let problem { return [.warning(problem)] }
+        let conflicts = list.contains { !shortcuts.conflicts(of: action, $0.sequence, at: $0.context).isEmpty }
+        return conflicts ? [.note("Conflicts with another shortcut", .warning)] : []
+    }
+
+    /// The action's own page: its shortcuts' fields, notes, and conflicts.
+    private func page(_ list: [KeymapShortcut]) -> some View {
+        PitonPage(action.title) {
+            PitonSection {
+                VStack(alignment: .leading, spacing: theme.space.s) {
+                    lines(list)
+                    notesView(list)
+                    problems(list)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .settingRowFrame()
+            }
+        }
+        // A pushed page doesn't inherit it from the page under it.
+        .disabled(!isEnabled)
+        .background { recorder() }
+    }
+
+    private func regular(_ list: [KeymapShortcut]) -> some View {
         VStack(alignment: .leading, spacing: theme.space.s) {
-            // The title centered on the first shortcut's line; more lines go down from there, and the notes across the
-            // row under them, as every settings row has its details.
-            HStack(alignment: .keyboardFirstLine, spacing: theme.space.m) {
-                // A size under a setting's title: the page is a long list of short names.
-                Text(action.title)
-                    .font(theme.typography.content(.settings(.detail)))
-                    .foregroundStyle(theme.text)
-                    .alignmentGuide(.keyboardFirstLine) { $0[VerticalAlignment.center] }
-                Spacer(minLength: theme.space.s)
-                VStack(alignment: .trailing, spacing: theme.space.xs) {
-                    if list.isEmpty {
-                        line(nil, last: true)
-                    } else {
-                        ForEach(Array(list.enumerated()), id: \.offset) { index, shortcut in
-                            line(shortcut, last: index == list.count - 1)
-                        }
-                    }
-                }
-            }
-            let notes = notes(list)
-            if !notes.isEmpty {
+            // The title with its notes under it, and the shortcuts centered on them, as every settings row has its
+            // control; what needs an answer (a conflict, a refused edit) across the row under both.
+            HStack(alignment: .center, spacing: theme.space.m) {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(notes, id: \.self) { note in
-                        Text(note)
-                            .font(theme.typography.content(.settings(.detail)))
-                            .foregroundStyle(theme.dim)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    // A size under a setting's title: the page is a long list of short names.
+                    Text(action.title)
+                        .font(theme.typography.content(.settings(.detail)))
+                        .foregroundStyle(theme.text)
+                    notesView(list)
                 }
+                Spacer(minLength: theme.space.s)
+                lines(list)
             }
-            ForEach(keptConflicts(list), id: \.self) { conflict in
-                conflictNote(conflict, list)
-            }
-            if let problem {
-                PitonBanner(problem, role: .danger)
-            }
+            problems(list)
         }
         .padding(.horizontal, theme.space.m)
         .padding(.vertical, theme.space.s)
+    }
+
+    private func lines(_ list: [KeymapShortcut]) -> some View {
+        VStack(alignment: .trailing, spacing: theme.space.xs) {
+            if list.isEmpty {
+                line(nil, last: true)
+            } else {
+                ForEach(Array(list.enumerated()), id: \.offset) { index, shortcut in
+                    line(shortcut, last: index == list.count - 1)
+                }
+            }
+        }
+    }
+
+    private func notesView(_ list: [KeymapShortcut]) -> some View {
+        ForEach(notes(list), id: \.self) { SettingNoteView(note: .note($0, nil)) }
+    }
+
+    /// The conflicts to resolve, and a refused edit.
+    @ViewBuilder private func problems(_ list: [KeymapShortcut]) -> some View {
+        ForEach(keptConflicts(list), id: \.self) { conflict in
+            conflictNote(conflict, list)
+        }
+        if let problem {
+            PitonBanner(problem, role: .danger)
+        }
     }
 
     // MARK: Notes
@@ -121,7 +167,6 @@ struct KeyboardRow: View {
                 }
             rowAction(shortcut)
         }
-        .alignmentGuide(.keyboardFirstLine) { $0[VerticalAlignment.center] }
     }
 
     private func addButton(visible: Bool) -> some View {
@@ -291,13 +336,4 @@ struct KeyboardRow: View {
         .padding(.vertical, theme.space.xs)
         .pitonShape(.s, fill: Role.warning.tint(theme))
     }
-}
-
-extension VerticalAlignment {
-    /// A Keyboard row's first line: the title's middle meets the first shortcut field's.
-    private enum KeyboardFirstLine: AlignmentID {
-        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
-    }
-
-    fileprivate static let keyboardFirstLine = VerticalAlignment(KeyboardFirstLine.self)
 }

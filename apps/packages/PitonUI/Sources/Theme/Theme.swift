@@ -39,7 +39,7 @@ struct Theme: Equatable {
     var base: Color { color("color.surface.base") }
     /// A step up from the base: cards, rows, the composer, buttons.
     var raised: Color { color("color.surface.raised") }
-    /// Another step up: the user's messages, dialogs, the command palette.
+    /// Another step up: a box inside a panel, the agent's questions.
     var overlay: Color { color("color.surface.overlay") }
 
     /// A surface level's color.
