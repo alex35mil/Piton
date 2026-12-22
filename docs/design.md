@@ -2304,7 +2304,7 @@ message in readable text, the level's tint and a full-height marker. Consecutive
 takes two lines: its header (the number of calls as a badge, and the number that failed as a red badge when any did),
 then where it stands (`ToolRunProgress`). While a call runs, its tool and what it works on (a command, a path; for
 `codemode`, its newest nested call) with its time ticking, and a light sweeping along the block's bottom edge
-(`PitonEdgeLight`, Core Animation, as the spinner), the marker in the accent. Once every call ended, what its calls
+and up its corners, in the theme's corner style (`EdgeLightView`, Core Animation, as the spinner), the marker in the accent. Once every call ended, what its calls
 did (`ToolRunSummary`, from their `actions`): a clause per kind of action in the order each first shows, edits and
 other tools named (three, then "+N more"), reads, commands, searches, fetches, and each MCP server's calls counted, a
 review by its signoff ("Read 4 files · Ran 3 commands · Called GitHub 5 times · Edited view.rs, runs.rs · Used

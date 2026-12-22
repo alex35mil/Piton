@@ -72,20 +72,19 @@
                 switch part {
                 case .card(let id, let look, let rect, let marker):
                     let frame = at(rect)
-                    surface(id).show(
+                    let card = surface(id)
+                    card.show(
                         frame, corner: .l, style: style, fill: look.fill ?? .clear,
                         border: look.border, dashed: look.dashed, squareLeading: look.squareLeading,
                         marker: marker.map(at), markerColor: look.marker, opacity: look.opacity)
-                    if look.light {
+                    if look.light, let outline = card.fill.path {
                         let light = lights.take(id) {
                             EdgeLightView()
                         } install: {
                             parent.addSubview($0)
                         }
                         light.isHidden = false
-                        light.frame = CGRect(
-                            x: frame.minX, y: frame.maxY - style.borderWidth, width: frame.width,
-                            height: style.borderWidth)
+                        light.follow(bottomOf: outline, thickness: style.borderWidth)
                         light.update(color: style.accent.cgColor, animated: !UIAccessibility.isReduceMotionEnabled)
                     }
                 case .box(let id, let rect):
