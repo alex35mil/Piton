@@ -1991,9 +1991,11 @@ pulse; a try running, a warning sweep; no network, steady danger), and under it 
 Waiting for the next try reads "Reconnecting in 8 s", counting down, and "Reconnecting…" while a try runs; a wait
 under 3 s (the first quick retries) shows no number, so a short outage shows one steady label.
 Connected shows nothing; connecting shows only after 1 s, so a quick connection doesn't flash; an attempt while a
-problem shows stays that outage. The chip stays as long as the problem; its ✕ closes it until another problem (or a
-tap on the line), and "Connected" shows for 2 s after a problem. A tap on the chip opens the details: the host, the
-attempt and its error, when the next try is, what waits on this device, and Reconnect now (`wake(.user)`). A Mac host's
+problem shows stays that outage. The chip is one view as long as it shows: only its content changes, also when it turns
+into "Connected", which shows for 2 s after a problem. Its ✕ on the Mac, or a swipe up on touch, closes it until another
+problem (or a tap on the line). While it counts down it has Retry, which tries at once (`wake(.user)`). A tap on a
+problem's chip opens the details: the host, the attempt and its error, when the next try is, what waits on this device,
+and Reconnect now (the same `wake(.user)`). A Mac host's
 words name its daemon ("Daemon not running · retrying in 8 s"), and it never shows no network.
 
 A sent message shows at once where it will land in the conversation, as the card it becomes, dimmed: the next user

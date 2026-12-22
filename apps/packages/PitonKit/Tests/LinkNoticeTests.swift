@@ -94,6 +94,34 @@ private func retrying(_ attempt: Int, due seconds: Double) -> Store.Link {
     #expect(notice.next(.tick(now: at(3))) == .hidden)
 }
 
+/// The chip has a label at every step from a problem through "Connected", so the view keeps one chip.
+@Test func theChipStaysFromAProblemThroughRecovery() {
+    let remote = Endpoint.remote(url: URL(string: "ws://mac.ts.net:7357")!)
+    var notice = LinkNotice.hidden
+    #expect(notice.label == nil)
+    let steps: [(Store.Link, LinkNotice.Label)] = [
+        (.offline, .problem(.offline)),
+        (.connecting(attempt: 1), .problem(.retrying)),
+        (retrying(4, due: 8), .problem(.waiting(.counted(until: at(8))))),
+        // Retry: the wait ends early.
+        (.connecting(attempt: 1), .problem(.retrying)),
+        (.connected, .connected),
+    ]
+    for (link, label) in steps {
+        notice = notice.next(.link(link, now: at(0)))
+        #expect(notice.label == label)
+    }
+    #expect(notice.label?.title(for: remote) == "Connected")
+    #expect(notice.next(.tick(now: at(2))).label == nil)
+}
+
+@Test func closingHidesTheChipInEveryState() {
+    let problem = LinkNotice.hidden.next(.link(.offline, now: at(0)))
+    #expect(problem.next(.closeChip).label == nil)
+    let recovered = problem.next(.link(.connected, now: at(1)))
+    #expect(recovered.next(.closeChip) == .hidden, "nothing left to come back to")
+}
+
 @Test func aMacHostNamesItsDaemon() {
     let local = Endpoint.local(socket: "/tmp/piton.sock")
     let remote = Endpoint.remote(url: URL(string: "ws://mac.ts.net:7357")!)
