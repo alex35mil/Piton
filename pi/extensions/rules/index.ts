@@ -464,14 +464,11 @@ function formatRulesReport(runtime: RuntimeState): string {
     return lines.join("\n")
 }
 
-function stripLeadingAt(value: string): string {
-    return value.startsWith("@") ? value.slice(1) : value
-}
-
 // Tool paths are matched against the resolver's canonical repository root (`/private/var/...`, not `/var/...`), so
-// they're canonicalized too: the nearest existing ancestor through realpath, the rest appended.
+// they're canonicalized too: the nearest existing ancestor through realpath, the rest appended. A leading `@` is part
+// of the name, as in pi's file tools (`@types/global.d.ts`).
 function resolveToolPath(rawPath: string, cwd: string): string {
-    const cleaned = stripLeadingAt(rawPath.trim())
+    const cleaned = rawPath.trim()
     const absolute = !cleaned
         ? path.resolve(cwd)
         : path.isAbsolute(cleaned)

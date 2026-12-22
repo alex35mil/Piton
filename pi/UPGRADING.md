@@ -1,5 +1,13 @@
 # Upgrading
 
+## Pi 1.11.0
+
+The package now requires Pi 1.11.0. Upgrade Pi before reloading the package; older Pi isn't supported.
+
+- **Rules:** a leading `@` in a file tool's path is part of the name, as in Pi 1.11: a rule scoped to `@types/**` applies to `@types/global.d.ts`.
+
+No `.piton` artifact or settings migration is needed.
+
 ## A reopened Task's follow-up ships as a part
 
 A Task whose PR merged and whose issue was reopened can go on: new `reopen_task_in_parts` makes it a Task in parts, with the merged PR as part 1, and the follow-up ships as the next part. `submit_task`'s stop on a recorded PR names it. The daemon now records a Task's existing whole-work PR as a part when it's recorded again with a part title, so update `piton` with the package. See `workflows/references/deliverable/parts.md`.

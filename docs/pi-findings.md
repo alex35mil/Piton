@@ -1,8 +1,8 @@
 # pi RPC behavior: verified facts
 
-**Verified on pi 1.10.0 (every scenario, 2026-12-13): the same results as on 1.5.2, except where a section says
-otherwise.** Earlier: pi 1.5.2 (2026-11-11), pi 1.3.0 (2026-11-07 to 2026-11-10). After a pi upgrade, re-run the
-probes and update this line.
+**Verified on pi 1.11.0 (every scenario, 2026-12-22): the same results as on 1.10.0.** Earlier: pi 1.10.0 (2026-12-13),
+with the same results as on 1.5.2 except where a section says otherwise; pi 1.5.2 (2026-11-11); pi 1.3.0 (2026-11-07 to
+2026-11-10). After a pi upgrade, re-run the probes and update this line.
 
 The probes are `cli/tests/probe/probe.mjs`: real `pi --mode rpc` with the faux extension in
 `cli/tests/fixtures/faux-extension.ts`, a scratch workspace and `PI_CODING_AGENT_DIR`. Run a scenario with
@@ -270,8 +270,8 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
 
 What pi 1.5 writes in its agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`) and in a project's `.pi/`,
 read from every file write in its `dist/` (pi 1.5.2; re-read on 1.10.0, 2026-12-13: no new writes there, only temp
-files, the session folder's own `mkdir`, and `pi update`'s launcher). The sandbox keeps exactly the runtime state and the locks
-writable (`AGENT_DIR_WRITES` in `cli/src/launch/sandbox/policy.rs`; "Agent access" in design.md). Re-read this when
+files, the session folder's own `mkdir`, and `pi update`'s launcher; 1.11.0, 2026-12-22: the same writes as 1.10.0).
+The sandbox keeps exactly the runtime state and the locks writable (`AGENT_DIR_WRITES` in `cli/src/launch/sandbox/policy.rs`; "Agent access" in design.md). Re-read this when
 pi is upgraded: search its `dist/` (outside `bundle/`) for `writeFileSync`, `mkdirSync`, `appendFileSync`,
 `renameSync`, `rmSync`, `createWriteStream`, and `lockfile.`.
 
@@ -298,6 +298,15 @@ them to read a file as well as to write it.
     pi keeps running.
   - `trust.json`: written when the user answers the trust prompt (interactive only) or an extension's
     `project_trust` handler asks to remember; RPC sessions with no handler only read it.
+
+## File tool paths (pi 1.11.0, 2026-12-22)
+
+Read in `dist/core/tools/path-utils.js`, and checked by running the `read` and `write` tools of both versions:
+
+- A leading `@` is part of the path: `@types/global.d.ts` is the file in `@types/`. pi 1.10 dropped the `@`. The rules
+  extension matches the path the same way (`pi/tests/rules.test.ts`).
+- `write` takes the path as written. `read` and `edit` try it as written first, then macOS spellings (a narrow space
+  before AM/PM, NFD, a curly apostrophe), then the path with its Unicode spaces as plain ones.
 
 ## Project trust in RPC mode
 
@@ -634,8 +643,10 @@ by the model tests in `cli/tests/e2e/attach.mjs` (#789):
   `model_change`, or the last physical assistant response) only when `modelRuntime.hasConfiguredAuth(provider)` holds
   at that moment. Otherwise `findInitialModel` takes the settings' default when its provider is configured, then the
   first available model. The only trace is a stderr warning, `Could not restore model X. Using Y`; the file gets
-  nothing. `hasConfiguredAuth` reads a snapshot an async availability pass fills (pi-claude-code's check runs
-  `claude auth status`), so a provider that's logged in can still lose this race when many sessions start at once.
+  nothing. On 1.11.0 `findInitialModel` does the restoring too, and tries each provider's recommended or built-in
+  default before the first available model (read in `dist/core/model-resolver.js`, 2026-12-22). `hasConfiguredAuth`
+  reads a snapshot an async availability pass fills (pi-claude-code's check runs `claude auth status`), so a provider
+  that's logged in can still lose this race when many sessions start at once.
 - **With `--provider` and `--model`, the model holds.** `resolveCliModel` matches every model, logged in or not. A
   model whose provider has no credentials stays the session's model, and its first prompt fails visibly:
   `No API key found for <provider>`. The prompt path also awaits `checkAuth`, so a slow readiness check doesn't fail

@@ -481,7 +481,7 @@ The editor keeps its UI (tabs, picker, dialogs) and calls `piton worker` for the
 
 ### pi version
 
-Piton targets pi 1.10.0. pi is pinned in the user's global mise config and bumped centrally across tools, so this
+Piton targets pi 1.11.0. pi is pinned in the user's global mise config and bumped centrally across tools, so this
 repository doesn't pin pi itself (Piton launches whatever `pi` the workspace's environment resolves); the pi package's
 minimum is in `pi/README.md`. The RPC protocol docs (`rpc-commands.md`, `json.md`, `rpc-extension-ui.md`) are
 identical on 1.3.0, 1.5.0, 1.5.2, and `main` (checked 2026-11-07, 1.5.2 on 2026-11-11). Differences between
