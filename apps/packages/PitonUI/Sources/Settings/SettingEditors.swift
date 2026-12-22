@@ -37,7 +37,7 @@ private struct EntriesEditor: View {
                     MapEditorRow(
                         id: row.id, key: row.entry, value: row.mapValue ?? "", notes: notes(row),
                         muted: row.isOverridden,
-                        scope: { scope(row) },
+                        scope: scope(row),
                         rename: { await apply(entries.rename(row, to: $0)) },
                         setValue: { send(entries.setValue(row, to: $0)) },
                         remove: { send(entries.remove(row)) })
@@ -48,12 +48,11 @@ private struct EntriesEditor: View {
                 setting.title, description: setting.description,
                 rows: entries.rows.map { row in
                     EditorRow(
-                        id: row.id, text: row.entry, notes: notes(row), muted: row.isOverridden,
-                        controls: { EmptyView() }, scope: { scope(row) },
+                        id: row.id, text: row.entry, notes: notes(row), muted: row.isOverridden, scope: scope(row),
                         rename: { await apply(entries.rename(row, to: $0)) }, remove: { send(entries.remove(row)) })
                 },
                 add: .draft(
-                    placeholder: "Item", controls: { EmptyView() }, commit: { send(entries.add($0)) }, cancel: {}),
+                    placeholder: "Item", commit: { send(entries.add($0)) }, cancel: {}),
                 scoped: true)
         case .choices:
             PitonListEditor(
@@ -62,10 +61,11 @@ private struct EntriesEditor: View {
                     EditorRow(
                         id: row.id, text: row.entry, description: row.choice?.description, notes: notes(row),
                         muted: row.isOverridden, name: .badge,
-                        controls: { options(row) }, scope: { scope(row) }, remove: { send(entries.remove(row)) })
+                        selects: selects(row),
+                        scope: scope(row), remove: { send(entries.remove(row)) })
                 },
                 add: entries.available.isEmpty
-                    ? EditorAdd<EmptyView>.none
+                    ? EditorAdd.none
                     : .menu(
                         entries.available.map { choice in
                             MenuEntry(
@@ -91,25 +91,20 @@ private struct EntriesEditor: View {
     }
 
     /// A list item's options, each a select of its values and Not Set, whose title says the value in effect.
-    @ViewBuilder private func options(_ row: SettingEntries.Row) -> some View {
-        if let choice = row.choice {
-            ForEach(choice.options, id: \.key) { option in
-                let effective = row.options.first { $0.key == option.key }
-                let notSet =
-                    "Not Set: \(effective?.value.capitalized ?? option.default.capitalized)\(source(effective))"
-                PitonSelect(
-                    selection: Binding(
-                        get: { effective?.set ?? "" },
-                        set: { send(entries.setOption(row, option.key, to: $0.isEmpty ? nil : $0)) }),
-                    options: .given(
-                        [SelectOption(value: "", title: notSet)]
-                            + option.values.map {
-                                SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description)
-                            }),
-                    label: .text(
-                        effective?.set.map { "\(option.title): \($0.capitalized)" } ?? "\(option.title): \(notSet)"),
-                    title: option.title)
-            }
+    private func selects(_ row: SettingEntries.Row) -> [SettingSelect] {
+        (row.choice?.options ?? []).map { option in
+            let effective = row.options.first { $0.key == option.key }
+            let notSet = "Not Set: \(effective?.value.capitalized ?? option.default.capitalized)\(source(effective))"
+            return SettingSelect(
+                title: option.title,
+                selection: Binding(
+                    get: { effective?.set ?? "" },
+                    set: { send(entries.setOption(row, option.key, to: $0.isEmpty ? nil : $0)) }),
+                options: [SelectOption(value: "", title: notSet)]
+                    + option.values.map {
+                        SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description)
+                    },
+                label: effective?.set?.capitalized ?? notSet)
         }
     }
 
@@ -121,9 +116,9 @@ private struct EntriesEditor: View {
         }
     }
 
-    private func scope(_ row: SettingEntries.Row) -> some View {
-        EntryReachMenu(
-            title: row.entry, placement: row.placement,
+    private func scope(_ row: SettingEntries.Row) -> SettingRowScope<EntryReachMenu> {
+        SettingRowScope(
+            entry: row.entry, placement: row.placement,
             move: { file in entries.move(row, to: file) != nil ? { send(entries.move(row, to: file)) } : nil })
     }
 
@@ -155,8 +150,8 @@ private struct WholeListEditor: View {
         PitonListEditor(
             title: setting.title, description: setting.description, notes: SettingRowNotes(setting).notes,
             rows: items.enumerated().map { index, item in
-                EditorRow<EmptyView, EmptyView>(
-                    id: "\(index).\(item)", text: item, controls: { EmptyView() },
+                EditorRow<EmptyView>(
+                    id: "\(index).\(item)", text: item,
                     rename: { new in
                         let new = new.trimmingCharacters(in: .whitespaces)
                         guard !new.isEmpty else { return false }
@@ -170,8 +165,9 @@ private struct WholeListEditor: View {
                         save(list)
                     })
             },
-            add: .draft(placeholder: "Item", controls: { EmptyView() }, commit: { save(items + [$0]) }, cancel: {}),
-            headerScope: { SettingReachMenu(store: store, setting: setting) }, scoped: true)
+            add: .draft(placeholder: "Item", commit: { save(items + [$0]) }, cancel: {}),
+            headerScope: SettingRowScope(setting, store: store), reset: SettingReset(setting, store: store),
+            scoped: true)
     }
 
     private func save(_ list: [String]) {

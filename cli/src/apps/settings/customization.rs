@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::{AppliesInfo, Change, Destination, Place, Section, SetError, SettingInfo, Target, ValueType};
 use crate::config::{
-    AppearanceGroup, CustomizationTarget, Device, KeyPath, ResolvedTheme, Scope, Token, TokenGroup, TokenPlace,
+    Amount, AppearanceGroup, CustomizationTarget, Device, KeyPath, ResolvedTheme, Scope, Token, TokenGroup, TokenPlace,
     TokenType,
 };
 
@@ -102,6 +102,16 @@ fn check(customization: &Customization, value: &Value) -> Result<Value, Customiz
     let raw: toml::Value = serde_json::from_value(value.clone()).map_err(|e| invalid(e.to_string()))?;
     crate::config::check_token_value(&key, customization.token.key, &raw, customization.target.place())
         .map_err(|e| invalid(e.to_string()))?;
+    // A plain number stays in the token's range; an expression's value depends on the theme.
+    if let (Some(amount), Some(number)) = (customization.token.amount, value.as_f64())
+        && !amount.takes(number)
+    {
+        let Amount { min, max, .. } = amount;
+        return Err(invalid(match max {
+            Some(max) => format!("it goes from {min} to {max}"),
+            None => format!("it's at least {min}"),
+        }));
+    }
     Ok(value.clone())
 }
 
@@ -116,8 +126,7 @@ pub struct TokenInfo {
     pub group_colors: bool,
     pub summary: &'static str,
     pub advanced: bool,
-    #[serde(serialize_with = "token_type")]
-    pub token_type: TokenType,
+    pub token_type: TokenValueType,
 }
 
 /// Every token the user can set, by section in Settings' order (`TokenGroup::ORDER`: the colors last), each section's
@@ -135,7 +144,7 @@ pub fn tokens() -> Vec<TokenInfo> {
             group_colors: t.group.colors(),
             summary: t.summary,
             advanced: t.advanced,
-            token_type: t.token_type,
+            token_type: TokenValueType::of(t),
         })
         .collect()
 }
@@ -185,7 +194,7 @@ pub fn list(appearance: &AppearanceGroup, theme: &ResolvedTheme, device: Device)
                     value,
                     location,
                     value_type: ValueType::Token {
-                        token: token.token_type,
+                        token: TokenValueType::of(token),
                     },
                     applies: AppliesInfo::Live,
                     editable: true,
@@ -204,26 +213,34 @@ pub fn list(appearance: &AppearanceGroup, theme: &ResolvedTheme, device: Device)
         .collect()
 }
 
-/// A token's type on the wire: its name (`color`, `length`, `number`, `font_family`, `font_weight`, `keyword`), with a
-/// keyword's names.
-pub fn token_type<S: serde::Serializer>(token_type: &TokenType, serializer: S) -> Result<S::Ok, S::Error> {
-    use serde::ser::SerializeMap;
-    let mut map = serializer.serialize_map(None)?;
-    match token_type {
-        TokenType::Color => map.serialize_entry("kind", "color")?,
-        TokenType::Length => map.serialize_entry("kind", "length")?,
-        TokenType::Number => map.serialize_entry("kind", "number")?,
-        TokenType::FontFamily => map.serialize_entry("kind", "font_family")?,
-        TokenType::FontWeight => {
-            map.serialize_entry("kind", "font_weight")?;
-            map.serialize_entry("names", &crate::config::FontWeight::NAMES)?;
-        }
-        TokenType::Keyword(names) => {
-            map.serialize_entry("kind", "keyword")?;
-            map.serialize_entry("names", names)?;
+/// A token's type as the apps take it: what decides its control. A length or a number has its range, step, and unit; a
+/// weight or a keyword its names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TokenValueType {
+    Color,
+    Length(Amount),
+    Number(Amount),
+    FontFamily,
+    FontWeight { names: &'static [&'static str] },
+    Keyword { names: &'static [&'static str] },
+}
+
+impl TokenValueType {
+    fn of(token: &Token) -> Self {
+        // The catalog gives every length and number one (its test).
+        let amount = || token.amount.expect("a length or a number has its amount");
+        match token.token_type {
+            TokenType::Color => Self::Color,
+            TokenType::Length => Self::Length(amount()),
+            TokenType::Number => Self::Number(amount()),
+            TokenType::FontFamily => Self::FontFamily,
+            TokenType::FontWeight => Self::FontWeight {
+                names: &crate::config::FontWeight::NAMES,
+            },
+            TokenType::Keyword(names) => Self::Keyword { names },
         }
     }
-    map.end()
 }
 
 #[cfg(test)]
@@ -334,6 +351,12 @@ mod tests {
         assert!(validate(spacing(), &serde_json::json!(14), every).is_ok());
         assert!(validate(spacing(), &serde_json::json!("{font.body.size} * 0.75"), every).is_ok());
         assert!(validate(spacing(), &serde_json::json!("wide"), every).is_err());
+        // A plain number stays in the token's range.
+        let opacity = || Customization::new(CustomizationTarget::EveryTheme, "control.pressed.opacity").unwrap();
+        assert!(validate(opacity(), &serde_json::json!(0.65), every).is_ok());
+        assert!(validate(opacity(), &serde_json::json!(1.5), every).is_err());
+        let lines = || Customization::new(CustomizationTarget::EveryTheme, "prompt.lines.max").unwrap();
+        assert!(validate(lines(), &serde_json::json!(0), every).is_err());
         // A client setting always names its section, a reset too.
         assert!(matches!(
             validate(spacing(), &Value::Null, destination(None)),

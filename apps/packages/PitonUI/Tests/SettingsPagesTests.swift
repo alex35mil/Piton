@@ -1,0 +1,143 @@
+#if os(macOS)
+    import AppKit
+    import SwiftUI
+    import Testing
+
+    @testable import PitonKit
+    @testable import PitonUI
+
+    /// Choosing a section leads to its first page, the section shown now included: the container starts its stack over.
+    @Test func choosingASectionIsANewVisit() {
+        var selection = SettingsSelection()
+        selection.choose(.theme)
+        let first = selection
+        #expect(selection.section == .theme)
+        selection.choose(.theme)
+        #expect(selection.section == .theme && selection != first)
+    }
+
+    /// The settings pages on the host's state from the protocol fixture.
+    @MainActor
+    @Suite(.serialized)
+    struct SettingsPagesTests {
+        /// A store that has the fixture's state, as if the host had sent it.
+        private func store() throws -> Store {
+            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appending(path: "../../PitonKit/Tests/Fixtures/daemon.json")
+            guard case .daemon(let state) = try JSONDecoder().decode(Incoming.self, from: Data(contentsOf: fixture))
+            else {
+                Issue.record("not a daemon line")
+                throw CancellationError()
+            }
+            let store = Store(
+                endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .mac,
+                unsent: .memory)
+            store.daemon = state
+            return store
+        }
+
+        private func show(_ view: some View, _ store: Store, width: UserInterfaceSizeClass, size: CGSize) async
+            -> NSHostingView<AnyView>
+        {
+            let host = NSHostingView(
+                rootView: AnyView(
+                    view.environment(\.horizontalSizeClass, width).environment(ActionHandler(store: store))
+                        // The fixture's dark palette: Midnight.
+                        .environment(\.theme, Theme(store.theme ?? Theme.builtIn, appearance: .dark))))
+            host.frame = CGRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            await settle(host)
+            return host
+        }
+
+        private func settle(_ view: NSView) async {
+            for _ in 0..<12 {
+                view.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        @Observable final class Opened {
+            var page = true
+            /// Where each page's content found itself, and how the pushed one goes back.
+            @ObservationIgnored var places: [String: PagePlace] = [:]
+            @ObservationIgnored var back: DismissAction?
+        }
+
+        private struct Probe: View {
+            let name: String
+            let opened: Opened
+            @Environment(\.pagePlace) private var place
+            @Environment(\.dismiss) private var dismiss
+
+            var body: some View {
+                Text(name).onAppear {
+                    opened.places[name] = place
+                    if place == .pushed { opened.back = dismiss }
+                }
+            }
+        }
+
+        /// The Mac's window has no bar for the system's back button: a pushed page knows it is one, to draw its own, and
+        /// what that runs goes back to the first page.
+        @Test func aPushedPageHasAWayBack() async throws {
+            struct Root: View {
+                @Bindable var opened: Opened
+
+                var body: some View {
+                    NavigationStack {
+                        PitonPage("First") { Probe(name: "first", opened: opened) }
+                            .navigationDestination(isPresented: $opened.page) {
+                                PitonPage("Second") { Probe(name: "second", opened: opened) }.pushedPage()
+                            }
+                    }
+                }
+            }
+            let store = try store()
+            let opened = Opened()
+            let host = await show(
+                Root(opened: opened), store, width: .regular, size: CGSize(width: 645, height: 400))
+            #expect(opened.places == ["first": .root, "second": .pushed])
+            let back = try #require(opened.back)
+            back()
+            await settle(host)
+            #expect(!opened.page)
+        }
+
+        /// Pictures of the real pages, for a look by eye: written only when asked for.
+        @Test(.enabled(if: ProcessInfo.processInfo.environment["PITON_SETTING_SHOTS"] != nil))
+        func pictures() async throws {
+            let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PITON_SETTING_SHOTS"]!)
+            let store = try store()
+            let phone = CGSize(width: 390, height: 1500)
+            let mac = CGSize(width: 860, height: 1200)
+            func area(_ title: String) -> some View {
+                NavigationStack { TokenAreaPage(store: store, area: title, shown: .constant(nil)).pushedPage() }
+            }
+            let window = SettingsSplit(sections: settingsSections(store), sidebarWidth: 215) { _ in
+                ThemeSettings(store: store)
+            }
+            let shots: [(String, AnyView, UserInterfaceSizeClass, CGSize)] = [
+                ("theme-phone", AnyView(NavigationStack { ThemeSettings(store: store) }), .compact, phone),
+                ("theme-mac", AnyView(window), .regular, mac),
+                ("text-mac", AnyView(area("Text")), .regular, CGSize(width: 645, height: 700)),
+                ("controls-mac", AnyView(area("Controls")), .regular, CGSize(width: 645, height: 700)),
+                (
+                    "keyboard-mac", AnyView(NavigationStack { KeyboardSettings(store: store) }), .regular,
+                    CGSize(width: 645, height: 700)
+                ),
+                ("colors-phone", AnyView(area("Role Colors")), .compact, CGSize(width: 390, height: 844)),
+                ("colors-mac", AnyView(area("Role Colors")), .regular, CGSize(width: 645, height: 800)),
+            ]
+            for (name, view, width, size) in shots {
+                let host = await show(view, store, width: width, size: size)
+                let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let png = try #require(rep.representation(using: .png, properties: [:]))
+                try png.write(to: folder.appending(path: "\(name).png"))
+            }
+        }
+    }
+#endif

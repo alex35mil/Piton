@@ -8,11 +8,8 @@ import UniformTypeIdentifiers
 struct FontSettings: View {
     let store: Store
     let daemon: DaemonState
-    @State private var choosing: ThemeFont?
     @Environment(\.theme) private var theme
 
-    /// The subsection the daemon places the fonts in: Font Files follows it.
-    static let subsection = "Fonts"
     private static let sizeKey = "appearance.tokens.\"font.body.size\""
 
     var body: some View {
@@ -23,14 +20,14 @@ struct FontSettings: View {
                 if let code = values.setting(ThemeFont.code.key) {
                     fontRow(.code, code)
                 }
-                if let size = values.setting(Self.sizeKey) {
-                    PitonSettingRow(size, store: store, trailing: .control(sizeControl(values)))
+                if let size = values.setting(Self.sizeKey), let amount = size.valueType.amount {
+                    PitonSettingRow(
+                        size, store: store,
+                        trailing: .number(size.title, value: sizeBinding(values), amount: amount),
+                        resetTitle: "Reset to Theme's Size")
                 }
                 FontPreview()
                     .padding(theme.space.m)
-            }
-            .navigationDestination(item: $choosing) { font in
-                FontList(choice: FontChoice(font), store: store)
             }
         }
     }
@@ -39,7 +36,9 @@ struct FontSettings: View {
         let family = ThemeFont.family(setting.value)
         return PitonSettingRow<EmptyView, SettingReachMenu>(
             setting, store: store, notes: Self.missing(family),
-            trailing: .navigation(family ?? "System") { choosing = font })
+            trailing: .destination(family ?? "System") {
+                AnyView(FontList(choice: FontChoice(font), store: store))
+            })
     }
 
     /// The note for a family this device doesn't have: it draws the system font instead.
@@ -52,26 +51,12 @@ struct FontSettings: View {
         #endif
     }
 
-    /// The size's stepper, starting from the theme's until set, with a reset while it's set.
-    private func sizeControl(_ values: ClientValues) -> some View {
-        HStack(spacing: theme.space.s) {
-            if values.integer(Self.sizeKey) != nil {
-                PitonRowAction(title: "Reset to Theme's Size", systemImage: PitonRowAction.resetSymbol) {
-                    values.write(Self.sizeKey, .null)
-                }
-            }
-            PitonStepper(
-                "Text Size",
-                value: Binding(
-                    get: { values.integer(Self.sizeKey) ?? Int(theme.number("font.body.size").rounded()) },
-                    set: { values.write(Self.sizeKey, .integer(Int64($0))) }),
-                in: 10...24, unit: "pt")
-        }
+    /// The size: the theme's until set.
+    private func sizeBinding(_ values: ClientValues) -> Binding<Int> {
+        Binding(
+            get: { values.integer(Self.sizeKey) ?? Int(theme.number("font.body.size").rounded()) },
+            set: { values.write(Self.sizeKey, .integer(Int64($0))) })
     }
-}
-
-extension ThemeFont: Identifiable {
-    public var id: String { key }
 }
 
 /// A tool call in the chosen fonts: what the conversation shows.
@@ -190,21 +175,18 @@ struct FontList: View {
         @State private var importing = false
         @State private var problem: String?
 
-        static let title = "Font Files"
-
         var body: some View {
             PitonSection(
-                Self.title,
+                "Font Files",
                 description:
-                    "For fonts you own that aren't on this device: they're copied into Piton here, and no other device gets them.",
-                anchor: Self.title
+                    "For fonts you own that aren't on this device: they're copied into Piton here, and no other device gets them."
             ) {
                 if let problem {
                     PitonSettingRow("Couldn't Import", notes: [.warning(problem)])
                 }
-                PitonSettingRow(
-                    "Imported Fonts", description: imported.isEmpty ? nil : imported.joined(separator: ", "),
-                    value: imported.isEmpty ? "None" : "\(imported.count)")
+                if !imported.isEmpty {
+                    PitonSettingRow("Imported Fonts", description: imported.joined(separator: ", "))
+                }
                 PitonSettingRow(
                     "Import Font Files",
                     trailing: .control(

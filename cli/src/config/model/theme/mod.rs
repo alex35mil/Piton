@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 pub use self::{
     expression::Value,
-    tokens::{CornerStyle, FontWeight, TOKENS, Token, TokenGroup, TokenSource, TokenType, token_named},
+    tokens::{Amount, CornerStyle, FontWeight, TOKENS, Token, TokenGroup, TokenSource, TokenType, token_named},
 };
 use self::{
     expression::{Expression, evaluate},
@@ -133,7 +133,21 @@ tokens = { "tooltip.shadow.color" = "#0000001F" }
 [palettes.midnight]
 name = "Midnight"
 appearance = "dark"
-tokens = { "color.surface.base" = "#0B0C0E", "color.surface.raised" = "#111316", "color.surface.overlay" = "#171A1D" }
+
+# Near black, a step has to be larger to show than in Graphite. A field on a panel steps up from it: down, as in the
+# other palettes, the near-black panel leaves only black. A keycap, which sits in one, steps up once more. What opens
+# over the window (pickers, the palette, menus) never touches the canvas, so it keeps its own, darker steps.
+[palettes.midnight.tokens]
+"color.surface.base" = "#0B0C0E"
+"color.surface.raised" = "#15181B"
+"color.surface.overlay" = "#1A1D21"
+"overlay.background" = "#171A1D"
+"menu.background" = "lighten({overlay.background}, 4%)"
+"tile.background" = "lighten({color.surface.base}, 5.3%)"
+"tile.selected.background" = "lighten({color.surface.base}, 10.7%)"
+"tile.nested.background" = "lighten({color.surface.base}, 2.3%)"
+"field.raised.background" = "lighten({color.surface.raised}, 5%)"
+"keycap.background" = "lighten({color.surface.raised}, 13.3%)"
 
 # Near-black ink on a cool light gray; surfaces step lighter, as in the dark palettes. The accent and status colors are
 # deepened to read on light (about 5:1 against the base), and text on their fills is white. The warning fill stays a
@@ -1005,10 +1019,19 @@ mod tests {
         };
         let theme = resolved(&Catalog::built_in(), &selection);
         assert_eq!(theme.dark.colors["color.surface.base"], "#0B0C0E");
-        assert_eq!(theme.dark.colors["color.surface.overlay"], "#171A1D");
+        // Pickers and menus keep theirs, whatever the surfaces are.
+        assert_eq!(theme.dark.colors["overlay.background"], "#171A1D");
+        assert_eq!(theme.dark.colors["menu.background"], "#202428");
         assert_eq!(theme.dark.colors["color.accent.fg"], "#00F0FF");
         // Text on an accent fill follows the canvas.
         assert_eq!(theme.dark.colors["color.accent.on-fill"], "#0B0C0E");
+        // A field on a panel is lighter than it, never black, and a keycap in the field lighter still.
+        let steps = ["color.surface.raised", "field.raised.background", "keycap.background"]
+            .map(|token| theme.dark.colors[token].clone());
+        assert!(
+            steps.is_sorted() && steps[0] != steps[1] && steps[1] != steps[2],
+            "{steps:?}"
+        );
     }
 
     fn catalog(files: &[(&str, &str)]) -> Result<Catalog, ThemeError> {

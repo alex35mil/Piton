@@ -2,27 +2,23 @@ import PitonKit
 import SwiftUI
 
 extension View {
-    /// The last settings change the host refused, as a banner over this page until the next change succeeds or the
-    /// user dismisses it. Every settings page that writes to the host shows it.
-    func settingsProblems(_ store: Store?) -> some View {
+    /// The last settings change the host refused, as a banner over the settings page shown until the next change
+    /// succeeds or the user dismisses it. Around the navigation stack, so the pages pushed in it show it too.
+    func settingsProblems(_ store: Store) -> some View {
         modifier(SettingsProblems(store: store))
     }
 }
 
 private struct SettingsProblems: ViewModifier {
-    let store: Store?
-    @Environment(\.theme) private var theme
+    let store: Store
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .top, spacing: 0) {
-            if let store, let problem = store.settingsProblem {
-                PitonBanner("Couldn't change \(problem.key): \(problem.message)", role: .danger) {
+        content.environment(
+            \.pageProblem,
+            store.settingsProblem.map { problem in
+                PageProblem(message: "Couldn't change \(problem.key): \(problem.message)") {
                     store.settingsProblem = nil
                 }
-                .padding(.horizontal, theme.space.l)
-                .padding(.vertical, theme.space.s)
-                .background(theme.base)
-            }
-        }
+            })
     }
 }

@@ -13,9 +13,6 @@ import SwiftUI
 /// `config.client.toml` (`[[keyboard.shortcuts]]`) in one batch.
 struct KeyboardSettings: View {
     let store: Store
-    /// The context scrolled to: the sidebar's subsections. The phone shows no anchor chips: the filter chips are the
-    /// page's.
-    @Binding var subsection: String?
     @State private var scope = Scope.allDevices
     @State private var query = ""
     @State private var filter = Filter.all
@@ -25,6 +22,7 @@ struct KeyboardSettings: View {
     @State private var alternate = false
     @FocusState private var searchFocused: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var width
     @Environment(ActionHandler.self) private var actions
 
     enum Scope: Hashable {
@@ -79,22 +77,12 @@ struct KeyboardSettings: View {
         case swap(KeymapConflict, KeySequence)
     }
 
-    /// The page's subsections: the contexts with actions on `device`.
-    static func anchors(_ device: ClientDevice) -> [PageAnchor] {
-        KeymapContext.allCases.filter { context in
-            AppAction.allCases.contains { $0.context == context && $0.devices.contains(device) }
-        }.map { PageAnchor(id: "keyboard.\($0.rawValue)", title: $0.title) }
-    }
-
     var body: some View {
         let keymap = store.keymap
         let shortcuts = KeymapShortcuts(keymap)
         let search = KeymapSearch(query)
         let groups = self.groups(shortcuts, search)
-        PitonPage(
-            settingsTitle(.keyboard, store), lead: SettingsSection.keyboard.lead,
-            anchors: Self.anchors(store.device), selection: $subsection, chips: false
-        ) {
+        PitonPage(settingsTitle(.keyboard, store), lead: SettingsSection.keyboard.lead) {
             head(shortcuts)
         } content: {
             if !keymap.unknown.isEmpty {
@@ -108,11 +96,12 @@ struct KeyboardSettings: View {
                 .padding(.top, 40)
             }
             ForEach(groups, id: \.context) { group in
-                PitonSection(group.context.title, anchor: "keyboard.\(group.context.rawValue)") {
+                PitonSection(group.context.title) {
                     ForEach(group.actions) { action in
                         KeyboardRow(
                             action: action, shortcuts: shortcuts, recording: recording, alternate: alternate,
-                            problem: problem.flatMap { $0.action == action ? $0.message : nil }, intent: handle)
+                            problem: problem.flatMap { $0.action == action ? $0.message : nil }, intent: handle,
+                            recorder: { AnyView(recorder) })
                     }
                 }
             }
@@ -126,14 +115,23 @@ struct KeyboardSettings: View {
             .onModifierKeysChanged(mask: .option) { _, keys in alternate = keys.contains(.option) }
         #endif
         .background {
-            if recording != nil {
-                ChordRecorder(take: take, cancel: { stopRecording() })
+            switch SettingRowLayout(width: width) {
+            case .regular: recorder
+            // The fields are on the action's page, which takes the keys (`KeyboardRow`).
+            case .compact: EmptyView()
             }
         }
         // The bubble is the window's menu: refresh it as the keys and the verdict change; close recording with it.
         .onChange(of: recording) { showBubble() }
         .onChange(of: actions.menu?.id) { _, id in
             if let recording, let shown = recording.menuID, id != shown { stopRecording(closeMenu: false) }
+        }
+    }
+
+    /// Takes the keys while a field records.
+    @ViewBuilder private var recorder: some View {
+        if recording != nil {
+            ChordRecorder(take: take, cancel: { stopRecording() })
         }
     }
 
@@ -144,33 +142,46 @@ struct KeyboardSettings: View {
         let conflicts = shortcuts.conflicts.count
         let changed = all.filter { shortcuts.shortcuts(for: $0).contains(where: \.isChanged) }.count
         // The search across the page; under it, what's shown (the filters) at the start and where edits go (the
-        // devices) at the end, so the two read as different things.
+        // devices) at the end, so the two read as different things; one over the other where they don't fit.
         return VStack(alignment: .leading, spacing: theme.space.m) {
             PitonSearchField(
                 placeholder: "Search actions or keys: cmd shift, opt w, ⌘R", text: $query,
                 focus: $searchFocused, equals: true
             )
             .fieldSurface(focused: searchFocused)
-            HStack(spacing: theme.space.m) {
-                PitonFilterChips(
-                    selection: $filter,
-                    chips: [
-                        .init(value: .all, title: "All"),
-                        .init(value: .conflicts, title: "Conflicts", count: conflicts, role: .warning),
-                        .init(value: .changed, title: "Changed", count: changed),
-                    ]
-                )
-                .fixedSize()
-                Spacer(minLength: theme.space.m)
-                PitonSegmented(
-                    selection: $scope,
-                    options: [(.allDevices, "All Devices"), (.thisDevice, "This \(Self.name(store.device))")]
-                )
-                .frame(width: 200)
-                .pitonTooltip("Where your changes go: every device, or only this one", tap: .containerTaps)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: theme.space.m) {
+                    filters(conflicts: conflicts, changed: changed)
+                    Spacer(minLength: theme.space.m)
+                    scopeSwitch.frame(width: 200)
+                }
+                VStack(alignment: .leading, spacing: theme.space.s) {
+                    filters(conflicts: conflicts, changed: changed)
+                    scopeSwitch
+                }
             }
         }
         .padding(.top, theme.space.l)
+    }
+
+    private func filters(conflicts: Int, changed: Int) -> some View {
+        PitonFilterChips(
+            selection: $filter,
+            chips: [
+                .init(value: .all, title: "All"),
+                .init(value: .conflicts, title: "Conflicts", count: conflicts, role: .warning),
+                .init(value: .changed, title: "Changed", count: changed),
+            ]
+        )
+        .fixedSize()
+    }
+
+    private var scopeSwitch: some View {
+        PitonSegmented(
+            selection: $scope,
+            options: [(.allDevices, "All Devices"), (.thisDevice, "This \(Self.name(store.device))")]
+        )
+        .pitonTooltip("Where your changes go: every device, or only this one", tap: .containerTaps)
     }
 
     // MARK: Groups

@@ -6,10 +6,7 @@ import SwiftUI
 /// settings once the host has reported them.
 struct LoggingPage: View {
     let store: Store
-    @Binding var subsection: String?
-    var chips = false
 
-    static let thisDevice = "This Device"
     static let host = "Host"
 
     /// Whether this device switches the host's live level here: the Mac does.
@@ -21,24 +18,11 @@ struct LoggingPage: View {
         #endif
     }
 
-    /// The subsection this page adds before the host's: this device's own logging, on an iPhone or iPad.
-    static var ownAnchors: [PageAnchor] {
-        #if os(iOS)
-            [PageAnchor(id: thisDevice, title: thisDevice)]
-        #else
-            []
-        #endif
-    }
-
     var body: some View {
         let places = SettingsPlaces(store.daemon?.settings ?? [], section: .logging)
-        PitonPage(
-            "Logging", lead: SettingsSection.logging.lead,
-            anchors: SettingsPage.anchors(.logging, store: store, connection: .none), selection: $subsection,
-            chips: chips
-        ) {
+        PitonPage("Logging", lead: SettingsSection.logging.lead) {
             #if os(iOS)
-                PitonSection(Self.thisDevice, anchor: Self.thisDevice) {
+                PitonSection("This Device") {
                     LoggingSettings(scope: .device)
                 }
             #endif
@@ -46,7 +30,7 @@ struct LoggingPage: View {
             // settings.
             if Self.hasHostControls || places.subsection(Self.host) != nil {
                 PitonSection(
-                    Self.host, caption: settingsCaption(.logging, Self.host, store), anchor: Self.host
+                    Self.host, caption: settingsCaption(.logging, Self.host, store)
                 ) {
                     #if os(macOS)
                         LoggingSettings(scope: .host(store))
@@ -61,7 +45,6 @@ struct LoggingPage: View {
                 }
             }
         }
-        .settingsProblems(store)
     }
 }
 
@@ -97,7 +80,6 @@ public struct LoggingSettings: View {
     let scope: Scope
     @State private var devicePolicy: LoggingPolicy = .info
     @State private var activity: Activity = .ready
-    @Environment(\.theme) private var theme
 
     public init(scope: Scope) {
         self.scope = scope
@@ -112,7 +94,8 @@ public struct LoggingSettings: View {
     }
 
     public var body: some View {
-        PitonSettingRow("Level", description: levelDescription, notes: notes, trailing: .control(level))
+        PitonSettingRow<EmptyView, EmptyView>(
+            "Level", description: levelDescription, notes: notes, trailing: .select(level))
         PitonSettingRow(
             "Log Files",
             description:
@@ -133,15 +116,10 @@ public struct LoggingSettings: View {
         }
     }
 
-    private var level: some View {
-        HStack(spacing: theme.space.s) {
-            switch activity {
-            case .saving: PitonSpinner(.inline, tone: .accent, label: "Saving")
-            case .ready, .failed: EmptyView()
-            }
-            PitonSelect(selection: selection, options: Selection.allCases.map { ($0, $0.rawValue) })
-                .disabled(disabled)
-        }
+    private var level: SettingSelect {
+        SettingSelect(
+            selection: selection, options: Selection.allCases.map { SelectOption(value: $0, title: $0.rawValue) },
+            isEnabled: !disabled, saving: activity == .saving)
     }
 
     private var notes: [SettingNote] {

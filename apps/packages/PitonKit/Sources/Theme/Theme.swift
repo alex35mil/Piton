@@ -154,9 +154,9 @@ public struct ThemeState: Codable, Sendable, Hashable {
 public enum TokenType: Codable, Sendable, Hashable {
     /// `"#RRGGBB"` or `"#RRGGBBAA"`; only palettes set colors.
     case color
-    /// Points.
-    case length
-    case number
+    /// Points, changed by its amount.
+    case length(SettingAmount)
+    case number(SettingAmount)
     /// Families in order of preference.
     case fontFamily
     /// One of `names`.
@@ -170,8 +170,8 @@ public enum TokenType: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .kind) {
         case "color": self = .color
-        case "length": self = .length
-        case "number": self = .number
+        case "length": self = .length(try SettingAmount(from: decoder))
+        case "number": self = .number(try SettingAmount(from: decoder))
         case "font_family": self = .fontFamily
         case "font_weight": self = .fontWeight(names: try c.decode([String].self, forKey: .names))
         case "keyword": self = .keyword(names: try c.decode([String].self, forKey: .names))
@@ -185,8 +185,12 @@ public enum TokenType: Codable, Sendable, Hashable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .color: try c.encode("color", forKey: .kind)
-        case .length: try c.encode("length", forKey: .kind)
-        case .number: try c.encode("number", forKey: .kind)
+        case .length(let amount):
+            try c.encode("length", forKey: .kind)
+            try amount.encode(to: encoder)
+        case .number(let amount):
+            try c.encode("number", forKey: .kind)
+            try amount.encode(to: encoder)
         case .fontFamily: try c.encode("font_family", forKey: .kind)
         case .fontWeight(let names):
             try c.encode("font_weight", forKey: .kind)

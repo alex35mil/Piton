@@ -166,6 +166,111 @@ struct SettingReachMenu: View {
     }
 }
 
+/// A setting's scope on its own page (`SettingPage`): where its value applies, as choices, and the values other device
+/// sections set, each removable: what the row's menu (`SettingReachMenu`) offers, in full.
+struct SettingReachSections: View {
+    let store: Store
+    let setting: Setting
+    @State private var saving = false
+
+    var body: some View {
+        let reach = SettingReach(setting, on: ClientDevice.current)
+        Group {
+            // While no file sets the value there's nothing to move, so nothing to choose.
+            if !reach.options.isEmpty {
+                PitonSection("Applies To") {
+                    ForEach(reach.options) { option in
+                        let chosen = option.source == reach.current
+                        PitonSettingRow(
+                            SettingReachMenu.name(option.source), status: SettingReachMenu.detail(option.source),
+                            symbol: SettingReachMenu.symbol(option.source),
+                            trailing: .choice(chosen: chosen) {
+                                if !chosen { send(option.value, option.target) }
+                            })
+                    }
+                }
+            }
+            elsewhere("Also Set, Overridden Here", reach.elsewhere.filter { $0.relation == .broader })
+            elsewhere("Set for Other Devices", reach.elsewhere.filter { $0.relation == .otherDevices })
+        }
+        .disabled(saving || !setting.editable)
+    }
+
+    @ViewBuilder private func elsewhere(_ title: String, _ others: [SettingReach.Elsewhere]) -> some View {
+        if !others.isEmpty {
+            PitonSection(title) {
+                ForEach(others) { other in
+                    let source = SettingReach.Source.section(other.section)
+                    PitonSettingRow(
+                        SettingReachMenu.name(source), status: setting.valueType.text(other.value),
+                        symbol: SettingReachMenu.symbol(source),
+                        trailing: .control(
+                            Button("Remove") { send(.null, other.removal) }
+                                .buttonStyle(PitonButton(.outline, role: .danger, size: .s))
+                                .accessibilityLabel("Remove \(SettingReachMenu.name(source)) Value")))
+                }
+            }
+        }
+    }
+
+    private func send(_ value: JSON, _ target: SettingTarget) {
+        saving = true
+        Task {
+            _ = await store.setSetting(setting.scope, setting.key, to: value, target: target)
+            saving = false
+        }
+    }
+}
+
+extension SettingRowScope where Icon == SettingReachMenu {
+    /// A setting's scope: its icon's menu on a row, its sections on its page, when a file sets a value to move or
+    /// remove.
+    @MainActor init(_ setting: Setting, store: Store) {
+        let reach = SettingReach(setting, on: ClientDevice.current)
+        self.init(
+            icon: { SettingReachMenu(store: store, setting: setting) },
+            sections: reach.options.isEmpty && reach.elsewhere.isEmpty
+                ? nil : { AnyView(SettingReachSections(store: store, setting: setting)) })
+    }
+}
+
+/// One entry's scope on its own page: Shared or Local, as choices. Moving it goes back to the list, where it's then the
+/// other file's entry.
+private struct EntryReachSections: View {
+    let placement: SettingPlacement
+    let move: (SettingPlacement) -> (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        PitonSection("Applies To") {
+            ForEach([SettingPlacement.shared, .local], id: \.self) { file in
+                let source = SettingReach.Source.file(file)
+                let run = file == placement ? nil : move(file)
+                PitonSettingRow(
+                    SettingReachMenu.name(source),
+                    status: run == nil && file != placement ? "Already set there" : SettingReachMenu.detail(source),
+                    symbol: SettingReachMenu.symbol(source),
+                    trailing: .choice(chosen: file == placement) {
+                        guard let run else { return }
+                        run()
+                        dismiss()
+                    })
+            }
+        }
+    }
+}
+
+extension SettingRowScope where Icon == EntryReachMenu {
+    /// An entry's scope: its icon's menu on a row, its choices on its page.
+    @MainActor init(
+        entry title: String, placement: SettingPlacement, move: @escaping (SettingPlacement) -> (() -> Void)?
+    ) {
+        self.init(
+            icon: { EntryReachMenu(title: title, placement: placement, move: move) },
+            sections: { AnyView(EntryReachSections(placement: placement, move: move)) })
+    }
+}
+
 /// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (globe) or
 /// Local (house), and a menu to move the entry to the other file. `move` is nil when it can't move (the other file has
 /// the same entry).
@@ -237,18 +342,37 @@ struct SettingRowNotes {
 
 extension PitonSettingRow where Scope == SettingReachMenu {
     /// A setting's row: its title, description, warning, and pending restart from the daemon, with its scope.
-    /// `description` replaces the daemon's when the row knows more (what keep-awake is doing now); `notes` adds what
-    /// only this device knows (a font it doesn't have).
+    /// `description` replaces the daemon's; `status` is what it's doing now (keep-awake); `notes` adds what only this
+    /// device knows (a font it doesn't have). Its page has Reset while a file sets it; `resetTitle` puts it on a regular
+    /// row too, and `reset` replaces what it does.
     init(
-        _ setting: Setting, store: Store, description: String? = nil, notes extra: [SettingNote] = [],
-        trailing: SettingTrailing<Control>
+        _ setting: Setting, store: Store, description: String? = nil, status: String? = nil,
+        notes extra: [SettingNote] = [], trailing: SettingTrailing<Control>, resetTitle: String? = nil,
+        reset: (() -> Void)? = nil
     ) {
         let notes = SettingRowNotes(setting).notes + extra
         let elsewhere = SettingReach(setting, on: ClientDevice.current).elsewhere.map {
             (symbol: SettingReachMenu.symbol(.section($0.section)), value: setting.valueType.text($0.value))
         }
+        var action = SettingReset(setting, store: store)
+        if let resetTitle, let set = action {
+            action = SettingReset(title: resetTitle, onRow: true, run: set.run)
+        }
+        if let reset, let set = action {
+            action = SettingReset(title: set.title, onRow: set.onRow, run: reset)
+        }
         self.init(
-            setting.title, description: description ?? setting.description, notes: notes, elsewhere: elsewhere,
-            trailing: trailing, scope: { SettingReachMenu(store: store, setting: setting) })
+            setting.title, description: description ?? setting.description, status: status, notes: notes,
+            elsewhere: elsewhere, trailing: trailing, reset: action, scope: SettingRowScope(setting, store: store))
+    }
+}
+
+extension SettingReset {
+    /// Removes the value in effect here (`SettingReach.reset`); nil when there's none to remove.
+    @MainActor init?(_ setting: Setting, store: Store) {
+        guard let target = SettingReach(setting, on: ClientDevice.current).reset else { return nil }
+        self.init {
+            Task { await store.setSetting(setting.scope, setting.key, to: .null, target: target) }
+        }
     }
 }

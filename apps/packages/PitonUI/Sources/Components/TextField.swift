@@ -87,8 +87,9 @@ struct PitonSearchField<Focus: Hashable>: View {
 
 extension View {
     /// The field surface: the field's background and shape, its border, and the focus ring while `focused`.
-    func fieldSurface(focused: Bool) -> some View {
-        modifier(FieldSurface(focused: focused))
+    /// `padded: false` for content that brings its own room to the edges (a stepper's buttons).
+    func fieldSurface(focused: Bool, padded: Bool = true) -> some View {
+        modifier(FieldSurface(focused: focused, padded: padded))
     }
 
     /// A vertical text field whose text is taller than its line limit scrolls with the trackpad and the mouse wheel. On
@@ -181,13 +182,14 @@ extension View {
 
 private struct FieldSurface: ViewModifier {
     let focused: Bool
+    let padded: Bool
     @Environment(\.theme) private var theme
     @Environment(\.surfaceLevel) private var level
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, theme.length("field.padding.horizontal"))
-            .padding(.vertical, theme.length("field.padding.vertical"))
+            .padding(.horizontal, padded ? theme.length("field.padding.horizontal") : 0)
+            .padding(.vertical, padded ? theme.length("field.padding.vertical") : 0)
             // Relative to what it's on: a step up from the page, a step down into a raised panel, so a field (and the
             // keycaps in it) reads on any surface. Its resting outline is its own fill unless a theme sets one.
             .pitonShape(

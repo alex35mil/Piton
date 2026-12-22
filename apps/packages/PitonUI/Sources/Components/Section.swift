@@ -2,12 +2,11 @@ import SwiftUI
 
 /// Rows on a panel with hairline separators between them: the settings building block. Above the panel, an optional
 /// header with a faint caption after it (a subsection's table, `[integrations.tailscale]`) and a description line;
-/// below it, an optional footer. `advanced` rows wait behind a disclosure at the bottom of the same panel, folded, with
-/// their count; with no `rows`, they show unfolded, without it. The panel is one surface step above where the section
+/// below it, an optional footer. `advanced` rows wait behind a disclosure at the bottom of the same panel, folded;
+/// with no `rows`, they show unfolded, without it. The panel is one surface step above where the section
 /// sits (`surfaceLevel`), and its rows sit on that step, so a panel inside a row draws one more step up. On the top step
-/// (a dialog's surface), where there's no step left, the panel stays on it, outlined with the hairline. `anchor` makes it
-/// a subsection a page scrolls to. With `headerRole(_:)`, the header takes a role's color and symbol: a warning above
-/// what's at stake.
+/// (a dialog's surface), where there's no step left, the panel stays on it, outlined with the hairline. With
+/// `headerRole(_:)`, the header takes a role's color and symbol: a warning above what's at stake.
 ///
 /// The hairlines between rows are inset on both sides by the rows' margin; with `dividers: .underTitle(leading)`, they
 /// start at `leading` instead, where rows with a symbol start their title (the phone's section list).
@@ -24,7 +23,6 @@ struct PitonSection<Rows: View, Advanced: View>: View {
     var caption: String?
     var description: String?
     var footer: String?
-    var anchor: String?
     var dividers = Dividers.margin
     var role: Role?
     @ViewBuilder var rows: () -> Rows
@@ -35,13 +33,12 @@ struct PitonSection<Rows: View, Advanced: View>: View {
 
     init(
         _ header: String? = nil, caption: String? = nil, description: String? = nil, footer: String? = nil,
-        anchor: String? = nil, @ViewBuilder rows: @escaping () -> Rows, @ViewBuilder advanced: @escaping () -> Advanced
+        @ViewBuilder rows: @escaping () -> Rows, @ViewBuilder advanced: @escaping () -> Advanced
     ) {
         self.header = header
         self.caption = caption
         self.description = description
         self.footer = footer
-        self.anchor = anchor
         self.rows = rows
         self.advanced = advanced
     }
@@ -90,7 +87,6 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .pageAnchor(anchor)
     }
 
     private var panel: some View {
@@ -103,7 +99,7 @@ struct PitonSection<Rows: View, Advanced: View>: View {
                     case (true, false): separated(more)
                     case (false, false):
                         divider
-                        disclosure(count: more.count)
+                        disclosure
                         if unfolded {
                             divider
                             separated(more)
@@ -114,7 +110,15 @@ struct PitonSection<Rows: View, Advanced: View>: View {
         }
         .animation(.easeOut(duration: 0.15), value: unfolded)
         .environment(\.surfaceLevel, level.next)
-        .pitonShape(.l, fill: theme.surface(level.next), border: outline)
+        .pitonShape(.l, fill: fill, border: outline)
+    }
+
+    /// The panel's fill: a step up; on the top step (a dialog), the dialog's own surface.
+    private var fill: Color {
+        switch level {
+        case .base, .raised: theme.surface(level.next)
+        case .overlay: theme.color("overlay.background")
+        }
     }
 
     /// The panel's outline: on the page, `section.border.color` (its own fill by default, so the panel reads by its
@@ -129,7 +133,8 @@ struct PitonSection<Rows: View, Advanced: View>: View {
     }
 
     private func separated(_ subviews: SubviewsCollection) -> some View {
-        ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
+        // By the row, not its place: a row above that comes or goes must not close the page another row has open.
+        ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
             if index > 0 { divider }
             subview
         }
@@ -147,22 +152,25 @@ struct PitonSection<Rows: View, Advanced: View>: View {
             .padding(.trailing, theme.space.m)
     }
 
-    private func disclosure(count: Int) -> some View {
+    private var disclosure: some View {
         PitonDisclosure(
-            isExpanded: $unfolded, size: .settings(.detail), count: count,
+            isExpanded: $unfolded, size: .settings(.detail),
             insets: EdgeInsets(
                 top: theme.space.s, leading: theme.space.m, bottom: theme.space.s, trailing: theme.space.m)
-        ) { Text("Advanced") }
+        ) {
+            // Across the panel, so the whole row takes the click.
+            Text("Advanced").frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
 extension PitonSection where Advanced == EmptyView {
     init(
         _ header: String? = nil, caption: String? = nil, description: String? = nil, footer: String? = nil,
-        anchor: String? = nil, @ViewBuilder rows: @escaping () -> Rows
+        @ViewBuilder rows: @escaping () -> Rows
     ) {
         self.init(
-            header, caption: caption, description: description, footer: footer, anchor: anchor, rows: rows,
+            header, caption: caption, description: description, footer: footer, rows: rows,
             advanced: { EmptyView() })
     }
 }

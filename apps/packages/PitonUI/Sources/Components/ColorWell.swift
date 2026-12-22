@@ -30,11 +30,20 @@ struct PitonColorWell: View {
     /// The swatch's frame in the window: where the Mac's panel goes beside.
     @State private var frame: CGRect = .zero
     @Environment(\.theme) private var theme
+    @Environment(\.settingControlPlace) private var place
+
+    /// The field's width: a hex color's on a row, the page's on a setting's page.
+    private var fieldWidth: CGFloat? {
+        switch place {
+        case .row: 128
+        case .page: nil
+        }
+    }
 
     var body: some View {
         HStack(spacing: theme.space.s) {
             PitonTextField("#RRGGBB", text: $draft, mono: true)
-                .frame(width: 128)
+                .frame(width: fieldWidth)
                 .onSubmit(commit)
             Button(action: open) {
                 ColorSwatch(color: (ThemeColor(hex: draft) ?? resolved.flatMap(ThemeColor.init(hex:))).map(Self.color))
@@ -135,7 +144,7 @@ struct PitonColorWell: View {
 
 /// A color's swatch: the color over a checkerboard (so a translucent one reads), in the control shape with the
 /// hairline, a row action's size.
-private struct ColorSwatch: View {
+struct ColorSwatch: View {
     let color: Color?
     @Environment(\.theme) private var theme
 

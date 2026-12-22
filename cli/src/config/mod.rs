@@ -61,9 +61,9 @@ pub use self::{
             ServiceKey, ServiceName, Silence, SilenceTarget, WorkerPermission, WorkerPermissions, Workflows,
         },
         theme::{
-            Catalog as ThemeCatalog, CornerStyle, FontWeight, Place as TokenPlace, ResolvedTheme, TOKENS, ThemeSummary,
-            Token, TokenGroup, TokenType, check_value as check_token_value, contrast::check as check_contrast,
-            resolve as resolve_theme, settable as token_settable, token_named,
+            Amount, Catalog as ThemeCatalog, CornerStyle, FontWeight, Place as TokenPlace, ResolvedTheme, TOKENS,
+            ThemeSummary, Token, TokenGroup, TokenType, check_value as check_token_value,
+            contrast::check as check_contrast, resolve as resolve_theme, settable as token_settable, token_named,
         },
     },
     read::{

@@ -486,7 +486,11 @@ private let decoder = JSONDecoder()
         ])
     let spacing = try #require(state.theme.customizations.first)
     #expect(spacing.setting.key == CustomizationTarget.everyTheme.key("space.m"))
-    #expect(spacing.setting.valueType == .token(.length) && spacing.setting.title == "Medium Spacing")
+    #expect(spacing.setting.valueType == .token(.length(SettingAmount(min: 0, max: nil, step: 1, unit: "pt"))))
+    #expect(spacing.setting.title == "Medium Spacing")
+    #expect(
+        state.theme.tokens.first { $0.key == "control.pressed.opacity" }?.tokenType
+            == .number(SettingAmount(min: 0, max: 1, step: 0.05)))
     #expect(spacing.setting.place.subsection == "Spacing and Layout")
     #expect(
         spacing.setting.location == .devices(sections: [.default: .integer(12), .mac: .integer(14)], section: .mac))

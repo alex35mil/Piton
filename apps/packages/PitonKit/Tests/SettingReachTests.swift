@@ -3,9 +3,12 @@ import Testing
 
 @testable import PitonKit
 
-private func setting(_ scope: SettingScope, _ location: SettingLocation, value: JSON = .string("x")) -> Setting {
+private func setting(
+    _ scope: SettingScope, _ location: SettingLocation, value: JSON = .string("x"), key: String = "k",
+    editable: Bool = true
+) -> Setting {
     Setting(
-        key: "k", scope: scope, value: value, location: location, valueType: .text, applies: .live, editable: true,
+        key: key, scope: scope, value: value, location: location, valueType: .text, applies: .live, editable: editable,
         place: SettingPlace(section: .general, subsection: "S", advanced: false), title: "K", description: nil,
         warning: nil)
 }
@@ -57,6 +60,61 @@ private func setting(_ scope: SettingScope, _ location: SettingLocation, value: 
     #expect(reach.elsewhere.map(\.removal) == [.section(.default), .section(.iphone)])
     // Every device also covers this Mac (shadowed here by the Mac's own); the iPhone's is another device's.
     #expect(reach.elsewhere.map(\.relation) == [.broader, .otherDevices])
+}
+
+/// Reset removes only the value in effect: the file isn't named (naming one clears both), a device section is.
+@Test func resetRemovesOnlyTheValueInEffect() {
+    for placement in [SettingPlacement.shared, .local] {
+        #expect(SettingReach(setting(.host, .file(placement: placement)), on: .mac).reset == .file(local: nil))
+    }
+    let sections = SettingLocation.devices(
+        sections: [.default: .string("a"), .iphone: .string("b")], section: .iphone)
+    #expect(SettingReach(setting(.client, sections), on: .iphone).reset == .section(.iphone))
+}
+
+/// Nothing to reset while the default applies, for a per-entry setting, or for one the apps can't change.
+@Test func resetIsOnlyForAValueTheAppsCanRemove() {
+    #expect(SettingReach(setting(.host, .file(placement: nil)), on: .mac).reset == nil)
+    #expect(SettingReach(setting(.client, .devices(sections: [:], section: nil)), on: .iphone).reset == nil)
+    #expect(SettingReach(setting(.project, .entries([])), on: .mac).reset == nil)
+    #expect(SettingReach(setting(.host, .file(placement: .shared), editable: false), on: .mac).reset == nil)
+}
+
+private func removals(
+    theme: [DeviceSection: JSON], in themeSection: DeviceSection?, palette: [DeviceSection: JSON],
+    in paletteSection: DeviceSection?
+) -> [SettingRemoval] {
+    SettingRemoval.theme(
+        setting(.client, .devices(sections: theme, section: themeSection), key: "theme"),
+        palettes: [setting(.client, .devices(sections: palette, section: paletteSection), key: "palette")],
+        on: .iphone)
+}
+
+/// A device's theme goes with that device's palette; every device's palette belongs to the theme that applies next.
+@Test func resettingADevicesThemeKeepsABroaderPalette() {
+    let themes: [DeviceSection: JSON] = [.default: .string("A"), .iphone: .string("B")]
+    #expect(
+        removals(theme: themes, in: .iphone, palette: [.default: .string("a1")], in: .default) == [
+            SettingRemoval(key: "theme", target: .section(.iphone))
+        ])
+    #expect(
+        removals(
+            theme: themes, in: .iphone, palette: [.default: .string("a1"), .iphone: .string("b1")], in: .iphone) == [
+                SettingRemoval(key: "palette", target: .section(.iphone)),
+                SettingRemoval(key: "theme", target: .section(.iphone)),
+            ])
+}
+
+/// A narrower palette names the removed theme's palette, so it goes too; another device's isn't this one's to remove.
+@Test func resettingEveryDevicesThemeRemovesANarrowerPalette() {
+    #expect(
+        removals(
+            theme: [.default: .string("B")], in: .default,
+            palette: [.iphone: .string("b1"), .mac: .string("b2")], in: .iphone) == [
+                SettingRemoval(key: "palette", target: .section(.iphone)),
+                SettingRemoval(key: "theme", target: .section(.default)),
+            ])
+    #expect(removals(theme: [:], in: nil, palette: [.iphone: .string("b1")], in: .iphone).isEmpty)
 }
 
 /// On an iPhone, every device and iPhone and iPad are broader sections that also cover it; the Mac's is another's.

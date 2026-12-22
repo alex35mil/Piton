@@ -14,6 +14,9 @@ struct WindowHeader<Content: View>: View {
     var toggle = false
     @ViewBuilder var content: () -> Content
     @Environment(\.sidebarToggle) private var sidebarToggle
+    #if os(macOS)
+        @State private var clicks = DoubleClick()
+    #endif
 
     var body: some View {
         HStack(spacing: 0) {
@@ -37,7 +40,13 @@ struct WindowHeader<Content: View>: View {
         #if os(macOS)
             .gesture(WindowDragGesture())
             .allowsWindowActivationEvents(true)
-            .onTapGesture(count: 2) { NSApp.keyWindow?.performZoom(nil) }
+            // Not a tap of two (`count: 2`): with one around it, a button's click waits out the double-click interval, a
+            // third of a second, to see whether a second click comes.
+            .onTapGesture {
+                if clicks.click(at: .now, within: .seconds(NSEvent.doubleClickInterval)) {
+                    NSApp.keyWindow?.performZoom(nil)
+                }
+            }
         #endif
     }
 
@@ -47,6 +56,21 @@ struct WindowHeader<Content: View>: View {
     static var trafficLightsLeading: CGFloat { 18 }
     /// The traffic lights' room: their margin from the window's edge, the three buttons, and a gap after them.
     static var trafficLightsWidth: CGFloat { trafficLightsLeading + 3 * 14 + 2 * 6 + 14 }
+}
+
+/// Tells a double click from single ones as they come.
+struct DoubleClick {
+    private var first: ContinuousClock.Instant?
+
+    /// A click at `time`; whether it's the second of a double click. A third starts over.
+    mutating func click(at time: ContinuousClock.Instant, within interval: Duration) -> Bool {
+        if let first, first.duration(to: time) <= interval {
+            self.first = nil
+            return true
+        }
+        first = time
+        return false
+    }
 }
 
 extension EnvironmentValues {

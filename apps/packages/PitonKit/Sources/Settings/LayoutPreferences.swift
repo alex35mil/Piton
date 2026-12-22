@@ -24,8 +24,6 @@ public struct LayoutPreferences {
     public static let defaultColumnMaxWidth = 860
     /// The cards when the host sets none.
     public static let defaultSessionCards = SessionCards.normal
-    /// The range the host accepts (`ColumnWidth::RANGE` in the daemon), for the Settings stepper.
-    public static let columnMaxWidthRange = 480...2400
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
