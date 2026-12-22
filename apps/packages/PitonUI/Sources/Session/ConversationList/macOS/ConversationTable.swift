@@ -59,6 +59,8 @@
 
         private var clip: NSClipView { scroll.contentView }
 
+        var scrollView: PlatformView? { scroll }
+
         var visible: CGRect { clip.bounds }
 
         var contentHeight: CGFloat { table.frame.height }

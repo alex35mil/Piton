@@ -260,16 +260,12 @@ struct ConversationView: View {
         }
     }
 
-    /// A line of the conversation's text, as a keyboard step: a body line and the theme's spacing after it.
-    private var line: CGFloat {
-        RowStyle.lineHeight(typography.platformContent()) + theme.lineSpacing
-    }
-
     /// A move the keys asked for, as the conversation's state takes it.
     private func move(_ request: ScrollRequest.Move) {
         let move: ConversationMove? =
             switch request {
-            case .lines(let count): .by(points: CGFloat(count) * line)
+            case .lines(let count):
+                .by(points: CGFloat(count) * ScrollGlider.line(theme: theme, typography: typography))
             case .bottom: .bottom
             case .firstResponse: model?.entries.latestResponses.first.map(ConversationMove.reveal)
             case .lastResponse: model?.entries.latestResponses.last.map(ConversationMove.reveal)

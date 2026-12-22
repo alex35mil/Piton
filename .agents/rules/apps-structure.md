@@ -41,7 +41,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     as a suffix (`MessageRowView.macOS.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
     of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
     `RowNode`, `RowPlacer`, and each platform's row view.
-  - `Shared/`: views several features use that aren't components.
+  - `Shared/`: views and view behavior several features use that aren't components (`ScrollGlider`: smooth keyboard
+    scrolling of any scroll view).
 - **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says
   it.
   - **SwiftUI is the default.** Screens and the component library (`Components/`) are SwiftUI.

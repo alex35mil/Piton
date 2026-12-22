@@ -481,7 +481,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
             .startSessionFromTrackerInCurrentProject, .renameSession, .stopSession, .clearContext, .editChatMemory,
             .openFloatingChat, .openAppChat, .openProjectChat, .openParentChat, .refreshCredentials,
-            .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession,
+            .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp,
+            .scrollSidebarDown,
         ])
     #expect(
         AppAction.available(on: [.app, .floatingChat], device: .mac).filter { $0.context == .floatingChat } == [

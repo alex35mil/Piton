@@ -8,6 +8,8 @@ import CoreGraphics
 /// - `following`: the list stays at its end as rows change, grow, or arrive, and as the prompt box resizes.
 /// - `scrolling`: the user's scroll (a wheel, a trackpad, a drag, the scroll bar, its momentum) is moving it: nothing else
 ///   does. `atEnd`: where the scroll last was.
+/// - `gliding`: a keyboard step is moving it smoothly. Any event that leaves this mode ends the glide. `toEnd`: it goes to
+///   the list's end, wherever that is by then.
 /// - `reading`: the user left it away from its end, at `place`. Rows changing above the place move nothing that shows.
 /// - `opening`: a session left reading at a spot whose item isn't loaded yet: earlier pages load, one at a time, while
 ///   the list shows its end. Found, it goes to the spot; not found, it follows.
@@ -19,6 +21,7 @@ public struct ConversationPosition: Sendable, Equatable {
     public enum Mode: Sendable, Equatable {
         case following
         case scrolling(atEnd: Bool)
+        case gliding(toEnd: Bool)
         case reading(place: ReadingSpot)
         case opening(searching: SpotSearch)
     }
@@ -62,7 +65,7 @@ public struct ConversationPosition: Sendable, Equatable {
         case toEnd
         /// An entry's top, plus the offset, to the visible top.
         case toPlace(ReadingSpot)
-        /// By `points`, up when negative, as far as it scrolls.
+        /// By `points`, up when negative, as far as it scrolls: smoothly, on top of what's left of a step under way.
         case by(points: CGFloat)
         /// Ask for the page of older items before the first one.
         case loadEarlier
@@ -81,6 +84,8 @@ public struct ConversationPosition: Sendable, Equatable {
         case userScrolling
         /// The user's scroll came to rest: at the end, or at `place`. Taken only while it's what moves the list.
         case userIdle(atEnd: Bool, place: ReadingSpot?)
+        /// The list started gliding for a `by`, or its glide got a new distance.
+        case gliding(toEnd: Bool)
         /// A move the list made for an action (`by`, `toPlace`) landed: at the end, or at `place`.
         case landed(atEnd: Bool, place: ReadingSpot?)
         /// A move from the keyboard.
@@ -100,6 +105,7 @@ public struct ConversationPosition: Sendable, Equatable {
             case .follow: "follow"
             case .userScrolling: "user_scrolling"
             case .userIdle: "user_idle"
+            case .gliding: "gliding"
             case .landed: "landed"
             case .move: "move"
             case .nearTop: "near_top"
@@ -143,6 +149,7 @@ public struct ConversationPosition: Sendable, Equatable {
         switch mode {
         case .following, .opening: false
         case .scrolling(let atEnd): !atEnd
+        case .gliding(let toEnd): !toEnd
         case .reading: true
         }
     }
@@ -150,7 +157,7 @@ public struct ConversationPosition: Sendable, Equatable {
     public var keeps: Keep {
         switch mode {
         case .following, .opening: .end
-        case .scrolling, .reading: .top
+        case .scrolling, .gliding, .reading: .top
         }
     }
 
@@ -165,7 +172,7 @@ public struct ConversationPosition: Sendable, Equatable {
         switch mode {
         case .following: .following
         case .reading(let place): .reading(place)
-        case .scrolling, .opening: .unchanged
+        case .scrolling, .gliding, .opening: .unchanged
         }
     }
 
@@ -173,7 +180,7 @@ public struct ConversationPosition: Sendable, Equatable {
     public var searching: SavedSpot? {
         switch mode {
         case .opening(let search): search.saved
-        case .following, .scrolling, .reading: nil
+        case .following, .scrolling, .gliding, .reading: nil
         }
     }
 
@@ -196,14 +203,21 @@ public struct ConversationPosition: Sendable, Equatable {
             case .scrolling:
                 mode = Self.rest(atEnd: end, place: place)
             // The scroll no longer moves the list (↓, a send, or a move stopped it): its end changes nothing.
-            case .following, .reading, .opening:
+            case .following, .gliding, .reading, .opening:
                 break
+            }
+            return nil
+        case .gliding(let toEnd):
+            switch mode {
+            case .following, .scrolling, .gliding, .reading: mode = .gliding(toEnd: toEnd)
+            // A search moves nothing until it's done.
+            case .opening: break
             }
             return nil
         case .landed(let end, let place):
             switch mode {
             // A move the list made for the user stopped their scroll first: where it landed decides.
-            case .following, .reading, .scrolling:
+            case .following, .reading, .scrolling, .gliding:
                 mode = Self.rest(atEnd: end, place: place)
             case .opening:
                 break
@@ -221,7 +235,7 @@ public struct ConversationPosition: Sendable, Equatable {
             switch mode {
             // A search waiting for history starts once it's known.
             case .opening(let search) where !search.loading: return located(.older)
-            case .opening, .following, .scrolling, .reading: return nil
+            case .opening, .following, .scrolling, .gliding, .reading: return nil
             }
         case .loadedEarlier(let load):
             switch load {
@@ -238,7 +252,7 @@ public struct ConversationPosition: Sendable, Equatable {
                     mode = .following
                     return .toEnd
                 }
-            case .following, .scrolling, .reading:
+            case .following, .scrolling, .gliding, .reading:
                 return nil
             }
         case .located(let lookup):
@@ -250,6 +264,7 @@ public struct ConversationPosition: Sendable, Equatable {
         switch mode {
         case .following, .opening: true
         case .scrolling(let atEnd): atEnd
+        case .gliding(let toEnd): toEnd
         case .reading: false
         }
     }
@@ -265,7 +280,7 @@ public struct ConversationPosition: Sendable, Equatable {
         switch mode {
         // A search moves nothing until it's done.
         case .opening: return nil
-        case .following, .scrolling, .reading: break
+        case .following, .scrolling, .gliding, .reading: break
         }
         switch move {
         case .bottom:
@@ -305,7 +320,7 @@ public struct ConversationPosition: Sendable, Equatable {
         switch mode {
         // A search loads its own pages.
         case .opening: return nil
-        case .following, .scrolling, .reading: break
+        case .following, .scrolling, .gliding, .reading: break
         }
         switch history {
         case .available:

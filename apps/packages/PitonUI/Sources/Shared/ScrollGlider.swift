@@ -1,0 +1,184 @@
+import PitonKit
+import QuartzCore
+
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
+
+/// What `ScrollGlider` scrolls.
+@MainActor
+protocol GlidingScroll: AnyObject {
+    /// How far it's scrolled now.
+    var glideOffset: CGFloat { get }
+    /// How far it can scroll now.
+    var glideRange: ClosedRange<CGFloat> { get }
+    /// The view whose display paces the frames; nil without one (a test drives `frame(elapsed:)` itself).
+    var glideView: PlatformView? { get }
+    /// Scrolls to `offset` at once.
+    func glide(to offset: CGFloat)
+    /// The glide came to rest by itself: not one `stop` ended.
+    func glideRested()
+}
+
+/// Scrolls by keyboard steps smoothly, a frame at a time (`ScrollGlide`). With Reduce Motion on, a step is a jump.
+@MainActor
+final class ScrollGlider {
+    private weak var scroll: (any GlidingScroll)?
+    private let reducesMotion: @MainActor () -> Bool
+    private var state = State.idle
+
+    private enum State {
+        case idle
+        case gliding(Run)
+    }
+
+    private struct Run {
+        var glide: ScrollGlide
+        /// It goes to the end of what scrolls, wherever that is by then.
+        var toEnd: Bool
+        /// What the view's rounding of its offset left out so far.
+        var owed: CGFloat = 0
+        let link: FrameLink?
+    }
+
+    /// What a step did.
+    enum Step: Equatable {
+        /// It's where it will be: a jump, or nowhere to go.
+        case landed
+        case gliding(toEnd: Bool)
+    }
+
+    init(_ scroll: any GlidingScroll, reducesMotion: @escaping @MainActor () -> Bool = ScrollGlider.systemReducesMotion)
+    {
+        self.scroll = scroll
+        self.reducesMotion = reducesMotion
+    }
+
+    static func systemReducesMotion() -> Bool {
+        #if os(macOS)
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #else
+            UIAccessibility.isReduceMotionEnabled
+        #endif
+    }
+
+    /// A line, as every keyboard step counts them: a body line of the conversation's text and the theme's spacing after it.
+    static func line(theme: Theme, typography: Typography) -> CGFloat {
+        RowStyle.lineHeight(typography.platformContent()) + theme.lineSpacing
+    }
+
+    /// How far the glide under way still has to go.
+    var distanceLeft: CGFloat {
+        switch state {
+        case .idle: 0
+        case .gliding(let run): run.glide.distance
+        }
+    }
+
+    /// Moves `points` further, up when negative, as far as it scrolls: on top of what's left of a glide under way.
+    func move(by points: CGFloat) -> Step {
+        guard let scroll else { return .landed }
+        let offset = scroll.glideOffset
+        let range = scroll.glideRange
+        let target = Self.clamp(offset + distanceLeft + points, to: range)
+        if reducesMotion() {
+            stop()
+            scroll.glide(to: target)
+            return .landed
+        }
+        let toEnd = target >= range.upperBound
+        switch state {
+        case .idle:
+            guard abs(target - offset) >= 0.5 else { return .landed }
+            let link = scroll.glideView.map { FrameLink(for: self, on: $0) }
+            state = .gliding(Run(glide: ScrollGlide(distance: target - offset), toEnd: toEnd, link: link))
+        case .gliding(var run):
+            run.glide.distance = target - offset
+            run.toEnd = toEnd
+            state = .gliding(run)
+        }
+        return .gliding(toEnd: toEnd)
+    }
+
+    /// Ends the glide where it is.
+    func stop() {
+        switch state {
+        case .idle: break
+        case .gliding(let run):
+            run.link?.stop()
+            state = .idle
+        }
+    }
+
+    /// One frame of the glide, `elapsed` seconds after the last.
+    func frame(elapsed: TimeInterval) {
+        guard case .gliding(var run) = state else { return }
+        guard let scroll else { return stop() }
+        let range = scroll.glideRange
+        let offset = scroll.glideOffset + run.owed
+        if run.toEnd { run.glide.distance = range.upperBound - offset }
+        let whole = run.glide.distance
+        let wanted = offset + run.glide.advance(by: elapsed)
+        var target = Self.clamp(wanted, to: range)
+        if target != wanted {
+            // At an end of what scrolls: whatever is left goes on from a standstill, back from it or nowhere.
+            run.glide.speed = 0
+            run.glide.distance = Self.clamp(offset + whole, to: range) - target
+        }
+        let settled = run.glide.isSettled
+        if settled { target = Self.clamp(target + run.glide.distance, to: range) }
+        // Kept before the scroll, which can end the glide (what it reports may move the list elsewhere).
+        state = .gliding(run)
+        scroll.glide(to: target)
+        guard case .gliding(var moved) = state else { return }
+        if settled {
+            stop()
+            scroll.glideRested()
+        } else {
+            moved.owed = target - scroll.glideOffset
+            state = .gliding(moved)
+        }
+    }
+
+    private static func clamp(_ offset: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(offset, range.lowerBound), range.upperBound)
+    }
+}
+
+/// A display link that gives a glider its frames. The link keeps its target alive, so the glider is held weakly: the
+/// link ends with it.
+@MainActor
+private final class FrameLink: NSObject {
+    private weak var glider: ScrollGlider?
+    private var link: CADisplayLink?
+    /// When the last frame showed.
+    private var last: CFTimeInterval?
+
+    init(for glider: ScrollGlider, on view: PlatformView) {
+        self.glider = glider
+        super.init()
+        #if os(macOS)
+            let link = view.displayLink(target: self, selector: #selector(tick))
+        #else
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            // As fast as the display goes: iOS holds a link at 60 Hz otherwise.
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        #endif
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let glider else { return stop() }
+        let elapsed = last.map { link.targetTimestamp - $0 } ?? link.duration
+        last = link.targetTimestamp
+        glider.frame(elapsed: elapsed)
+    }
+}

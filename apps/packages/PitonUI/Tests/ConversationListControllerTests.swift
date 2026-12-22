@@ -99,17 +99,136 @@ struct ConversationListControllerTests {
         #expect(!list.position.offersBottom)
     }
 
+    /// A list at its end, whose steps glide (or jump, with Reduce Motion on).
+    private func shown(_ view: StackedList, rows: [ConversationRow], reducesMotion: Bool = false)
+        -> ConversationListController
+    {
+        let list = ConversationListController(style: style, view: view, reducesMotion: { reducesMotion })
+        view.size = CGSize(width: 400, height: 800)
+        list.place(column: .unbounded, bottomInset: 120)
+        list.show(session: session(), rows: rows, start: .end)
+        return list
+    }
+
+    /// Frames at 60 Hz, until the glide rests or `count` have run.
+    private func frames(_ list: ConversationListController, _ count: Int = 600) {
+        for _ in 0..<count {
+            guard case .gliding = list.position.mode else { return }
+            list.glider.frame(elapsed: 1 / 60)
+        }
+    }
+
+    /// Presses during a glide add up, also in a view that rounds its offset to the display's pixels; at rest it reads.
+    @Test(arguments: [nil, 0.5] as [CGFloat?]) func pressesAddUp(pixel: CGFloat?) throws {
+        let view = StackedList()
+        view.pixel = pixel
+        let list = shown(view, rows: try rows())
+        let start = view.visible.minY
+        for _ in 0..<5 {
+            list.handle(.move(.by(points: -100)))
+            frames(list, 3)
+        }
+        #expect(view.visible.minY > start - 500, "still on its way")
+        #expect(list.position.mode == .gliding(toEnd: false))
+        frames(list)
+        #expect(abs(view.visible.minY - (start - 500)) <= 0.5)
+        guard case .reading = list.position.mode else {
+            Issue.record("expected reading, got \(list.position.mode)")
+            return
+        }
+    }
+
+    /// Holding a key at an end queues nothing up: the opposite key moves at once.
+    @Test func nothingQueuesUpPastTheEnd() throws {
+        let view = StackedList()
+        let list = shown(view, rows: try rows())
+        let end = view.visible.minY
+        for _ in 0..<10 { list.handle(.move(.by(points: 300))) }
+        #expect(view.visible.minY == end)
+        #expect(list.position.mode == .following)
+        list.handle(.move(.by(points: -300)))
+        #expect(list.glider.distanceLeft == -300)
+    }
+
+    /// The user's scroll, ↓, and a jump each end a glide: later frames move nothing.
+    @Test func othersTakeOverAGlide() throws {
+        let rows = try rows()
+        let spot = try spot(rows)
+        let takeovers: [(ConversationListController) -> Void] = [
+            { $0.userScrolled(.began) },
+            { $0.handle(.follow) },
+            { $0.handle(.move(.reveal(spot.entry))) },
+        ]
+        for takeOver in takeovers {
+            let view = StackedList()
+            let list = shown(view, rows: rows)
+            list.handle(.move(.by(points: -600)))
+            frames(list, 5)
+            takeOver(list)
+            #expect(list.glider.distanceLeft == 0)
+            let offset = view.visible.minY
+            list.glider.frame(elapsed: 1 / 60)
+            #expect(view.visible.minY == offset)
+        }
+    }
+
+    /// A step that reaches the end lands there, though the end moved meanwhile, and follows.
+    @Test func aStepToAGrowingEndFollows() throws {
+        let rows = try rows()
+        let view = StackedList()
+        let list = shown(view, rows: Array(rows.dropLast(6)))
+        list.handle(.move(.by(points: -400)))
+        frames(list)
+        list.handle(.move(.by(points: 400)))
+        frames(list, 5)
+        #expect(list.position.mode == .gliding(toEnd: true))
+        let end = view.contentHeight
+        list.update(rows: rows)
+        #expect(view.contentHeight > end)
+        frames(list)
+        #expect(list.position.mode == .following)
+        #expect(abs(view.contentHeight + 120 - 800 - view.visible.minY) < 1)
+    }
+
+    /// Older history landing above during a glide changes the offsets, not how far the content that shows moves.
+    @Test func rowsLandingAboveKeepTheDistance() throws {
+        let rows = try rows()
+        // Where the last entry shows once a step up has rested, with older rows landing during it or not.
+        func rest(landing: Bool) throws -> CGFloat {
+            let view = StackedList()
+            let list = shown(view, rows: Array(rows.dropFirst(20)))
+            list.handle(.move(.by(points: -500)))
+            frames(list, 5)
+            if landing { list.update(rows: rows) }
+            #expect(list.position.mode == .gliding(toEnd: false))
+            frames(list)
+            return view.contentHeight - view.visible.minY
+        }
+        #expect(abs(try rest(landing: true) - rest(landing: false)) < 1)
+    }
+
+    /// With Reduce Motion on, a step is a jump.
+    @Test func reduceMotionJumps() throws {
+        let view = StackedList()
+        let list = shown(view, rows: try rows(), reducesMotion: true)
+        let start = view.visible.minY
+        list.handle(.move(.by(points: -500)))
+        #expect(view.visible.minY == start - 500)
+        guard case .reading = list.position.mode else {
+            Issue.record("expected reading, got \(list.position.mode)")
+            return
+        }
+    }
+
     /// A keyboard move during the user's scroll stops it, and where it lands decides the mode.
     @Test func aMoveStopsTheUsersScroll() throws {
         let view = StackedList()
-        let list = ConversationListController(style: style, view: view)
-        view.size = CGSize(width: 400, height: 800)
-        list.place(column: .unbounded, bottomInset: 120)
-        list.show(session: session(), rows: try rows(), start: .end)
+        let list = shown(view, rows: try rows())
         list.userScrolled(.began)
         let stops = view.stops
         list.handle(.move(.by(points: -500)))
         #expect(view.stops == stops + 1)
+        frames(list)
         guard case .reading = list.position.mode else {
             Issue.record("expected reading, got \(list.position.mode)")
             return
@@ -123,6 +242,9 @@ struct ConversationListControllerTests {
 @MainActor
 private final class StackedList: ConversationListView {
     weak var list: ConversationListController?
+    var scrollView: PlatformView? { nil }
+    /// The step it rounds its offset to, as a display's pixels; nil keeps it exact.
+    var pixel: CGFloat?
     var size = CGSize.zero
     private var offset: CGFloat = 0
     private var bottom: CGFloat = 0
@@ -156,7 +278,7 @@ private final class StackedList: ConversationListView {
     func reload() {}
     func reload(_ rows: IndexSet) {}
     func settle() {}
-    func scroll(to y: CGFloat) { offset = y }
+    func scroll(to y: CGFloat) { offset = pixel.map { (y / $0).rounded() * $0 } ?? y }
     func inset(bottom: CGFloat) { self.bottom = bottom }
 
     /// How many times the list stopped the user's scroll.

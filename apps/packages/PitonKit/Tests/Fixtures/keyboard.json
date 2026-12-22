@@ -41,6 +41,8 @@
     "app.switch_session",
     "app.select_next_session",
     "app.select_previous_session",
+    "app.scroll_sidebar_up",
+    "app.scroll_sidebar_down",
     "picker.show_actions",
     "picker.show_menu",
     "picker.change_project",
@@ -164,6 +166,14 @@
     "app.select_previous_session": {
       "context": "app",
       "description": "Selects the previous row in the sidebar."
+    },
+    "app.scroll_sidebar_up": {
+      "context": "app",
+      "description": "Scrolls the sidebar up 15 lines."
+    },
+    "app.scroll_sidebar_down": {
+      "context": "app",
+      "description": "Scrolls the sidebar down 15 lines."
     },
     "picker.show_actions": {
       "context": "picker",
