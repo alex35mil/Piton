@@ -358,7 +358,7 @@ private struct MarkdownBuilder {
                             marker: marker, bars: existing?.bars ?? inner.bars, rule: existing?.rule,
                             table: existing?.table, line: style.line, lineWidth: style.lineWidth,
                             barWidth: style.barWidth),
-                        range: NSRange(location: start, length: 1))
+                        toCharacterAt: start)
                 }
             }
         }
@@ -470,7 +470,7 @@ private struct MarkdownBuilder {
                         lineSpacing: 0, shape: PitonShape(.m, in: style.theme)),
                     line: style.line,
                     lineWidth: style.lineWidth, barWidth: style.barWidth),
-                range: NSRange(location: 0, length: 1))
+                toCharacterAt: 0)
             output.append(line)
         }
         // The last row's newline ends the table's paragraph in a text of its own.
@@ -502,7 +502,7 @@ private struct MarkdownBuilder {
                 .pitonParagraph,
                 value: ParagraphDecoration(
                     bars: context.bars, line: style.line, lineWidth: style.lineWidth, barWidth: style.barWidth),
-                range: NSRange(location: start, length: 1))
+                toCharacterAt: start)
         }
     }
 
@@ -546,10 +546,8 @@ private struct MarkdownBuilder {
             result.append(NSAttributedString(string: string, attributes: attributes))
             if intent.contains(.code), result.length > start {
                 // Room after it: its last character's kern. Room before it: the character before's.
-                result.addAttribute(.kern, value: room * 2, range: NSRange(location: result.length - 1, length: 1))
-                if start > 0 {
-                    result.addAttribute(.kern, value: room * 2, range: NSRange(location: start - 1, length: 1))
-                }
+                result.addAttribute(.kern, value: room * 2, toCharacterAt: result.length - 1)
+                if start > 0 { result.addAttribute(.kern, value: room * 2, toCharacterAt: start - 1) }
             }
         }
         return result
