@@ -91,7 +91,7 @@ export async function nativeSessionFixture(options: {
     /** The folder pi runs in, relative to the fixture's folder, which `setup` creates; the fixture folder itself when omitted. */
     workspace?: string
 }) {
-    assert.equal(VERSION, "1.10.0")
+    assert.equal(VERSION, "1.11.0")
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "pi-session-"))
     const root = options.workspace ? path.join(fixture, options.workspace) : fixture
     const agentDir = path.join(fixture, "agent")

@@ -1,6 +1,6 @@
 //! pi's own session files, read-only: where pi keeps a workspace's sessions, and a summary of each file (its id,
 //! working folder, name, first user message, and last change), so a project lists the conversations it had, recorded
-//! by Piton or not; and the model a file last chose ([`selection`]). The rules are pi 1.10's, unchanged since 1.5 (`SessionManager.list`, `getDefaultSessionDir`;
+//! by Piton or not; and the model a file last chose ([`selection`]). The rules are pi 1.11's, unchanged since 1.5 (`SessionManager.list`, `getDefaultSessionDir`;
 //! `docs/session-format.md`).
 
 use std::{

@@ -156,6 +156,49 @@ describe("base rules", () => {
 })
 
 describe("native rules model delivery", () => {
+    it("matches a path with a leading @ as pi's file tools name it", async () => {
+        const scoped = "Rule for the folder named with an @."
+        const unscoped = "Rule for the folder named without it."
+        const file = "@types/global.d.ts"
+        const h = await nativeSessionFixture({
+            extensions,
+            tools: ["read", "write"],
+            setup(root) {
+                setup(root)
+                for (const [name, folder, text] of [
+                    ["at", "@types", scoped],
+                    ["plain", "types", unscoped],
+                ])
+                    fs.writeFileSync(
+                        path.join(root, `.agents/rules/${name}.md`),
+                        `---\npaths: ["${folder}/**"]\n---\n${text}\n`,
+                    )
+                fs.mkdirSync(path.join(root, "@types"))
+                fs.writeFileSync(path.join(root, file), "before")
+            },
+        })
+        const change = () => call({ name: "write", arguments: { path: file, content: "after" } })
+        try {
+            h.respond(
+                change(),
+                () => {
+                    assert.equal(fs.readFileSync(path.join(h.root, file), "utf8"), "before")
+                    return call({ name: "read", arguments: { path: file } })
+                },
+                (context) => {
+                    assert.ok(requestText(context).includes(scoped))
+                    assert.ok(!requestText(context).includes(unscoped))
+                    return change()
+                },
+                answer("Done"),
+            )
+            await h.prompt("Change the types.")
+            assert.equal(fs.readFileSync(path.join(h.root, file), "utf8"), "after")
+        } finally {
+            await h.cleanup()
+        }
+    })
+
     it("keeps rules lazy and blocks an edit in the same pre-authored batch", async () => {
         const h = await nativeSessionFixture({ extensions, setup, tools: ["read", "write", "edit"] })
         try {

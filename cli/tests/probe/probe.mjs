@@ -60,9 +60,19 @@ export function startPi({ ws, agent }, args = [], env = {}) {
             const hit = records.find(pred);
             if (hit) return Promise.resolve(hit);
             return new Promise((res, rej) => {
-                const w = { pred, resolve: res };
+                // A timer left running would keep the finished probe alive until it fires.
+                const timer = setTimeout(() => {
+                    waiters.splice(waiters.indexOf(w), 1);
+                    rej(new Error("timeout waiting; last: " + JSON.stringify(records.slice(-3).map(short))));
+                }, ms);
+                const w = {
+                    pred,
+                    resolve: (rec) => {
+                        clearTimeout(timer);
+                        res(rec);
+                    },
+                };
                 waiters.push(w);
-                setTimeout(() => rej(new Error("timeout waiting; last: " + JSON.stringify(records.slice(-3).map(short)))), ms);
             });
         },
         async call(cmd) {
