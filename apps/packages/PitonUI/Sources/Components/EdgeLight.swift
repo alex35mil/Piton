@@ -7,9 +7,9 @@ import SwiftUI
     import UIKit
 #endif
 
-/// Work going on along an edge: a thin light sweeping across it, in a role's color (the accent by default). Laid over
-/// a block's bottom while it works (`.overlay(alignment: .bottom) { PitonEdgeLight() }`), or the window's top while
-/// the connection is being opened (`LinkNoticeView`), `height` thick (the theme's border width by default).
+/// Work going on along a straight edge: a thin light sweeping across it, in a role's color (the accent by default). Laid
+/// over the window's top while the connection is being opened (`LinkNoticeView`), `height` thick (the theme's border
+/// width by default). Along the bottom of a surface with corners, the light follows them (`EdgeLightView.follow`).
 ///
 /// Core Animation runs the sweep (a gradient layer's position in a small platform view), as `PitonSpinner`'s bars, so
 /// no SwiftUI view updates or lays out per frame. With Reduce Motion the light stands still in the middle.
@@ -36,6 +36,8 @@ private enum Band {
 
 @MainActor
 private final class SweepLayers {
+    /// Holds the band and stays still, so its mask (an edge that isn't straight) does too.
+    private let track = CALayer()
     private let band = CAGradientLayer()
     private var animated = true
     private var width: CGFloat = 0
@@ -44,7 +46,18 @@ private final class SweepLayers {
         layer.masksToBounds = true
         band.startPoint = CGPoint(x: 0, y: 0.5)
         band.endPoint = CGPoint(x: 1, y: 0.5)
-        layer.addSublayer(band)
+        track.addSublayer(band)
+        layer.addSublayer(track)
+    }
+
+    /// Shows the light only inside `edge`, in the view's space.
+    func follow(_ edge: CGPath) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let mask = track.mask as? CAShapeLayer ?? CAShapeLayer()
+        mask.path = edge
+        track.mask = mask
+        CATransaction.commit()
     }
 
     func update(color: CGColor, animated: Bool, inWindow: Bool) {
@@ -60,6 +73,7 @@ private final class SweepLayers {
     func layout(in bounds: CGRect, inWindow: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        track.frame = bounds
         band.bounds = CGRect(x: 0, y: 0, width: bounds.width * Band.width, height: bounds.height)
         band.position = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.commit()
@@ -84,11 +98,36 @@ private final class SweepLayers {
     }
 }
 
+extension CGPath {
+    /// The band along this outline's bottom, `thickness` deep, in a space whose y grows down: what the outline covers
+    /// that it wouldn't if it moved up by `thickness`. It runs up a rounded or cut corner, thinning to nothing where the
+    /// side is upright, and never leaves the outline.
+    func bottomEdge(thickness: CGFloat) -> CGPath {
+        var up = CGAffineTransform(translationX: 0, y: -thickness)
+        guard let raised = copy(using: &up) else { return self }
+        return subtracting(raised)
+    }
+}
+
+extension EdgeLightView {
+    /// Lays the light along the bottom of the surface drawn with `outline` (in the superview's space), `thickness` deep,
+    /// following its corners. No thickness (a theme's borders can be 0 wide) shows no light.
+    func follow(bottomOf outline: CGPath, thickness: CGFloat) {
+        let edge = outline.bottomEdge(thickness: thickness)
+        // An empty path's box is null, at infinity: no frame for a view.
+        frame = edge.isEmpty ? .zero : edge.boundingBoxOfPath
+        var local = CGAffineTransform(translationX: -frame.minX, y: -frame.minY)
+        layers.follow(edge.copy(using: &local) ?? edge)
+    }
+}
+
 /// The light as a platform view: `PitonEdgeLight` hosts one, and the conversation's native rows lay one along a working
 /// block's bottom.
 #if os(macOS)
     final class EdgeLightView: NSView {
-        private let layers = SweepLayers()
+        fileprivate let layers = SweepLayers()
+
+        override var isFlipped: Bool { true }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -132,7 +171,7 @@ private final class SweepLayers {
     }
 #else
     final class EdgeLightView: UIView {
-        private let layers = SweepLayers()
+        fileprivate let layers = SweepLayers()
 
         override init(frame: CGRect) {
             super.init(frame: frame)

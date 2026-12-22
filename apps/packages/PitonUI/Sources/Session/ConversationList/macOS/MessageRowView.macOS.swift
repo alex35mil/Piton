@@ -85,16 +85,14 @@
                         marker: marker.map(at), markerColor: look.marker,
                         opacity: look.opacity)
                     cards.append((id, frame, look.hover))
-                    if look.light {
+                    if look.light, let outline = surface.fill.path {
                         let light = lights.take(id) {
                             EdgeLightView()
                         } install: {
                             parent.addSubview($0)
                         }
                         light.isHidden = false
-                        light.frame = CGRect(
-                            x: frame.minX, y: frame.maxY - style.borderWidth, width: frame.width,
-                            height: style.borderWidth)
+                        light.follow(bottomOf: outline, thickness: style.borderWidth)
                         light.update(
                             color: style.accent.cgColor,
                             animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
