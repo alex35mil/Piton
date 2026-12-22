@@ -91,6 +91,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public let choice: ModelChoice
     /// Which workflow gates wait for the user. A chat's session follows its chat's (`ChatEntry.gates`).
     public let gates: Gates
+    /// Unix milliseconds of its creation: the list's order.
+    public let createdAt: UInt64
     /// Unix milliseconds of its last change.
     public let updatedAt: UInt64
     /// Unix milliseconds of its conversation's newest message: when it last moved. Nil until it has one.
@@ -111,6 +113,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
 
     private enum Keys: String, CodingKey {
         case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates
+        case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
         case messagesWaiting = "messages_waiting"
@@ -131,6 +134,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         item = try c.decodeIfPresent(SessionItem.self, forKey: .item)
         draft = try c.decodeIfPresent(SessionDraft.self, forKey: .draft)
         gates = try c.decode(Gates.self, forKey: .gates)
+        createdAt = try c.decode(UInt64.self, forKey: .createdAt)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
         messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0

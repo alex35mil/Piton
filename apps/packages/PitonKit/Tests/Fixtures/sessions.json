@@ -35,6 +35,7 @@
         "text": "and then",
         "updated_at": 4
       },
+      "created_at": 1,
       "updated_at": 2,
       "message_at": 1700000000500,
       "messages_waiting": 2
@@ -71,6 +72,7 @@
         "text": "/task #12 Fix login ",
         "updated_at": 4
       },
+      "created_at": 1,
       "updated_at": 2
     },
     {
@@ -112,6 +114,7 @@
         "text": "go",
         "updated_at": 4
       },
+      "created_at": 1,
       "updated_at": 2
     },
     {
@@ -159,6 +162,7 @@
         "text": "go",
         "updated_at": 4
       },
+      "created_at": 1,
       "updated_at": 2
     },
     {
@@ -184,6 +188,7 @@
       },
       "title": "Fix login",
       "state": "stopped",
+      "created_at": 1,
       "updated_at": 2
     },
     {
@@ -216,6 +221,7 @@
         "after_secs": 60
       },
       "message": "the launch step didn't finish within 60s",
+      "created_at": 1,
       "updated_at": 2
     }
   ],
@@ -260,6 +266,7 @@
         "kind": "epic"
       },
       "chat": 3,
+      "created_at": 1793330000000,
       "children": [
         {
           "kind": "session",
@@ -278,6 +285,7 @@
               "title": "Sessions API",
               "kind": "task"
             },
+            "created_at": 1,
             "children": [
               {
                 "kind": "session",
@@ -341,6 +349,7 @@
         "pid": 4242,
         "pi_id": "01a1-session",
         "pi_file": "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl",
+        "created_at": 1,
         "updated_at": 2,
         "message_at": 1793350000000
       },
