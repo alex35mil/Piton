@@ -28,7 +28,8 @@ enum ModelSource: Equatable {
 /// (`ModelDialog`): each agent's model and thinking level, and the project's profiles. What it shows: a live session's
 /// model and level from its view state (`current`); otherwise the choice over the list's defaults. The list loads when
 /// it opens, or at once when nothing's shown yet (a new session). `choose` gets a new choice (the caller saves or sends
-/// it). Its keys: `open_models` opens the overview, `change_model` and `change_thinking` Main's model or level list.
+/// it). A chat's box passes `chat` too: its dialog says whether the chat follows the configured default, and can choose
+/// that. Its keys: `open_models` opens the overview, `change_model` and `change_thinking` Main's model or level list.
 struct ModelControls: View {
     let store: Store
     let source: ModelSource
@@ -38,6 +39,8 @@ struct ModelControls: View {
     let choice: ModelChoice
     /// A live session's model and level, from its view state: shown even before the list loads.
     var current: (model: ModelOption?, thinking: ThinkingLevel?)?
+    /// A chat's box: its models beside the default, and following that default.
+    var chat: (default: ModelMenu.ChatDefault, follow: () -> Void)?
     let choose: (ModelChoice) -> Void
     @State private var list: Load = .idle
     /// The source `list` is for: a reply for another is dropped.
@@ -79,6 +82,14 @@ struct ModelControls: View {
         // The open dialog follows the list as it loads, the choice as it changes, and the session's own state.
         .onChange(of: menu) { _, menu in dialog?.menu = menu }
         .onChange(of: list) { if isShown, let dialog { show(dialog) } }
+        // Its list says what a chat's default is: a changed configuration needs it again.
+        .onChange(of: chat?.default.models.default) {
+            list = .idle
+            switch source {
+            case .draft, .firstRun, .chat: load()
+            case .live: if isShown { load() }
+            }
+        }
         // A session not running yet shows what it would start with, so its list loads at once; a live session's
         // state already says. Another source (a new session's runtime or checkout) has its own list: load it again.
         .task(id: source) {
@@ -98,7 +109,7 @@ struct ModelControls: View {
         return ModelMenu(
             source: source, choice: choice, list: list,
             model: current.map(\.model) ?? effective.model,
-            thinking: current.map { $0.thinking ?? .off } ?? effective.thinking)
+            thinking: current.map { $0.thinking ?? .off } ?? effective.thinking, chat: chat?.default)
     }
 
     private var isShown: Bool { dialog != nil && actions.menu?.id == dialog?.menuID }
@@ -106,7 +117,8 @@ struct ModelControls: View {
     /// Opens the dialog at `place`, loading the list first when it hasn't.
     private func open(at place: ModelDialog.Place) {
         load()
-        let dialog = ModelDialog(place: place, menu: menu, choose: choose, close: close)
+        let dialog = ModelDialog(
+            place: place, menu: menu, choose: choose, follow: { chat?.follow() }, close: close)
         self.dialog = dialog
         show(dialog)
     }
@@ -158,6 +170,20 @@ struct ModelMenu: Equatable {
     /// Main's model and level as shown: a live session's, else the choice's effective ones.
     let model: ModelOption?
     let thinking: ThinkingLevel
+    /// The configured default a chat can follow; nil for a session that isn't a chat's.
+    var chat: ChatDefault?
+
+    /// A chat's models beside the configured default, and when a changed default reaches the chat.
+    struct ChatDefault: Equatable {
+        let models: ChatModelsView
+        /// Whether the chat starts new conversations (the app's and a project's); a parent's keeps one.
+        let rotates: Bool
+
+        init(_ chat: ChatEntry) {
+            models = chat.models
+            rotates = chat.scope.rotates
+        }
+    }
 
     /// Whose settings the dialog edits.
     enum Agent: CaseIterable {
@@ -323,20 +349,55 @@ struct ModelMenu: Equatable {
         }
     }
 
+    /// Following the configured default, for a chat: what the default is now, and, when the chat follows it but its
+    /// running conversation is on another model, when it takes it.
+    var followedDefault: Option? {
+        guard let chat else { return nil }
+        let configured = chat.models.default
+        let follows: Bool
+        switch chat.models.chosen {
+        case .default: follows = true
+        case .own: follows = false
+        }
+        // What the configuration leaves unset is pi's own default: a list from before the chat runs names it, and a live
+        // one, which is the running pi's, carries the host's answer.
+        var shown = configured
+        if isLive {
+            shown.model = configured.model ?? list.chatDefault.map { .exact($0.model) }
+            shown.thinking = configured.thinking ?? list.chatDefault?.thinking
+        } else {
+            let effective = list.effective(configured)
+            shown.model = configured.model ?? effective.model.map { .exact($0.ref) }
+            shown.thinking = effective.thinking
+        }
+        var subtitle = summary(shown, unset: Self.piDefault)
+        if follows, isLive, !runs(shown) {
+            subtitle += chat.rotates ? ", from next conversation" : ", from next restart"
+        }
+        return Option(
+            id: "default", title: "Default", subtitle: subtitle, chosen: follows, unavailable: unavailable(shown),
+            choice: shown)
+    }
+
     /// The project's profiles, by name: each applies its whole choice. A live session can't take one naming a model
-    /// its pi doesn't have: it's shown, but can't be chosen.
+    /// its pi doesn't have: it's shown, but can't be chosen. None is checked while the chat follows the default.
     var profiles: [Option] {
         list.profiles.sorted { $0.key < $1.key }.map { name, profile in
             Option(
-                id: "profile:" + name, title: name, subtitle: summary(profile), chosen: applied(profile),
+                id: "profile:" + name, title: name, subtitle: summary(profile, unset: profileUnset),
+                chosen: followedDefault?.chosen != true && applied(profile),
                 unavailable: unavailable(profile), choice: profile)
         }
     }
 
-    /// A profile's highlighted breakdown: each agent and what the profile sets for it. Titles only before a session
-    /// runs (a live session's title is made).
-    func breakdown(_ profile: ModelChoice) -> [(agent: Agent, text: String)] {
-        let unset = isLive ? "Current" : "Pi Default"
+    static let piDefault = "Pi Default"
+
+    /// What a profile leaves unset: a live session keeps what it has.
+    var profileUnset: String { isLive ? "Current" : Self.piDefault }
+
+    /// The highlighted profile's or default's breakdown: each agent and what it sets for it (`unset` for what it
+    /// doesn't). Titles only before a session runs (a live session's title is made).
+    func breakdown(_ profile: ModelChoice, unset: String) -> [(agent: Agent, text: String)] {
         let main = "\(profile.model.map(name) ?? unset) · \(profile.thinking.map(Self.title) ?? unset)"
         let reviewer: String
         switch profile.reviewer {
@@ -426,9 +487,8 @@ struct ModelMenu: Equatable {
         list.option(forTitles: pattern)?.name ?? pattern
     }
 
-    /// A profile's line under its name: Main's model and level.
-    private func summary(_ profile: ModelChoice) -> String {
-        let unset = isLive ? "Current" : "Pi Default"
+    /// A choice's line under its name: Main's model and level, `unset` for what it doesn't name.
+    private func summary(_ profile: ModelChoice, unset: String) -> String {
         return "\(profile.model.map(name) ?? unset) · \(profile.thinking.map(Self.title) ?? unset)"
     }
 
@@ -437,14 +497,21 @@ struct ModelMenu: Equatable {
     private func applied(_ profile: ModelChoice) -> Bool {
         switch source {
         case .draft, .firstRun, .chat: return profile == choice
-        case .live:
-            let sameModel = profile.model.map { list.option(for: $0)?.ref == model?.ref } ?? true
-            let sameLevel = profile.thinking.map { $0 == thinking } ?? true
-            return sameModel && sameLevel && profile.reviewer == choice.reviewer
+        case .live: return runs(profile) && profile.reviewer == choice.reviewer
         }
     }
 
-    /// Why a live session can't take a profile: a model it names that the session's pi doesn't list.
+    /// Whether a live session's Main runs on what a choice names; what it leaves unset doesn't count.
+    private func runs(_ choice: ModelChoice) -> Bool {
+        let sameModel = choice.model.map { list.option(for: $0)?.ref == model?.ref } ?? true
+        let sameLevel = choice.thinking.map { wanted in
+            // pi clamps a level its model doesn't have.
+            (model.map { ModelList.clamp(wanted, to: $0.thinking) } ?? wanted) == thinking
+        }
+        return sameModel && (sameLevel ?? true)
+    }
+
+    /// Why a live session can't take a profile, or the default: a model it names that the session's pi doesn't list.
     private func unavailable(_ profile: ModelChoice) -> String? {
         guard isLive else { return nil }
         var models = [profile.model].compactMap { $0 }

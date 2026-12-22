@@ -894,9 +894,12 @@ private let decoder = JSONDecoder()
     #expect(list.chats[0].gates == nil)
     #expect(list.chats[1].gates == nil)
     #expect(list.chats[2].gates == Gates(plan: false, submit: false, ship: false))
-    // Each chat's models: the defaults, or the ones the user chose (the project's chat's level).
-    #expect(list.chats[0].models == .defaults)
-    #expect(list.chats[1].models == ModelChoice(thinking: .high))
+    // Each chat's models: the followed default, or the ones the user chose (the project's chat's level).
+    #expect(list.chats[0].models == .piDefault)
+    #expect(list.chats[1].models.chosen == .own(ModelChoice(thinking: .high)))
+    #expect(list.chats[1].models.choice == ModelChoice(thinking: .high))
+    #expect(list.chats[1].models.default == ModelChoice(thinking: .low), "what following would give")
+    #expect(list.chats[2].models.chosen == .default && list.chats[2].models.choice == ModelChoice(thinking: .low))
     #expect(sessions[0].gates == .defaults)
     #expect(list.chats[1].scope == .project(source: "/Users/me/Projects/app"))
     #expect(list.chats[1].favorite)
@@ -1053,11 +1056,14 @@ private let decoder = JSONDecoder()
         .json(id: "m")
     #expect(exact["model"] == .object(["provider": .string("faux"), "id": .string("faux-1")]))
     #expect(exact["id"]?.string == "m", "the request's id, not the model's")
-    // A chat's models: its list, and its choice, kept for its sessions.
+    // A chat's models: its list, its own choice, and following the default again.
     #expect(Request.modelsList(.chat(4)).json(id: "m")["chat"] == .integer(4))
-    let chatChoice = Request.chatChoose(4, ModelChoice(thinking: .low)).json(id: "m")
+    let chatChoice = Request.chatChoose(4, .own(ModelChoice(thinking: .low))).json(id: "m")
     #expect(chatChoice["type"]?.string == "chat.choose" && chatChoice["chat"] == .integer(4))
-    #expect(chatChoice["thinking"]?.string == "low" && chatChoice["reviewer"]?["kind"]?.string == "follow")
+    let own = chatChoice["models"]?["choice"]
+    #expect(chatChoice["models"]?["kind"]?.string == "own")
+    #expect(own?["thinking"]?.string == "low" && own?["reviewer"]?["kind"]?.string == "follow")
+    #expect(Request.chatChoose(4, .default).json(id: "m")["models"] == .object(["kind": .string("default")]))
     #expect(
         Request.draftSave(key: "d2", target: .session(7), text: "x", at: 1).json(id: "s")["target"]
             == .object(["kind": .string("session"), "session": .integer(7)]))

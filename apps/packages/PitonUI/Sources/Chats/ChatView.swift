@@ -157,10 +157,12 @@ private struct ChatStart: View {
                 store: store, draft: draft, images: images, placeholder: "Message \(chat.name)\u{2026}",
                 state: sending ? .disabled : .enabled, send: .first { text in send(text) }
             ) {
-                // The chat's models: every session it starts runs with them, kept until changed.
-                ModelControls(store: store, source: .chat(chat.chat), project: chat.scope.project, choice: chat.models)
-                {
-                    choice in request { try await store.chooseChatModels(chat.chat, choice) }
+                // The chat's models, its own or the followed default: every session it starts runs with them.
+                ModelControls(
+                    store: store, source: .chat(chat.chat), project: chat.scope.project, choice: chat.models.choice,
+                    chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+                ) { choice in
+                    request { try await store.chooseChatModels(chat.chat, .own(choice)) }
                 }
                 // A parent's chat's gates: what its own work waits for ("drive this Epic unattended"), kept until
                 // changed. The app's and a project's chat have none.

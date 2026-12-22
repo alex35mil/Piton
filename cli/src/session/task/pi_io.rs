@@ -220,7 +220,10 @@ impl SessionTask {
                 }),
                 Pending::Internal(command) => Some(Pending::Internal(command.clone())),
                 // Native clients don't send `bash`; nothing streams to a view reply.
-                Pending::View { .. } | Pending::Send { .. } | Pending::SettledStats => None,
+                Pending::View { .. }
+                | Pending::Send { .. }
+                | Pending::SettledStats
+                | Pending::NewConversation { .. } => None,
             }),
             None => None,
         };
@@ -268,8 +271,35 @@ impl SessionTask {
                     (self.hooks.settled)(key, crate::session::Settled { context_tokens });
                 }
             }
-            Some(Pending::Internal(_) | Pending::View { .. } | Pending::Send { .. } | Pending::SettledStats) | None => {
-            }
+            Some(Pending::NewConversation { main, reply }) if is_response => match view_result(&record) {
+                Ok(data) => {
+                    let kept = self.session_model().map(|model| model.main()).unwrap_or_default();
+                    match main.or(kept).session() {
+                        Some(model) => {
+                            self.restoring = Some(Restoring {
+                                model,
+                                waiting: Some((reply, data)),
+                            });
+                        }
+                        // pi never said what it runs on, and nothing was chosen: there's nothing to set.
+                        None => {
+                            let _ = reply.send(Ok(data));
+                        }
+                    }
+                    self.after_response("new_session", &record);
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
+            Some(
+                Pending::Internal(_)
+                | Pending::View { .. }
+                | Pending::Send { .. }
+                | Pending::SettledStats
+                | Pending::NewConversation { .. },
+            )
+            | None => {}
         }
     }
 
@@ -340,11 +370,12 @@ impl SessionTask {
                 self.replay.forget_conversation();
                 self.view.forget_conversation();
                 // pi starts the new conversation on the model it was launched with, not the one the session had
-                // (docs/pi-findings.md, "Resuming a session's model"): set the session's back, the model first, as
-                // the view had it before this `get_state`.
-                if let Some(model) = self.restoring.clone().or_else(|| self.view.session_model()) {
+                // (docs/pi-findings.md, "Resuming a session's model"): set the session's, the model first, as the view
+                // had it before this `get_state` (or as a chat's new conversation runs on, `Pending::NewConversation`).
+                if let Some(model) = self.session_model() {
                     self.internal(Internal::SetModel(model.model.clone()));
-                    self.restoring = Some(model);
+                    let waiting = self.restoring.take().and_then(|restoring| restoring.waiting);
+                    self.restoring = Some(Restoring { model, waiting });
                 }
                 self.internal(Internal::State);
                 self.internal(Internal::Entries);
@@ -363,26 +394,33 @@ impl SessionTask {
 }
 
 impl SessionTask {
-    /// pi answered a step of setting the session's model back after a replacement: the level follows the model (pi
+    /// pi has the new conversation's model, or refused it: whoever asked for the conversation gets its reply.
+    fn restored(&mut self) {
+        if let Some((reply, data)) = self.restoring.take().and_then(|restoring| restoring.waiting) {
+            let _ = reply.send(Ok(data));
+        }
+    }
+
+    /// pi answered a step of setting the session's model after a replacement: the level follows the model (pi
     /// processes commands concurrently, and a model change resets the level), and the session's model is pi's again
     /// once both are set. A refusal ends it visibly, with a notice in the conversation.
     fn restore_answered(&mut self, command: &Internal, record: &Map<String, Value>) {
-        let Some(model) = self.restoring.clone() else {
+        let Some(model) = self.restoring.as_ref().map(|restoring| restoring.model.clone()) else {
             return;
         };
         match (command, view_result(record)) {
             (Internal::SetModel(_), Ok(_)) => self.internal(Internal::SetThinking(model.thinking)),
             // `after_response` read pi's state again: it has the restored model and level now.
-            (Internal::SetThinking(_), Ok(_)) => self.restoring = None,
+            (Internal::SetThinking(_), Ok(_)) => self.restored(),
             (Internal::SetModel(_) | Internal::SetThinking(_), Err(error)) => {
-                self.restoring = None;
                 let key = lock(&self.shared).key;
-                crate::log!("session {key}: can't set its model back after a new conversation: {error}");
+                crate::log!("session {key}: can't set its model after a new conversation: {error}");
                 let changes = self.view.add_notice(format!(
-                    "pi started this conversation on another model and couldn't switch back to {}: {error}",
+                    "pi started this conversation on another model and couldn't switch to {}: {error}",
                     model.model.pattern()
                 ));
                 self.broadcast(changes);
+                self.restored();
                 self.internal(Internal::State);
             }
             (Internal::State | Internal::Entries | Internal::SessionStats, Ok(_) | Err(_)) => {}

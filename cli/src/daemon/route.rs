@@ -830,17 +830,70 @@ impl Daemon {
     pub async fn choose_model(&self, key: SessionKey, choice: crate::pi::models::ModelChoice) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
         let owner = self.record(key)?.owner;
+        self.take_choice(key, &choice).await?;
+        match owner {
+            session::Owner::Chat { chat } => {
+                self.keep_chat_models(chat, &crate::chat::models::ChatModels::Own { choice })?;
+            }
+            session::Owner::Standalone => {}
+        }
+        Ok(())
+    }
+
+    /// The configured default `choice` for a chat's session `key`, as the user chose to follow it: a live session's pi
+    /// takes it now, complete (what it leaves unset as a new session there starts, not what pi runs on), and a failed
+    /// first run launches its retry with it. A stopped session takes it when it resumes (`launch_in`).
+    pub(super) async fn take_default(&self, key: SessionKey, choice: &crate::pi::models::ModelChoice) -> Result<()> {
+        let _held = self.records.lock_of(key).lock_owned().await;
+        if !self.takes_choice(key) {
+            return Ok(());
+        }
+        let record = self.record(key)?;
+        let main = self
+            .complete_default(&record, choice)
+            .await
+            .map_err(|message| RouteError::ModelChange { message })?;
+        let complete = crate::pi::models::ModelChoice {
+            // A configured name stays one: a retry confirms its provider once pi started.
+            model: choice.model.clone().or(main
+                .model
+                .map(|model| Box::new(crate::pi::models::ModelSelection::Exact(model)))),
+            thinking: main.thinking,
+            ..choice.clone()
+        };
+        self.take_choice(key, &complete).await
+    }
+
+    /// Whether a model choice changes session `key` now: it's live, or its first run's launch still has a choice. A stopped
+    /// session has nothing to change until it resumes.
+    pub(super) fn takes_choice(&self, key: SessionKey) -> bool {
+        self.live_model_source(key).is_some()
+            || self
+                .records
+                .get(key)
+                .is_some_and(|record| record.placement.choice().is_some())
+    }
+
+    /// The configured default `choice` for a chat's session, complete: its Main model and level as a new session there
+    /// starts. Why, when that can't be found out.
+    pub(super) async fn complete_default(
+        &self,
+        record: &Record,
+        choice: &crate::pi::models::ModelChoice,
+    ) -> std::result::Result<crate::pi::models::MainModel, String> {
+        let main = self.resolve_main(record, choice).await.map_err(|e| e.to_string())?;
+        self.complete_main(record, main).await.map_err(|e| e.to_string())
+    }
+
+    /// Applies `choice` to session `key`, whose lock the caller holds: live, or a failed first run.
+    async fn take_choice(&self, key: SessionKey, choice: &crate::pi::models::ModelChoice) -> Result<()> {
         match self.live_model_source(key) {
             Some(handle) => {
                 let record = self.record(key)?;
-                self.apply_main(&record, &handle, &choice)
+                self.apply_main(&record, &handle, choice)
                     .await
                     .map_err(|e| RouteError::ModelChange { message: e.to_string() })?;
-                self.update(key, |record| {
-                    let changed = record.reviewer != choice.reviewer;
-                    record.reviewer = choice.reviewer.clone();
-                    changed
-                })?;
+                self.keep_reviewer(key, choice.reviewer.clone())?;
                 crate::log!("session {key}: its model choice changed");
             }
             None => {
@@ -848,15 +901,70 @@ impl Daemon {
                 crate::log!("session {key}: its first run's model changed");
             }
         }
-        match owner {
-            session::Owner::Chat { chat } => self.keep_chat_models(chat, &choice)?,
-            session::Owner::Standalone => {}
-        }
         Ok(())
     }
 
-    /// Sets a choice's Main model and level on a session's running pi, the model first: a name is resolved as its
-    /// launch would (discovering one with several slashes in the session's workspace). What the choice leaves unset
+    /// A choice's Main model and level for a session: a name is resolved as its launch would (discovering one with
+    /// several slashes where the session's models are looked up). What the choice leaves unset stays unset.
+    pub(super) async fn resolve_main(
+        &self,
+        record: &Record,
+        choice: &crate::pi::models::ModelChoice,
+    ) -> std::result::Result<crate::pi::models::MainModel, LaunchError> {
+        let model = match choice.model.as_deref() {
+            Some(model) => Some(
+                model
+                    .resolve(async |pattern| {
+                        self.prepare_session(&record.models_workspace(), record.runtime)
+                            .await?
+                            .main_model(&self.agent_tokens, pattern)
+                            .await
+                    })
+                    .await?,
+            ),
+            None => None,
+        };
+        Ok(crate::pi::models::MainModel {
+            model,
+            thinking: choice.thinking,
+        })
+    }
+
+    /// `main` with what it leaves unset as a new session where `record`'s runs would start with. The list is asked only
+    /// when something is unset, and kept until a file that decides it changes (`list_models`).
+    pub(super) async fn complete_main(
+        &self,
+        record: &Record,
+        main: crate::pi::models::MainModel,
+    ) -> std::result::Result<crate::pi::models::MainModel, crate::pi::models::ListError> {
+        match (&main.model, main.thinking) {
+            (Some(_), Some(_)) => Ok(main),
+            (Some(_) | None, Some(_) | None) => {
+                let list = self.list_models(&record.models_workspace(), record.runtime).await?;
+                Ok(list.complete(main))
+            }
+        }
+    }
+
+    /// [`Daemon::complete_main`], leaving unset what the list can't say: the session keeps its own.
+    pub(super) async fn complete_or_kept(
+        &self,
+        record: &Record,
+        main: crate::pi::models::MainModel,
+    ) -> crate::pi::models::MainModel {
+        match self.complete_main(record, main.clone()).await {
+            Ok(complete) => complete,
+            Err(e) => {
+                crate::log!(
+                    "session {}: can't ask what pi starts with, keeping its own: {e}",
+                    record.key
+                );
+                main
+            }
+        }
+    }
+
+    /// Sets a choice's Main model and level on a session's running pi, the model first. What the choice leaves unset
     /// stays as pi has it.
     pub(super) async fn apply_main(
         &self,
@@ -864,22 +972,14 @@ impl Daemon {
         handle: &SessionHandle,
         choice: &crate::pi::models::ModelChoice,
     ) -> std::result::Result<(), StepError> {
-        if let Some(model) = choice.model.as_deref() {
-            let model = model
-                .resolve(async |pattern| {
-                    let workspace = record.workspace().ok_or_else(|| LaunchError::NotADirectory {
-                        path: record.project.clone(),
-                    })?;
-                    self.prepare_session(&workspace, record.runtime)
-                        .await?
-                        .main_model(&self.agent_tokens, pattern)
-                        .await
-                })
-                .await
-                .map_err(|e| StepError::Launch { message: e.to_string() })?;
+        let main = self
+            .resolve_main(record, choice)
+            .await
+            .map_err(|e| StepError::Launch { message: e.to_string() })?;
+        if let Some(model) = main.model {
             Self::first_command(handle, ViewCommand::SetModel(model)).await?;
         }
-        if let Some(level) = choice.thinking {
+        if let Some(level) = main.thinking {
             Self::first_command(handle, ViewCommand::SetThinking(level)).await?;
         }
         Ok(())
@@ -920,6 +1020,16 @@ impl Daemon {
             changed
         })?;
         crate::log!("session {key}: gates changed");
+        Ok(())
+    }
+
+    /// Keeps `reviewer` as the session's, for its next review.
+    pub(super) fn keep_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) -> Result<()> {
+        self.update(key, |record| {
+            let changed = record.reviewer != reviewer;
+            record.reviewer = reviewer;
+            changed
+        })?;
         Ok(())
     }
 

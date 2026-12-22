@@ -23,11 +23,19 @@ private func decodeList(_ json: String) throws -> ModelList {
     try JSONDecoder().decode(ModelList.self, from: Data(json.utf8))
 }
 
-private func menu(_ list: ModelList, _ choice: ModelChoice, source: ModelSource? = nil) -> ModelMenu {
+private func menu(
+    _ list: ModelList, _ choice: ModelChoice, source: ModelSource? = nil, chat: ModelMenu.ChatDefault? = nil
+) -> ModelMenu {
     let effective = list.effective(choice)
     return ModelMenu(
         source: source ?? .draft(NewSession(project: "/p").target), choice: choice, list: list,
-        model: effective.model, thinking: effective.thinking)
+        model: effective.model, thinking: effective.thinking, chat: chat)
+}
+
+private func chatDefault(
+    _ chosen: ChatModels, default configured: ModelChoice, scope: ChatScope = .project(source: "/p")
+) -> ModelMenu.ChatDefault {
+    .init(ChatEntry(chat: 1, scope: scope, name: "p's agent", models: .init(chosen: chosen, default: configured)))
 }
 
 private func spot(_ agent: ModelMenu.Agent, _ setting: ModelMenu.Setting) -> ModelMenu.Spot {
@@ -79,7 +87,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     let applied = menu(list, mixed)
     #expect(applied.profiles[0].chosen)
     #expect(
-        applied.breakdown(mixed).map(\.text) == ["A · High", "B · Extra high", "B"])
+        applied.breakdown(mixed, unset: applied.profileUnset).map(\.text) == ["A · High", "B · Extra high", "B"])
     let lowered = try option(applied, .reviewer, .thinking, "Medium").choice
     #expect(lowered.reviewer == .fixed(.pattern("p/b"), .medium))
     #expect(lowered.model == mixed.model && lowered.thinking == mixed.thinking && lowered.titles == mixed.titles)
@@ -151,10 +159,97 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     let session = live(list, reviewer: .fixed(.pattern("p/b"), .xhigh))
     #expect(session.profiles[0].chosen && session.profiles[0].unavailable == nil)
     #expect(!session.profiles[1].chosen)
-    #expect(session.breakdown(session.profiles[0].choice).map(\.agent) == [.main, .reviewer])
+    #expect(
+        session.breakdown(session.profiles[0].choice, unset: session.profileUnset).map(\.agent) == [.main, .reviewer])
     let missing = live(narrow, reviewer: .follow(nil)).profiles
     #expect(missing[0].unavailable == "Not in this session: p/b")
     #expect(missing[1].unavailable == nil)
+}
+
+/// A chat's Default row names what the default is now and is checked while the chat follows it, even when a profile
+/// is the same choice; a session that isn't a chat's has no such row.
+@Test func aChatsDefaultRowSaysWhatItFollows() throws {
+    let list = try decodeList(profilesList)
+    #expect(menu(list, .defaults).followedDefault == nil)
+    let mixed = try #require(list.profiles["mixed"])
+    let following = menu(list, mixed, source: .chat(1), chat: chatDefault(.default, default: mixed))
+    let row = try #require(following.followedDefault)
+    #expect(row.title == "Default" && row.subtitle == "A · High" && row.chosen && row.unavailable == nil)
+    #expect(following.profiles.allSatisfy { !$0.chosen }, "the chat follows the default, not a profile")
+
+    let own = menu(list, mixed, source: .chat(1), chat: chatDefault(.own(mixed), default: ModelChoice(thinking: .off)))
+    #expect(own.followedDefault?.chosen == false)
+    #expect(own.followedDefault?.subtitle == "A · Off", "pi's default model, at the default's level")
+    #expect(own.profiles[0].chosen)
+}
+
+/// A running conversation stays on its model when the default changes: the row says when the chat takes the new one. A
+/// default its pi doesn't have can't be chosen now.
+@Test func aRunningChatsDefaultRowSaysWhenItApplies() throws {
+    let list = try decodeList(profilesList)
+    // The host's answer for what the configuration leaves unset.
+    let answered = try decodeList(
+        profilesList.replacingOccurrences(
+            of: #""profiles":{"#,
+            with: #""chat_default":{"model":{"provider":"p","id":"b"},"thinking":"medium"},"profiles":{"#))
+    func live(
+        _ chosen: ChatModels, _ configured: ModelChoice, scope: ChatScope = .project(source: "/p"),
+        in list: ModelList = list
+    ) -> ModelMenu.Option? {
+        ModelMenu(
+            source: .live(1), choice: .defaults, list: list, model: list.models[0], thinking: .high,
+            chat: chatDefault(chosen, default: configured, scope: scope)
+        ).followedDefault
+    }
+    let changed = ModelChoice(model: .pattern("p/b"), thinking: .medium)
+    let epic = ChatScope.parent(source: "/p", item: SessionItem(id: "github:o/r#1", reference: "#1", title: "Epic"))
+    #expect(live(.default, changed)?.subtitle == "B · Medium, from next conversation")
+    #expect(live(.default, changed, scope: epic)?.subtitle == "B · Medium, from next restart")
+    #expect(live(.own(.defaults), changed)?.subtitle == "B · Medium", "not followed: nothing's coming")
+    #expect(live(.default, ModelChoice(model: .pattern("p/a"), thinking: .high))?.subtitle == "A · High")
+    #expect(
+        live(.default, .defaults, in: answered)?.subtitle == "B · Medium, from next conversation",
+        "nothing's configured: pi's own default, named")
+    #expect(live(.default, .defaults)?.subtitle == "Pi Default · Pi Default", "the host couldn't say")
+    let missing = ModelChoice(model: .pattern("p/gone"))
+    #expect(live(.default, missing)?.unavailable == "Not in this session: p/gone")
+}
+
+/// Changing one part in a running chat keeps the others as they're shown: the model and level pi runs with, and the
+/// chat's reviewer.
+@Test func editingARunningChatKeepsWhatItShows() throws {
+    let list = try decodeList(profilesList)
+    let changed = ModelChoice(model: .pattern("p/b"), thinking: .medium, reviewer: .follow(.high), titles: "p/t")
+    let models = ChatModelsView(chosen: .default, default: changed)
+    let base = models.choice(running: list.models[0], thinking: .high)
+    #expect(
+        base == ModelChoice(model: .exact(list.models[0].ref), thinking: .high, reviewer: .follow(.high), titles: "p/t")
+    )
+    #expect(models.choice(running: nil, thinking: nil) == changed, "before its state arrives")
+    let edited = try option(menu(list, base, source: .live(1)), .reviewer, .model, "B").choice
+    #expect(edited.model == base.model && edited.thinking == base.thinking && edited.titles == base.titles)
+}
+
+/// The default is a stop between the agents and the profiles; ↩ follows it and closes, and one the session can't run
+/// does nothing.
+@MainActor
+@Test func theDialogFollowsTheDefault() throws {
+    let list = try decodeList(profilesList)
+    var followed = 0
+    var closed = 0
+    let own = chatDefault(.own(.defaults), default: ModelChoice(model: .pattern("p/b")))
+    let dialog = ModelDialog(
+        place: .overview, menu: menu(list, .defaults, source: .chat(1), chat: own),
+        choose: { _ in Issue.record("following isn't a choice") }, follow: { followed += 1 }, close: { closed += 1 })
+    #expect(dialog.press(KeyChord(.down)) && dialog.press(KeyChord(.down)))
+    #expect(dialog.isFocused(.followedDefault))
+    #expect(dialog.press(KeyChord(.return)) && followed == 1 && closed == 1)
+    #expect(dialog.press(KeyChord(.down)) && dialog.isFocused(.profile("profile:mixed")))
+    dialog.menu = menu(
+        list, .defaults, source: .live(1),
+        chat: chatDefault(.own(.defaults), default: ModelChoice(model: .pattern("p/x"))))
+    dialog.activate(.followedDefault)
+    #expect(followed == 1 && closed == 1, "a model this session doesn't have")
 }
 
 /// The dialog's places and keys: the overview moves by row and cell and opens a cell's list; a pick returns to the

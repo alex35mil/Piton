@@ -448,12 +448,24 @@ private struct LiveBox: View {
                 })
         ) {
             // A live session's model is its state's: until that comes, nothing names it (no remembered name either: a
-            // live session's choice isn't kept, so the project's default could name another model).
+            // live session's choice isn't kept, so the project's default could name another model). A chat's session's
+            // are its chat's: its own, or the followed default.
             ModelControls(
-                store: store, source: .live(session), project: nil,
-                choice: store.entry(session)?.choice ?? .defaults,
-                current: model?.state.map { ($0.model, $0.thinkingLevel) }
-            ) { choice in change(choice) }
+                store: store, source: .live(session), project: nil, choice: choice,
+                current: model?.state.map { ($0.model, $0.thinkingLevel) },
+                chat: store.chat(running: session).map { chat in
+                    (.init(chat), { change { try await store.chooseChatModels(chat.chat, .default) } })
+                }
+            ) { choice in
+                let chat = store.chat(running: session)?.chat
+                change {
+                    if let chat {
+                        try await store.chooseChatModels(chat, .own(choice))
+                    } else {
+                        try await store.choose(session, choice)
+                    }
+                }
+            }
             // A chat's session follows its chat's gates: changed here, they're the chat's. Only a parent's chat has
             // them (the app's and a project's drive no work of their own).
             if let chat = store.chat(running: session) {
@@ -483,10 +495,16 @@ private struct LiveBox: View {
         }
     }
 
-    /// A model, level, reviewer, or profile picked in the box: the daemon applies the whole choice (pi uses it from its
-    /// next turn, and the state shows it).
-    private func change(_ choice: ModelChoice) {
-        actions.run("Model didn't change") { try await store.choose(session, choice) }
+    /// What the box's choice starts from: a chat's is whole, so changing a part keeps the others as they're shown.
+    private var choice: ModelChoice {
+        guard let chat = store.chat(running: session) else { return store.entry(session)?.choice ?? .defaults }
+        return chat.models.choice(running: model?.state?.model, thinking: model?.state?.thinkingLevel)
+    }
+
+    /// A model, level, reviewer, profile, or a chat's default picked in the box: the daemon applies the whole choice (pi
+    /// uses it from its next turn, and the state shows it), and a chat keeps it.
+    private func change(_ request: @escaping @MainActor () async throws -> Void) {
+        actions.run("Model didn't change", request)
     }
 
     private func send(_ mode: SendMode, _ text: String) {

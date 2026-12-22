@@ -646,7 +646,7 @@ mod tests {
         let state = State::open(&path).unwrap();
         assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
         let chat = state.chat(1).unwrap().unwrap();
-        assert_eq!(chat.models, None);
+        assert_eq!(chat.models, crate::chat::models::ChatModels::Default);
         assert!(chat.gates.is_some_and(|g| g.plan));
     }
 

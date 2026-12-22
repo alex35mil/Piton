@@ -5,7 +5,7 @@
 // Usage (in cli/): cargo build && node tests/e2e/chats.mjs, or `mise run cli:test:host`. App and project chats run
 // sandboxed and sandboxes don't nest, so in a sandbox (`piton sandbox inside`) it fails at once, naming the group.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import net from "node:net";
@@ -162,6 +162,12 @@ function chain(ctx, chat) {
         `SELECT file, last_message_at, ended_at, indexed FROM chat_links WHERE chat = ${chat} ORDER BY position`,
     ]).toString();
     return out.trim() ? JSON.parse(out) : [];
+}
+
+/// The model that answered last in the chat's current file, as pi saved it.
+function answeredBy(ctx, chat) {
+    const entries = readFileSync(chain(ctx, chat).at(-1).file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    return entries.findLast((e) => e.type === "message" && e.message.role === "assistant").message.model;
 }
 
 /// Sends `text` and waits for the chat to settle again.
@@ -348,14 +354,19 @@ const tests = {
         const scope = { kind: "project", source: ctx.source };
         const { chat } = await c.req("chat.open", { scope });
         const entry = async () => (await list(c)).chats.find((x) => x.chat === chat);
-        assert.deepEqual((await entry()).models, { reviewer: { kind: "follow" } }, "the configured defaults");
+        assert.deepEqual(
+            (await entry()).models,
+            { chosen: { kind: "default" }, default: { reviewer: { kind: "follow" } } },
+            "it follows the configured default",
+        );
+        const own = (choice) => ({ models: { kind: "own", choice } });
         // Before its first message: the list is where it runs, and a choice is the chat's.
         const before = await c.req("models.list", { chat });
         assert.ok(before.models.some((m) => m.id === "faux-2"), JSON.stringify(before.models));
         const faux2 = { model: { provider: "faux", id: "faux-2" }, thinking: "high", reviewer: { kind: "follow" } };
-        const chosen = await c.req("chat.choose", { chat, ...faux2 });
-        assert.equal(chosen.models.thinking, "high");
-        assert.deepEqual((await entry()).models.model, faux2.model);
+        const chosen = await c.req("chat.choose", { chat, ...own(faux2) });
+        assert.deepEqual(chosen.models.chosen, { kind: "own", choice: faux2 });
+        assert.deepEqual((await entry()).models.chosen.choice.model, faux2.model);
         // Its first session launches with it; pi says so in its model list's default.
         await say(c, chat, scope, "one", "a");
         const running = async () => c.req("models.list", { chat });
@@ -368,16 +379,195 @@ const tests = {
         const { session } = await idle(c, scope);
         const faux1 = { model: { provider: "faux", id: "faux-1" }, reviewer: { kind: "follow" } };
         await c.req("session.choose", { session: session.key, ...faux1 });
-        assert.deepEqual((await entry()).models.model, faux1.model);
+        assert.deepEqual((await entry()).models.chosen, { kind: "own", choice: faux1 });
         await say(c, chat, scope, "two", "b");
         await c.req("chat.clear", { chat });
         assert.equal((await running()).default.model.id, "faux-1", "the session's choice outlives its rotation");
         // Stopped, then chosen: the resumed pi takes the chat's choice before the next message.
         await c.req("chat.stop", { chat });
         await until(() => entry(), (e) => e.session?.state === "stopped", "the chat's session didn't stop");
-        await c.req("chat.choose", { chat, ...faux2 });
+        await c.req("chat.choose", { chat, ...own(faux2) });
         await say(c, chat, scope, "three", "c");
         assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" }, "taken on resume");
+        c.close();
+    },
+
+    async "a chat that follows the default takes a changed one at its next conversation or resume; its own choice stays"(ctx, d) {
+        const c = viewClient(ctx);
+        const scope = { kind: "project", source: ctx.source };
+        mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+        // The daemon reads the project's defaults at each decision.
+        const configure = (models, chats = "") =>
+            writeFileSync(
+                join(ctx.source, ".piton/config.local.toml"),
+                `[sessions.defaults.models]\n${models}\n[chats.project]\n${chats}\n`,
+            );
+        configure('main = "faux/faux-1"');
+        const { chat } = await c.req("chat.open", { scope });
+        const models = async () => (await c.req("chat.open", { scope })).models;
+        const before = await c.req("models.list", { chat });
+        const startsAt = before.models.find((m) => m.id === "faux-2").default_thinking;
+        assert.ok(startsAt && startsAt !== "high" && startsAt !== "low", `the model's own level differs: ${startsAt}`);
+        await say(c, chat, scope, "one", "a");
+        assert.equal(answeredBy(ctx, chat), "faux-1");
+        const running = async () => {
+            const { model, thinking } = (await c.req("models.list", { chat })).default;
+            return [model.id, thinking];
+        };
+        const reviewer = async () => (await idle(c, scope)).session.reviewer;
+
+        // The default changes: the conversation going on stays, and Clear Context's new one takes all of it.
+        configure('main = "faux/faux-2:high"\nreviewer = "@main:low"');
+        const changed = await models();
+        assert.deepEqual(changed.chosen, { kind: "default" });
+        assert.equal(changed.default.model, "faux/faux-2", "what the default is now");
+        await say(c, chat, scope, "two", "b");
+        assert.equal(answeredBy(ctx, chat), "faux-1", "not in the middle of a conversation");
+        assert.deepEqual(await reviewer(), { kind: "follow" });
+        await c.req("chat.clear", { chat });
+        assert.deepEqual(await running(), ["faux-2", "high"]);
+        assert.deepEqual(await reviewer(), { kind: "follow", thinking: "low" });
+        // One that names no level: the model's own, not the one the last conversation had.
+        await say(c, chat, scope, "three", "c");
+        configure('main = "faux/faux-2"');
+        await c.req("chat.clear", { chat });
+        assert.deepEqual(await running(), ["faux-2", startsAt]);
+
+        // The idle gap: the prompt that starts the new conversation already runs on it.
+        await say(c, chat, scope, "four", "d");
+        assert.equal(answeredBy(ctx, chat), "faux-2");
+        configure('main = "faux/faux-1"', 'idle_gap = "1s"');
+        const files = chain(ctx, chat).length;
+        await sleep(1500);
+        await say(c, chat, scope, "five", "e");
+        assert.equal(chain(ctx, chat).length, files + 1, "rotated by the gap");
+        assert.equal(answeredBy(ctx, chat), "faux-1", "the prompt waited for the model");
+
+        // Its own choice: a changed default doesn't touch it.
+        const mine = { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewer: { kind: "follow" } };
+        await c.req("chat.choose", { chat, models: { kind: "own", choice: mine } });
+        configure('main = "faux/faux-1"');
+        await c.req("chat.clear", { chat });
+        assert.deepEqual(await running(), ["faux-2", "low"], "kept across the rotation");
+        // Following again, live: the default at once.
+        const followed = await c.req("chat.choose", { chat, models: { kind: "default" } });
+        assert.deepEqual(followed.models.chosen, { kind: "default" });
+        assert.equal((await running())[0], "faux-1");
+        // And while stopped: at the resume.
+        await c.req("chat.choose", { chat, models: { kind: "own", choice: mine } });
+        await say(c, chat, scope, "six", "f");
+        await c.req("chat.stop", { chat });
+        await until(
+            () => c.req("chat.open", { scope }),
+            (view) => view.session?.state === "stopped",
+            "the chat's session didn't stop",
+        );
+        await c.req("chat.choose", { chat, models: { kind: "default" } });
+        configure('main = "faux/faux-2"\nreviewer = "@main:high"');
+        await say(c, chat, scope, "seven", "g");
+        assert.deepEqual(await running(), ["faux-2", startsAt]);
+        assert.deepEqual(await reviewer(), { kind: "follow", thinking: "high" });
+
+        // A configuration that names nothing: pi's own default, not what the last conversation ran on. The running
+        // chat's list says what that is, beside what its pi runs on.
+        configure("");
+        const listed = await c.req("models.list", { chat });
+        assert.equal(listed.default.model.id, "faux-2");
+        assert.deepEqual(listed.chat_default, { model: before.default.model, thinking: before.default.thinking });
+        await c.req("chat.clear", { chat });
+        assert.equal((await running())[0], before.default.model.id);
+        c.close();
+    },
+
+    async "a chat's refused first prompt retries on what the chat's models are then, the default complete"(ctx, d) {
+        const c = viewClient(ctx);
+        const scope = { kind: "project", source: ctx.source };
+        // A provider with no credentials: pi starts, and refuses the prompt.
+        writeFileSync(
+            join(ctx.agent, "models.json"),
+            JSON.stringify({
+                providers: {
+                    unconfigured: {
+                        baseUrl: "http://127.0.0.1:1",
+                        api: "openai-completions",
+                        apiKey: "$PITON_TEST_MISSING_KEY",
+                        models: [{ id: "test" }],
+                    },
+                },
+            }),
+        );
+        const { chat } = await c.req("chat.open", { scope });
+        const starts = (await c.req("models.list", { chat })).default;
+        const own = (id, provider = "faux") => ({ kind: "own", choice: { model: { provider, id }, reviewer: { kind: "follow" } } });
+        await c.req("chat.choose", { chat, models: own("test", "unconfigured") });
+        await c.req("chat.send", { chat, message_id: "a", text: "one" });
+        const failed = await until(
+            () => c.req("chat.open", { scope }),
+            (view) => view.session?.state === "failed",
+            "the first prompt wasn't refused",
+        );
+        assert.equal(failed.session.step, "prompt", JSON.stringify(failed.session));
+        const choice = async () => (await c.req("chat.open", { scope })).session.choice;
+        // Its own choice reaches the retry.
+        await c.req("chat.choose", { chat, models: own("faux-2") });
+        assert.deepEqual((await choice()).model, { provider: "faux", id: "faux-2" });
+        // So does the default, which names nothing here: pi's own, not the refused model.
+        await c.req("chat.choose", { chat, models: { kind: "default" } });
+        assert.deepEqual([(await choice()).model, (await choice()).thinking], [starts.model, starts.thinking]);
+        await c.req("session.retry", { session: failed.session.key });
+        await idle(c, scope);
+        assert.equal(answeredBy(ctx, chat), starts.model.id);
+        c.close();
+    },
+
+    async "a parent's chat whose worker wasn't created follows a default its project has to look up"(ctx, d) {
+        const c = viewClient(ctx);
+        // A default whose provider only pi can tell: `gateway`, or a longer name.
+        writeFileSync(
+            join(ctx.agent, "models.json"),
+            JSON.stringify({
+                providers: {
+                    gateway: {
+                        baseUrl: "http://127.0.0.1:1",
+                        api: "openai-completions",
+                        apiKey: "fixture",
+                        models: [{ id: "team/model" }],
+                    },
+                },
+            }),
+        );
+        const recorder = await liveSession(c, ctx.source, { prompt: "env", title: "recorder" });
+        const pi = await sessionChannel(c, recorder.key);
+        const item = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        await agentRequest(pi.relay, pi.token, {
+            type: "workflow_entity_started",
+            directory: join(ctx.source, ".piton/.local/epics/10-e"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        const scope = { kind: "parent", source: ctx.source, item };
+        const { chat } = await c.req("chat.open", { scope });
+        const own = { model: { provider: "faux", id: "faux-1" }, reviewer: { kind: "follow" } };
+        await c.req("chat.choose", { chat, models: { kind: "own", choice: own } });
+        mkdirSync(join(ctx.source, ".piton"), { recursive: true });
+        writeFileSync(
+            join(ctx.source, ".piton/config.local.toml"),
+            '[sessions.defaults.models]\nmain = "gateway/team/model:off"\n',
+        );
+        // The new worker can't fetch its base: the first run fails before there's a worker.
+        renameSync(join(ctx.dir, "origin.git"), join(ctx.dir, "gone.git"));
+        await c.req("chat.send", { chat, message_id: "a", text: "one" });
+        const failed = await until(
+            () => c.req("chat.open", { scope }),
+            (view) => view.session?.state === "failed",
+            "the worker was created",
+        );
+        assert.equal(failed.session.step, "worker", JSON.stringify(failed.session));
+        const followed = await c.req("chat.choose", { chat, models: { kind: "default" } });
+        assert.deepEqual(followed.models.chosen, { kind: "default" });
+        assert.equal(followed.session.choice.model, "gateway/team/model", "the retry launches with the default");
+        assert.equal(followed.session.choice.thinking, "off");
         c.close();
     },
 

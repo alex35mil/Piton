@@ -644,7 +644,7 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   "Resuming a session's model"). A model that isn't available fails visibly: its prompt is refused. A record from
   before it kept a model resumes with its file's last explicit choice. pi starts a replaced conversation
   (`new_session`, `switch_session`, `fork`, `clone`) on its launch's model, so the session task sets the session's
-  model and level on it again. A failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
+  model and level on it again (or a changed default's, for a chat that follows it: `chat.choose` under "Chats"). A failed first run changes it with `session.choose`, so a model that's gone can be replaced before the retry. If pi is
   still alive after refusing the first prompt, the retry applies model and thinking by RPC first. A live
   session takes a complete choice with `session.choose` too (the apps send every pick and profile this way): its pi
   takes Main's model, then its level (pi's `set_model` and `set_thinking_level`, which record the change in the
@@ -808,17 +808,31 @@ The `view` protocol's requests:
   changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
   configured defaults). The app's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
-- `chat.choose {chat, model?, thinking?, reviewer, titles?}` → the chat's view: the chat's models from now on, kept
-  until the user changes them (`Chat.models`, saved apart from its chain), as `session.choose`'s choice. A live
-  session takes them from its next turn (through `session.choose`); otherwise the next session the chat starts
-  launches with them, and a stopped one resumes with them (`--model` and `--thinking`, which win over the model its
-  file last used), whoever resumes it: a message, another agent's message, a daemon restart. A `session.choose` on a
-  chat's session is the chat's choice too. pi starts a rotation's new conversation on its launch's model, so its
-  session task sets the session's model and level on it again, as after any replacement (see Models). A chat's entry and `chat.open` carry its `models`
-  (its own, else `[sessions.defaults] models` from its scope's configuration: the global file for the app's chat).
+- `chat.choose {chat, models}` → the chat's view. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
+  its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
+  `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its scope's configuration (the global file for
+  the app's chat), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,
+  default}`, `default` being what the configuration says now.
+  - **A choice applies at once:** a live session takes it from its next turn (through `session.choose`), a failed first
+    run at its retry, a stopped session when it resumes, and the next session the chat starts launches with it. A
+    `session.choose` on a chat's session makes the choice the chat's own.
+  - **A changed default** reaches a chat that follows it at its next conversation or resume, never in the middle of a
+    conversation: `Daemon::next_models` says what the session takes. A rotation passes the default's model and level
+    with `NewConversation`; the session task sets them once pi replaced the conversation (pi starts it on its
+    launch's model, see Models) and answers only when pi has them, so the prompt that caused the rotation runs on
+    them. A resume passes them as `--model` and `--thinking`, which win over the model its file last used, whoever
+    resumes it: a message, another agent's message, a daemon restart. The record takes the reviewer either way.
+  - **What the default leaves unset** is as a new session there starts (`list_models`: pi's default model, a named
+    model's own level), never what the last conversation ran on. What an own choice leaves unset stays the session's.
+  - **A live chat's model list** carries `chat_default`, the default complete as above: the list is the running pi's, whose
+    own default is what the session runs on.
+  - **What can't be found out keeps the session's model:** a configuration that can't be read, or a lookup that fails at
+    a rotation; it's logged. A model the running pi refuses leaves a notice in the conversation.
+
   `models.list {chat}` lists them: its live session's pi's, else where it runs (the app's folder, the project, a
-  parent's worker, or the project before it has one). An agent's start of a parent's unused chat keeps the models it
-  started it with, as it keeps its gates.
+  parent's worker, or the project before it has one). An agent's start of a parent's unused chat makes the
+  models the user named (a profile, a model, a level) the chat's own, and leaves it following the default when they
+  named none.
 - `chat.memory {chat}`, `chat.memory_change {chat, change}` (as the user), `chat.memory_source {chat, entry}` →
   `{turn}` (the exchange an agent's entry cites, capped like a history read) or `{}` for an entry the user wrote.
 
@@ -896,7 +910,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   message, which makes its session where the chat runs (the item's worker, made or reused). The reply is the chat:
   `{chat}` to the apps, which select it; `piton start` prints it. The draft goes once the chat has the message. A
   chat's own session (`Caller::Chat`) is never rerouted: it is the parent's chat.
-- **A Task that becomes a parent:** when a workflow tool records a tracked Task's entity as a parent Task (its accepted
+- **A Task that becomes a parent** keeps the models its session runs with, as its chat's own choice. When a workflow tool records a tracked Task's entity as a parent Task (its accepted
   plan lists subtasks; `workflow_entity_started` or `_changed`), its newest standalone session for that item becomes
   the parent's chat's: the session's owner is the chat, and its pi file the chain's first link. It leaves the session
   list, and the group shows the chat. pi decides whether it's a chat's session at load, so it restarts on its file
@@ -1704,7 +1718,11 @@ a live session until its state arrives, it shows a muted spinner (dim, without g
 (`ModelDialog`, its state and keys; `ModelMenu`, what it shows), drawn as the window's menu. Its overview has two titled
 sections, Agents and Profiles. Agents has a row per agent (Main and Reviewer, plus Titles when title generation failed) with a cell per setting, the model and then the
 thinking level (Titles has no level: the title run uses its model's default), each showing its value (inherited ones,
-Follows Main, As Main, Pi Default, in italics) and opening that setting's list; adding an agent adds a row. Profiles lists
+Follows Main, As Main, Pi Default, in italics) and opening that setting's list; adding an agent adds a row. For a chat, Profiles starts with Default
+(`ModelMenu.followedDefault`): what the configured default is now, checked while the chat follows it (no profile is
+then), saying when the chat takes it while its conversation is on another model. An edit in a chat's running session starts from its whole choice with the model and level pi runs with
+(`ChatModelsView.choice(running:thinking:)`), so the other parts stay as shown. The overview scrolls past
+`menu.rows.max` rows of profiles, the titles and agents' rows on top of that, where the window has the room. After Default, Profiles lists
 the project's profiles (for any prompt), one line each with Main's model and level, and the highlighted
 one's breakdown under the list (Titles only before a session runs). A profile applies its whole selection; in a live
 session it's checked when the session has its model, level, and reviewer, keeps what it leaves unset, and can't be

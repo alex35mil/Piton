@@ -58,16 +58,17 @@ impl Daemon {
 
     /// The models for a session, with its project's profiles: a live session's are its pi's, with its current model
     /// and level as the default; otherwise a failed first run's project's, in its workspace when its worker exists
-    /// (else the project's). Profiles that can't be read leave the list without them: the session's own models don't
+    /// (else the project's). A live chat's says what the chat's default is now too. Profiles that can't be read leave the list without them: the session's own models don't
     /// depend on them.
     pub async fn session_models(&self, key: crate::session::SessionKey) -> Result<ModelList, ModelsError> {
         let record = self.records.get(key).ok_or(super::RouteError::Unknown { key })?;
         let mut list = match self.live_model_source(key) {
-            Some(handle) => Self::live_models(&handle).await?,
-            None => {
-                let workspace = record.workspace().unwrap_or_else(|| record.project.clone());
-                self.list_models(&workspace, record.runtime).await?
+            Some(handle) => {
+                let mut list = Self::live_models(&handle).await?;
+                list.chat_default = self.session_chat_default(&record).await;
+                list
             }
+            None => self.list_models(&record.models_workspace(), record.runtime).await?,
         };
         match self.session_defaults(&record.project) {
             Ok(defaults) => list.profiles = defaults.profiles,

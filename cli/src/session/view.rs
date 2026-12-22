@@ -1105,6 +1105,8 @@ impl View {
                 }),
                 thinking: self.thinking_level.unwrap_or(ThinkingLevel::Off),
             },
+            // The daemon's to say (`Daemon::session_models`).
+            chat_default: None,
         })
     }
 
@@ -4091,7 +4093,11 @@ mod tests {
                         message_at: None,
                         favorite: false,
                         gates: Default::default(),
-                        models: Default::default(),
+                        // It follows the default, which names nothing: pi's.
+                        models: crate::chat::models::ChatModelsView {
+                            chosen: crate::chat::models::ChatModels::Default,
+                            default: Default::default(),
+                        },
                     },
                     crate::daemon::ChatEntry {
                         chat: 2,
@@ -4103,10 +4109,18 @@ mod tests {
                         message_at: Some(1_793_350_000_000),
                         favorite: true,
                         gates: Default::default(),
-                        // The user picked a level for this chat: its sessions keep it.
-                        models: crate::pi::models::ModelChoice {
-                            thinking: Some(crate::pi::models::ThinkingLevel::High),
-                            ..Default::default()
+                        // The user picked a level for this chat: its sessions keep it, whatever the default is.
+                        models: crate::chat::models::ChatModelsView {
+                            chosen: crate::chat::models::ChatModels::Own {
+                                choice: crate::pi::models::ModelChoice {
+                                    thinking: Some(crate::pi::models::ThinkingLevel::High),
+                                    ..Default::default()
+                                },
+                            },
+                            default: crate::pi::models::ModelChoice {
+                                thinking: Some(crate::pi::models::ThinkingLevel::Low),
+                                ..Default::default()
+                            },
                         },
                     },
                     crate::daemon::ChatEntry {
@@ -4126,7 +4140,13 @@ mod tests {
                         session: None,
                         message_at: Some(1_793_340_000_000),
                         favorite: false,
-                        models: Default::default(),
+                        models: crate::chat::models::ChatModelsView {
+                            chosen: crate::chat::models::ChatModels::Default,
+                            default: crate::pi::models::ModelChoice {
+                                thinking: Some(crate::pi::models::ThinkingLevel::Low),
+                                ..Default::default()
+                            },
+                        },
                         // Driven unattended: the user let this Epic's chat submit and ship on its own.
                         gates: Some(crate::session::gates::Gates {
                             plan: false,

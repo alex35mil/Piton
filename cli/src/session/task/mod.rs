@@ -252,6 +252,18 @@ enum Pending {
     },
     /// pi's stats at a settled run, for a chat's rotation (`Hooks::settled`).
     SettledStats,
+    /// A chat's new conversation (`ViewCommand::NewConversation`) and the model it runs on.
+    NewConversation {
+        main: crate::pi::models::MainModel,
+        reply: ViewReply,
+    },
+}
+
+/// The model pi is being set to after it replaced its conversation.
+struct Restoring {
+    model: crate::pi::models::SessionModel,
+    /// The new conversation's reply and data, answered once pi has the model: a prompt sent after it runs on it.
+    waiting: Option<(ViewReply, Value)>,
 }
 
 /// A native client's message by its id. A client that lost its connection before the reply sends the message again
@@ -335,9 +347,9 @@ struct SessionTask {
     queue_sent: Option<Value>,
     /// Whether each settled run's context is reported (`Hooks::settled`): a chat's session.
     settles: bool,
-    /// The model pi is being set back to after it replaced its conversation (`Internal::SetModel`, then
-    /// `Internal::SetThinking`): until that's done, it's still the session's model, whatever pi's state says.
-    restoring: Option<crate::pi::models::SessionModel>,
+    /// The model pi is being set to after it replaced its conversation (`Internal::SetModel`, then
+    /// `Internal::SetThinking`): until that's done, it's already the session's model, whatever pi's state says.
+    restoring: Option<Restoring>,
 }
 
 struct Watcher {
@@ -586,7 +598,8 @@ impl SessionTask {
                     | Pending::Internal(_)
                     | Pending::View { .. }
                     | Pending::Send { .. }
-                    | Pending::SettledStats => true,
+                    | Pending::SettledStats
+                    | Pending::NewConversation { .. } => true,
                 });
                 if self.writer == Some(client) {
                     self.writer = None;
@@ -778,6 +791,14 @@ impl SessionTask {
         }
     }
 
+    /// The session's model and level: the ones pi is being set to, else what pi last said.
+    fn session_model(&self) -> Option<crate::pi::models::SessionModel> {
+        match &self.restoring {
+            Some(restoring) => Some(restoring.model.clone()),
+            None => self.view.session_model(),
+        }
+    }
+
     /// Tells the daemon pi's file, name, newest message time, and model when any changed.
     fn report_identity(&mut self) {
         let file = lock(&self.shared).file.clone().map(PathBuf::from);
@@ -785,7 +806,7 @@ impl SessionTask {
             file,
             name: self.view.session_name().map(str::to_string),
             message_at: self.view.last_message_at(),
-            model: self.restoring.clone().or_else(|| self.view.session_model()),
+            model: self.session_model(),
         };
         if self.identity.as_ref() != Some(&identity) {
             self.identity = Some(identity.clone());

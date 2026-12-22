@@ -324,9 +324,9 @@ public actor Connection {
         try await send(.chatSetGates(chat, gates))
     }
 
-    /// Sets a chat's models, kept across its sessions until changed.
-    public func chooseChatModels(_ chat: ChatID, _ choice: ModelChoice) async throws {
-        try await send(.chatChoose(chat, choice))
+    /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default.
+    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels) async throws {
+        try await send(.chatChoose(chat, models))
     }
 
     /// Clear Context: whether the chat started a new session (false when it had nothing to clear).

@@ -65,6 +65,70 @@ public enum ChatScope: Codable, Sendable, Hashable {
     }
 }
 
+/// What the user chose for a chat's models: the configured default, followed as it changes, or a whole choice of the
+/// chat's own.
+public enum ChatModels: Codable, Sendable, Hashable {
+    case `default`
+    case own(ModelChoice)
+
+    private enum Keys: String, CodingKey { case kind, choice }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "default": self = .default
+        case "own": self = .own(try c.decode(ModelChoice.self, forKey: .choice))
+        case let kind: throw UnknownVariant(kind: "chat models", value: kind)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .default: try c.encode("default", forKey: .kind)
+        case .own(let choice):
+            try c.encode("own", forKey: .kind)
+            try c.encode(choice, forKey: .choice)
+        }
+    }
+
+    var json: JSON {
+        // Encoding a plain value can't fail.
+        (try? JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(self))) ?? .null
+    }
+}
+
+/// A chat's models as the daemon shows them: what's chosen, and what the configured default is now.
+public struct ChatModelsView: Codable, Sendable, Hashable {
+    public let chosen: ChatModels
+    public let `default`: ModelChoice
+
+    public init(chosen: ChatModels, default: ModelChoice) {
+        self.chosen = chosen
+        self.default = `default`
+    }
+
+    /// A chat that follows a default naming nothing: pi's.
+    public static let piDefault = ChatModelsView(chosen: .default, default: .defaults)
+
+    /// The models its next conversation runs with.
+    public var choice: ModelChoice {
+        switch chosen {
+        case .default: self.default
+        case .own(let choice): choice
+        }
+    }
+
+    /// The choice an edit in its running session starts from: whole, so changing one part keeps the others as they're
+    /// shown, with the model and level pi runs with now (the default may have changed since).
+    public func choice(running model: ModelOption?, thinking: ThinkingLevel?) -> ModelChoice {
+        var choice = choice
+        if let model { choice.model = .exact(model.ref) }
+        if let thinking { choice.thinking = thinking }
+        return choice
+    }
+}
+
 /// A chat as the session list carries it: its scope, the name to show, its session while it has one, and when its
 /// conversation last moved.
 public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
@@ -83,8 +147,8 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
     /// configured defaults). Nil for the app's and a project's chat: they drive no work of their own.
     public let gates: Gates?
-    /// The models its sessions run with, kept across them: the ones the user chose, else the configured defaults.
-    public let models: ModelChoice
+    /// The models its sessions run with: its own, kept across them, or the configured default, followed.
+    public let models: ChatModelsView
 
     public var id: ChatID { chat }
 
@@ -97,7 +161,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public init(
         chat: ChatID, scope: ChatScope, name: String, parentKind: SessionGroup.Kind? = nil,
         session: SessionEntry? = nil, messageAt: UInt64? = nil, favorite: Bool = false, gates: Gates? = nil,
-        models: ModelChoice = .defaults
+        models: ChatModelsView = .piDefault
     ) {
         self.chat = chat
         self.scope = scope
