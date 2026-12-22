@@ -249,6 +249,14 @@ impl MainModel {
         }
     }
 
+    /// The model and level a session runs with, once both are known.
+    pub fn session(self) -> Option<SessionModel> {
+        Some(SessionModel {
+            model: self.model?,
+            thinking: self.thinking?,
+        })
+    }
+
     /// pi's arguments for the choice: `--model` and `--thinking`, each only when chosen.
     pub fn args(&self) -> Vec<String> {
         let mut args = Vec::new();
@@ -296,6 +304,30 @@ pub struct ModelList {
     pub providers: Vec<String>,
     pub models: Vec<ModelOption>,
     pub default: Defaults,
+    /// For a chat's live session, what the configured default is now, complete: this list is its pi's, whose `default` is
+    /// what the session runs on. None when nothing can say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_default: Option<SessionModel>,
+}
+
+impl ModelList {
+    /// `main` with what it leaves unset as a new session with this list starts: pi's default model at its level, or a
+    /// named model at that model's own default level.
+    pub fn complete(&self, main: MainModel) -> MainModel {
+        let level = match &main.model {
+            None => self.default.thinking,
+            Some(model) => self
+                .models
+                .iter()
+                .find(|option| option.provider == model.provider && option.id == model.id)
+                .and_then(|option| option.default_thinking)
+                .unwrap_or(self.default.thinking),
+        };
+        main.or(MainModel {
+            model: self.default.model.clone(),
+            thinking: Some(level),
+        })
+    }
 }
 
 impl ModelOption {
@@ -512,6 +544,7 @@ fn parse(stdout: &str) -> Result<ModelList, ListError> {
             model: answer.default.model,
             thinking: ThinkingLevel::parse(&answer.default.thinking).unwrap_or(ThinkingLevel::Off),
         },
+        chat_default: None,
     })
 }
 
@@ -602,6 +635,50 @@ mod tests {
         assert!(matches!(parse("garbage"), Err(ListError::Failed { .. })));
     }
 
+    /// What a followed default leaves unset is what a new session starts with, never what ran before.
+    #[test]
+    fn a_list_completes_a_main_model_as_a_new_session_starts() {
+        let option = |id: &str, level| ModelOption {
+            provider: "p".into(),
+            id: id.into(),
+            name: id.into(),
+            thinking: vec![ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High],
+            default_thinking: level,
+        };
+        let list = ModelList {
+            profiles: Default::default(),
+            providers: vec!["p".into()],
+            models: vec![
+                option("a", Some(ThinkingLevel::High)),
+                option("b", Some(ThinkingLevel::Low)),
+            ],
+            default: Defaults {
+                model: Some(ModelRef::new("p", "a")),
+                thinking: ThinkingLevel::Medium,
+            },
+            chat_default: None,
+        };
+        let main = |id: Option<&str>, thinking| MainModel {
+            model: id.map(|id| ModelRef::new("p", id)),
+            thinking,
+        };
+        assert_eq!(
+            list.complete(main(None, None)),
+            main(Some("a"), Some(ThinkingLevel::Medium))
+        );
+        assert_eq!(
+            list.complete(main(Some("b"), None)),
+            main(Some("b"), Some(ThinkingLevel::Low)),
+            "a named model starts at its own level"
+        );
+        assert_eq!(
+            list.complete(main(None, Some(ThinkingLevel::High))),
+            main(Some("a"), Some(ThinkingLevel::High))
+        );
+        let set = main(Some("gone"), Some(ThinkingLevel::Low));
+        assert_eq!(list.complete(set.clone()), set);
+    }
+
     #[test]
     fn the_cache_drops_a_list_when_credentials_change() {
         let dir = tempfile::tempdir().unwrap();
@@ -623,6 +700,7 @@ mod tests {
                 model: None,
                 thinking: ThinkingLevel::Off,
             },
+            chat_default: None,
         };
         let cache = Cache::default();
         cache.put(key(1), &files, &list);

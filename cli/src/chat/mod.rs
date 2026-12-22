@@ -2,10 +2,12 @@
 //! Task). A chat is opened, not created: it exists for its scope and starts pi on its first prompt. Its pi sessions are
 //! internal, owned by the chat (`session::Owner::Chat`). App and project chats run a chain of pi files, rotated
 //! ([`rotation`]) and archived ([`archive`]); a parent chat keeps one. Each has an essential memory ([`memory`]). The
-//! user's messages carry a stamp for the agent ([`stamp`]). See "Chats" in docs/design.md.
+//! user's messages carry a stamp for the agent ([`stamp`]). Its models follow the configured default or are its own
+//! ([`models`]). See "Chats" in docs/design.md.
 
 pub mod archive;
 pub mod memory;
+pub mod models;
 pub mod rotation;
 pub mod stamp;
 
@@ -274,9 +276,9 @@ pub struct Chat {
     /// The gates the user set for it; none while it follows the configured defaults. Saved apart from the rest
     /// (`State::set_chat_gates`), so a save of the chain never undoes the user's change.
     pub gates: Option<crate::session::gates::Gates>,
-    /// The models the user chose for it, kept across its sessions (a rotation's, a restart's); none while it follows the
-    /// configured defaults. Saved apart from the rest (`State::set_chat_models`), as its gates are.
-    pub models: Option<crate::pi::models::ModelChoice>,
+    /// The models its sessions run with: the configured default, or its own, kept across its sessions (a rotation's, a
+    /// restart's). Saved apart from the rest (`State::set_chat_models`), as its gates are.
+    pub models: models::ChatModels,
 }
 
 /// Where a chat is: in the apps' list, or in its project's History (a parent's chat whose worker was deleted: its work
@@ -429,7 +431,7 @@ mod tests {
             chain: Vec::new(),
             place: Place::Listed,
             gates: None,
-            models: None,
+            models: Default::default(),
         }
     }
 

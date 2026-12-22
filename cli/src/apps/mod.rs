@@ -871,7 +871,7 @@ fn handle(
             chats::clear(daemon, chat)
         }
         ViewRequest::ChatSetGates { chat, gates } => chats::set_gates(daemon, chat, gates),
-        ViewRequest::ChatChoose { chat, choice } => chats::choose(daemon, chat, choice),
+        ViewRequest::ChatChoose { chat, models } => chats::choose(daemon, chat, models),
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
         ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),

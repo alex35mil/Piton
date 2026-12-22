@@ -935,20 +935,16 @@ impl Daemon {
         // Every launch names the model, so pi never picks one: on a resume, pi restores its file's model only when that
         // provider counts as logged in at that moment, and otherwise silently takes another (docs/pi-findings.md,
         // "Resuming a session's model"). A first run launches with its choice; a resume of a chat's session with the
-        // chat's models, which the user may have changed while it was stopped. What they leave unset is the session's
-        // own model as its pi last reported it, else (a session from before the record kept it) its file's last
-        // explicit choice.
+        // chat's models, which may have changed while it was stopped (the user's choice, or the default it follows).
+        // What they leave unset is the session's own model as its pi last reported it, else (a session from before the
+        // record kept it) its file's last explicit choice; a followed default leaves nothing unset it can ask pi for.
         let kept = match (self.records.get(key).and_then(|record| record.model), run) {
             (Some(model), _) => model.main(),
             (None, session::Run::Resume { file }) => crate::pi::sessions::selection(file),
             (None, session::Run::First { .. }) => crate::pi::models::MainModel::default(),
         };
-        let chosen = match run {
-            session::Run::First { choice, .. } => Some((**choice).clone()),
-            session::Run::Resume { .. } => self.resumed_chat_models(key),
-        };
-        let main = match chosen {
-            Some(choice) => crate::pi::models::MainModel {
+        let named = async |choice: &crate::pi::models::ModelChoice| -> Result<_, LaunchError> {
+            Ok(crate::pi::models::MainModel {
                 model: match choice.model.as_deref() {
                     Some(selection) => Some(
                         selection
@@ -958,8 +954,26 @@ impl Daemon {
                     None => None,
                 },
                 thinking: choice.thinking,
+            })
+        };
+        let main = match run {
+            session::Run::First { choice, .. } => named(choice).await?,
+            session::Run::Resume { .. } => match self.resumed_models(key) {
+                chats::NextModels::Default(default) => {
+                    let main = named(&default).await?;
+                    self.take_reviewer(key, default.reviewer);
+                    match self.records.get(key) {
+                        Some(record) => self.complete_or_kept(&record, main).await,
+                        None => main,
+                    }
+                }
+                chats::NextModels::Own(own) => {
+                    let main = named(&own).await?;
+                    self.take_reviewer(key, own.reviewer);
+                    main
+                }
+                chats::NextModels::Kept => crate::pi::models::MainModel::default(),
             },
-            None => crate::pi::models::MainModel::default(),
         }
         .or(kept);
         let session = match run.file() {
@@ -967,6 +981,13 @@ impl Daemon {
             None => SessionArg::New(main),
         };
         self.launch(launch, session, key, name)
+    }
+
+    /// A resumed chat session's reviewer, with the rest of its chat's models. One that can't be saved stays as it was.
+    fn take_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) {
+        if let Err(e) = self.keep_reviewer(key, reviewer) {
+            crate::log!("session {key}: can't keep its chat's reviewer: {e}");
+        }
     }
 
     async fn prepare_session(&self, workspace: &Path, runtime: SessionRuntime) -> Result<SessionLaunch, LaunchError> {

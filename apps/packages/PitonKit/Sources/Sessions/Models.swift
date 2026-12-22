@@ -171,7 +171,15 @@ public struct ModelList: Sendable, Hashable, Decodable {
     private let providers: [String]
     public let models: [ModelOption]
     public let defaults: Defaults
+    /// For a chat's live session, the model and level the chat's default is now: this list is its pi's, whose
+    /// `defaults` are what the session runs on. Nil when the host can't say.
+    public let chatDefault: ChatDefault?
     public let profiles: [String: ModelChoice]
+
+    public struct ChatDefault: Sendable, Hashable, Decodable {
+        public let model: ModelRef
+        public let thinking: ThinkingLevel
+    }
 
     public struct Defaults: Sendable, Hashable, Decodable {
         /// pi's default model; none when no model is usable.
@@ -188,12 +196,14 @@ public struct ModelList: Sendable, Hashable, Decodable {
         self.providers = providers
         self.models = models
         self.defaults = defaults
+        chatDefault = nil
         profiles = [:]
     }
 
     private enum Keys: String, CodingKey {
         case providers, models
         case defaults = "default"
+        case chatDefault = "chat_default"
         case profiles
     }
 
@@ -202,6 +212,7 @@ public struct ModelList: Sendable, Hashable, Decodable {
         providers = try c.decode([String].self, forKey: .providers)
         models = try c.decode([ModelOption].self, forKey: .models)
         defaults = try c.decode(Defaults.self, forKey: .defaults)
+        chatDefault = try c.decodeIfPresent(ChatDefault.self, forKey: .chatDefault)
         profiles = try c.decodeIfPresent([String: ModelChoice].self, forKey: .profiles) ?? [:]
     }
 

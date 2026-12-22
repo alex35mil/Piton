@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc};
 
 use super::super::{Daemon, RouteError};
 use crate::{
-    chat::{ChainLink, Chat, ChatScope, Place},
+    chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
     relations::{TrackerItem, WorkflowEntityKind},
     session::{self, Lifecycle, Owner, SessionKey, SessionStatus, StopReason, lock},
     tracker::{ItemKind, Listing},
@@ -120,9 +120,10 @@ impl Daemon {
     }
 
     /// A Task recorded as a parent in `source` (its plan lists subtasks): its standalone session for `item` becomes its
-    /// chat's, its pi file the chain's first link, and pi restarts on that file once the session is idle so the chat
-    /// extension loads. A Task whose chat has been used already (a session, or a conversation), or with no standalone
-    /// session, is left as it is; a chat only listed so far (`ensure_listed_chats`) takes the session.
+    /// chat's (with the models it runs with as the chat's own), its pi file the chain's first link, and pi restarts on
+    /// that file once the session is idle so the chat extension loads. A Task whose chat has been used already (a
+    /// session, or a conversation), or with no standalone session, is left as it is; a chat only listed so far
+    /// (`ensure_listed_chats`) takes the session.
     pub(in crate::daemon) fn task_became_parent(self: &Arc<Self>, source: &Path, item: &TrackerItem) {
         let scope = ChatScope::Parent {
             source: source.to_path_buf(),
@@ -182,6 +183,12 @@ impl Daemon {
             .collect();
         if let Err(e) = lock(&self.state).put_chat(&chat) {
             crate::log!("session {key}: can't save its parent's chat: {e}");
+            return;
+        }
+        // Before pi restarts as the chat's: a session keeps its models, whatever the default is.
+        let models = ChatModels::of_session(record.model.as_ref(), &record.reviewer);
+        if let Err(e) = self.keep_chat_models(chat.id, &models) {
+            crate::log!("session {key}: can't keep its models for its parent's chat: {e}");
             return;
         }
         let moved = self.update(key, |r| {

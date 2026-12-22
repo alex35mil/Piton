@@ -310,8 +310,13 @@
       "name": "Piton",
       "favorite": false,
       "models": {
-        "reviewer": {
-          "kind": "follow"
+        "chosen": {
+          "kind": "default"
+        },
+        "default": {
+          "reviewer": {
+            "kind": "follow"
+          }
         }
       }
     },
@@ -356,9 +361,20 @@
       "message_at": 1793350000000,
       "favorite": true,
       "models": {
-        "thinking": "high",
-        "reviewer": {
-          "kind": "follow"
+        "chosen": {
+          "kind": "own",
+          "choice": {
+            "thinking": "high",
+            "reviewer": {
+              "kind": "follow"
+            }
+          }
+        },
+        "default": {
+          "thinking": "low",
+          "reviewer": {
+            "kind": "follow"
+          }
         }
       }
     },
@@ -383,8 +399,14 @@
         "ship": false
       },
       "models": {
-        "reviewer": {
-          "kind": "follow"
+        "chosen": {
+          "kind": "default"
+        },
+        "default": {
+          "thinking": "low",
+          "reviewer": {
+            "kind": "follow"
+          }
         }
       }
     }

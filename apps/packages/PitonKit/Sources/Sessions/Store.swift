@@ -1263,9 +1263,10 @@ public final class Store {
         try await require().setChatGates(chat, gates)
     }
 
-    /// Sets a chat's models, kept across its sessions until changed; the list brings the change. Throws when it failed.
-    public func chooseChatModels(_ chat: ChatID, _ choice: ModelChoice) async throws {
-        try await require().chooseChatModels(chat, choice)
+    /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default. The list brings
+    /// the change. Throws when it failed.
+    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels) async throws {
+        try await require().chooseChatModels(chat, models)
     }
 
     /// Sets which workflow gates wait for the user in a session; the list brings the change. Throws when it failed.

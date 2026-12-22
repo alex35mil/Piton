@@ -53,7 +53,10 @@ struct SessionStateView: View {
                 ) {
                     ModelControls(
                         store: store, source: .firstRun(session.key, session.state), project: session.project,
-                        choice: session.choice
+                        choice: session.choice,
+                        chat: store.chat(running: session.key).map { chat in
+                            (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+                        }
                     ) { choice in
                         request { try await store.choose(session.key, choice) }
                     }

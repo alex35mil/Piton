@@ -49,8 +49,8 @@ pub struct ChatEntry {
     /// configured defaults). None for the app's and a project's chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gates: Option<crate::session::gates::Gates>,
-    /// The models its sessions run with: the ones the user chose, else the configured defaults.
-    pub models: crate::pi::models::ModelChoice,
+    /// The models its sessions run with: its own or the configured default, and what that default is now.
+    pub models: crate::chat::models::ChatModelsView,
 }
 
 /// The name the apps show for a chat of `scope`: "Piton" for the app's; "‹project›'s agent" for a project's (a bare
@@ -113,7 +113,7 @@ impl Daemon {
                 session: chat.session.and_then(|key| self.session_entry(key)),
                 message_at: message_at(&chat),
                 gates: self.chat_gates(&chat),
-                models: self.chat_models(&chat),
+                models: self.chat_models_view(&chat),
                 favorite: match &chat.scope {
                     ChatScope::Project { source } => favorites.contains(source),
                     ChatScope::App | ChatScope::Parent { .. } => false,
@@ -303,7 +303,7 @@ mod tests {
             chain: vec![link(Some(5)), link(Some(9)), link(None)],
             place: crate::chat::Place::Listed,
             gates: None,
-            models: None,
+            models: Default::default(),
         };
         assert_eq!(message_at(&chat), Some(9));
     }

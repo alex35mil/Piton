@@ -19,7 +19,7 @@ use super::{
     route::{Caller, CreateRequest, Created},
 };
 use crate::{
-    chat::{ChatId, ChatScope},
+    chat::{ChatId, ChatScope, models::ChatModels},
     config::{
         PermissionMode,
         tables::sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
@@ -58,6 +58,17 @@ pub struct StartSettings {
     pub thinking: Option<ThinkingLevel>,
     #[serde(default)]
     pub gates: GateChoice,
+}
+
+impl StartSettings {
+    /// The models of a parent's chat it starts, `choice` being what the start resolved to: the chat's own when the user
+    /// named any part of it, else the default, followed.
+    fn chat_models(&self, choice: &ModelChoice) -> ChatModels {
+        match (&self.profile, &self.model, self.thinking) {
+            (None, None, None) => ChatModels::Default,
+            (Some(_) | None, Some(_) | None, Some(_) | None) => ChatModels::Own { choice: choice.clone() },
+        }
+    }
 }
 
 /// The gates the user named; each unset one is the project's default.
@@ -503,8 +514,16 @@ impl Daemon {
         };
         match planned.what {
             Planned::Parent { item } => {
+                let models = planned.settings.chat_models(&planned.choice);
                 let chat = self
-                    .start_parent(&planned.project, item, planned.text, planned.choice, planned.gates)
+                    .start_parent(
+                        &planned.project,
+                        item,
+                        planned.text,
+                        planned.choice,
+                        models,
+                        planned.gates,
+                    )
                     .await?;
                 // A chat that started it is its parent when it's a manager and its item has no parent of its own
                 // (`messages_parent_of`). A session is no chat: it keeps nothing.
@@ -586,13 +605,15 @@ impl Daemon {
     }
 
     /// An Epic's or a parent Task's item: its chat starts with the first prompt. A chat with no session yet takes the
-    /// chosen gates as its own and the chosen models for its first session; one already in use keeps its own.
+    /// chosen gates as its own, `choice` for its first session, and `models` from then on; one already in use keeps its
+    /// own.
     async fn start_parent(
         self: &Arc<Self>,
         project: &Path,
         item: TrackerItem,
         text: String,
         choice: ModelChoice,
+        models: ChatModels,
         gates: session::gates::Gates,
     ) -> Result<ChatId, StartRefusal> {
         let scope = ChatScope::Parent {
@@ -610,13 +631,13 @@ impl Daemon {
                 Err(_) => false,
             }
         };
-        let first = unused.then(|| choice.clone());
+        let first = unused.then_some(choice);
         let chat = self.start_in_parent_chat(project, item, text, None, first).await?;
         if unused && let Err(e) = lock(&self.state).set_chat_gates(chat, gates) {
             crate::log!("chat {chat}: can't keep the gates it was started with: {e}");
         }
-        // Its next sessions run with the models it was started with, as its gates stay.
-        if unused && let Err(e) = self.keep_chat_models(chat, &choice) {
+        // Its next sessions run with the models the user named, as its gates stay, or follow the default.
+        if unused && let Err(e) = self.keep_chat_models(chat, &models) {
             crate::log!("chat {chat}: can't keep the models it was started with: {e}");
         }
         Ok(chat)
@@ -736,6 +757,22 @@ mod tests {
                 ship: false
             }
         );
+
+        // A parent's chat started this way: its own models only when the user named a part of them.
+        assert_eq!(StartSettings::default().chat_models(&deep), ChatModels::Default);
+        let gated = StartSettings {
+            gates: GateChoice {
+                plan: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(gated.chat_models(&deep), ChatModels::Default);
+        let named = StartSettings {
+            thinking: Some(ThinkingLevel::High),
+            ..Default::default()
+        };
+        assert_eq!(named.chat_models(&deep), ChatModels::Own { choice: deep.clone() });
 
         let both = StartSettings {
             profile: Some("deep".into()),

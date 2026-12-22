@@ -247,7 +247,7 @@ mod tests {
             chain,
             place: crate::chat::Place::Listed,
             gates: None,
-            models: None,
+            models: Default::default(),
         }
     }
 

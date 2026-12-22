@@ -11,7 +11,7 @@ every new file.
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
-  files, rotation, archive turns, and memory), `messages` (messages between agents: recipients, delivery state, batches,
+  files, rotation, archive turns, models, and memory), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events).
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.

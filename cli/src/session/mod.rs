@@ -151,8 +151,9 @@ pub enum ViewCommand {
     /// The thinking level pi uses from its next turn (`session.set_thinking`), clamped to the model's.
     SetThinking(crate::pi::models::ThinkingLevel),
     /// A new conversation in the same pi (`new_session`): a chat's rotation, only between runs. Refused while pi works,
-    /// holds a prompt, or has queued messages; the record follows pi's new file.
-    NewConversation,
+    /// holds a prompt, or has queued messages; the record follows pi's new file. It runs on this model and level, what's
+    /// unset staying the session's; answered once pi took them (or refused them, which the conversation says).
+    NewConversation(crate::pi::models::MainModel),
 }
 
 /// What a client does with a queued message. The session's prompt box (its draft) is the daemon's: an edit's content

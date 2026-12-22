@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{StateError, db::State, sqlite};
 use crate::{
-    chat::{ChainLink, Chat, ChatId, ChatScope, Place, Rotation, archive::Turn},
+    chat::{ChainLink, Chat, ChatId, ChatScope, Place, Rotation, archive::Turn, models::ChatModels},
     messages::events::Subscriptions,
     session::SessionKey,
 };
@@ -121,10 +121,13 @@ impl State {
             .map(|gates| serde_json::from_str(&gates))
             .transpose()
             .map_err(|e| self.chat_encoding(format!("chat gates: {e}")))?;
-        let models = models
-            .map(|models| serde_json::from_str(&models))
-            .transpose()
-            .map_err(|e| self.chat_encoding(format!("chat models: {e}")))?;
+        // Only a chat's own choice is stored: none is the default, followed.
+        let models = match models {
+            None => ChatModels::Default,
+            Some(own) => ChatModels::Own {
+                choice: serde_json::from_str(&own).map_err(|e| self.chat_encoding(format!("chat models: {e}")))?,
+            },
+        };
         Ok(Some(Chat {
             id,
             scope: serde_json::from_str(&scope).map_err(|e| self.chat_encoding(format!("chat scope: {e}")))?,
@@ -140,9 +143,14 @@ impl State {
         }))
     }
 
-    /// Sets the models the user chose for chat `chat`, leaving the rest alone.
-    pub fn set_chat_models(&self, chat: ChatId, models: &crate::pi::models::ModelChoice) -> Result<(), StateError> {
-        let json = serde_json::to_string(models).map_err(|e| self.chat_encoding(e.to_string()))?;
+    /// Sets chat `chat`'s models (its own, or following the default), leaving the rest alone.
+    pub fn set_chat_models(&self, chat: ChatId, models: &ChatModels) -> Result<(), StateError> {
+        let json = match models {
+            ChatModels::Default => None,
+            ChatModels::Own { choice } => {
+                Some(serde_json::to_string(choice).map_err(|e| self.chat_encoding(e.to_string()))?)
+            }
+        };
         self.conn()
             .execute("UPDATE chats SET models = ?2 WHERE id = ?1", params![chat as i64, json])
             .map_err(|source| sqlite(self.path(), source))?;
@@ -481,18 +489,24 @@ mod tests {
             ship: false,
         };
         state.set_chat_gates(stale.id, unattended).unwrap();
-        assert_eq!(stale.models, None, "the configured models until the user chooses");
-        let models = crate::pi::models::ModelChoice {
-            thinking: Some(crate::pi::models::ThinkingLevel::High),
-            ..Default::default()
+        assert_eq!(
+            stale.models,
+            ChatModels::Default,
+            "the configured models until the user chooses"
+        );
+        let models = ChatModels::Own {
+            choice: crate::pi::models::ModelChoice::new(None, Some(crate::pi::models::ThinkingLevel::High)),
         };
         state.set_chat_models(stale.id, &models).unwrap();
         stale.session = Some(3);
         state.put_chat(&stale).unwrap();
         let read = state.chat(stale.id).unwrap().unwrap();
         assert_eq!(read.gates, Some(unattended));
-        assert_eq!(read.models, Some(models));
+        assert_eq!(read.models, models);
         assert_eq!(read.session, Some(3));
+        state.set_chat_models(stale.id, &ChatModels::Default).unwrap();
+        let read = state.chat(stale.id).unwrap().unwrap();
+        assert_eq!(read.models, ChatModels::Default, "it follows the default again");
     }
 
     #[test]

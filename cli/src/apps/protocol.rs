@@ -355,13 +355,13 @@ pub enum ViewRequest {
         chat: crate::chat::ChatId,
         gates: crate::session::gates::Gates,
     },
-    /// The chat's models, kept until changed: every session it starts, resumes, or rotates to runs with them, and a live
-    /// one takes them from its next turn. Answers the chat's view.
+    /// The chat's models: its own, kept until changed, or the configured default, followed as it changes. Every session it
+    /// starts, resumes, or rotates to runs with them, and a live one takes them from its next turn. Answers the chat's
+    /// view.
     #[serde(rename = "chat.choose")]
     ChatChoose {
         chat: crate::chat::ChatId,
-        #[serde(flatten)]
-        choice: crate::pi::models::ModelChoice,
+        models: crate::chat::models::ChatModels,
     },
     /// The chat's essential memory: its entries, size, budget, and write mode.
     #[serde(rename = "chat.memory")]
@@ -522,6 +522,7 @@ pub struct DaemonState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::models::ChatModels;
 
     fn parse(json: serde_json::Value) -> ViewRequest {
         serde_json::from_value::<ViewEnvelope>(json).unwrap().request
@@ -556,11 +557,25 @@ mod tests {
             "{request:?}"
         );
         let request = parse(serde_json::json!({
-            "id": "r3d", "type": "chat.choose", "chat": 4, "thinking": "high", "reviewer": {"kind": "follow"}
+            "id": "r3d", "type": "chat.choose", "chat": 4,
+            "models": {"kind": "own", "choice": {"thinking": "high", "reviewer": {"kind": "follow"}}}
         }));
         assert!(
-            matches!(&request, ViewRequest::ChatChoose { chat: 4, choice }
+            matches!(&request, ViewRequest::ChatChoose { chat: 4, models: ChatModels::Own { choice } }
                 if choice.thinking == Some(crate::pi::models::ThinkingLevel::High)),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({
+            "id": "r3e", "type": "chat.choose", "chat": 4, "models": {"kind": "default"}
+        }));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::ChatChoose {
+                    chat: 4,
+                    models: ChatModels::Default
+                }
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({

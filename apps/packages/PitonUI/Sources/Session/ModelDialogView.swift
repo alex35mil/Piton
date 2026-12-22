@@ -1,9 +1,9 @@
 import PitonKit
 import SwiftUI
 
-/// The model dialog as the window's menu: the overview (a row per agent with a cell per setting, then the profiles and
-/// the highlighted one's breakdown), or a setting's list, a `PitonMenuList` with a back chevron and, for models, a search
-/// field. The overview's keys are `ModelDialog`'s (the window hands them over); a list's are the menu list's own. The
+/// The model dialog as the window's menu: the overview (a row per agent with a cell per setting, then a chat's default,
+/// the profiles, and the highlighted one's breakdown), or a setting's list, a `PitonMenuList` with a back chevron and,
+/// for models, a search field. The overview's keys are `ModelDialog`'s (the window hands them over); a list's are the menu list's own. The
 /// pointer and touch act on the same state.
 struct ModelDialogView: View {
     let dialog: ModelDialog
@@ -28,25 +28,39 @@ struct ModelDialogView: View {
 
     private func overview(_ menu: ModelMenu) -> some View {
         let profiles = menu.profiles
-        let highlighted: ModelMenu.Option? = profiles.first { dialog.isFocused(.profile($0.id)) }
+        let followed = menu.followedDefault
+        let breakdown = highlighted(menu)
         let metrics = RowMetrics(theme: theme, text: .menu)
         // The breakdown under the list takes about three rows and a half of the room beside the control.
-        let chrome = highlighted == nil ? 0 : 3.5 * metrics.row
-        let rows = metrics.height(rows: theme.number("menu.rows.max")) + 2 * theme.length("row.inset")
+        let chrome = breakdown == nil ? 0 : 3.5 * metrics.row
+        // The theme's rows are the profiles': the two titles and the agents' rows come on top, so a few two-line profiles
+        // show without scrolling.
+        let fixed = Double(menu.agents.count + 2)
+        let rows = metrics.height(rows: theme.number("menu.rows.max") + fixed) + 2 * theme.length("row.inset")
         return VStack(alignment: .leading, spacing: 0) {
             FittedScroll(min: 0, max: min(rows, max(metrics.height(rows: 2), windowRoom - chrome))) {
                 VStack(alignment: .leading, spacing: 0) {
                     sectionTitle("Agents")
                     ForEach(menu.agents, id: \.self) { agent in agentRow(menu, agent) }
-                    if !profiles.isEmpty {
+                    if followed != nil || !profiles.isEmpty {
                         sectionTitle("Profiles").padding(.top, theme.space.s)
-                        ForEach(profiles) { profile in profileRow(profile) }
+                        if let followed { optionRow(followed, .followedDefault) }
+                        ForEach(profiles) { profile in optionRow(profile, .profile(profile.id)) }
                     }
                 }
                 .padding(.vertical, theme.length("row.inset"))
             }
-            if let highlighted { breakdown(menu, highlighted) }
+            if let breakdown { self.breakdown(breakdown) }
         }
+    }
+
+    /// The highlighted default's or profile's breakdown.
+    private func highlighted(_ menu: ModelMenu) -> [(agent: ModelMenu.Agent, text: String)]? {
+        if let followed = menu.followedDefault, dialog.isFocused(.followedDefault) {
+            return menu.breakdown(followed.choice, unset: ModelMenu.piDefault)
+        }
+        return menu.profiles.first { dialog.isFocused(.profile($0.id)) }
+            .map { menu.breakdown($0.choice, unset: menu.profileUnset) }
     }
 
     /// A section's title: the agents', the profiles'.
@@ -114,13 +128,14 @@ struct ModelDialogView: View {
         .accessibilityLabel("\(spot.agent.title) \(spot.setting.title): \(value.text)")
     }
 
-    private func profileRow(_ profile: ModelMenu.Option) -> some View {
+    /// A whole choice's row: a chat's default, or a profile.
+    private func optionRow(_ profile: ModelMenu.Option, _ focus: ModelDialog.Focus) -> some View {
         Button {
-            dialog.activate(.profile(profile.id))
+            dialog.activate(focus)
         } label: {
             PitonRow(
                 profile.title, subtitle: profile.unavailable ?? profile.subtitle,
-                selected: dialog.isFocused(.profile(profile.id))
+                selected: dialog.isFocused(focus)
             ) {
                 if profile.chosen { MenuCheck() }
             }
@@ -130,12 +145,12 @@ struct ModelDialogView: View {
         .buttonStyle(.plain)
     }
 
-    /// The highlighted profile: each agent and what it sets for it.
-    private func breakdown(_ menu: ModelMenu, _ profile: ModelMenu.Option) -> some View {
+    /// The highlighted choice: each agent and what it sets for it.
+    private func breakdown(_ lines: [(agent: ModelMenu.Agent, text: String)]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             PitonDivider()
             Grid(alignment: .leading, horizontalSpacing: theme.space.m, verticalSpacing: 2) {
-                ForEach(menu.breakdown(profile.choice), id: \.agent) { line in
+                ForEach(lines, id: \.agent) { line in
                     GridRow {
                         SectionLabel(line.agent.title)
                         Text(line.text)

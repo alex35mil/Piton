@@ -192,7 +192,7 @@ impl SessionTask {
                 let command = command_type(rpc.as_object().expect("an object"));
                 (rpc, Pending::View { command, reply })
             }
-            ViewCommand::NewConversation => {
+            ViewCommand::NewConversation(main) => {
                 // Never during a run: pi would abort it (`switch_session` while streaming does).
                 let busy = self.replay.working()
                     || !self.prompts.is_empty()
@@ -202,9 +202,7 @@ impl SessionTask {
                     let _ = reply.send(Err(BUSY.into()));
                     return;
                 }
-                let rpc = json!({"type": "new_session"});
-                let command = command_type(rpc.as_object().expect("an object"));
-                (rpc, Pending::View { command, reply })
+                (json!({"type": "new_session"}), Pending::NewConversation { main, reply })
             }
             ViewCommand::Decide { question, answer } => {
                 let result = self.decide(&question, &answer);

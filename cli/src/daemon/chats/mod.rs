@@ -25,8 +25,10 @@ use crate::{
         ChainChange, Chat, ChatError, ChatId, ChatScope, Place, Rotation, Settings,
         archive::{self, Turn},
         memory::{self, Memory, MemoryView},
+        models::{ChatModels, ChatModelsView},
         rotation::{self, Decision, Moment},
     },
+    pi::models::{MainModel, ModelChoice},
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
         gates::Gates, lock,
@@ -46,8 +48,18 @@ pub struct ChatView {
     /// configured defaults). None for the app's and a project's chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gates: Option<Gates>,
-    /// The models its sessions run with: the ones the user chose, else the configured defaults.
-    pub models: crate::pi::models::ModelChoice,
+    /// The models its sessions run with: its own or the configured default, and what that default is now.
+    pub models: ChatModelsView,
+}
+
+/// What a chat's session takes when it starts a new conversation or resumes. A conversation going on never changes.
+pub(in crate::daemon) enum NextModels {
+    /// The configured default, as it is now: what it leaves unset is as a new session starts.
+    Default(ModelChoice),
+    /// The chat's own: what it leaves unset stays as the session ran.
+    Own(ModelChoice),
+    /// The chat follows a default its configuration can't say now: the session keeps what it ran with.
+    Kept,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,7 +202,7 @@ impl Daemon {
 
     fn chat_view(&self, chat: &Chat) -> Result<ChatView> {
         let gates = self.chat_gates(chat);
-        let models = self.chat_models(chat);
+        let models = self.chat_models_view(chat);
         let settings = self.chat_settings(&chat.scope);
         let memory = self.load_memory(chat.id)?.view(settings.memory());
         Ok(ChatView {
@@ -260,41 +272,105 @@ impl Daemon {
         })
     }
 
-    /// The models a chat's sessions run with: the ones the user chose, else the defaults its scope's configuration gives
-    /// (`[sessions.defaults] models`). A configuration that can't be read leaves pi's defaults.
-    pub(super) fn chat_models(&self, chat: &Chat) -> crate::pi::models::ModelChoice {
-        chat.models.clone().unwrap_or_else(|| {
-            self.chat_config(&chat.scope)
-                .ok()
-                .and_then(|config| super::defaults::SessionDefaults::resolve(&config).ok())
-                .map(|defaults| defaults.choice)
-                .unwrap_or_default()
-        })
+    /// The default a chat of `scope` follows: `[sessions.defaults] models` of its scope's configuration, now.
+    fn default_models(&self, scope: &ChatScope) -> std::result::Result<ModelChoice, String> {
+        let config = self.chat_config(scope).map_err(|e| e.to_string())?;
+        super::defaults::SessionDefaults::resolve(&config)
+            .map(|defaults| defaults.choice)
+            .map_err(|e| e.to_string())
     }
 
-    /// The user's choice of the chat's models, kept until they change it again: every session the chat starts, resumes,
-    /// or rotates to runs with it. A live session's pi takes it now (from its next turn); a session that doesn't run
-    /// takes it when it resumes.
-    pub async fn chat_choose(&self, id: ChatId, choice: crate::pi::models::ModelChoice) -> Result<ChatView> {
-        let chat = self.chat(id)?;
-        match chat.session.filter(|key| self.live_model_source(*key).is_some()) {
-            // Its live session's choice is the chat's: `choose_model` applies it and keeps it for the chat.
-            Some(key) => self.choose_model(key, choice.clone()).await?,
-            None => self.keep_chat_models(id, &choice)?,
+    /// What the default the live chat session `record` can follow is now, complete, for its model list; `None` for a
+    /// session that isn't a chat's, or when nothing can say it.
+    pub(in crate::daemon) async fn session_chat_default(
+        &self,
+        record: &session::Record,
+    ) -> Option<crate::pi::models::SessionModel> {
+        let Owner::Chat { chat } = record.owner else {
+            return None;
+        };
+        let default = match self.chat(chat) {
+            Ok(chat) => self.default_models(&chat.scope),
+            Err(e) => Err(e.to_string()),
+        };
+        let complete = match default {
+            Ok(default) => self.complete_default(record, &default).await,
+            Err(e) => Err(e),
+        };
+        match complete {
+            Ok(main) => main.session(),
+            Err(e) => {
+                crate::log!("chat {chat}: can't say what its default model is: {e}");
+                None
+            }
         }
-        self.chat_view(&Chat {
-            models: Some(choice),
-            ..chat
-        })
     }
 
-    /// Keeps `choice` as chat `id`'s models; the list carries them.
+    /// A chat's models for the apps. A configuration that can't be read shows pi's defaults as the default.
+    pub(super) fn chat_models_view(&self, chat: &Chat) -> ChatModelsView {
+        ChatModelsView {
+            chosen: chat.models.clone(),
+            default: self.default_models(&chat.scope).unwrap_or_default(),
+        }
+    }
+
+    /// The models a chat's first session runs with: its own, else the configured default. A configuration that can't be
+    /// read leaves pi's defaults.
+    pub(super) fn chat_models(&self, chat: &Chat) -> ModelChoice {
+        let ChatModelsView { chosen, default } = self.chat_models_view(chat);
+        chosen.resolve(&default)
+    }
+
+    /// The models a chat's session takes at its next conversation or resume.
+    fn next_models(&self, chat: &Chat) -> NextModels {
+        match &chat.models {
+            ChatModels::Own { choice } => NextModels::Own(choice.clone()),
+            ChatModels::Default => match self.default_models(&chat.scope) {
+                Ok(choice) => NextModels::Default(choice),
+                Err(e) => {
+                    crate::log!(
+                        "chat {}: can't read its default models, keeping its session's: {e}",
+                        chat.id
+                    );
+                    NextModels::Kept
+                }
+            },
+        }
+    }
+
+    /// The user's choice of the chat's models: its own, kept until they change it again, or the configured default,
+    /// followed as it changes. A live session's pi takes it now (from its next turn); a session that doesn't run takes it
+    /// when it resumes. Nothing is kept when pi refuses it.
+    pub async fn chat_choose(&self, id: ChatId, models: ChatModels) -> Result<ChatView> {
+        let chat = self.chat(id)?;
+        match &models {
+            ChatModels::Own { choice } => {
+                match chat.session.filter(|key| self.takes_choice(*key)) {
+                    // Its session's choice is the chat's: `choose_model` applies it and keeps it for the chat.
+                    Some(key) => self.choose_model(key, choice.clone()).await?,
+                    None => self.keep_chat_models(id, &models)?,
+                }
+            }
+            ChatModels::Default => {
+                let default = self
+                    .default_models(&chat.scope)
+                    .map_err(|message| ChatError::Failed { message })?;
+                if let Some(key) = chat.session.filter(|key| self.records.get(*key).is_some()) {
+                    self.take_default(key, &default).await?;
+                }
+                self.keep_chat_models(id, &models)?;
+            }
+        }
+        self.chat_view(&Chat { models, ..chat })
+    }
+
+    /// Keeps `models` as chat `id`'s; the list carries them.
     pub(in crate::daemon) fn keep_chat_models(
         &self,
         id: ChatId,
-        choice: &crate::pi::models::ModelChoice,
+        models: &ChatModels,
     ) -> std::result::Result<(), crate::state::StateError> {
-        lock(&self.state).set_chat_models(id, choice)?;
+        lock(&self.state).set_chat_models(id, models)?;
         crate::log!("chat {id}: models changed");
         let _ = self.list_changed.send(());
         Ok(())
@@ -389,7 +465,7 @@ impl Daemon {
         let chat = self.in_use(self.chat(id)?)?;
         let record = chat.session.and_then(|key| self.records.get(key));
         let key = match record {
-            // A session it can run: live, or stopped, which resumes (with the chat's models, `resumed_chat_models`).
+            // A session it can run: live, or stopped, which resumes (with the chat's models, `resumed_models`).
             Some(record) if record.workspace().is_some() => {
                 match record.placement.lifecycle() {
                     Some(Lifecycle::Stopped { .. }) => {
@@ -607,9 +683,14 @@ impl Daemon {
         }
     }
 
-    /// Starts a new conversation in the chat's pi for `reason`, waits until the chain follows its file, and records why
-    /// the new link started.
+    /// Starts a new conversation in the chat's pi for `reason`, waits until pi has its models and the chain follows its
+    /// file, and records why the new link started. A chat that follows the configured default takes it here, as it is
+    /// now; one with its own choice stays on its session's model.
     async fn rotate(&self, chat: &Chat, handle: &session::SessionHandle, reason: Rotation) -> Result<()> {
+        let (main, reviewer) = match self.next_models(chat) {
+            NextModels::Default(default) => (self.default_main(handle.key, &default).await, Some(default.reviewer)),
+            NextModels::Own(_) | NextModels::Kept => (MainModel::default(), None),
+        };
         // The new conversation's items take the next place's range, before pi switches and the view rebuilds.
         self.number_next_conversation(chat, handle);
         let (reply, rx) = tokio::sync::oneshot::channel();
@@ -617,7 +698,7 @@ impl Daemon {
             .tx
             .send(SessionCmd::View {
                 watcher: 0,
-                command: ViewCommand::NewConversation,
+                command: ViewCommand::NewConversation(main),
                 reply,
             })
             .map_err(|_| self.chat_failed("the chat's session ended"))?;
@@ -627,6 +708,9 @@ impl Daemon {
                 session::BUSY => ChatError::Busy,
                 _ => ChatError::Failed { message },
             })?;
+        if let Some(reviewer) = reviewer {
+            self.keep_reviewer(handle.key, reviewer)?;
+        }
         let before = chat.current().map(|link| link.file.clone());
         let mut changed = self.list_changed.subscribe();
         let deadline = tokio::time::Instant::now() + ROTATION_TIMEOUT;
@@ -639,7 +723,6 @@ impl Daemon {
                     lock(&self.state).put_chat(&now)?;
                     let _ = self.list_changed.send(());
                 }
-                // The session task set its model back on the new conversation, as after any replacement.
                 crate::log!("chat {}: rotated ({})", chat.id, reason.as_str());
                 return Ok(());
             }
@@ -649,12 +732,33 @@ impl Daemon {
         }
     }
 
-    /// The models a chat's session resumes with: the chat's, whoever resumes it (a message, another agent's message, a
-    /// daemon restart). `None` for a session that isn't a chat's: it resumes with its own (`Record::model`).
-    pub(in crate::daemon) fn resumed_chat_models(&self, key: SessionKey) -> Option<crate::pi::models::ModelChoice> {
-        match self.records.get(key)?.owner {
-            Owner::Chat { chat } => self.chat(chat).ok().map(|chat| self.chat_models(&chat)),
-            Owner::Standalone => None,
+    /// The configured default's Main model and level for the chat session `key`'s next conversation, complete. What can't
+    /// be found out is left unset, so the session keeps it: a message still goes when a lookup fails.
+    async fn default_main(&self, key: SessionKey, default: &ModelChoice) -> MainModel {
+        let Some(record) = self.records.get(key) else {
+            return MainModel::default();
+        };
+        match self.resolve_main(&record, default).await {
+            Ok(main) => self.complete_or_kept(&record, main).await,
+            Err(e) => {
+                crate::log!("session {key}: can't find its chat's default model, keeping its own: {e}");
+                MainModel::default()
+            }
+        }
+    }
+
+    /// The models the session `key` resumes with: a chat's session takes its chat's, whoever resumes it (a message,
+    /// another agent's message, a daemon restart); any other keeps its own (`Record::model`).
+    pub(in crate::daemon) fn resumed_models(&self, key: SessionKey) -> NextModels {
+        match self.records.get(key).map(|record| record.owner) {
+            Some(Owner::Chat { chat }) => match self.chat(chat) {
+                Ok(chat) => self.next_models(&chat),
+                Err(e) => {
+                    crate::log!("session {key}: can't read its chat's models, keeping its own: {e}");
+                    NextModels::Kept
+                }
+            },
+            Some(Owner::Standalone) | None => NextModels::Kept,
         }
     }
 

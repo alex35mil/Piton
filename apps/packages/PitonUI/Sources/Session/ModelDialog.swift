@@ -2,8 +2,8 @@ import PitonKit
 import SwiftUI
 
 /// The model control's open dialog: where it is (the overview, or one setting's list), the overview's highlight, and the
-/// keys the menu list doesn't take. The overview has a row per agent (a cell per setting) and then the profiles; a
-/// setting's list is a `PitonMenuList` of its options. One instance per opening; keyboard, pointer, and touch change the
+/// keys the menu list doesn't take. The overview has a row per agent (a cell per setting), then a chat's default, then
+/// the profiles; a setting's list is a `PitonMenuList` of its options. One instance per opening; keyboard, pointer, and touch change the
 /// same state.
 ///
 /// Keys: on the overview ↑↓ move between rows, ←→ between an agent's cells, ↩ opens the cell's list, and on a profile
@@ -17,9 +17,10 @@ final class ModelDialog: MenuKeys {
         case list(ModelMenu.Spot)
     }
 
-    /// Where the overview's highlight is: an agent's cell, or a profile.
+    /// Where the overview's highlight is: an agent's cell, a chat's default, or a profile.
     enum Focus: Equatable {
         case cell(ModelMenu.Spot)
+        case followedDefault
         case profile(String)
     }
 
@@ -35,12 +36,18 @@ final class ModelDialog: MenuKeys {
     /// The window menu showing it: the control compares it with the window's to know it's still open.
     @ObservationIgnored var menuID: UUID?
     @ObservationIgnored private let choose: (ModelChoice) -> Void
+    /// Has the chat follow the configured default.
+    @ObservationIgnored private let follow: () -> Void
     @ObservationIgnored private let close: () -> Void
 
-    init(place: Place, menu: ModelMenu?, choose: @escaping (ModelChoice) -> Void, close: @escaping () -> Void) {
+    init(
+        place: Place, menu: ModelMenu?, choose: @escaping (ModelChoice) -> Void, follow: @escaping () -> Void = {},
+        close: @escaping () -> Void
+    ) {
         self.place = place
         self.menu = menu
         self.choose = choose
+        self.follow = follow
         self.close = close
         switch place {
         case .overview: break
@@ -51,13 +58,14 @@ final class ModelDialog: MenuKeys {
 
     // MARK: The overview
 
-    /// The overview's stops in order: each agent's cells by row, then the profiles.
+    /// The overview's stops in order: each agent's cells by row, then a chat's default, then the profiles.
     private var rows: [[Focus]] {
         guard let menu else { return [] }
         let agents = menu.agents.map { agent in
             menu.settings(agent).map { Focus.cell(ModelMenu.Spot(agent: agent, setting: $0)) }
         }
-        return agents + menu.profiles.map { [Focus.profile($0.id)] }
+        let followed: [[Focus]] = menu.followedDefault == nil ? [] : [[.followedDefault]]
+        return agents + followed + menu.profiles.map { [Focus.profile($0.id)] }
     }
 
     private var row: Int { rows.firstIndex { $0.contains(focus) } ?? 0 }
@@ -78,11 +86,15 @@ final class ModelDialog: MenuKeys {
         focus = cells[min(max(index + offset, 0), cells.count - 1)]
     }
 
-    /// Runs the highlighted overview stop: a cell opens its list, a profile applies and closes.
+    /// Runs the highlighted overview stop: a cell opens its list; the default or a profile applies and closes.
     func activate(_ focus: Focus) {
         self.focus = focus
         switch focus {
         case .cell(let spot): open(spot)
+        case .followedDefault:
+            guard let option = menu?.followedDefault, option.unavailable == nil else { return }
+            follow()
+            close()
         case .profile(let id):
             guard let profile = menu?.profiles.first(where: { $0.id == id }), profile.unavailable == nil else { return }
             choose(profile.choice)

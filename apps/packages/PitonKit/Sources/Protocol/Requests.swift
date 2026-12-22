@@ -115,8 +115,8 @@ public enum Request: Sendable, Hashable {
     case chatClear(ChatID)
     /// Which workflow gates wait for the user in a chat, kept until changed.
     case chatSetGates(ChatID, Gates)
-    /// A chat's models, kept across its sessions until changed; a live session takes them from its next turn.
-    case chatChoose(ChatID, ModelChoice)
+    /// A chat's models, its own or the followed default; a live session takes them from its next turn.
+    case chatChoose(ChatID, ChatModels)
     /// A chat's essential memory.
     case chatMemory(ChatID)
     /// Changes one memory entry, as the user.
@@ -402,12 +402,10 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("chat.set_gates")
             fields["chat"] = .integer(Int64(chat))
             fields["gates"] = gates.json
-        case .chatChoose(let chat, let choice):
+        case .chatChoose(let chat, let models):
             fields["type"] = .string("chat.choose")
             fields["chat"] = .integer(Int64(chat))
-            if case .object(let chosen) = choice.json {
-                for (name, value) in chosen { fields[name] = value }
-            }
+            fields["models"] = models.json
         case .chatRestore(let chat):
             fields["type"] = .string("chat.restore")
             fields["chat"] = .integer(Int64(chat))

@@ -593,7 +593,7 @@ titles = "claude-code/haiku:off"
 ```
 
 These choose a new session's models. After that, a session keeps the model and thinking level it runs with, as you
-last set them, through stops, daemon restarts, and new conversations. If that model becomes unavailable (its provider
+last set them, through stops, daemon restarts, and new conversations. A chat can follow the defaults instead (below). If that model becomes unavailable (its provider
 is logged out, for example), the session stays on it and its next prompt fails with pi's error. Pick another model
 for the session to continue.
 
@@ -649,12 +649,21 @@ The prompt box has one model control, labeled with Main's model and level. It op
 picking one returns to the overview, so you can change Reviewer's model and then its level in one go. ↑↓ move between
 rows, ←→ between a row's model and level, ↩ opens a list, picks in it, or applies a profile (and closes). In a list,
 type to search models, ⌘↩ picks and closes, and ← or Esc goes back. Esc on the overview, ⌘W, or a click outside
-closes it. A profile applies all of its choices, to a new prompt or a running session alike (a running session keeps
+closes it. In a chat, a Default row comes before the profiles. A profile applies all of its choices, to a new prompt or a running session alike (a running session keeps
 its title, and a profile naming a model that session can't use is shown but can't be chosen); the highlighted one
-shows what it sets for each agent. A chat's prompt box has the control too, before its first message as well: what
-you choose there is the chat's, and every session it runs (after a new conversation, a stop, or a restart) uses it until
-you change it again. Drafts keep their choices;
-changing defaults doesn't retarget them or change an existing session. A live reviewer edit applies next review, not during a report correction.
+shows what it sets for each agent.
+
+A chat's prompt box has the control too, before its first message as well. A chat follows `[sessions.defaults] models`
+until you choose something else: the overview's Default row is then checked, and names the model the default is now. When you change the default, the chat takes it (models, thinking level, and
+reviewer) at its next new conversation or when its session resumes, never in the middle of a conversation; until then
+the row says it's still to come. A parent's chat keeps one conversation, so it takes the change when it resumes. What the
+default leaves unset is pi's own default, as for a new session. Choosing a model, a level, a reviewer, or a profile
+makes the whole choice the chat's own, with the other parts as they were shown: every session it runs (after a new
+conversation, a stop, or a restart) uses it, whatever the default becomes. Choose Default to follow again, from the next
+turn. A parent's chat that an agent started for you follows the default unless you named a profile, model, or thinking
+level, and a Task's session that becomes its parent's chat keeps its models as the chat's own.
+
+Drafts keep their choices; changing defaults doesn't retarget them or change an existing session that isn't a chat's. A live reviewer edit applies next review, not during a report correction.
 If title generation fails, the overview has a Titles row: change the saved title model there before retrying.
 
 A repository's committed `config.toml` can set checkout or sandbox, never host. Its model selections and profiles
