@@ -237,12 +237,51 @@ describe("workflow step tools", () => {
                 )
                 const result = await publishPlan(f.root, { entityDir: f.entityDir }, tools, github.trackedPublishing)
                 assert.ok(result.state === "ready")
+                assert.match(result.then ?? "", /title/)
+                assert.doesNotMatch(result.then ?? "", /Task list/)
                 assert.equal(result.next.length, 1)
                 assert.equal(result.next[0].tool, "mcp__github__add_issue_comment")
                 assert.deepEqual(result.next[0].record, {
                     tool: "record_tracker_publication",
                     arguments: { entityDir: f.entityDir },
                 })
+            } finally {
+                f.cleanup()
+            }
+        })
+
+        it("offers a planned Task's retitle through its parent's Task list, then its issue", async () => {
+            const f = await fixture()
+            try {
+                const entity = await readEntity(f.directory)
+                if (entity.status.entity !== "task") throw new Error("a Task")
+                const epicDir = path.join(f.root, ".piton/.local/epics/10-epic")
+                const epicTask = path.join(epicDir, "tasks/23-example")
+                fs.mkdirSync(epicTask, { recursive: true })
+                await startEntity(epicDir, {
+                    slug: "epic",
+                    title: "Epic",
+                    entity: "epic",
+                    base: "main",
+                    tracker: {
+                        provider: "github",
+                        repository,
+                        external: { issueNumber: 10 },
+                        planComment: { state: "unpublished" },
+                    },
+                } as EntityStatus)
+                await moveEntity(entity, epicTask, {
+                    ...entity.status,
+                    parent: { kind: "epic", epic: { provider: "github", issueNumber: 10 } },
+                })
+                fs.writeFileSync(
+                    path.join(epicTask, "plan.md"),
+                    "# Plan\n\n## Overview\n\nDo it.\n\n## Steps\n\nOne.\n",
+                )
+                const entityDir = path.relative(f.root, epicTask)
+                const result = await publishPlan(f.root, { entityDir }, tools, github.trackedPublishing)
+                assert.ok(result.state === "ready", JSON.stringify(result))
+                assert.match(result.then ?? "", /Task list.*issue's title/)
             } finally {
                 f.cleanup()
             }
@@ -285,6 +324,7 @@ describe("workflow step tools", () => {
                 )
                 assert.ok(found.state === "ready" && found.next.length === 0, JSON.stringify(found))
                 assert.ok(found.then?.includes(url))
+                assert.match(found.then ?? "", /title/)
             } finally {
                 f.cleanup()
             }
@@ -340,6 +380,18 @@ describe("workflow step tools", () => {
                     update.reads.map((r) => r.as),
                     ["published"],
                 )
+                const published = update.reads.map(({ as: _as, list: _list, ...read }) => ({
+                    ...read,
+                    response: [{ id: 99, html_url: url, body: create.arguments.body }],
+                }))
+                const updated = await publishPlan(
+                    f.root,
+                    { entityDir: f.entityDir, summary: "Do it well.", reads: { published } },
+                    tools,
+                    github.trackedPublishing,
+                )
+                assert.ok(updated.state === "ready" && updated.next.length === 1, JSON.stringify(updated))
+                assert.match(updated.then ?? "", /title/)
             } finally {
                 f.cleanup()
             }
@@ -389,6 +441,7 @@ describe("workflow step tools", () => {
                 const entityDir = path.relative(f.root, epicDir)
                 const result = await publishPlan(f.root, { entityDir }, tools, github.trackedPublishing)
                 assert.ok(result.state === "ready" && result.facts === undefined, JSON.stringify(result))
+                assert.doesNotMatch(result.then ?? "", /title/)
             } finally {
                 f.cleanup()
             }

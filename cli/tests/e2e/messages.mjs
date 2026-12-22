@@ -401,7 +401,7 @@ const tests = {
         await recordEpic(ctx, pi, pi);
         const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
         const chat = (await c.req("chat.open", { scope })).chat;
-        await c.req("chat.send", { chat, message_id: "a", text: "hello" });
+        await c.req("chat.send", { chat, message_id: "a", text: "env" });
         const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
         const key = opened.session.key;
         await c.req("session.watch", { session: key });
