@@ -192,10 +192,10 @@ describe("shared settings contract", () => {
         const h = fixture()
         try {
             writeConfig(h.repositoryRoot, { "tools.permissions.allow": ["read"] })
-            fs.appendFileSync(path.join(h.piton, "config.toml"), "[branches]\nformat = 1\n")
+            fs.appendFileSync(path.join(h.piton, "config.toml"), "[workflows.branches]\nformat = 1\n")
             clearSettingsCache()
             const resolved = resolveSettings(h.nested, "host")
-            assert.throws(() => section(resolved.branches), /config\.toml/)
+            assert.throws(() => section(resolved["workflows.branches"]), /config\.toml/)
             assert.deepEqual(section(resolved.tools).permissions.merged.allow, ["read"])
             assert.doesNotThrow(() => section(resolved.mcp))
         } finally {
@@ -210,12 +210,12 @@ describe("shared settings contract", () => {
         const apiKey = process.env.BRAVE_SEARCH_API_KEY
         try {
             // A secret: only ever in a config.local.toml.
-            writeConfig("global", { "web_search.api_key": "global-fixture" }, true)
+            writeConfig("global", { "tools.web_search.api_key": "global-fixture" }, true)
             assert.throws(
-                () => writeConfig(h.repositoryRoot, { "web_search.api_key": "shared" }),
+                () => writeConfig(h.repositoryRoot, { "tools.web_search.api_key": "shared" }),
                 /config\.local\.toml/,
             )
-            writeConfig(h.repositoryRoot, { "web_search.api_key": "local-fixture" }, true)
+            writeConfig(h.repositoryRoot, { "tools.web_search.api_key": "local-fixture" }, true)
             delete process.env.BRAVE_SEARCH_API_KEY
             process.chdir(h.nested)
             let calls = 0

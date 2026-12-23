@@ -67,8 +67,9 @@ pub fn family(family: Family) -> Value {
     let definitions = generator.definitions().clone();
     let mut schema = without_null(inline(schema, &definitions, 0));
     match family {
-        // Keys' placement, on the inlined schema so each key's path exists.
+        // The tables inside others and the keys' placement, on the inlined schema so each key's path exists.
         Family::Project => {
+            nest(&mut schema);
             for (key, rule) in super::tables::RULED_KEYS {
                 annotate(&mut schema, key, rule);
             }
@@ -91,7 +92,33 @@ fn title(family: Family) -> &'static str {
     }
 }
 
-/// `config.toml`: one property per table, each with its placement.
+/// Moves each table inside another from its dotted property (`workflows.tracker`) into the table that holds it.
+fn nest(schema: &mut Value) {
+    for table in super::tables::Table::ALL {
+        let Some((name, above)) = table.path().split_last().map(|(name, above)| (*name, above.to_vec())) else {
+            continue;
+        };
+        if above.is_empty() {
+            continue;
+        }
+        let own = schema
+            .pointer_mut("/properties")
+            .and_then(Value::as_object_mut)
+            .and_then(|properties| properties.remove(table.name()));
+        let holder = above
+            .iter()
+            .try_fold(&mut *schema, |node, part| {
+                node.pointer_mut(&format!("/properties/{part}"))
+            })
+            .and_then(|node| node.pointer_mut("/properties"))
+            .and_then(Value::as_object_mut);
+        if let (Some(own), Some(holder)) = (own, holder) {
+            holder.insert(name.into(), own);
+        }
+    }
+}
+
+/// `config.toml`: one property per table, each with its placement; a table inside another by its dotted name (`nest`).
 fn project(generator: &mut schemars::SchemaGenerator) -> Value {
     use super::tables::{Levels, Table};
     let mut properties = serde_json::Map::new();

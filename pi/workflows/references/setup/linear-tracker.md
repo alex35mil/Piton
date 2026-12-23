@@ -1,6 +1,6 @@
 # Linear tracker configuration
 
-Read this when configuring a Linear tracker: the tracker object `configure_project` saves as `[tracker]`, status setup, and branch names.
+Read this when configuring a Linear tracker: the tracker object `configure_project` saves as `[workflows.tracker]`, status setup, and branch names.
 
 ```json
 {

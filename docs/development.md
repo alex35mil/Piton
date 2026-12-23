@@ -458,7 +458,7 @@ package = "~/Projects/piton/pi"   # this checkout's pi/
 The pi package knows it's a development install when it runs from a git checkout of Piton (its folder is the
 checkout's `pi/`, next to `cli/`). Then:
 
-- "Report this workflow issue" files Todo work in this checkout's tracker (`[tracker]` of `.piton/config.toml`)
+- "Report this workflow issue" files Todo work in this checkout's tracker (`[workflows.tracker]` of `.piton/config.toml`)
   instead of handing the user a pre-filled GitHub issue.
 - Every shipped Task, completed Epic, and shipped incoming PR ends with an in-chat analysis of the session for
   workflow problems. It costs tokens; turn it off in the global `config.host.toml`:

@@ -661,12 +661,16 @@ async fn workspaces_without_a_tracker_read_nothing() {
     // The servers a write may change the context through: the forge's when only it is on.
     std::fs::write(
         repo.join(".piton/config.toml"),
-        "[tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+        "[workflows.tracker]\nprovider = \"none\"\n[workflows.forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
     )
     .unwrap();
     assert_eq!(role_servers(&context, &repo).unwrap(), vec!["gh-work".to_string()]);
 
-    std::fs::write(repo.join(".piton/config.toml"), "[tracker]\nprovider = \"none\"\n").unwrap();
+    std::fs::write(
+        repo.join(".piton/config.toml"),
+        "[workflows.tracker]\nprovider = \"none\"\n",
+    )
+    .unwrap();
     assert_eq!(
         search(&context, &repo, "x").await.0.unwrap(),
         Listing::NoTracker(crate::config::RoleOff::Disabled {

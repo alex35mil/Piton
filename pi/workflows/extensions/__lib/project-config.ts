@@ -31,12 +31,12 @@ export interface ProjectConfig {
 export type SessionAnalysis = "enabled" | "disabled"
 
 /**
- * The workflow configuration for `cwd`, from piton's resolved chain (`[branches]` of `config.toml` in the global tier,
+ * The workflow configuration for `cwd`, from piton's resolved chain (`[workflows.branches]` of `config.toml` in the global tier,
  * parent folders, and the source checkout's `.piton/`). Workflows need a branch format; formats starting with
- * `username` need `branches.username`, which is personal: only a `config.local.toml` sets it.
+ * `username` need `workflows.branches.username`, which is personal: only a `config.local.toml` sets it.
  */
 export function loadProjectConfig(cwd: string): ProjectConfig {
-    const branches = section(resolveSettings(cwd).branches)
+    const branches = section(resolveSettings(cwd)["workflows.branches"])
     const format = branches.format
     if (!format) {
         throw new Error(

@@ -21,7 +21,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(home.join(".config/piton")).unwrap();
     std::fs::write(
         repo.join(".piton/config.toml"),
-        "# the project's\n[branches]\nformat = \"identifier-title\"\n[chats.project]\nidle_gap = \"1h\"\n",
+        "# the project's\n[workflows.branches]\nformat = \"identifier-title\"\n[chats.project]\nidle_gap = \"1h\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -106,7 +106,7 @@ async fn reads() {
     let f = fixture();
     let server = server(&f, Writer::Outside);
 
-    let schema = call(&server, "schema", json!({ "key": "branches.username" })).await;
+    let schema = call(&server, "schema", json!({ "key": "workflows.branches.username" })).await;
     assert!(!is_error(&schema));
     let node = &structured(&schema)["schema"];
     assert!(node["description"].as_str().unwrap().contains("prefix"), "{node}");
@@ -131,7 +131,7 @@ async fn reads() {
             .unwrap()
             .starts_with("How each kind of chat runs")
     );
-    assert_eq!(tables["tracker"]["x-piton-levels"], "project");
+    assert_eq!(tables["workflows"]["keys"]["tracker"]["x-piton-levels"], "project");
     assert!(
         tables["sandbox"]["keys"]["filesystem"]["type"]
             .as_str()

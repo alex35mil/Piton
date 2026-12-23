@@ -258,7 +258,7 @@ checkout, trust decision, and pattern until pi's settings, `models.json`, packag
 
 **Tracker issues** (`tracker/`): the creation route offers a workspace's open tracker items that no worker of the
 project is for yet (the items of its `workers` rows), read by the daemon over HTTPS (`reqwest`), fresh on each request.
-Nothing is read when the workspace doesn't use workflows or has no `[tracker]`; the reply says which, so the apps show
+Nothing is read when the workspace doesn't use workflows or has no `[workflows.tracker]`; the reply says which, so the apps show
 the tracker step only when there is one. Open means not the configured Done or Canceled Status and not closed (on
 Linear, no `completed` or `canceled` state type, which also leaves out Duplicate). Items carry their Status (its name
 and the lifecycle value it maps to, when it maps to one; unset for a GitHub Project item without one), Priority, kind
@@ -540,7 +540,7 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
   chat instead ("Chats").
 - `workspaces.tree` lists grouping folders and projects only: workers and the `<repo>.workers` folders that hold
   them are left out.
-- `tracker.issues` and `tracker.search` merge the tracker's items and the `[forge]`'s incoming pull requests (open
+- `tracker.issues` and `tracker.search` merge the tracker's items and the `[workflows.forge]`'s incoming pull requests (open
   ones not authored by the user, read with the forge role's own credential, newest first on Recent and in searches),
   each role read on its own: one that fails is a `problem` next to the other's items. Each item carries its `prompt`,
   the one rule for every client (`tracker::prompt_for`): `/epic <ref> <title> `, `/task <ref> <title> `,
@@ -2683,8 +2683,8 @@ $XDG_CONFIG_HOME/piton/          # global tier (default ~/.config/piton/)
 <ancestor>/.piton/, .agents/     # shared by every repository below
 <repo>/
   .piton/
-    config.toml                  # committed: [sandbox] [workers] [tools] [branches] [tracker] [forge] [rules]; grants gated by trust
-    config.local.toml            # not committed: the same tables, plus [branches] username, [web_search] api_key, [trust]
+    config.toml                  # committed: [sandbox] [workers] [tools] [workflows] [rules]; grants gated by trust
+    config.local.toml            # not committed: the same tables, plus workflows.branches.username, tools.web_search.api_key, [trust]
     mcp[.local].json, POLICIES[.local].md, [APPEND_]PROJECT_AGENT[.local].md, [APPEND_]THREAD[.local].md
     .local/                      # workflow artifacts (gitignored); a worker links its source's
   .agents/rules/, skills/
@@ -2710,18 +2710,20 @@ Three families of files, each read by its own consumer:
   host serves each client the values for the device its hello names. Sections are named by device, never by OS. It
   has no local file: a device keeps a value of its own in its app.
 
-Keys are snake_case. A project file's tables are each parsed on their own, so a bad value in `[tracker]` never stops
-permission checks; a syntax error, or an unknown top-level key, fails every table of that file. Every error names the
-line, and a table's error also names the dotted key at fault (`line 42, tracker.fields.status.values.in_progress:
-...`). A host or client file has one schema and is read whole.
+Keys are snake_case. A project file's tables are each parsed on their own, so a bad value in `[workflows.tracker]` never stops
+permission checks. A table inside another can be a part of its own: `[workflows]` is read without `[workflows.branches]`,
+`[workflows.tracker]`, and `[workflows.forge]`, and `[tools]` without `[tools.web_search]`. `Table`
+(`cli/src/config/model/tables/`) lists the parts with their paths, where each may be set, and what changing it can do. A
+syntax error, or an unknown top-level key, fails every table of that file. Every error names the line, and a table's error
+also names the dotted key at fault (`line 42, workflows.tracker.fields.status.values.in_progress: ...`). A host or client file has one schema and is read whole.
 
-`[tracker]` and `[forge]` are typed like every other table (`model/tables/tracker/`, `forge.rs`): a sum type over
+`[workflows.tracker]` and `[workflows.forge]` are typed like every other table (`model/tables/tracker/`, `forge.rs`): a sum type over
 `provider` (`none`, `github`, `linear` for the tracker; `none`, `github` for the forge), with the rules the schema can't
 express checked there too: distinct Status and Phase options, distinct Project fields, the reserved `kind` and `gate`
 label groups, unique label names where an item sees them (the GitHub repository; each Linear catalog, Phase labels
 included), Linear's reserved names, GitHub's 100-character label descriptions, and keep and retired lists that name
 each unmanaged label once. Their rules have no other implementation: setup checks a table before changing anything at
-a provider with `piton config validate tracker|forge <json>`, which reads one table's value with the same code, no
+a provider with `piton config validate workflows.tracker|workflows.forge <json>`, which reads one table's value with the same code, no
 file or placement rules involved.
 
 - **Chains.** `.piton/` is read from the source checkout (a worker's source; the checkout around a subfolder), then
@@ -2734,10 +2736,10 @@ file or placement rules involved.
   the daemon for it (`facts`); a pi started outside Piton uses `XDG_CONFIG_HOME`, then `~/.config`.
 - **Where a key may be set** is fixed by Piton, declared next to each table's type, and enforced by the reader (a
   file that breaks it fails that table, naming the key):
-  - `[tracker]`, `[forge]`: a project or parent folder only, never the global tier, where they'd become every
+  - `[workflows.tracker]`, `[workflows.forge]`: a project or parent folder only, never the global tier, where they'd become every
     repository's.
-  - `web_search.api_key`: a `config.local.toml` only (a secret).
-  - `branches.username` and `trust.reconfirm`: the user's own files, never a repository's committed `config.toml`
+  - `tools.web_search.api_key`: a `config.local.toml` only (a secret).
+  - `workflows.branches.username` and `trust.reconfirm`: the user's own files, never a repository's committed `config.toml`
     (a personal value; a repository can't choose how its own grants are re-checked).
   - Everything else, every `[sandbox]` and `[tools.permissions]` key included: either file, any level. What a
     repository's committed file grants is decided by trust instead (below).
@@ -2784,15 +2786,15 @@ file or placement rules involved.
   - `mcp.json`: the nearer entry replaces the whole entry of the same server. A server's `auth`, which sends one of the
     user's pi provider logins to its `url`, is accepted only in the global tier's `mcp.json` and `mcp.local.json`, as
     pi accepts it only in its user-level file; elsewhere resolution fails with `GlobalOnly`.
-  - `[branches]`, `[web_search]`, the host file's keys: the nearer value per key.
+  - `[workflows.branches]`, `[tools.web_search]`, the host file's keys: the nearer value per key.
   - `[rules]`: switches for the pi package's base rules, by name (`code-structure = false`); the nearer value per name.
     Only the pi package knows its rules, so the resolver doesn't check names; the rules extension reports one that
     matches none.
   - `[workflows]`: `enabled`, any file at any level, the nearest value wins. It resolves to `on` (no level sets it,
     or the nearest sets `true`) or `off` with the file whose `false` decided it. A launch loads the workflows only
-    when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[tracker]` and `[forge]`: on
+    when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[workflows.tracker]` and `[workflows.forge]`: on
     without either, the workflows load so `/project-setup` can add them.
-  - `[tracker]` and `[forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
+  - `[workflows.tracker]` and `[workflows.forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
     including one a farther level sets. Each resolves to a role: `on` with its file and validated config, or `off`
     because no level has the table (`absent`) or the nearest says `provider = "none"` (`disabled`, with its file).
   - `POLICIES.md` and rules: combined, farthest first (a level's `POLICIES.local.md` after its `POLICIES.md`). The pi
@@ -2853,7 +2855,7 @@ file or placement rules involved.
   local?, section?}` writes it (`section` for a client setting). The daemon edits with `toml_edit`, keeping
   comments and order, writes through a dotfiles symlink, and rereads before writing so a hand edit isn't lost. The
   apps edit the host file's keys (`socket` shown read-only), the client file, and the global `[chats]`, `[sandbox]`, and
-  `[workers]`; `[debugging] session_analysis`, `[tools.permissions]`, `[branches]`, `[web_search]`, `[tracker]`, and `[forge]` are edited
+  `[workers]`; `[debugging] session_analysis`, `[tools.permissions]`, `[workflows.branches]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
   in the file. The apps never write repository or parent-folder files. A change is checked against the schema before
   it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `log`,
   `[env]`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good

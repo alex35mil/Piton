@@ -3,7 +3,7 @@
 //! The tracker's server selects, sorts, and limits: each request is one round trip returning one page per list it asks
 //! for, never a full read. Read fresh on each request, with the credential the tracker's MCP registration names
 //! ([`credential`]), from the GitHub Project ([`github`]) or Linear team ([`linear`]) of the workspace's nearest
-//! `[tracker]`, as long as the workspace uses workflows.
+//! `[workflows.tracker]`, as long as the workspace uses workflows.
 //!
 //! The credential's value lives only for the request: it's never cached, stored, logged, or part of an error or reply.
 

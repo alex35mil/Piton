@@ -122,9 +122,9 @@ describe("workflow MCP publication binding", () => {
                 // Signing configures nothing: no workflow settings appear.
                 clearSettingsCache()
                 const settings = resolveSettings(h.context.cwd, "host")
-                assert.deepEqual(section(settings.branches), {})
-                assert.deepEqual(section(settings.tracker), { state: "off", reason: "absent" })
-                assert.deepEqual(section(settings.forge), { state: "off", reason: "absent" })
+                assert.deepEqual(section(settings["workflows.branches"]), {})
+                assert.deepEqual(section(settings["workflows.tracker"]), { state: "off", reason: "absent" })
+                assert.deepEqual(section(settings["workflows.forge"]), { state: "off", reason: "absent" })
                 assert.equal(h.prompts.length, 0)
             } finally {
                 await h.cleanup()

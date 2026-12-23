@@ -609,7 +609,7 @@ describe("workflow integration configuration", () => {
             writeInvalidIntegrations(cwd, { tracker: { provider: "none", mcpServer: "github" }, forge: forgeConfig() })
             assert.throws(
                 () => loadIntegrationRoles(cwd),
-                /invalid .*\.piton\/config\.toml: line \d+, tracker\.mcp_server/,
+                /invalid .*\.piton\/config\.toml: line \d+, workflows\.tracker\.mcp_server/,
             )
             writeInvalidIntegrations(cwd, { tracker: { provider: "jira" } })
             assert.throws(() => loadIntegrationRoles(cwd), /tracker\.provider: unknown provider "jira"/)
@@ -780,7 +780,7 @@ describe("workflow integration configuration", () => {
             write(duplicateStatuses)
             assert.throws(
                 () => loadTracker(cwd),
-                /invalid .*\.piton\/config\.toml: line \d+, tracker\.statuses\.issues: /,
+                /invalid .*\.piton\/config\.toml: line \d+, workflows\.tracker\.statuses\.issues: /,
             )
 
             const missingProjectCanceled = linearConfig()
@@ -1804,7 +1804,7 @@ describe("workflow integration configuration", () => {
                 ...valid,
                 labels: kindLabels({ ...otherKinds, review: audit } as unknown as typeof kindLabelNames),
             })
-            assert.throws(() => loadTracker(cwd), /line \d+, tracker\.labels\.groups\.kind\.values: /)
+            assert.throws(() => loadTracker(cwd), /line \d+, workflows\.tracker\.labels\.groups\.kind\.values: /)
             write({ ...valid, fields: { ...valid.fields, type: { scope: "project", field: "Kind" } } })
             assert.throws(() => loadTracker(cwd), /tracker\.fields\.type: unknown field/)
             // The labels' old shape is an unknown key.

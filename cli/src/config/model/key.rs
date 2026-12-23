@@ -1,5 +1,5 @@
-//! Where in a file a value is: its key from the top of the file (`tracker.fields.status.values.in_progress`,
-//! `tracker.labels.retired[2]`), and what a check found wrong with it.
+//! Where in a file a value is: its key from the top of the file (`workflows.tracker.fields.status.values.in_progress`,
+//! `workflows.tracker.labels.retired[2]`), and what a check found wrong with it.
 
 use std::fmt;
 
@@ -100,8 +100,11 @@ mod tests {
 
     #[test]
     fn keys_display_as_dotted_keys() {
-        let key = Key::of(&["tracker", "labels"]).name("retired").index(2).name("name");
-        assert_eq!(key.to_string(), "tracker.labels.retired[2].name");
+        let key = Key::of(&["workflows", "tracker", "labels"])
+            .name("retired")
+            .index(2)
+            .name("name");
+        assert_eq!(key.to_string(), "workflows.tracker.labels.retired[2].name");
         assert_eq!(
             Key::of(&["sandbox", "filesystem", "~/.ssh"]).to_string(),
             "sandbox.filesystem.\"~/.ssh\""

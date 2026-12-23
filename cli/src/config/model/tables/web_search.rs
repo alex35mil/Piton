@@ -1,4 +1,4 @@
-//! `[web_search]`: the web-search extension's settings.
+//! `[tools.web_search]`: the web-search extension's settings.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,7 @@ pub struct WebSearchTable {
 impl TableValue for WebSearchTable {
     /// A secret: only in a `config.local.toml`.
     fn ruled_keys(&self) -> Vec<(&'static str, Rule)> {
-        present(Rule::LOCAL, &[("web_search.api_key", self.api_key.is_some())])
+        present(Rule::LOCAL, &[("tools.web_search.api_key", self.api_key.is_some())])
     }
 }
 

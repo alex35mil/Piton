@@ -1,4 +1,4 @@
-//! The forge's incoming pull requests, for the creation route's tracker step: open pull requests of the `[forge]`
+//! The forge's incoming pull requests, for the creation route's tracker step: open pull requests of the `[workflows.forge]`
 //! repository not authored by the user the credential belongs to, newest first, or those a search finds. Read with the
 //! forge's own MCP credential, as Neovim's queue reads them (a Linear tracker with a GitHub forge lists them too).
 

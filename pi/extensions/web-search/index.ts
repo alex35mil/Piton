@@ -6,12 +6,12 @@
  *
  * Auth: BRAVE_SEARCH_API_KEY from env var or settings.
  *
- * Settings: `[web_search]` of config.local.toml in piton's configuration chain (the global folder, parent folders, the
+ * Settings: `[tools.web_search]` of config.local.toml in piton's configuration chain (the global folder, parent folders, the
  * repository's .piton/), resolved by `piton config resolve`; the nearest api_key wins. It's a secret: a config.toml that
  * sets it is refused.
  *
  * Schema:
- *   [web_search]
+ *   [tools.web_search]
  *   api_key = "..."
  */
 
@@ -25,7 +25,7 @@ const EXTENSION = "web-search"
 /** The configured key, or why the configuration couldn't be read. */
 function configuredKey(cwd: string): { apiKey?: string } | { error: string } {
     try {
-        return { apiKey: section(resolveSettings(cwd).web_search).api_key }
+        return { apiKey: section(resolveSettings(cwd)["tools.web_search"]).api_key }
     } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) }
     }
@@ -68,7 +68,7 @@ export default async function (pi: ExtensionAPI) {
                     content: [
                         {
                             type: "text" as const,
-                            text: "Web search is not configured. Set BRAVE_SEARCH_API_KEY as an environment variable, or set api_key in [web_search] of Piton's config.local.toml.",
+                            text: "Web search is not configured. Set BRAVE_SEARCH_API_KEY as an environment variable, or set api_key in [tools.web_search] of Piton's config.local.toml.",
                         },
                     ],
                 }

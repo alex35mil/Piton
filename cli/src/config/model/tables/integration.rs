@@ -1,4 +1,4 @@
-//! What `[tracker]` and `[forge]` share: a table that turns its role off (`provider = "none"`) or configures one
+//! What `[workflows.tracker]` and `[workflows.forge]` share: a table that turns its role off (`provider = "none"`) or configures one
 //! provider, chosen by `provider`, and the checked values their schemas are built from.
 //!
 //! The nearest table replaces a farther one whole, so a repository can turn off a role a parent folder configures.
@@ -9,13 +9,13 @@ use std::{fmt, num::NonZeroU64};
 use serde::{Deserialize, Deserializer, Serialize};
 use toml::{Spanned, de::DeValue};
 
-use super::{ReadError, TableValue};
+use super::{ReadError, Table, TableValue};
 use crate::config::model::key::Issue;
 
-/// The providers of one role (`[tracker]` or `[forge]`), other than `none`: each reads its own table.
+/// The providers of one role (`[workflows.tracker]` or `[workflows.forge]`), other than `none`: each reads its own table.
 pub trait Providers: Sized + Serialize {
-    /// The table's name in the file.
-    const TABLE: &'static str;
+    /// The role's table.
+    const TABLE: Table;
     /// Every provider's name, for messages.
     const NAMES: &'static [&'static str];
     /// What the role is, for the schema.
@@ -26,7 +26,7 @@ pub trait Providers: Sized + Serialize {
     fn check(&self) -> Result<(), Issue>;
 }
 
-/// `[tracker]` or `[forge]`: off, or one provider's configuration.
+/// `[workflows.tracker]` or `[workflows.forge]`: off, or one provider's configuration.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum RoleTable<P> {
@@ -96,7 +96,7 @@ impl<'de, P: Providers> Deserialize<'de> for RoleTable<P> {
     fn deserialize<D: Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
         Err(serde::de::Error::custom(format!(
             "[{}] is read from a TOML document",
-            P::TABLE
+            P::TABLE.name()
         )))
     }
 }
@@ -220,7 +220,7 @@ described!(McpServerName, "McpServerName", {
 
 impl<P: Providers + schemars::JsonSchema> schemars::JsonSchema for RoleTable<P> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
-        format!("{}Table", P::TABLE).into()
+        format!("{:?}Table", P::TABLE).into()
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let off = generator.subschema_for::<Disabled>();

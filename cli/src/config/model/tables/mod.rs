@@ -45,7 +45,9 @@ pub use self::{
 };
 use crate::config::model::key::Issue;
 
-/// The tables of `config.toml`. Each is parsed on its own, so a broken `[tracker]` never stops permission checks.
+/// The parts of `config.toml`, each a table read on its own, so a broken `[workflows.tracker]` never stops permission
+/// checks. A part may sit inside another's table (`[workflows.tracker]` in `[workflows]`): the containing part is read
+/// without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Table {
     Sandbox,
@@ -80,16 +82,16 @@ impl Table {
         Table::Chats,
     ];
 
-    /// The table's name in the file.
+    /// The table's name in the file, dotted when it's inside another (`workflows.tracker`).
     pub fn name(self) -> &'static str {
         match self {
             Table::Sandbox => "sandbox",
             Table::Workers => "workers",
             Table::Tools => "tools",
-            Table::Branches => "branches",
-            Table::Tracker => "tracker",
-            Table::Forge => "forge",
-            Table::WebSearch => "web_search",
+            Table::Branches => "workflows.branches",
+            Table::Tracker => "workflows.tracker",
+            Table::Forge => "workflows.forge",
+            Table::WebSearch => "tools.web_search",
             Table::Trust => "trust",
             Table::Rules => "rules",
             Table::Workflows => "workflows",
@@ -99,9 +101,30 @@ impl Table {
         }
     }
 
-    /// The table named `key`.
-    pub fn of(key: &str) -> Option<Table> {
-        Table::ALL.into_iter().find(|table| table.name() == key)
+    /// Where the table is in the file: each table's name from the top down.
+    pub fn path(self) -> Vec<&'static str> {
+        self.name().split('.').collect()
+    }
+
+    /// The table named `name`, as [`Self::name`] writes it.
+    pub fn of(name: &str) -> Option<Table> {
+        Table::ALL.into_iter().find(|table| table.name() == name)
+    }
+
+    /// The table that holds `key`: the deepest one the key is in; `None` for a key of no table.
+    pub fn of_key(key: &crate::config::KeyPath) -> Option<Table> {
+        Table::ALL
+            .into_iter()
+            .filter(|table| starts_with(key.parts(), &table.path()))
+            .max_by_key(|table| table.path().len())
+    }
+
+    /// The tables inside this one, each a part of its own.
+    pub fn inside(self) -> impl Iterator<Item = Table> {
+        let path = self.path();
+        Table::ALL
+            .into_iter()
+            .filter(move |table| *table != self && starts_with(&table.path(), &path))
     }
 
     /// Where the whole table may be set, checked before its contents are read: a table in the wrong file is refused
@@ -144,6 +167,11 @@ impl Table {
     }
 }
 
+/// Whether `path` is `start` or below it.
+fn starts_with(path: &[impl AsRef<str>], start: &[&str]) -> bool {
+    path.len() >= start.len() && path.iter().zip(start).all(|(part, name)| part.as_ref() == *name)
+}
+
 /// What changing a table can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
@@ -156,16 +184,28 @@ pub enum Reach {
 /// Every key with its own placement rule, as the schema shows it. The tables' [`TableValue::ruled_keys`] report the
 /// keys a file sets; a test checks each is listed here. `sessions.defaults.runtime` is ruled only when it's `"host"`.
 pub const RULED_KEYS: [(&str, Rule); 4] = [
-    ("branches.username", Rule::USERS_OWN),
+    ("workflows.branches.username", Rule::USERS_OWN),
     ("trust.reconfirm", Rule::USERS_OWN),
-    ("web_search.api_key", Rule::LOCAL),
+    ("tools.web_search.api_key", Rule::LOCAL),
     ("sessions.defaults.runtime", Rule::USERS_OWN),
 ];
 
-impl Table {
-    /// The tables of a key's first part; `None` for a name that isn't a table.
-    pub fn of_key(key: &crate::config::KeyPath) -> Option<Table> {
-        key.parts().first().and_then(|name| Table::of(name))
+impl Reach {
+    /// What changing `key` can do: its table's reach, or the widest of the tables inside when the key holds whole tables
+    /// (`workflows = { … }`). A key of no table counts as reaching agents: the write refuses it anyway.
+    pub fn of_key(key: &crate::config::KeyPath) -> Reach {
+        let Some(table) = Table::of_key(key) else {
+            return Reach::Agent;
+        };
+        let whole = key.parts().len() == table.path().len();
+        let inside = table.inside().filter(|_| whole).map(Table::reach);
+        match std::iter::once(table.reach())
+            .chain(inside)
+            .any(|reach| reach == Reach::Agent)
+        {
+            true => Reach::Agent,
+            false => Reach::Neutral,
+        }
     }
 }
 
@@ -186,10 +226,10 @@ pub enum Files {
     /// Either file, at every level.
     Either,
     /// `config.local.toml` only, at every level, the global tier included: a secret, kept out of any file that might
-    /// be shared or synced (`web_search.api_key`).
+    /// be shared or synced (`tools.web_search.api_key`).
     Local,
     /// Any file but a repository's committed `config.toml`: a value only the user may choose for themselves, which
-    /// needn't be secret (`branches.username`, `trust.reconfirm`).
+    /// needn't be secret (`workflows.branches.username`, `trust.reconfirm`).
     UsersOwn,
 }
 
@@ -323,12 +363,12 @@ mod tests {
     /// Every key a table rules, set in a file, is listed in [`RULED_KEYS`] with the same rule, so the schema shows it.
     #[test]
     fn ruled_keys_are_listed() {
-        let file = "[branches]\nusername = \"a\"\n[trust]\nreconfirm = \"never\"\n[web_search]\napi_key = \"k\"\n\
+        let file = "[workflows.branches]\nusername = \"a\"\n[trust]\nreconfirm = \"never\"\n[tools.web_search]\napi_key = \"k\"\n\
                     [sessions.defaults]\nruntime = \"host\"\n";
         let doc: toml::Table = toml::from_str(file).unwrap();
         let mut ruled = Vec::new();
         ruled.extend(
-            doc["branches"]
+            doc["workflows"]["branches"]
                 .clone()
                 .try_into::<BranchesTable>()
                 .unwrap()
@@ -336,7 +376,7 @@ mod tests {
         );
         ruled.extend(doc["trust"].clone().try_into::<TrustTable>().unwrap().ruled_keys());
         ruled.extend(
-            doc["web_search"]
+            doc["tools"]["web_search"]
                 .clone()
                 .try_into::<WebSearchTable>()
                 .unwrap()
@@ -360,6 +400,36 @@ mod tests {
             .filter(|t| t.reach() == Reach::Neutral)
             .map(Table::name)
             .collect();
-        assert_eq!(neutral, ["branches", "web_search", "rules", "workflows", "chats"]);
+        assert_eq!(
+            neutral,
+            ["workflows.branches", "tools.web_search", "rules", "workflows", "chats"]
+        );
+        // A key has the reach of the deepest table it's in; one that holds whole tables, the widest of theirs.
+        for (key, reach) in [
+            ("workflows.enabled", Reach::Neutral),
+            ("workflows.branches.format", Reach::Neutral),
+            ("tools.web_search.api_key", Reach::Neutral),
+            ("workflows.tracker.provider", Reach::Agent),
+            ("workflows.forge", Reach::Agent),
+            ("tools.permissions.allow", Reach::Agent),
+            ("workflows", Reach::Agent),
+            ("tools", Reach::Agent),
+            ("chats", Reach::Neutral),
+            ("nope.x", Reach::Agent),
+        ] {
+            let key = crate::config::KeyPath::parse(key).unwrap();
+            assert_eq!(Reach::of_key(&key), reach, "{key}");
+        }
+    }
+
+    #[test]
+    fn tables_inside_others() {
+        let inside = |table: Table| table.inside().map(Table::name).collect::<Vec<_>>();
+        assert_eq!(
+            inside(Table::Workflows),
+            ["workflows.branches", "workflows.tracker", "workflows.forge"]
+        );
+        assert_eq!(inside(Table::Tools), ["tools.web_search"]);
+        assert!(inside(Table::Tracker).is_empty() && inside(Table::Sandbox).is_empty());
     }
 }

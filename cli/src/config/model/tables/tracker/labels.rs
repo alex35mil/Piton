@@ -1,5 +1,5 @@
-//! `tracker.labels`: the label groups workflows manage, and the labels outside them the user keeps or has retired.
-//! Linear's Phase label groups (`tracker.phase`) are managed labels too, so their names are checked here with the
+//! `workflows.tracker.labels`: the label groups workflows manage, and the labels outside them the user keeps or has retired.
+//! Linear's Phase label groups (`workflows.tracker.phase`) are managed labels too, so their names are checked here with the
 //! groups'.
 //!
 //! Workflows apply labels by name, so every managed name must be unique where an item sees it (case-insensitive): the
@@ -480,7 +480,7 @@ fn check_lists<'a, E>(
     Ok(())
 }
 
-/// `tracker.labels` of a GitHub tracker.
+/// `workflows.tracker.labels` of a GitHub tracker.
 pub fn check_github(labels: Option<&GitHubLabels>, at: &Key) -> Result<(), Issue> {
     let Some(labels) = labels else {
         return Ok(());
@@ -511,7 +511,7 @@ pub fn check_github(labels: Option<&GitHubLabels>, at: &Key) -> Result<(), Issue
     )
 }
 
-/// `tracker.labels` and `tracker.phase` of a Linear tracker; `at` is `tracker`.
+/// `workflows.tracker.labels` and `workflows.tracker.phase` of a Linear tracker; `at` is `tracker`.
 pub fn check_linear(labels: Option<&LinearLabels>, phase: Option<&LinearPhase>, at: &Key) -> Result<(), Issue> {
     let groups_at = at.name("labels").name("groups");
     let groups: Vec<(&LabelKey, &LinearLabelGroup)> = labels

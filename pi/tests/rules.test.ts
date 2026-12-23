@@ -237,7 +237,7 @@ describe("native rules model delivery", () => {
                 extensions: [...extensions, registerPitonContext, registerIntegrations],
                 setup(root) {
                     setup(root)
-                    // On needs no [tracker] or [forge]: the switch alone decides.
+                    // On needs no [workflows.tracker] or [workflows.forge]: the switch alone decides.
                     if (workflows === "off") writeConfig(root, { "workflows.enabled": false })
                     // A workflows key that isn't a table fails only that part (top-level, before any table).
                     if (workflows === "unreadable") {

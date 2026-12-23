@@ -375,7 +375,7 @@ const tests = {
         // `config_set` from a process pi started (`piton mcp`): keys, never text. The daemon plans the file's new text
         // and asks with the write dialog; approved, it writes it; rejected, nothing changes. A bash call can't send it.
         const config = join(ctx.ws, ".piton", "config.toml");
-        writeFileSync(config, "# kept\n[branches]\nformat = \"identifier-title\"\n");
+        writeFileSync(config, "# kept\n[workflows.branches]\nformat = \"identifier-title\"\n");
         const configSet = (changes) =>
             agentRequest(childRelay, token, { type: "config_set", level: "repository", changes });
         const approvedSet = configSet({ "chats.project.stamps": false });
@@ -384,7 +384,7 @@ const tests = {
         const setTitle = JSON.parse(setDialog.title);
         assert.equal(setTitle.toolInput.path, realpathSync(config));
         assert.match(setTitle.toolInput.content, /^# kept\n[\s\S]*stamps = false/);
-        assert.equal(setTitle.current, "# kept\n[branches]\nformat = \"identifier-title\"\n");
+        assert.equal(setTitle.current, "# kept\n[workflows.branches]\nformat = \"identifier-title\"\n");
         await c.req("session.answer", { session: key, request_id: setDialog.id, answer: { value: "Accept" } });
         assert.deepEqual(await approvedSet, { outcome: "approved", path: realpathSync(config), edited_by_user: false });
         assert.match(readFileSync(config, "utf8"), /stamps = false/);
@@ -394,7 +394,7 @@ const tests = {
         assert.equal((await rejectedSet).outcome, "rejected");
         assert.match(readFileSync(config, "utf8"), /stamps = false/, "rejected: nothing written");
         assert.equal((await configSet({ "chats.project.stamps": false })).outcome, "unchanged");
-        const invalidSet = await configSet({ "branches.format": "nope" });
+        const invalidSet = await configSet({ "workflows.branches.format": "nope" });
         assert.equal(invalidSet.outcome, "refused");
         assert.equal(c.model(key).state.dialogs.length, 0, "an invalid or empty change asks nothing");
 
@@ -417,7 +417,7 @@ const tests = {
         const status = '{ backlog = "Backlog", todo = "Todo", in_progress = "In Progress", in_review = "In Review", done = "Done", canceled = "Canceled" }';
         writeFileSync(
             config,
-            `[tracker]\nprovider = "linear"\nmcp_server = "linear"\nteam = "ENG"\nstatuses = { issues = ${status}, projects = ${status} }\n`,
+            `[workflows.tracker]\nprovider = "linear"\nmcp_server = "linear"\nteam = "ENG"\nstatuses = { issues = ${status}, projects = ${status} }\n`,
         );
         // The user's own file: a committed `mcp.json` would need the repository's trust first.
         writeFileSync(

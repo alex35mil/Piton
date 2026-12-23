@@ -11,7 +11,7 @@ The map of workflow directories, what each file means, and how it's kept out of 
 ## Names and branches
 
 - An entity's directory is `<reference>-<slug>`: `12-<slug>`, `ENG-12-<slug>`, or `<YYYYMMDD>-<slug>` for a Linear Epic or a local Task.
-- Code renders the one configured `branches.format` for every branch. Formats starting with `username` read the username from `.piton/config.local.toml` or the global `config.local.toml`; never infer it. Linear's `tracker` format uses the issue's exact `gitBranchName` for a Task. When configuring formats, read [setup](./setup.md#project-configuration).
+- Code renders the one configured `workflows.branches.format` for every branch. Formats starting with `username` read the username from `.piton/config.local.toml` or the global `config.local.toml`; never infer it. Linear's `tracker` format uses the issue's exact `gitBranchName` for a Task. When configuring formats, read [setup](./setup.md#project-configuration).
 - An Epic and a standalone Task start from the repository default branch; a planned Task from its parent's [child base](./plan-tasks.md#branch-relation). Never invent or rewrite a branch name or base.
 
 ## Project

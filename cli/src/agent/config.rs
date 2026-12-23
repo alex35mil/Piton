@@ -191,7 +191,7 @@ mod tests {
         std::fs::create_dir_all(repo.join(".piton")).unwrap();
         std::fs::write(
             repo.join(".piton/config.toml"),
-            "# mine\n[branches]\nformat = \"identifier-title\"\n",
+            "# mine\n[workflows.branches]\nformat = \"identifier-title\"\n",
         )
         .unwrap();
         let facts = facts(&home, &repo);
@@ -225,7 +225,10 @@ mod tests {
         let refused = plan(
             &facts,
             home.clone(),
-            request(ConfigLevel::Repository, serde_json::json!({"branches.format": "nope"})),
+            request(
+                ConfigLevel::Repository,
+                serde_json::json!({"workflows.branches.format": "nope"}),
+            ),
         );
         assert!(refused.is_err());
 
@@ -234,7 +237,7 @@ mod tests {
             home.clone(),
             request(
                 ConfigLevel::Repository,
-                serde_json::json!({"branches.format": "identifier-title"}),
+                serde_json::json!({"workflows.branches.format": "identifier-title"}),
             ),
         )
         .unwrap();

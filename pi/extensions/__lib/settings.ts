@@ -76,7 +76,7 @@ export interface ResolvedPermissionSource {
 
 /**
  * One part of the configuration: its merged value, or why its files can't be used.
- * Each consumer fails only on the parts it reads, so a broken `[tracker]` never stops permission checks.
+ * Each consumer fails only on the parts it reads, so a broken `[workflows.tracker]` never stops permission checks.
  */
 export type Section<T> = { ok: T } | { error: { message: string } }
 
@@ -91,10 +91,10 @@ const PARTS = [
     "tools",
     "mcp",
     "mcp_global",
-    "web_search",
-    "branches",
-    "tracker",
-    "forge",
+    "tools.web_search",
+    "workflows.branches",
+    "workflows.tracker",
+    "workflows.forge",
     "policies",
     "role_instructions",
     "instructions",
@@ -122,7 +122,7 @@ export interface FileValue<T> {
 }
 
 /**
- * An integration role (`[tracker]` or `[forge]`) as the nearest table sets it: on, with its file and its configuration,
+ * An integration role (`[workflows.tracker]` or `[workflows.forge]`) as the nearest table sets it: on, with its file and its configuration,
  * validated by piton (keys as the file has them); or off, because no level has the table, or because the nearest one
  * says `provider = "none"`.
  */
@@ -148,12 +148,12 @@ export interface ResolvedSettings {
     mcp: Section<ResolvedMcp>
     /** The global tier's servers alone: what pi loads in a project it doesn't trust. */
     mcp_global: Section<ResolvedMcp>
-    web_search: Section<{ api_key?: string }>
-    branches: Section<ResolvedBranches>
-    /** The tracker: the nearest `[tracker]`, whole. */
-    tracker: Section<ResolvedRole>
-    /** The forge: the nearest `[forge]`, whole. */
-    forge: Section<ResolvedRole>
+    "tools.web_search": Section<{ api_key?: string }>
+    "workflows.branches": Section<ResolvedBranches>
+    /** The tracker: the nearest `[workflows.tracker]`, whole. */
+    "workflows.tracker": Section<ResolvedRole>
+    /** The forge: the nearest `[workflows.forge]`, whole. */
+    "workflows.forge": Section<ResolvedRole>
     /** Every `POLICIES[.local].md`, farthest first, a level's shared file before its local one. */
     policies: Section<FileValue<string>[]>
     /** Each chat role's own instructions from the user. */
@@ -330,8 +330,11 @@ export function plannedConfigEdit(
  * file: `piton config validate`. Returns the value as the file would hold it; throws piton's message, which names the
  * key at fault. What setup checks before changing anything at a provider, so the rules have one implementation.
  */
-export function validateTable(table: "tracker" | "forge", value: unknown): unknown {
-    const output = runPiton(["config", "validate", table, JSON.stringify(value)], "piton config validate") as {
+export function validateTable(role: "tracker" | "forge", value: unknown): unknown {
+    const output = runPiton(
+        ["config", "validate", `workflows.${role}`, JSON.stringify(value)],
+        "piton config validate",
+    ) as {
         ok?: unknown
     }
     if (!("ok" in output)) throw new Error("piton config validate printed an unexpected result")

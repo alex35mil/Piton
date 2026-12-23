@@ -147,10 +147,10 @@ your comments and order, writing through a symlink into a dotfiles repository, a
 when you check Local. A list they write goes one item per line once it has two items, and its items keep their
 comments. The whole layout, including repository and parent-folder levels and where each key may be set,
 is in "Configuration and state" in [design.md](design.md); `piton config check` validates a workspace's configuration
-(`[tracker]` and `[forge]` included) and the host and client files, naming each error's line and key, lists the files
+(`[workflows.tracker]` and `[workflows.forge]` included) and the host and client files, naming each error's line and key, lists the files
 it reads, and warns about a path under another user's home or a secret in a file Git tracks; `piton config set KEY
 VALUE [--global | --scope host|client] [--local]` changes one key the same way the apps do; `piton config validate
-TABLE VALUE` checks one table's JSON value (`piton config validate forge '{"provider": "none"}'`) without a file.
+TABLE VALUE` checks one table's JSON value (`piton config validate workflows.forge '{"provider": "none"}'`) without a file.
 
 An MCP server's `"auth": { "provider": "<name>" }` sends that provider's stored credential to the server's URL.
 Set it only in `~/.config/piton/mcp.json` or `~/.config/piton/mcp.local.json`. Piton rejects it in parent-folder
@@ -513,7 +513,7 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   enabled = false           # no workflow commands, skills, tools, rule, or Project Policies
   ```
 
-  It doesn't depend on `[tracker]` or `[forge]`: with workflows on and neither set, `/project-setup` is how a project
+  It doesn't depend on `[workflows.tracker]` or `[workflows.forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
   `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
@@ -523,7 +523,7 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
 
 ### Tracker issues in the apps
 
-With workflows on and a `[tracker]`, the apps' creation route lists the project's open issues (and Linear Projects)
+With workflows on and a `[workflows.tracker]`, the apps' creation route lists the project's open issues (and Linear Projects)
 that none of its workers is for yet, in two tabs (by Priority, and most recent) and a search, read by the daemon with
 the credential your sessions use there: the variable the tracker's MCP server names in its
 `Authorization: Bearer ${VAR}` header.
@@ -1636,9 +1636,9 @@ them on demand: nothing goes into a system prompt.
   client. `repository` is the session's own project; naming another is refused. While you decide, the server sends progress notifications, so the client doesn't time out. An approval
   waits as long as `approval_timeout` allows. If the call ends first, the review closes and nothing is written.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets `[mcp] writes =
-  "allow"`. Even then, `set` changes only `[chats]`, `[branches]`, `[workflows]`, `[rules]`, `[web_search]`, and the
-  client file. It refuses `[sandbox]`, `[tools]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[tracker]`,
-  `[forge]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
+  "allow"`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
+  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
+  `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 
 The server only reads and changes configuration. It can't start sessions or workers. Outside a session it never

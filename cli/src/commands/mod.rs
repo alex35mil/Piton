@@ -264,13 +264,13 @@ enum ConfigAction {
         global: bool,
     },
     /// Print one resolved part as JSON, by its name in `config resolve`: a table (sandbox, workers, tools,
-    /// branches, tracker, forge, web_search, trust, rules, workflows), mcp, mcp_global, policies, or instructions.
+    /// tools.web_search, trust, rules, workflows, workflows.tracker, …), mcp, mcp_global, policies, or instructions.
     Get {
         part: String,
         #[usage(long)]
         workspace: Option<PathBuf>,
     },
-    /// Set KEY (a TOML dotted key like `branches.format`; quote a part with dots or slashes:
+    /// Set KEY (a TOML dotted key like `workflows.branches.format`; quote a part with dots or slashes:
     /// `'sandbox.filesystem."~/.cache"'`) in the repository's `.piton/config.toml`, the global tier's with
     /// --global, or the global `config.host.toml` / `config.client.toml` with --scope host|client; the `.local` file of
     /// the pair with --local. VALUE is JSON (an object becomes a table); text that isn't JSON is a string. With
@@ -303,7 +303,7 @@ enum ConfigAction {
         #[usage(long)]
         workspace: Option<PathBuf>,
     },
-    /// Check VALUE (JSON, keys as the file has them) as TABLE of a `config.toml` (`tracker`, `forge`, ...), with the
+    /// Check VALUE (JSON, keys as the file has them) as TABLE of a `config.toml` (`workflows.tracker`, `sandbox`, ...), with the
     /// same schema and checks as a file but no placement rules, and print it as JSON. Setup checks a table this way
     /// before changing anything at a provider. An invalid value prints the error naming its key, with exit code 3.
     Validate { table: String, value: String },

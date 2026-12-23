@@ -284,7 +284,7 @@ describe("incoming PR identity and context", () => {
             if (forgeOnly.project.state !== "disabled") assert.fail("Expected no Project without a tracker")
             assert.match(forgeOnly.project.reason, /Skip Project intake/)
             assert.equal(forgeOnly.roles.forge.state, "enabled")
-            writeConfig(f.root, { forge: { provider: "none" } })
+            writeConfig(f.root, { "workflows.forge": { provider: "none" } })
             assert.throws(() => incomingPullRequestContext(f.root, "#12", mcpTools), /needs the forge/)
         } finally {
             f.close()

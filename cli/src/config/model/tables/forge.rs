@@ -1,15 +1,15 @@
-//! `[forge]`: where pull requests go. Off when missing, or with `provider = "none"`.
+//! `[workflows.forge]`: where pull requests go. Off when missing, or with `provider = "none"`.
 
 use serde::{Deserialize, Serialize};
 use toml::{Spanned, de::DeValue};
 
 use super::{
-    ReadError,
+    ReadError, Table,
     integration::{GitHubProvider, McpServerName, Providers, Repository, RoleTable, read_provider},
 };
 use crate::config::model::key::Issue;
 
-/// `[forge]` as written.
+/// `[workflows.forge]` as written.
 pub type ForgeTable = RoleTable<ForgeProvider>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
@@ -19,7 +19,7 @@ pub enum ForgeProvider {
 }
 
 impl Providers for ForgeProvider {
-    const TABLE: &'static str = "forge";
+    const TABLE: Table = Table::Forge;
     const NAMES: &'static [&'static str] = &["github"];
     const ROLE: &'static str = "Where the workflows' pull requests go.";
 

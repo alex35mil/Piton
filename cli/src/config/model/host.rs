@@ -61,9 +61,9 @@ pub struct HostFile {
 #[serde(deny_unknown_fields)]
 pub struct McpTable {
     /// `deny` (the default): outside a session the server only reads. `allow`: it may also change settings that don't
-    /// decide what an agent may do (`[chats]`, `[branches]`, `[workflows]`, `[rules]`, `[web_search]`, the client
-    /// file); never `[sandbox]`, `[tools]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[tracker]`, `[forge]`,
-    /// or this file.
+    /// decide what an agent may do (`[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, the client
+    /// file); never `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
+    /// `[workflows.tracker]`, `[workflows.forge]`, or this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writes: Option<McpWrites>,
 }
