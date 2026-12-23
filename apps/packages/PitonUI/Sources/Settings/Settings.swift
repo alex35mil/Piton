@@ -561,8 +561,6 @@ private struct HostAddressField: View {
         PitonTextField("my-mac.example.ts.net", text: $text, mono: true)
             .frame(maxWidth: maxWidth)
             #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
                 .keyboardType(.URL)
             #endif
     }
