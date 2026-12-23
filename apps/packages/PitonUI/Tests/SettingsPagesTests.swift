@@ -126,6 +126,24 @@
             #expect(places.without(title).subsections.isEmpty)
         }
 
+        /// Only another address, with a host in it, can be saved.
+        @Test func aHostAddressIsSavedOnceItChanges() {
+            func changes(_ host: String, _ port: Int) -> Bool {
+                HostAddressDraft(host: host, port: port).changes(host: "mac.ts.net", port: 7357)
+            }
+            #expect(!changes("mac.ts.net", 7357) && !changes(" mac.ts.net ", 7357) && !changes(" ", 7000))
+            #expect(changes("mac.ts.net", 7000) && changes("other.ts.net", 7357))
+        }
+
+        /// A widget's zones are whole subsections of its own, so a phone can move them to the widget's page.
+        @Test func aWidgetsZonesAreItsOwnSubsections() throws {
+            let places = SettingsPlaces(try #require(try store().daemon?.settings), section: .workspace)
+            #expect(places.subsections.compactMap(\.widget) == ["context", "limits"])
+            for subsection in places.subsections where subsection.widget != nil {
+                #expect(subsection.basic.map(\.title) == ["Warning", "Danger"])
+            }
+        }
+
         /// Pictures of the real pages, for a look by eye: written only when asked for.
         @Test(.enabled(if: ProcessInfo.processInfo.environment["PITON_SETTING_SHOTS"] != nil))
         func pictures() async throws {
@@ -146,9 +164,15 @@
                         connection: .mac(role: .host, hostAddress: "", change: {}))
                 }
             }
-            // Behind the Advanced fold.
             let verbs = try #require(store.daemon?.setting(.host, "workspace.runs.verbs.custom"))
             let pairs = PitonPage("Run Verbs") { PitonSection { SettingEditor(store: store, setting: verbs) } }
+            let limits = EditorRow<EmptyView>(
+                id: "limits", text: "Limits", description: "The account's 5-hour and weekly limits", name: .badge,
+                details: AnyView(WidgetSettings(store: store, section: .workspace, widget: .limits)), remove: {})
+            let command = try #require(store.daemon?.setting(.host, "pi.args"))
+            let commands = PitonPage("Pi") {
+                PitonSection("Command") { GenericSettingRow(store: store, setting: command) }
+            }
             let widget = EditorRow<EmptyView>(
                 id: "work", text: "Work", description: "The tracker item, its plan, and its pull requests",
                 name: .badge,
@@ -190,6 +214,40 @@
                 ("general-mac", AnyView(page(.general)), .regular, CGSize(width: 645, height: 520)),
                 ("workflows-mac", AnyView(page(.workflows)), .regular, CGSize(width: 645, height: 520)),
                 ("workflows-phone", AnyView(page(.workflows)), .compact, CGSize(width: 390, height: 600)),
+                (
+                    "limits-phone", AnyView(NavigationStack { EditorEntryPage(row: limits) }), .compact,
+                    CGSize(width: 390, height: 600)
+                ),
+                (
+                    "address-phone",
+                    AnyView(
+                        NavigationStack {
+                            HostAddressPage(host: .constant("alex-mac.tail1234.ts.net"), port: .constant(7357))
+                        }), .compact,
+                    CGSize(width: 390, height: 500)
+                ),
+                (
+                    "connection-phone",
+                    AnyView(
+                        NavigationStack {
+                            ConnectionSettings(
+                                store: store,
+                                place: .device(host: .constant("alex-mac.tail1234.ts.net"), port: .constant(7357)))
+                        }), .compact,
+                    CGSize(width: 390, height: 700)
+                ),
+                (
+                    "address-regular",
+                    AnyView(
+                        NavigationStack {
+                            PitonPage("Connection") {
+                                HostAddressSection(host: .constant("alex-mac.tail1234.ts.net"), port: .constant(7357))
+                            }
+                        }), .regular,
+                    CGSize(width: 645, height: 320)
+                ),
+                ("command-mac", AnyView(NavigationStack { commands }), .regular, CGSize(width: 645, height: 200)),
+                ("command-phone", AnyView(NavigationStack { commands }), .compact, CGSize(width: 390, height: 200)),
                 ("verbs-mac", AnyView(NavigationStack { pairs }), .regular, CGSize(width: 645, height: 300)),
                 (
                     "widget-phone", AnyView(NavigationStack { EditorEntryPage(row: widget) }), .compact,

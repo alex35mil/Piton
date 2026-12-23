@@ -83,7 +83,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(try resolve(inBox, "shift+command+t") == .unbound, "the direct lists have no default key")
     #expect(keymap.sequences(for: .changeModel, on: inBox).isEmpty)
     #expect(keymap.sequences(for: .changeThinking, on: inBox).isEmpty)
-    #expect(try resolve(inBox, "shift+command+a") == .action(.attachImages))
+    #expect(try resolve(inBox, "shift+command+u") == .action(.attachImages))
+    #expect(try resolve(inBox, "shift+command+a") == .action(.openAssistant), "the window's, from the box too")
     #expect(try resolve(conversation, "shift+command+m") != .action(.openModels), "not outside the box")
     #expect(KeymapContext.prompt.path == inBox)
 }

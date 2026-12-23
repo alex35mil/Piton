@@ -1,7 +1,7 @@
 {
   "type": "daemon",
   "state": {
-    "version": "0.1.0 (abc1234567)",
+    "version": "0.1.0 (abc1234)",
     "host_id": "0123456789abcdef0123456789abcdef",
     "keep_awake": true,
     "awake": true,
@@ -67,27 +67,23 @@
       {
         "key": "pi.args",
         "scope": "host",
-        "value": [
-          "-v",
-          "x",
-          "-v"
-        ],
+        "value": "-v --name 'two words'",
         "location": {
           "kind": "file",
           "placement": "shared"
         },
         "value_type": {
-          "kind": "text_list"
+          "kind": "command_line"
         },
         "applies": {
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
-          "subsection": "Projects",
+          "section": "pi",
+          "subsection": "Command",
           "advanced": false
         },
-        "title": "Folders"
+        "title": "Arguments"
       },
       {
         "key": "logging.default_level",
@@ -740,7 +736,7 @@
         "place": {
           "section": "workspace",
           "subsection": "Run Verbs",
-          "advanced": true
+          "advanced": false
         },
         "title": "Custom Verbs",
         "description": "Each pair is what a run shows while it works, then once it's done"
@@ -832,7 +828,8 @@
         "place": {
           "section": "workspace",
           "subsection": "Context Zones",
-          "advanced": false
+          "advanced": false,
+          "widget": "context"
         },
         "title": "Warning",
         "description": "The Context widget's bar turns yellow from this percent"
@@ -858,7 +855,8 @@
         "place": {
           "section": "workspace",
           "subsection": "Context Zones",
-          "advanced": false
+          "advanced": false,
+          "widget": "context"
         },
         "title": "Danger",
         "description": "The Context widget's bar turns red from this percent"
@@ -884,7 +882,8 @@
         "place": {
           "section": "workspace",
           "subsection": "Limits Zones",
-          "advanced": false
+          "advanced": false,
+          "widget": "limits"
         },
         "title": "Warning",
         "description": "The 5-hour and weekly limits bars turn yellow from this percent"
@@ -910,7 +909,8 @@
         "place": {
           "section": "workspace",
           "subsection": "Limits Zones",
-          "advanced": false
+          "advanced": false,
+          "widget": "limits"
         },
         "title": "Danger",
         "description": "The 5-hour and weekly limits bars turn red from this percent"
@@ -1136,6 +1136,22 @@
         ]
       },
       {
+        "section": "workers",
+        "group": "agents",
+        "group_title": "Agents",
+        "title": "Workers",
+        "subsections": [
+          {
+            "title": "Permissions",
+            "caption": "config.toml › [workers.permissions]"
+          },
+          {
+            "title": "Worker Clone",
+            "caption": "config.toml › [workers.clone]"
+          }
+        ]
+      },
+      {
         "section": "workflows",
         "group": "agents",
         "group_title": "Agents",
@@ -1172,22 +1188,6 @@
           {
             "title": "macOS Services",
             "caption": "config.toml › [sandbox.macos.services]"
-          }
-        ]
-      },
-      {
-        "section": "workers",
-        "group": "agents",
-        "group_title": "Agents",
-        "title": "Workers",
-        "subsections": [
-          {
-            "title": "Permissions",
-            "caption": "config.toml › [workers.permissions]"
-          },
-          {
-            "title": "Worker Clone",
-            "caption": "config.toml › [workers.clone]"
           }
         ]
       },

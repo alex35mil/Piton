@@ -274,6 +274,8 @@ struct SettingsPlaces {
         var basic: [Setting]
         var advanced: [Setting]
         var id: String { title }
+        /// The session widget the subsection is about, when it is: the daemon gives all its settings the same one.
+        var widget: String? { (basic + advanced).first?.place.widget }
     }
 
     let subsections: [Subsection]
@@ -439,16 +441,20 @@ public struct ConnectionSettings: View {
     }
 }
 
-/// A device's host address: where it reaches the daemon over the tailnet. Saved with Connect (or Save), so a half-typed
-/// address never replaces the one in use. On a compact page the address and port are edited on pages of their own; the
-/// draft stays here, so coming back keeps it.
+/// A device's host address: where it reaches the daemon over the tailnet. The address and port are saved together, with
+/// Connect (or Save), so a half-typed address never replaces the one in use. A compact page shows the one in use, and
+/// opens a page to change it.
 struct HostAddressSection: View {
     @Binding var host: String
     @Binding var port: Int
-    @State private var draftHost = ""
-    @State private var draftPort = 7357
-    /// The draft starts from the saved address once: the page appears again each time one it pushed is closed.
-    @State private var loaded = false
+    @State private var draft: HostAddressDraft
+    @Environment(\.settingRowLayout) private var layout
+
+    init(host: Binding<String>, port: Binding<Int>) {
+        _host = host
+        _port = port
+        _draft = State(initialValue: HostAddressDraft(host: host.wrappedValue, port: port.wrappedValue))
+    }
 
     var body: some View {
         PitonSection(
@@ -456,33 +462,87 @@ struct HostAddressSection: View {
             description:
                 "Your Mac's MagicDNS name or 100.x address. Piton on the Mac accepts only devices on your Tailscale account."
         ) {
-            PitonSettingRow(
-                "Address",
-                trailing: .wide(
-                    HostAddressField(text: $draftHost), value: .text(trimmed.isEmpty ? "Not set" : trimmed)))
-            PitonSettingRow(
-                "Port",
-                trailing: .wide(
-                    PitonStepper("Port", value: $draftPort, in: 1...65535, live: true), value: .text("\(draftPort)")))
-            PitonSettingRow(
-                host.isEmpty ? "Connect" : "Save",
-                trailing: .control(
-                    Button(host.isEmpty ? "Connect" : "Save") {
-                        host = trimmed
-                        port = draftPort
-                    }
-                    .buttonStyle(PitonButton(.filled, size: .s))
-                    .disabled(trimmed.isEmpty || (trimmed == host && draftPort == port))))
-        }
-        .onAppear {
-            guard !loaded else { return }
-            loaded = true
-            draftHost = host
-            draftPort = port
+            switch layout {
+            case .regular:
+                PitonSettingRow(
+                    "Address",
+                    trailing: .wide(HostAddressField(text: $draft.host), value: .text(draft.trimmedHost)))
+                PitonSettingRow(
+                    "Port", trailing: .wide(HostPortStepper(port: $draft.port), value: .text("\(draft.port)")))
+                HostAddressSave(host: $host, port: $port, draft: draft, done: {})
+            case .compact:
+                PitonSettingRow(
+                    "Address",
+                    trailing: .page(host.isEmpty ? "Not Set" : "\(host):\(port)") {
+                        AnyView(HostAddressPage(host: $host, port: $port))
+                    })
+            }
         }
     }
+}
 
-    private var trimmed: String { draftHost.trimmingCharacters(in: .whitespaces) }
+/// An address being edited, apart from the one in use.
+struct HostAddressDraft {
+    var host: String
+    var port: Int
+
+    var trimmedHost: String { host.trimmingCharacters(in: .whitespaces) }
+
+    /// Whether it's an address other than the one in use.
+    func changes(host: String, port: Int) -> Bool {
+        !trimmedHost.isEmpty && (trimmedHost != host || self.port != port)
+    }
+}
+
+/// The host address on a compact page of its own: both fields, saved together; going back drops what wasn't saved.
+struct HostAddressPage: View {
+    @Binding var host: String
+    @Binding var port: Int
+    @State private var draft: HostAddressDraft
+    @Environment(\.dismiss) private var dismiss
+
+    init(host: Binding<String>, port: Binding<Int>) {
+        _host = host
+        _port = port
+        _draft = State(initialValue: HostAddressDraft(host: host.wrappedValue, port: port.wrappedValue))
+    }
+
+    var body: some View {
+        PitonPage("Host Address") {
+            Group {
+                PitonSection("Address") { HostAddressField(text: $draft.host).settingRowFrame() }
+                PitonSection("Port") { HostPortStepper(port: $draft.port).settingRowFrame() }
+            }
+            .environment(\.settingControlPlace, .page)
+            PitonSection { HostAddressSave(host: $host, port: $port, draft: draft, done: { dismiss() }) }
+        }
+    }
+}
+
+/// Puts the draft in use: Connect for a device's first address, else Save, once there's a change to save.
+private struct HostAddressSave: View {
+    @Binding var host: String
+    @Binding var port: Int
+    let draft: HostAddressDraft
+    let done: () -> Void
+
+    var body: some View {
+        PitonSettingRow(
+            host.isEmpty ? "Connect" : "Save",
+            trailing: .action(.accent) {
+                host = draft.trimmedHost
+                port = draft.port
+                done()
+            }
+        )
+        .disabled(!draft.changes(host: host, port: port))
+    }
+}
+
+private struct HostPortStepper: View {
+    @Binding var port: Int
+
+    var body: some View { PitonStepper("Port", value: $port, in: 1...65535, live: true) }
 }
 
 /// The host address's field: as wide as an address on a row, the page's width on its own page.
@@ -501,8 +561,6 @@ private struct HostAddressField: View {
         PitonTextField("my-mac.example.ts.net", text: $text, mono: true)
             .frame(maxWidth: maxWidth)
             #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
                 .keyboardType(.URL)
             #endif
     }

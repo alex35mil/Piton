@@ -53,7 +53,7 @@ fn build_id() {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    let build = match git(&["rev-parse", "--short=10", "HEAD"]) {
+    let build = match git(&["rev-parse", "--short=7", "HEAD"]) {
         Some(sha) => {
             // Untracked files don't change the binary; tracked changes do.
             let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());

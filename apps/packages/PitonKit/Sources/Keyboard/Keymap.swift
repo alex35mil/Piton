@@ -435,7 +435,7 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
-            (KeySequence(KeyChord(.j, [.shift, .command])), .action(.openAssistant)),
+            (KeySequence(KeyChord(.a, [.shift, .command])), .action(.openAssistant)),
             // Workstream Chat has no key: the Assistant binds one for the user when asked.
             (KeySequence(KeyChord(.p, [.shift, .command])), .action(.openProjectChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
@@ -471,7 +471,7 @@ public struct Keymap: Sendable, Hashable {
                 // The model control's overview; its direct lists (`change_model`, `change_thinking`) have no key.
                 (KeySequence(KeyChord(.m, [.shift, .command])), .action(.openModels)),
                 (KeySequence(KeyChord(.g, [.shift, .command])), .action(.openGates)),
-                (KeySequence(KeyChord(.a, [.shift, .command])), .action(.attachImages)),
+                (KeySequence(KeyChord(.u, [.shift, .command])), .action(.attachImages)),
                 (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
                 (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),

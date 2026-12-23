@@ -88,8 +88,8 @@ struct EditorChoicePage: View {
 }
 
 /// One entry's page: its name as a field when it may be renamed (a pair as two, saved together; else it's only the page's
-/// title), its notes, each select's options as a list, its control, its scope, and Remove. Renaming, moving, or removing it goes back
-/// to the list: it's another entry then, or none.
+/// title), its notes, each select's options as a list, its control, its own settings (`details`), its scope, and Remove.
+/// Renaming, moving, or removing it goes back to the list: it's another entry then, or none.
 struct EditorEntryPage<Scope: View>: View {
     let row: EditorRow<Scope>
     @State private var text = ""
@@ -136,6 +136,7 @@ struct EditorEntryPage<Scope: View>: View {
                         .settingRowFrame()
                 }
             }
+            if let details = row.details { details }
             if let sections = row.scope?.sections { sections() }
             PitonSection {
                 PitonSettingRow(

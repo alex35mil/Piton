@@ -181,8 +181,8 @@ timeout = "10m"           # an approval (a blocked command, a held connection, a
                           # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
 [pi]
-command = ["pi"]
-args = []                 # added after `--mode rpc`
+command = ["pi"]          # and arguments for its every run: sessions, and one-off runs such as writing a title
+args = []                 # added only for sessions, after `--mode rpc`
 # package = "~/Projects/piton/pi"  # the pi package; unset: the copy bundled with Piton (below)
 
 [pi.stop]
@@ -332,7 +332,7 @@ defaults:
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
   `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘J: the Assistant, floating),
+  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
   `switch_session` (⌘T), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
@@ -357,7 +357,7 @@ defaults:
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
-  model control straight in Main's model or thinking list), `attach_images` (⇧⌘A), `select_images` (⇧⌘I),
+  model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
   works), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and

@@ -2,11 +2,13 @@ import SwiftUI
 
 #if os(macOS)
     import AppKit
+#else
+    import UIKit
 #endif
 
 /// Piton's text field: the theme's field surface and shape, with a focus ring while it has focus. `axis: .vertical`
 /// grows with its text (`lines` bounds it), then scrolls (`scrollsOverflow`). Monospaced with `mono`, for patterns and
-/// commands. With `focusOnAppear`, it takes keyboard focus when it appears (a dialog's only field).
+/// commands, which are taken exactly as typed (`typedExactly`). With `focusOnAppear`, it takes keyboard focus when it appears (a dialog's only field).
 struct PitonTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -35,6 +37,7 @@ struct PitonTextField: View {
             .textFieldStyle(.plain)
             .foregroundStyle(theme.text)
             .focused($focused)
+            .typedExactly(mono)
             .drawnPlaceholder(placeholder, shown: text.isEmpty, lines: lines.upperBound)
             .font(mono ? theme.typography.data(.callout) : theme.typography.content())
             .scrollsOverflow(axis == .vertical)
@@ -102,6 +105,21 @@ private struct DrawnPlaceholder: ViewModifier {
 extension View {
     fileprivate func drawnPlaceholder(_ placeholder: String, shown: Bool, lines: Int = 1) -> some View {
         modifier(DrawnPlaceholder(placeholder: placeholder, shown: shown, lines: lines))
+    }
+
+    /// A field whose text means something to a program (a command, a path): on iOS the keyboard changes nothing in it, no
+    /// capitals, corrections, or curly quotes and long dashes for the ones typed. The Mac's fields don't.
+    @ViewBuilder
+    fileprivate func typedExactly(_ active: Bool) -> some View {
+        #if os(macOS)
+            self
+        #else
+            if active {
+                textInputAutocapitalization(.never).autocorrectionDisabled().background(PlainPunctuation())
+            } else {
+                self
+            }
+        #endif
     }
 
     /// The field surface: the field's background and shape, its border, and the focus ring while `focused`.
@@ -233,3 +251,63 @@ private struct FieldSurface: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+    /// Turns smart quotes, dashes, and spacing off in the field it's behind: SwiftUI has no modifier for them. It finds the
+    /// field's own view, the text input nearest in the views around it that covers it.
+    struct PlainPunctuation: UIViewRepresentable {
+        func makeUIView(context: Context) -> FinderView { FinderView() }
+        func updateUIView(_ view: FinderView, context: Context) { view.setNeedsLayout() }
+
+        final class FinderView: UIView {
+            override init(frame: CGRect) {
+                super.init(frame: frame)
+                isUserInteractionEnabled = false
+            }
+
+            @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                setNeedsLayout()
+            }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                guard window != nil else { return }
+                var ancestor = superview
+                while let view = ancestor {
+                    if let field = field(in: view) { return plain(field) }
+                    ancestor = view.superview
+                }
+            }
+
+            private func field(in view: UIView) -> UIView? {
+                switch view {
+                case is UITextField, is UITextView:
+                    let center = CGPoint(x: bounds.midX, y: bounds.midY)
+                    return view.bounds.contains(convert(center, to: view)) ? view : nil
+                default:
+                    for child in view.subviews {
+                        if let found = field(in: child) { return found }
+                    }
+                    return nil
+                }
+            }
+
+            private func plain(_ field: UIView) {
+                switch field {
+                case let field as UITextField:
+                    field.smartQuotesType = .no
+                    field.smartDashesType = .no
+                    field.smartInsertDeleteType = .no
+                case let field as UITextView:
+                    field.smartQuotesType = .no
+                    field.smartDashesType = .no
+                    field.smartInsertDeleteType = .no
+                default: break
+                }
+            }
+        }
+    }
+#endif

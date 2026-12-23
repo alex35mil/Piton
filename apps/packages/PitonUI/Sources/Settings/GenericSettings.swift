@@ -30,14 +30,45 @@ struct GenericSettings<Content: View>: View {
     }
 }
 
-/// The subsections of `places`, each a section of setting rows under its title and caption.
+/// The subsections of `places`, each a section of setting rows under its title and caption. On a compact page, one that
+/// is a session widget's is on that widget's page instead (`WidgetSettings`).
 struct GenericSubsections: View {
     let store: Store
     let section: SettingsSection
     let places: SettingsPlaces
+    @Environment(\.settingRowLayout) private var layout
 
     var body: some View {
-        ForEach(places.subsections) { subsection in
+        switch layout {
+        case .regular: SubsectionList(store: store, section: section, subsections: places.subsections)
+        case .compact:
+            SubsectionList(
+                store: store, section: section, subsections: places.subsections.filter { $0.widget == nil })
+        }
+    }
+}
+
+/// A session widget's own settings, on its page: the subsections the daemon says are its.
+struct WidgetSettings: View {
+    let store: Store
+    let section: SettingsSection
+    let widget: SessionWidget
+
+    var body: some View {
+        SubsectionList(
+            store: store, section: section,
+            subsections: SettingsPlaces(store.daemon?.settings ?? [], section: section).subsections
+                .filter { $0.widget == widget.rawValue })
+    }
+}
+
+private struct SubsectionList: View {
+    let store: Store
+    let section: SettingsSection
+    let subsections: [SettingsPlaces.Subsection]
+
+    var body: some View {
+        ForEach(subsections) { subsection in
             PitonSection(subsection.title, caption: settingsCaption(section, subsection.title, store)) {
                 ForEach(subsection.basic) { GenericSettingRow(store: store, setting: $0) }
             } advanced: {
@@ -79,7 +110,7 @@ struct GenericSettingRow: View {
                     setting.title, value: Binding(get: value, set: { save($0.json(word: word)) }),
                     amount: amount, start: start, numberTitle: numberTitle, wordTitle: word.title),
                 resetTitle: "Reset to Default")
-        case .text, .duration:
+        case .text, .commandLine, .duration:
             let text = setting.valueType.text(setting.value)
             PitonSettingRow(
                 setting, store: store,

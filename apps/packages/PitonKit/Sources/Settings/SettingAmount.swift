@@ -88,7 +88,8 @@ extension SettingValueType {
         case .integer(let min, let max, let step, let unit):
             SettingAmount(min: Double(min), max: Double(max), step: Double(step), unit: unit, whole: true)
         case .integerOrWord(let amount, _, _, _): amount
-        case .bool, .text, .textList, .duration, .choice, .choiceList, .map, .models, .modelProfiles, .textPairs,
+        case .bool, .text, .commandLine, .textList, .duration, .choice, .choiceList, .map, .models, .modelProfiles,
+            .textPairs,
             .sessionWidgets, .token:
             nil
         }

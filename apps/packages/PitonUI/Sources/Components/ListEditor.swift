@@ -11,6 +11,8 @@ struct EditorRow<Scope: View>: Identifiable {
     var muted = false
     var name: EditorRowName = .fixed
     var trailing: EditorRowTrailing = .none
+    /// Sections of the entry's own settings, on its page only: at a regular width they're elsewhere on the list's page.
+    var details: AnyView?
     var scope: SettingRowScope<Scope>?
     let remove: () -> Void
 

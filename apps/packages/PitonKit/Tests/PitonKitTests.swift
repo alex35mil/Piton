@@ -436,7 +436,7 @@ private let decoder = JSONDecoder()
         Issue.record("not a daemon line")
         return
     }
-    #expect(state.version == "0.1.0 (abc1234567)")
+    #expect(state.version == "0.1.0 (abc1234)")
     #expect(state.hostID == "0123456789abcdef0123456789abcdef")
     #expect(state.settingsError == nil)
     #expect(state.setting(.host, "daemon.keep_awake")?.placement == .local)
@@ -470,7 +470,7 @@ private let decoder = JSONDecoder()
     // Settings > Workspace as the daemon lists it: pairs of text, and the widgets with what each shows.
     let verbs = try #require(state.setting(.host, "workspace.runs.verbs.custom"))
     #expect(verbs.valueType == .textPairs(first: "Brewing coffee", second: "Brewed coffee"))
-    #expect(verbs.place.advanced && verbs.placement == .shared)
+    #expect(!verbs.place.advanced && verbs.placement == .shared)
     #expect(verbs.valueType.text(verbs.value) == "Brewing coffee, Brewed coffee\nHerding cats, Herded cats")
     guard case .sessionWidgets(let widgets)? = state.setting(.client, SessionWidgetPreferences.key)?.valueType else {
         Issue.record("the widgets' own type")

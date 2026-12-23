@@ -1184,7 +1184,7 @@ const tests = {
         assert.equal(theme.resolved.dark.id, "graphite");
         assert.equal(theme.resolved.dark.colors["color.surface.base"], "#272B30");
         assert.deepEqual(theme.themes.map((t) => t.id), ["piton"]);
-        assert.match(version, /^\d+\.\d+\.\d+ \([0-9a-f]{10}(-dirty)?\)$/, "version with the git commit");
+        assert.match(version, /^\d+\.\d+\.\d+ \([0-9a-f]{7,}(-dirty)?\)$/, "version with the git commit");
         assert.deepEqual(settings.find((s) => s.key === "daemon.keep_awake"), {
             key: "daemon.keep_awake",
             scope: "host",

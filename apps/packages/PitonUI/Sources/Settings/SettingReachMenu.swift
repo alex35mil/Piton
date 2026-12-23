@@ -4,8 +4,8 @@ import SwiftUI
 /// A setting's scope at the end of its row: one icon saying where its value applies, which opens a menu of where it can
 /// apply instead. Host and project settings: Shared (in the file dotfiles keep) or Local (this host only). Client
 /// settings: every device, or this device's sections; other devices' values are listed, each removable. The icon is dim
-/// while the value is the shared one, and lit when this row's differs. A setting no file sets has nothing to move, so
-/// its menu says so (`SettingReach`). The menu opens over the window below the icon, as a select's does (`WindowMenu`):
+/// while the value is the shared one, and lit when this row's differs. A setting no file sets has nothing to move
+/// (`SettingReach`), so its icon is a mark, not a button, and its tooltip says why. The menu opens over the window below the icon, as a select's does (`WindowMenu`):
 /// Piton's menu, with no system chrome around it.
 struct SettingReachMenu: View {
     let store: Store
@@ -20,24 +20,52 @@ struct SettingReachMenu: View {
 
     var body: some View {
         let reach = SettingReach(setting, on: ClientDevice.current)
+        if reach.options.isEmpty && reach.elsewhere.isEmpty {
+            icon(reach.current)
+                .accessibilityElement()
+                .accessibilityLabel("Applies to: \(Self.name(reach.current))")
+                .accessibilityHint(Self.nothingSet)
+                // On touch, which has no hover, a tap shows it.
+                .pitonTooltip(Self.nothingSet, tap: .containerClicks)
+        } else {
+            button(reach)
+        }
+    }
+
+    private static let nothingSet = "Default value. Change it to choose where it applies."
+
+    private func icon(_ source: SettingReach.Source) -> some View {
+        Group {
+            if saving {
+                PitonSpinner(.inline, tone: .muted, label: "Saving")
+            } else {
+                Self.symbol(source).view(size: size(source))
+            }
+        }
+        .foregroundStyle(color(source))
+        .frame(width: PitonSettingRow<EmptyView, EmptyView>.scopeWidth, height: 24)
+        .background {
+            if lit(source) {
+                PitonShape(.s, in: theme).fill(color(source).opacity(0.14))
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// A small dot while nothing sets the value: quiet, and nothing to press.
+    private func size(_ source: SettingReach.Source) -> CGFloat {
+        let points = theme.typography.points(.settings(.text))
+        return switch source {
+        case .unset: points * 0.35
+        case .file, .section: points
+        }
+    }
+
+    private func button(_ reach: SettingReach) -> some View {
         Button {
             show(reach)
         } label: {
-            Group {
-                if saving {
-                    PitonSpinner(.inline, tone: .muted, label: "Saving")
-                } else {
-                    Self.symbol(reach.current).view(size: theme.typography.points(.settings(.text)))
-                }
-            }
-            .foregroundStyle(color(reach.current))
-            .frame(width: PitonSettingRow<EmptyView, EmptyView>.scopeWidth, height: 24)
-            .background {
-                if lit(reach.current) {
-                    PitonShape(.s, in: theme).fill(color(reach.current).opacity(0.14))
-                }
-            }
-            .contentShape(Rectangle())
+            icon(reach.current)
         }
         .buttonStyle(.plain)
         .pitonTooltip(Self.name(reach.current))
@@ -84,21 +112,9 @@ struct SettingReachMenu: View {
                 subtitle: setting.valueType.text(other.value), systemImage: Self.systemImage(.section(other.section)),
                 role: .danger, section: group, run: { choose(.null, other.removal) })
         }
-        return Group {
-            if entries.isEmpty {
-                Text("Set a value first: there's nothing to move while the default applies.")
-                    .font(theme.typography.content(.settings(.detail)))
-                    .foregroundStyle(theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(theme.space.m)
-                    .frame(width: 260)
-                    .menuSurface()
-            } else {
-                PitonMenuList(
-                    entries: entries, title: setting.title, search: .never, width: .fitting(min: 220, max: 340),
-                    close: close)
-            }
-        }
+        return PitonMenuList(
+            entries: entries, title: setting.title, search: .never, width: .fitting(min: 220, max: 340),
+            close: close)
     }
 
     private func choose(_ value: JSON, _ target: SettingTarget) {
@@ -125,15 +141,17 @@ struct SettingReachMenu: View {
         }
     }
 
-    /// Where a value applies, by its symbol: a globe for the shared file, a house for the local one, each device's own.
+    /// Where a value applies, by its symbol: two cards for the shared file, one for the local one, each device's own; a
+    /// dot while nothing sets it, as on most rows.
     static func symbol(_ source: SettingReach.Source) -> PitonSymbol {
         .system(systemImage(source))
     }
 
     static func systemImage(_ source: SettingReach.Source) -> String {
         switch source {
-        case .unset, .file(.shared): "globe"
-        case .file(.local): "house"
+        case .unset: "circle.fill"
+        case .file(.shared): "rectangle.portrait.on.rectangle.portrait.fill"
+        case .file(.local): "rectangle.portrait"
         case .section(.default): "macbook.and.iphone"
         case .section(.mac): "desktopcomputer"
         case .section(.mobile): "ipad.and.iphone"
@@ -271,8 +289,8 @@ extension SettingRowScope where Icon == EntryReachMenu {
     }
 }
 
-/// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (globe) or
-/// Local (house), and a menu to move the entry to the other file. `move` is nil when it can't move (the other file has
+/// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (two cards) or
+/// Local (one), and a menu to move the entry to the other file. `move` is nil when it can't move (the other file has
 /// the same entry).
 struct EntryReachMenu: View {
     let title: String

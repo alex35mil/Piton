@@ -20,22 +20,14 @@ private func list(_ items: [String], sorted: [Int]?) -> SettingList {
     #expect(folders.replacing(folders.rows[0], with: " ~/app ") == ["~/web", "~/zoo", "~/app"])
     #expect(folders.replacing(folders.rows[0], with: "  ") == nil)
     #expect(folders.removing(folders.rows[1]) == ["~/zoo", "~/api"])
-    #expect(!folders.isOrdered && folders.ordering(folders.rows.map(\.id)) == nil, "never written as shown")
     #expect(folders.adding("~/bar") == ["~/web", "~/zoo", "~/api", "~/bar"])
 }
 
-/// A list whose order means something is shown as the file has it, and a repeated item is changed where it stands.
-@Test func anOrderedListIsShownAsListed() {
-    let arguments = list(["-v", "x", "-v"], sorted: nil)
-    #expect(arguments.rows.map(\.text) == ["-v", "x", "-v"])
-    #expect(Set(arguments.rows.map(\.id)).count == 3)
-    // An item keeps its row wherever it stands.
-    let moved = list(["x", "-v", "-v"], sorted: nil)
-    #expect(moved.rows[0].id == arguments.rows[1].id && Set(moved.rows.map(\.id)) == Set(arguments.rows.map(\.id)))
-    let ids = arguments.rows.map(\.id)
-    #expect(arguments.isOrdered && arguments.ordering([ids[1], ids[0], ids[2]]) == ["x", "-v", "-v"])
-    #expect(arguments.ordering([ids[2], ids[1], ids[0]]) == nil, "two copies trading places is the same list")
-    #expect(arguments.ordering([ids[1], ids[0]]) == nil, "a list that changed meanwhile")
-    #expect(arguments.removing(arguments.rows[2]) == ["-v", "x"])
-    #expect(arguments.replacing(arguments.rows[0], with: "-q") == ["-q", "x", "-v"])
+/// A repeated item is changed where it stands, and each copy has its own row.
+@Test func aRepeatedItemIsChangedWhereItStands() {
+    let folders = list(["~/a", "~/b", "~/a"], sorted: [0, 2, 1])
+    #expect(folders.rows.map(\.text) == ["~/a", "~/a", "~/b"])
+    #expect(Set(folders.rows.map(\.id)).count == 3)
+    #expect(folders.removing(folders.rows[1]) == ["~/a", "~/b"])
+    #expect(folders.replacing(folders.rows[1], with: "~/c") == ["~/a", "~/b", "~/c"])
 }

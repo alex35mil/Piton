@@ -31,6 +31,9 @@ private let port = SettingValueType.integer(min: 1, max: 65535, step: 1, unit: n
     #expect(levels.parse("loud") == nil)
     // Lists and maps have their own editors: no text edits them.
     #expect(SettingValueType.textList.parse("~/a") == nil)
+    // A command goes to the host as typed, which splits it.
+    #expect(SettingValueType.commandLine.parse(" pi --name 'a b' ") == .string("pi --name 'a b'"))
+    #expect(SettingValueType.commandLine.parse(" ") == .null)
     #expect(SettingValueType.map(values: [SettingChoice("read")], placeholder: "").parse("~/a = read") == nil)
 }
 
