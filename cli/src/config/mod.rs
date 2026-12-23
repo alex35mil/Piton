@@ -50,15 +50,15 @@ pub use self::{
         },
         duration::{ConfigDuration, Timeout},
         grants::{GrantEntry, GrantFilter, Grants},
-        host::McpWrites,
         key::Location,
         keyboard::{Binding, BlockDevice, ContextName, KeySequence, KeymapBlock},
         paths::{AGENTS_DIR, LOCAL_DIR, PITON_DIR, Paths, Scope, Sharing, expand_home, home},
         schema::{Family, at as schema_at, family as schema, is_table as schema_is_table, outline as schema_outline},
         tables::{
-            AllGrant, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime, Effect, FileAccess,
-            Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, PermissionMode, Preset, Profile, Reconfirm,
-            ServiceKey, ServiceName, Silence, SilenceTarget, WorkerPermission, WorkerPermissions, Workflows,
+            AllGrant, BranchFormat, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime,
+            Effect, FileAccess, Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, PermissionMode, Preset,
+            Profile, Reconfirm, ServiceKey, ServiceName, SessionPermission, Silence, SilenceTarget, WorkerPermissions,
+            Workflows,
         },
         theme::{
             Amount, Catalog as ThemeCatalog, CornerStyle, FontWeight, Place as TokenPlace, ResolvedTheme, TOKENS,
@@ -69,8 +69,8 @@ pub use self::{
     read::{
         explain::{ExplainError, chain as explain_chain, explain},
         global::{
-            GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, host,
-            resolve_global, themes, themes_dir,
+            GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, global_sessions,
+            host, resolve_global, themes, themes_dir,
         },
         parse::validate_table,
         resolve::{
@@ -132,7 +132,7 @@ impl ConfigError {
     }
 }
 
-/// `line 4, tracker.provider: ` before a message, or nothing.
+/// `line 4, workflows.tracker.provider: ` before a message, or nothing.
 fn located(at: &Option<Location>) -> String {
     match at {
         Some(at) => format!("{at}: "),

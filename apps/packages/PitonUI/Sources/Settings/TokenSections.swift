@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// Settings › Theme's areas of tokens (`ThemeTokenSections`): every token the user can set, as the theme in use draws it,
+/// Settings › Appearance's areas of tokens (`ThemeTokenSections`): every token the user can set, as the theme in use draws it,
 /// a row per area that opens the area's page (`TokenAreaPage`): the sizes and names, then the colors.
 struct TokenAreas: View {
     let store: Store
@@ -61,7 +61,7 @@ struct TokenAreaPage: View {
                 }
             }
         } else {
-            NotConnectedPage(section: .theme, store: store)
+            NotConnectedPage(section: .appearance, store: store)
         }
     }
 

@@ -438,7 +438,7 @@ mod tests {
         std::fs::create_dir_all(repo.join(".piton")).unwrap();
         std::fs::write(
             repo.join(".piton/config.toml"),
-            "[tools.permissions]\nallow = [\"read\"]\n[branches]\nformat = 1\n",
+            "[tools.permissions]\nallow = [\"read\"]\n[workflows.branches]\nformat = 1\n",
         )
         .unwrap();
         let paths = Paths {
@@ -472,20 +472,20 @@ mod tests {
             "read"
         );
         let absent = serde_json::json!({"state": "off", "reason": "absent"});
-        assert_eq!(json["tracker"]["ok"], absent);
-        assert_eq!(resolved.part("tracker").unwrap().unwrap(), absent);
+        assert_eq!(json["workflows.tracker"]["ok"], absent);
+        assert_eq!(resolved.part("workflows.tracker").unwrap().unwrap(), absent);
         // Unset everywhere: workflows are on.
         assert_eq!(json["workflows"]["ok"], serde_json::json!({"state": "on"}));
         assert_eq!(workflows_line(&resolved).as_deref(), Some("workflows: on"));
-        assert!(resolved.part("branches").unwrap().is_err());
+        assert!(resolved.part("workflows.branches").unwrap().is_err());
         assert!(resolved.part("watch").is_none());
         assert!(
-            json["branches"]["error"]["message"]
+            json["workflows.branches"]["error"]["message"]
                 .as_str()
                 .unwrap()
                 .contains("config.toml")
         );
-        assert!(json["branches"].get("ok").is_none());
+        assert!(json["workflows.branches"].get("ok").is_none());
         assert!(json["watch"].as_array().unwrap().len() > 5);
 
         let error = serde_json::to_value(ErrorOutput {

@@ -1,23 +1,16 @@
 /**
  * Workers Extension
  *
- * Lets the agent ask piton's daemon to create, list, and delete workers of this session's project: `create_worker`,
- * `list_workers`, and `delete_worker`, one tool per operation. The daemon decides from `[workers.permissions]` and asks
- * the user when it says so; the agent never approves, and the permissions extension leaves these tools to the daemon.
+ * Lets the agent ask piton's daemon to list and delete workers of this session's project: `list_workers` and
+ * `delete_worker`, one tool per operation. It gets a new worker only by starting a session (`start_session`). The daemon
+ * decides from `[sessions.permissions] delete_worker` and asks the user when it says so; the agent never approves, and the permissions extension leaves these tools to the daemon.
  * Outside a session piton's daemon launched, there's no one to ask, and nothing is registered.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
-import {
-    channel,
-    createWorker,
-    deleteWorker,
-    listWorkers,
-    type SessionChannel,
-    type WorkerOutcome,
-} from "../__lib/agent.js"
+import { channel, deleteWorker, listWorkers, type SessionChannel, type WorkerOutcome } from "../__lib/agent.js"
 
 const ASKS =
     "piton's daemon asks the user unless their settings answer; if it isn't done, tell the user why and don't retry unless they ask."
@@ -44,24 +37,6 @@ function result<T>(outcome: WorkerOutcome<T>, done: (value: T) => string): Text 
 
 export function registerWorkerTools(pi: ExtensionAPI, session: SessionChannel): void {
     pi.registerTool({
-        name: "create_worker",
-        label: "create worker",
-        description: `Create a worker: a copy-on-write clone of this project's source checkout, next to it, where another session can work in isolation. It starts no session: to start work the user asked for, use start_session. ${ASKS}`,
-        parameters: Type.Object({
-            name: Type.String({ description: "The worker's name; its folder is <repo>.workers/<name>, normalized" }),
-            label: Type.Optional(Type.String({ description: "The name shown for it; defaults to `name`" })),
-            item_id: Type.Optional(
-                Type.String({ description: "The stable ID of the work item (issue, pull request) it's for" }),
-            ),
-        }),
-        async execute(_id, params, signal) {
-            const { name, label, item_id } = params as { name: string; label?: string; item_id?: string }
-            const outcome = await createWorker(session, { name, label, item_id }, signal)
-            return result(outcome, (worker) => `Created ${worker.path} on ${worker.base.branch}`)
-        },
-    })
-
-    pi.registerTool({
         name: "list_workers",
         label: "list workers",
         description: "List this project's workers, with their live sessions.",
@@ -86,7 +61,7 @@ export function registerWorkerTools(pi: ExtensionAPI, session: SessionChannel): 
         label: "delete worker",
         description: `Delete one of this project's workers: its live sessions stop (this one too, if it runs there). Uncommitted or unpushed work is shown to the user first. ${ASKS}`,
         parameters: Type.Object({
-            path: Type.String({ description: "The worker's folder, from list_workers" }),
+            path: Type.String({ description: "The worker's clone, from list_workers" }),
         }),
         async execute(_id, params, signal) {
             const outcome = await deleteWorker(session, (params as { path: string }).path, signal)

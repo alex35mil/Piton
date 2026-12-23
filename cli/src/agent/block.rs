@@ -33,6 +33,54 @@ impl PersistScope {
             PersistScope::Project => "in this project",
         }
     }
+
+    /// Saves an "always" answer about what a session's agent may do: `[sessions.permissions] <permission> = "allow"` in
+    /// this scope's file, for the project at `source`. Returns the file.
+    pub fn allow(
+        self,
+        paths: &crate::config::Paths,
+        source: &std::path::Path,
+        permission: crate::config::SessionPermission,
+    ) -> Result<std::path::PathBuf, String> {
+        use crate::config::{ConfigFile, KeyChange, KeyPath, Sharing, WriteLevel};
+        let file = match self {
+            PersistScope::Global => ConfigFile {
+                level: WriteLevel::Global,
+                sharing: Sharing::Shared,
+            },
+            PersistScope::Project => ConfigFile {
+                level: WriteLevel::Repository {
+                    source: source.to_path_buf(),
+                },
+                sharing: Sharing::Local,
+            },
+        };
+        let path = file.path(paths).map_err(|e| e.to_string())?;
+        file.write(
+            paths,
+            &[KeyChange {
+                key: KeyPath::parse(&permission.path())?,
+                value: Some(serde_json::json!("allow")),
+            }],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    /// [`Self::allow`], its outcome in the daemon's log: the answer holds for this request whether or not it's saved.
+    pub fn allow_logged(
+        self,
+        daemon: &crate::daemon::Daemon,
+        session: crate::session::SessionKey,
+        source: &std::path::Path,
+        permission: crate::config::SessionPermission,
+    ) {
+        let key = permission.path();
+        match self.allow(&daemon.config().paths, source, permission) {
+            Ok(file) => crate::log!("session {session}: saved `{key} = \"allow\"` in {}", file.display()),
+            Err(e) => crate::log!("session {session}: couldn't save `{key} = \"allow\"`: {e}"),
+        }
+    }
 }
 
 /// The first option of every block question, which clients highlight: choosing it shows the question again, so Enter

@@ -249,7 +249,7 @@ struct ModelMenu: Equatable {
     /// A chat's models beside the configured default, and when a changed default reaches the chat.
     struct ChatDefault: Equatable {
         let models: ChatModelsView
-        /// Whether the chat starts new conversations (the app's and a project's); a parent's keeps one.
+        /// Whether the chat starts new conversations (the Assistant's and a project's); a parent's keeps one.
         let rotates: Bool
 
         init(_ chat: ChatEntry) {

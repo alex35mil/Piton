@@ -53,7 +53,7 @@ impl ChatScope {
         }
     }
 
-    /// The project's source checkout; none for the app's chat.
+    /// The project's source checkout; none for the Assistant.
     pub fn source(&self) -> Option<&Path> {
         match self {
             ChatScope::App => None,
@@ -73,19 +73,19 @@ impl ChatScope {
         let rotating = |chat: &crate::config::tables::chats::RotatingChat| {
             Settings::Rotating(RotatingSettings {
                 idle_gap: chat.idle_gap.unwrap_or(DEFAULT_IDLE_GAP).get(),
-                token_budget: match chat.token_budget {
-                    Some(crate::config::tables::chats::TokenBudget::Tokens(tokens)) => Budget::Tokens { tokens },
-                    Some(crate::config::tables::chats::TokenBudget::Window(_)) | None => Budget::Window,
+                context_budget: match chat.context_budget {
+                    Some(crate::config::tables::chats::ContextBudget::Tokens(tokens)) => Budget::Tokens { tokens },
+                    Some(crate::config::tables::chats::ContextBudget::Window(_)) | None => Budget::Window,
                 },
                 carry_over: CarryOver {
                     exchanges: chat.carry_over.exchanges.unwrap_or(DEFAULT_CARRY_OVER_EXCHANGES),
-                    max_chars: chat.carry_over.max_chars.unwrap_or(DEFAULT_CARRY_OVER_CHARS),
+                    message_length: chat.carry_over.message_length.unwrap_or(DEFAULT_CARRY_OVER_CHARS),
                 },
-                stamps: chat.stamps.unwrap_or(true),
+                timestamps: chat.timestamps.unwrap_or(true),
                 history_search: match chat.history_search.enabled.unwrap_or(true) {
                     true => HistorySearch::On {
-                        hits: chat.history_search.hits.unwrap_or(DEFAULT_SEARCH_HITS),
-                        max_chars: chat.history_search.max_chars.unwrap_or(DEFAULT_SEARCH_CHARS),
+                        results: chat.history_search.results.unwrap_or(DEFAULT_SEARCH_HITS),
+                        result_length: chat.history_search.result_length.unwrap_or(DEFAULT_SEARCH_CHARS),
                     },
                     false => HistorySearch::Off,
                 },
@@ -93,11 +93,11 @@ impl ChatScope {
             })
         };
         match self {
-            ChatScope::App => rotating(&table.app),
+            ChatScope::App => rotating(&table.assistant),
             ChatScope::Project { .. } => rotating(&table.project),
             ChatScope::Parent { .. } => Settings::Parent(ParentSettings {
-                stamps: table.parent.stamps.unwrap_or(true),
-                memory: MemorySettings::of(&table.parent.memory),
+                timestamps: table.workstream.timestamps.unwrap_or(true),
+                memory: MemorySettings::of(&table.workstream.memory),
             }),
         }
     }
@@ -144,9 +144,9 @@ pub struct ThreadSettings {
 pub struct RotatingSettings {
     #[serde(serialize_with = "millis")]
     pub idle_gap: Duration,
-    pub token_budget: Budget,
+    pub context_budget: Budget,
     pub carry_over: CarryOver,
-    pub stamps: bool,
+    pub timestamps: bool,
     pub history_search: HistorySearch,
     pub memory: MemorySettings,
 }
@@ -163,20 +163,20 @@ pub enum Budget {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ParentSettings {
-    pub stamps: bool,
+    pub timestamps: bool,
     pub memory: MemorySettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct CarryOver {
     pub exchanges: u32,
-    pub max_chars: u32,
+    pub message_length: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum HistorySearch {
-    On { hits: u32, max_chars: u32 },
+    On { results: u32, result_length: u32 },
     Off,
 }
 
@@ -398,7 +398,7 @@ pub enum ChatError {
     /// A parent chat keeps one session: it doesn't clear.
     #[error("a parent's chat keeps one session, with pi's own compaction: it doesn't clear")]
     NoRotation,
-    /// Gates are a parent's chat's: the app's and a project's chat drive no work of their own.
+    /// Gates are a parent's chat's: the Assistant's and a project's chat drive no work of their own.
     #[error("only an Epic's or a parent Task's chat has gates")]
     NoGates,
     /// The chat's session is running: it rotates only between runs.
@@ -533,16 +533,17 @@ mod tests {
             ChatScope::Project { source: "/q".into() }.key()
         );
         let table: ChatsTable =
-            toml::from_str("[project]\ntoken_budget = 10\n[app]\nhistory_search = { enabled = false }").unwrap();
+            toml::from_str("[project]\ncontext_budget = 10\n[assistant]\nhistory_search = { enabled = false }")
+                .unwrap();
         match (ChatScope::Project { source: "/p".into() }).settings(&table) {
             Settings::Rotating(s) => {
-                assert_eq!(s.token_budget, Budget::Tokens { tokens: 10 });
+                assert_eq!(s.context_budget, Budget::Tokens { tokens: 10 });
                 assert_eq!(s.idle_gap, DEFAULT_IDLE_GAP.get());
                 assert_eq!(
                     s.history_search,
                     HistorySearch::On {
-                        hits: 5,
-                        max_chars: 400
+                        results: 5,
+                        result_length: 400
                     }
                 );
             }
@@ -551,9 +552,9 @@ mod tests {
         match ChatScope::App.settings(&table) {
             Settings::Rotating(s) => {
                 assert_eq!(s.history_search, HistorySearch::Off);
-                assert_eq!(s.token_budget, Budget::Window, "unset: the model's window");
+                assert_eq!(s.context_budget, Budget::Window, "unset: the model's window");
             }
-            Settings::Parent(_) | Settings::Thread(_) => panic!("the app chat rotates"),
+            Settings::Parent(_) | Settings::Thread(_) => panic!("the Assistant rotates"),
         }
         assert!(matches!(parent("x").settings(&table), Settings::Parent(_)));
         // A thread takes its project chat's memory settings, and nothing of its rotation.

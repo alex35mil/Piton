@@ -39,7 +39,7 @@ pub enum ViewRequest {
         section: Option<crate::config::DeviceSection>,
     },
     /// Change one entry of a setting the global pair merges entry by entry (a `[sandbox]` map, `presets`,
-    /// `workers.skip`), in the file `file` names only: `{kind: "set", value}` (a map key's value, or the list item:
+    /// `workers.clone.skipped_paths`), in the file `file` names only: `{kind: "set", value}` (a map key's value, or the list item:
     /// its name or a table with its name and options), `{kind: "rename", to}`, `{kind: "remove"}`, or `{kind: "move"}`
     /// (to the other file). Replies with the new daemon state.
     #[serde(rename = "settings.entry")]
@@ -50,7 +50,7 @@ pub enum ViewRequest {
     /// sequence to an action, to `false`, or removes it (`null`). Replies with the new daemon state.
     #[serde(rename = "keyboard.edit")]
     KeyboardEdit { edits: Vec<KeyboardBlockEditWire> },
-    /// Switch host logging until the policy expires or the daemon restarts (`[debugging] log_level` in `config.host.toml`
+    /// Switch host logging until the policy expires or the daemon restarts (`[logging] default_level` in `config.host.toml`
     /// is the default).
     #[serde(rename = "daemon.logging")]
     DaemonLogging { policy: crate::logging::Policy },
@@ -346,7 +346,7 @@ pub enum ViewRequest {
     /// Stops the chat's session; it resumes on the next message.
     #[serde(rename = "chat.stop")]
     ChatStop { chat: crate::chat::ChatId },
-    /// Clear Context: an app or project chat starts a new session now (refused for a parent's chat, and while it works).
+    /// Clear Context: the Assistant's or a project's chat starts a new session now (refused for a parent's chat, and while it works).
     #[serde(rename = "chat.clear")]
     ChatClear { chat: crate::chat::ChatId },
     /// Which workflow gates wait for the user in the chat, kept until changed: answers the chat's view.
@@ -506,7 +506,7 @@ pub struct DaemonState {
     pub version: String,
     /// This host's identity, stable across restarts and kept by `piton state export|import`.
     pub host_id: String,
-    /// Keep-awake is enabled (`keep_awake` in the host file): the Mac is held awake while sessions are live.
+    /// Keep-awake is enabled (`daemon.keep_awake` in the host file): the Mac is held awake while sessions are live.
     pub keep_awake: bool,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,

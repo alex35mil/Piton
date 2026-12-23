@@ -22,7 +22,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio:
 requireHost(piton, "chats.mjs", "app and project chats run pi in the real sandbox, and sandboxes don't nest");
 
 /// A scratch folder: a project under a root (with an origin, so a parent chat's worker can be made), pi's agent
-/// directory, the daemon's state folder, Piton's data folder (the app chat's), and `[chats]` from `chats`.
+/// directory, the daemon's state folder, Piton's data folder (the Assistant's), and `[chats]` from `chats`.
 function setup(chats = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-chats-")));
     const projects = join(dir, "Projects");
@@ -45,16 +45,14 @@ function setup(chats = {}) {
     mkdirSync(join(dir, "state"));
     const socket = join(dir, "state/piton.sock");
     writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            projects: { folders: [projects], favorites: [source] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
         // The project is a favorite: the list always carries its chat.
-        host: { roots: [projects], favorites: [source] },
         project: { tools: { permissions: { default_mode: "allow" } }, ...(Object.keys(chats).length ? { chats } : {}) },
     });
     const data = join(dir, "data");
@@ -210,12 +208,12 @@ const list = (c) => c.req("sessions.list");
 const tests = {
     async "the list carries the chats: the app's, every favorite's, and a parent's heading its group"(ctx, d) {
         const c = viewClient(ctx);
-        // At start: the app's chat, and the favorite project's (saved so the sidebar lists it), named by the daemon.
+        // At start: the Assistant, and the favorite project's (saved so the sidebar lists it), named by the daemon.
         const first = await list(c);
         assert.deepEqual(
             first.chats.map((chat) => [chat.scope.kind, chat.name, chat.favorite]),
             [
-                ["app", "Piton", false],
+                ["app", "Assistant", false],
                 ["project", "repo's agent", true],
             ],
         );
@@ -580,7 +578,7 @@ const tests = {
         // Past the budget (a few faux tokens): the settled session rotates on its own. The daemon reads `[chats]` at
         // each decision, so the project's own file changes it between prompts.
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[chats.project]\ntoken_budget = 1\n");
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[chats.project]\ncontext_budget = 1\n");
         await say(c, chat, scope, "two", "b");
         await until(() => chain(ctx, chat), (links) => links.length === 2, "no rotation past the budget");
         // The new session has no message: a prompt after the gap doesn't rotate it again.
@@ -638,7 +636,7 @@ const tests = {
         const scope = { kind: "app" };
         const { chat } = await c.req("chat.open", { scope });
         await say(c, chat, scope, "remember solarized", "a");
-        assert.ok(existsSync(join(ctx.data, "piton/chat/.git")), "the app chat runs in Piton's data folder");
+        assert.ok(existsSync(join(ctx.data, "piton/chat/.git")), "the Assistant runs in Piton's data folder");
         // Settings' model list belongs to no project: what this chat can use, with the global profiles.
         const profile = { scope: "project", key: "models.profiles", entry: "e2e", file: "shared" };
         const models = { model: { provider: "faux", id: "faux-2" }, thinking: "low" };
@@ -668,7 +666,7 @@ const tests = {
         // The session's facts name its chat, which turns the chat extension on.
         const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
         assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
-        // The app's chat has no gates to change: its session keeps the defaults.
+        // The Assistant has no gates to change: its session keeps the defaults.
         assert.deepEqual(facts.gates, { plan: false, submit: true, ship: true });
         const gates = { plan: true, submit: false, ship: false };
         await assert.rejects(again.req("chat.set_gates", { chat, gates }), /only an Epic's or a parent Task's chat has gates/);
@@ -695,7 +693,7 @@ const tests = {
         assert.equal(refused.error.kind, "not_in_chain");
         // The current link's last message was saved: after the restart, a prompt past the gap still rotates (the app's
         // chat reads the global file at each decision).
-        writeFileSync(join(ctx.dir, "config/config.toml"), 'tools.permissions.default_mode = "allow"\n[chats.app]\nidle_gap = "1s"\n');
+        writeFileSync(join(ctx.dir, "config/config.toml"), 'tools.permissions.default_mode = "allow"\n[chats.assistant]\nidle_gap = "1s"\n');
         await sleep(1500);
         await say(again, chat, scope, "after the gap", "d");
         assert.equal(chain(ctx, chat).length, 3, "a gap rotation after the restart");
@@ -1076,14 +1074,14 @@ const tests = {
         // A setting decides first: deny refuses even with the chat's grant.
         writeFileSync(join(ctx.source, ".git/info/exclude"), "/.piton/*.local.*\n");
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "deny"\n');
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_session = "deny"\n');
         const off = await start({ work: { kind: "prompt", text: "env" } });
         assert.equal(off.type, "not_done");
-        assert.match(off.reason, /start_by_agent/);
+        assert.match(off.reason, /start_session/);
         const offAhead = await agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "drive it" });
         assert.equal(offAhead.type, "not_done");
         // Allowed by the setting, asking up front answers at once.
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "allow"\n');
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_session = "allow"\n');
         const ahead = await agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "drive it" });
         assert.equal(ahead.type, "start_allowed", JSON.stringify(ahead));
         c.close();
@@ -1106,7 +1104,7 @@ const tests = {
         await c.req("session.answer", { session: session.key, request_id: question.id, answer: { value: "Always allow in this project" } });
         assert.equal((await asking).type, "start_allowed");
         const saved = readFileSync(join(ctx.source, ".piton/config.local.toml"), "utf8");
-        assert.match(saved, /start_by_agent = "allow"/);
+        assert.match(saved, /start_session = "allow"/);
         // A start now doesn't ask.
         const started = await agentRequest(pi.relay, pi.token, { type: "session_start", work: { kind: "prompt", text: "env" } });
         assert.equal(started.type, "session_started", JSON.stringify(started));
@@ -1161,7 +1159,7 @@ const tests = {
         assert.ok(!asked.answeredWithout, `answered without asking: ${JSON.stringify(asked.answeredWithout)}`);
         await c.req("session.answer", { session: session.key, request_id: asked.id, answer: { value: "Always allow everywhere" } });
         assert.equal((await everywhere).type, "start_allowed");
-        assert.match(readFileSync(join(configHome(ctx.dir), "config.toml"), "utf8"), /start_by_agent = "allow"/);
+        assert.match(readFileSync(join(configHome(ctx.dir), "config.toml"), "utf8"), /start_session = "allow"/);
         assert.ok(!existsSync(join(other, ".piton/config.local.toml")), "not the project's file");
         c.close();
     },

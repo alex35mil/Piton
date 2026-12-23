@@ -28,7 +28,7 @@ use crate::{
     project::Workspace,
 };
 
-/// An integration role (`[tracker]` or `[forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
+/// An integration role (`[workflows.tracker]` or `[workflows.forge]`) as the nearest table sets it. Serialized as `{"state": "on", "path",
 /// "config"}`, `{"state": "off", "reason": "absent"}`, or `{"state": "off", "reason": "disabled", "path"}`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -48,7 +48,7 @@ pub enum RoleOff {
 }
 
 /// One part of a workspace's configuration: its merged value, or why its files can't be used. Each consumer fails only
-/// on the parts it reads, so a broken `[tracker]` never stops permission checks. Serialized as `{"ok": value}` or
+/// on the parts it reads, so a broken `[workflows.tracker]` never stops permission checks. Serialized as `{"ok": value}` or
 /// `{"error": {"message": ...}}`.
 pub type Section<T> = Result<T, ConfigError>;
 
@@ -72,14 +72,18 @@ pub struct Resolved {
     #[serde(serialize_with = "section")]
     pub tools: Section<ResolvedTools>,
     #[serde(serialize_with = "section")]
+    #[serde(rename = "workflows.branches")]
     pub branches: Section<BranchesTable>,
-    /// The tracker: the nearest `[tracker]`, whole and validated.
+    /// The tracker: the nearest `[workflows.tracker]`, whole and validated.
     #[serde(serialize_with = "section")]
+    #[serde(rename = "workflows.tracker")]
     pub tracker: Section<Role<TrackerProvider>>,
-    /// The forge: the nearest `[forge]`, likewise.
+    /// The forge: the nearest `[workflows.forge]`, likewise.
     #[serde(serialize_with = "section")]
+    #[serde(rename = "workflows.forge")]
     pub forge: Section<Role<ForgeProvider>>,
     #[serde(serialize_with = "section")]
+    #[serde(rename = "tools.web_search")]
     pub web_search: Section<WebSearchTable>,
     /// `[trust]` of the user's own files.
     #[serde(serialize_with = "section")]
@@ -125,7 +129,7 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// One part by its name in the output (`sandbox`, `tools`, `tracker`, …): its value, or why its files can't be used.
+    /// One part by its name in the output (`sandbox`, `tools`, `workflows.tracker`, …): its value, or why its files can't be used.
     /// `None` for a name that isn't a part.
     pub fn part(&self, part: &str) -> Option<Result<serde_json::Value, String>> {
         let mut json = serde_json::to_value(self).ok()?;
@@ -148,10 +152,10 @@ impl Resolved {
         "sandbox",
         "workers",
         "tools",
-        "branches",
-        "tracker",
-        "forge",
-        "web_search",
+        "workflows.branches",
+        "workflows.tracker",
+        "workflows.forge",
+        "tools.web_search",
         "trust",
         "models",
         "sessions",
@@ -202,10 +206,10 @@ impl Resolved {
             ("sandbox", sandbox.as_ref().err()),
             ("workers", workers.as_ref().err()),
             ("tools", tools.as_ref().err()),
-            ("branches", branches.as_ref().err()),
-            ("tracker", tracker.as_ref().err()),
-            ("forge", forge.as_ref().err()),
-            ("web_search", web_search.as_ref().err()),
+            ("workflows.branches", branches.as_ref().err()),
+            ("workflows.tracker", tracker.as_ref().err()),
+            ("workflows.forge", forge.as_ref().err()),
+            ("tools.web_search", web_search.as_ref().err()),
             ("trust", trust.as_ref().err()),
             ("models", models.as_ref().err()),
             ("sessions", sessions.as_ref().err()),
@@ -1288,7 +1292,7 @@ default_mode = "ask"
         );
         write(
             &t.global.join("config.local.toml"),
-            "[branches]\nusername = \"me\"\n[rules]\ncode-structure = false\nclaims = false\n[workflows]\nenabled = false\n",
+            "[workflows.branches]\nusername = \"me\"\n[rules]\ncode-structure = false\nclaims = false\n[workflows]\nenabled = false\n",
         );
         write(
             &t.global.join("mcp.json"),
@@ -1300,13 +1304,13 @@ default_mode = "ask"
         write(&t.global.join("agents/rules/a.md"), "rule\n");
         write(
             &parent.join(".piton/config.toml"),
-            "[sandbox.filesystem]\n\"~/Projects/work/.pi\" = \"write\"\n[tracker]\nprovider = \"none\"\n[forge]\nprovider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
+            "[sandbox.filesystem]\n\"~/Projects/work/.pi\" = \"write\"\n[workflows.tracker]\nprovider = \"none\"\n[workflows.forge]\nprovider = \"github\"\nmcp_server = \"github\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
         );
         write(
             &repo.join(".piton/config.toml"),
             r#"
-[workers]
-skip = ["apps/.build"]
+[workers.clone]
+skipped_paths = ["apps/.build"]
 [sandbox]
 presets = ["swift"]
 [sandbox.filesystem]
@@ -1314,20 +1318,20 @@ presets = ["swift"]
 [tools.permissions]
 allow = ["read"]
 default_mode = "ask"
-[branches]
+[workflows.branches]
 format = "username/identifier-title"
-[tracker]
+[workflows.tracker]
 provider = "linear"
 mcp_server = "linear"
 team = "ENG"
-[tracker.statuses.issues]
+[workflows.tracker.statuses.issues]
 backlog = "Backlog"
 todo = "Todo"
 in_progress = "In Progress"
 in_review = "In Review"
 done = "Done"
 canceled = "Canceled"
-[tracker.statuses.projects]
+[workflows.tracker.statuses.projects]
 backlog = "Backlog"
 todo = "Planned"
 in_progress = "In Progress"
@@ -1338,7 +1342,7 @@ canceled = "Canceled"
         );
         write(
             &repo.join(".piton/config.local.toml"),
-            "[sandbox.filesystem]\n\"/local\" = \"write\"\n[web_search]\napi_key = \"k\"\n[rules]\ncode-structure = true\n",
+            "[sandbox.filesystem]\n\"/local\" = \"write\"\n[tools.web_search]\napi_key = \"k\"\n[rules]\ncode-structure = true\n",
         );
         write(
             &repo.join(".piton/mcp.local.json"),
@@ -1374,7 +1378,7 @@ canceled = "Canceled"
         assert_eq!(entry("~/Projects/work/.pi").origin, Origin::UsersOwn);
         assert_eq!(entry("/local").origin, Origin::UsersOwn);
         assert_eq!(entry("/r").origin, Origin::Committed);
-        assert_eq!(r.workers.as_ref().unwrap().skip, ["apps/.build"]);
+        assert_eq!(r.workers.as_ref().unwrap().clone.skipped_paths, ["apps/.build"]);
 
         // Sandbox runtime: the host table isn't read; the repository's default_mode is nearest.
         let permissions = &r.tools.as_ref().unwrap().permissions;
@@ -1439,7 +1443,7 @@ canceled = "Canceled"
         assert!(resolve_workflows(&source(repo.clone()), &t.paths).is_err());
         std::fs::remove_file(parent.join(".piton/config.local.toml")).unwrap();
 
-        // [tracker] is replaced whole by the nearer level (the parent's turns it off); [forge] comes from the parent.
+        // [workflows.tracker] is replaced whole by the nearer level (the parent's turns it off); [workflows.forge] comes from the parent.
         let tracker = serde_json::to_value(r.tracker.as_ref().unwrap()).unwrap();
         assert_eq!(tracker["state"], "on");
         assert_eq!(tracker["path"], repo.join(".piton/config.toml").to_str().unwrap());
@@ -1507,13 +1511,19 @@ canceled = "Canceled"
         write(&repo.join(".piton/config.toml"), "[trust]\nreconfirm = \"on-change\"\n");
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.trust, Err(ConfigError::NotInProjectConfig { .. })));
-        // Integrations are project only: a global [tracker] fails its part.
-        write(&t.global.join("config.toml"), "[tracker]\nprovider = \"none\"\n");
+        // Integrations are project only: a global [workflows.tracker] fails its part.
+        write(
+            &t.global.join("config.toml"),
+            "[workflows.tracker]\nprovider = \"none\"\n",
+        );
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.tracker, Err(ConfigError::ProjectOnly { .. })));
         std::fs::remove_file(t.global.join("config.toml")).unwrap();
         // No table anywhere: the role is off, absent; `provider = "none"` turns it off with its file.
-        write(&repo.join(".piton/config.toml"), "[tracker]\nprovider = \"none\"\n");
+        write(
+            &repo.join(".piton/config.toml"),
+            "[workflows.tracker]\nprovider = \"none\"\n",
+        );
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert_eq!(r.forge.unwrap(), Role::Off(RoleOff::Absent));
         assert_eq!(
@@ -1523,11 +1533,17 @@ canceled = "Canceled"
             })
         );
         // A secret in a shared file.
-        write(&repo.join(".piton/config.toml"), "[web_search]\napi_key = \"k\"\n");
+        write(
+            &repo.join(".piton/config.toml"),
+            "[tools.web_search]\napi_key = \"k\"\n",
+        );
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.web_search, Err(ConfigError::LocalOnly { .. })));
         // A username in a shared file.
-        write(&repo.join(".piton/config.toml"), "[branches]\nusername = \"me\"\n");
+        write(
+            &repo.join(".piton/config.toml"),
+            "[workflows.branches]\nusername = \"me\"\n",
+        );
         let r = run(&t, &source(repo), SessionRuntime::Host).unwrap();
         assert!(matches!(r.branches, Err(ConfigError::NotInProjectConfig { .. })));
     }
@@ -1721,17 +1737,17 @@ deny = ["bash(rm *)"]
         let repo = t.home.join("repo");
         write(
             &repo.join(".piton/config.toml"),
-            "[branches]\nunknown = 1\n[tools.permissions]\nallow = [\"read\"]\n",
+            "[workflows.branches]\nunknown = 1\n[tools.permissions]\nallow = [\"read\"]\n",
         );
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.branches, Err(ConfigError::Invalid { .. })));
         assert_eq!(r.tools.as_ref().unwrap().permissions.merged.allow, ["read"]);
         assert!(r.tracker.is_ok() && r.mcp.is_ok() && r.policies.is_ok() && r.instructions.is_ok());
 
-        // A typo in the global [branches] leaves [sandbox] readable, and launches with it.
+        // A typo in the global [workflows.branches] leaves [sandbox] readable, and launches with it.
         write(
             &t.global.join("config.toml"),
-            "[branches]\nformt = 1\n[sandbox]\npresets = [\"rust\"]\n",
+            "[workflows.branches]\nformt = 1\n[sandbox]\npresets = [\"rust\"]\n",
         );
         let r = run(&t, &source(repo.clone()), SessionRuntime::Host).unwrap();
         assert!(matches!(r.branches, Err(ConfigError::Invalid { .. })));

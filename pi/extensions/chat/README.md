@@ -6,7 +6,7 @@ nothing. A thread gets its role, its own files, and the project chat's memory; n
 safety net. Starting sessions is the [starts](../starts/) extension's. Its settings come from the daemon (`chat_state`, `[chats]` in
 `docs/daemon.md`); its requests go over the session's channel (`__lib/agent.ts`, `cli/src/agent/chats.rs`).
 
-- **Stamp** (`stamp.ts`, every chat with `stamps`): an `input` transform puts `[2026-12-14 15:20 +03:00, 2 h since the
+- **Stamp** (`stamp.ts`, every chat with `timestamps`): an `input` transform puts `[2026-12-14 15:20 +03:00, 2 h since the
   last message]` on its own line before the user's message (after it on a slash command, so pi still expands it). Never
   in the system prompt, so the cached prompt stays. What the queue extension takes is stamped when it's handed over.
   The gap reaches back to the previous session in a rotated session's first message.
@@ -22,7 +22,7 @@ safety net. Starting sessions is the [starts](../starts/) extension's. Its setti
 - **History** (`history.ts`, rotating chats with search on): `history_search` finds earlier exchanges (ranked, capped,
   dated; exact words, so it says to retry with other words); `history_read` returns the turns around a hit word for
   word.
-- **Role** (`role.ts`, every chat and thread): a `<piton>` note on what the agent is for: the app's chat helps with
+- **Role** (`role.ts`, every chat and thread): a `<piton>` note on what the agent is for: the Assistant helps with
   Piton through its MCP server; a project's is the project's agent (discusses, files work, starts sessions, never
   implements, by default writes nothing outside `.piton/.local/`); a thread takes the same text under its own heading;
   a parent's manages its Epic or parent Task (headed "manager of Epic #427 ‹title›") and drives it as the workflows

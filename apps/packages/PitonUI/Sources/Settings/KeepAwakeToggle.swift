@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// Keep-awake on/off: while on, the daemon holds the Mac awake whenever sessions are live (idle ones too), so the phone
-/// can reach them. The choice is `keep_awake` in the host's `config.host.toml`. In Settings it's a row with its scope
+/// can reach them. The choice is `daemon.keep_awake` in the host's `config.host.toml`. In Settings it's a row with its scope
 /// (`setting`); the Mac's menu bar item shows it alone, as a switch with its label.
 public struct KeepAwakeToggle: View {
     let store: Store

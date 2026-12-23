@@ -461,17 +461,9 @@ pub enum Request {
         #[serde(default)]
         upstream: Option<String>,
     },
-    /// Create a worker of the session's source (`workers.rs`), as `[workers.permissions] create_by_agent` says.
-    WorkerCreate {
-        name: String,
-        #[serde(default)]
-        label: Option<String>,
-        #[serde(default)]
-        item_id: Option<String>,
-    },
     /// The session's source's workers.
     WorkerList {},
-    /// Delete one of the session's source's workers, as `[workers.permissions] delete_by_agent` says.
+    /// Delete one of the session's source's workers, as `[sessions.permissions] delete_worker` says.
     WorkerDelete { path: std::path::PathBuf },
     /// Widen pi's sandbox for one action, after the user approves (`lift.rs`): the tokens come back, pi consumes them,
     /// acts, and releases them.
@@ -568,7 +560,7 @@ pub enum Request {
     /// A chat session's extension: its chat's state, history, and memory (`chats.rs`).
     Chat { op: super::chats::ChatOp },
     /// An agent (a project's or a parent's chat, or a standalone session) starts a session the user asked for
-    /// (`session_starts.rs`), as `[sessions.permissions] start_by_agent` says.
+    /// (`session_starts.rs`), as `[sessions.permissions] start_session` says.
     SessionStart(crate::daemon::StartRequest),
     /// An agent asks for its permission to start sessions before it needs it.
     SessionStartPermission(super::session_starts::PermissionRequest),
@@ -586,7 +578,6 @@ impl Request {
             Request::ConfigSet(_) => "config_set",
             Request::Run { .. } => "run",
             Request::Launched { .. } => "launched",
-            Request::WorkerCreate { .. } => "worker_create",
             Request::WorkerList {} => "worker_list",
             Request::WorkerDelete { .. } => "worker_delete",
             Request::Lift { .. } => "lift",
@@ -626,10 +617,8 @@ impl Request {
             // say; a rerun, or a widened or host run from pi's process, asks.
             Request::Run { .. } => Asks::When(super::question::Answer::OFFERED),
             Request::Launched { .. } => Asks::Never,
-            // Asks as `[workers.permissions]` says; listing never asks.
-            Request::WorkerCreate { .. } | Request::WorkerDelete { .. } => {
-                Asks::When(super::workers::WorkerAnswer::OFFERED)
-            }
+            // Asks as `[sessions.permissions]` says; listing never asks.
+            Request::WorkerDelete { .. } => Asks::When(super::workers::WorkerAnswer::OFFERED),
             Request::WorkerList {} => Asks::Never,
             // Not when a session approval already covers every target.
             Request::Lift { .. } => Asks::When(super::lift::LiftAnswer::OFFERED),
@@ -651,7 +640,7 @@ impl Request {
             Request::Queue { .. } => Asks::Never,
             // The chat's write mode is the extension's to follow; `manual` is refused, never asked.
             Request::Chat { .. } => Asks::Never,
-            // As `[sessions.permissions] start_by_agent` says, unless the user allowed this chat already.
+            // As `[sessions.permissions] start_session` says, unless the user allowed this chat already.
             Request::SessionStart(_) | Request::SessionStartPermission(_) => Asks::When(super::answer::Offered {
                 narrowest: super::answer::Narrowest::Once,
                 session: true,
@@ -770,10 +759,6 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             },
         }),
         (Request::Launched { upstream }, Caller::Launcher { launch }) => Ok(Authorized::Launched { launch, upstream }),
-        (Request::WorkerCreate { name, label, item_id }, Caller::Pi { session }) => Ok(Authorized::Worker {
-            session,
-            request: super::workers::WorkerRequest::Create { name, label, item_id },
-        }),
         (Request::WorkerList {}, Caller::Pi { session }) => Ok(Authorized::Worker {
             session,
             request: super::workers::WorkerRequest::List,
@@ -953,7 +938,6 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionStart(_)
             | Request::SessionStartPermission(_)
             | Request::MessageSend(_)
-            | Request::WorkerCreate { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::WorkflowEntityStarted { .. }
@@ -1172,7 +1156,6 @@ mod tests {
             r#"{"token":"t","request":{"type":"launched","upstream":"http://u"}}"#,
             r#"{"token":"t","request":{"type":"lift","targets":[{"kind":"write","path":"/w/.git/config"},{"kind":"listen"}],"reason":"r"}}"#,
             r#"{"token":"t","request":{"type":"lifts"}}"#,
-            r#"{"token":"t","request":{"type":"worker_create","name":"x","item_id":"github:1"}}"#,
             r#"{"token":"t","request":{"type":"worker_list"}}"#,
             r#"{"token":"t","request":{"type":"worker_delete","path":"/p/r.workers/x"}}"#,
             r#"{"token":"t","request":{"type":"changed","server":"github"}}"#,
@@ -1223,7 +1206,6 @@ mod tests {
                 [true, false, false, false],
                 [true, false, false, false],
                 // Only pi's process asks for worker operations.
-                [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
                 // Only pi's process reports its MCP writes: its MCP calls run there.
@@ -1292,7 +1274,7 @@ mod tests {
             Asks::Never
         );
         assert_eq!(
-            parse(r#"{"token":"t","request":{"type":"worker_create","name":"x"}}"#).asks(),
+            parse(r#"{"token":"t","request":{"type":"worker_delete","path":"/p/r.workers/x"}}"#).asks(),
             Asks::When(offered(true, true))
         );
         assert_eq!(

@@ -132,7 +132,7 @@ final class ProjectsPage {
         return PickerPage(
             context: .projectPicker, title: title, placeholder: "Search projects", sections: sections,
             status: failure.map(PickerStatus.failed) ?? (loading ? .loading : .ready),
-            empty: "No projects under the roots",
+            empty: "No projects in the project folders",
             left: left,
             toggle: { [weak self] id, open in
                 guard let self, let path = Self.treePath(id) else { return }

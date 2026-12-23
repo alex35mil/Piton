@@ -46,6 +46,9 @@ pub struct McpFile {
     pub auto_enable_codemode: Option<bool>,
 }
 
+/// A part's value in a parsed file, without the parts inside it.
+type PartValue<'a> = Spanned<DeValue<'a>>;
+
 /// One `config[.local].toml`, syntax-checked, its top-level keys known, ready to read table by table. Keeps the text:
 /// each table is read from the parsed document, so an error names its key and line.
 #[derive(Debug, Clone)]
@@ -70,7 +73,9 @@ impl ConfigDoc {
             lines: true,
         };
         let table = doc.document()?;
-        if let Some(key) = table.get_ref().keys().find(|key| Table::of(key.get_ref()).is_none()) {
+        // A key inside a table is that table's to know (`part`).
+        let known = |key: &str| Table::ALL.iter().any(|table| table.path().first() == Some(&key));
+        if let Some(key) = table.get_ref().keys().find(|key| !known(key.get_ref())) {
             return Err(doc.error(key.span(), format!("unknown key `{}`", key.get_ref())));
         }
         Ok(doc)
@@ -80,10 +85,11 @@ impl ConfigDoc {
     /// placement rules, its errors naming keys but no lines. `value` is the table's JSON, keys as the file has them.
     pub fn table_value(table: Table, value: &serde_json::Value) -> Result<Self, ConfigError> {
         let path = PathBuf::from(format!("[{}]", table.name()));
-        let mut document = toml::Table::new();
         let value: toml::Value = toml::Value::try_from(value)
             .map_err(|e| ConfigError::invalid(&path, format!("can't be a TOML table: {e}")))?;
-        document.insert(table.name().to_string(), value);
+        let document = table.path().into_iter().rev().fold(value, |inner, name| {
+            toml::Value::Table(toml::Table::from_iter([(name.to_string(), inner)]))
+        });
         let text = toml::to_string(&document).map_err(|e| ConfigError::invalid(&path, e.to_string()))?;
         // A repository's `config.local.toml` may hold every key (project only, local only, the user's own), so read as
         // one, no placement rule refuses the value.
@@ -134,22 +140,53 @@ impl ConfigDoc {
         }
     }
 
+    /// `table`'s value in `document`, without the parts inside it; `None` when the file sets nothing of its own there.
+    fn find<'a>(&self, document: &DeTable<'a>, table: Table) -> Result<Option<PartValue<'a>>, ConfigError> {
+        let path = table.path();
+        let Some((first, below)) = path.split_first() else {
+            return Ok(None);
+        };
+        let Some(mut value) = document.get(*first) else {
+            return Ok(None);
+        };
+        for name in below {
+            let DeValue::Table(inner) = value.get_ref() else {
+                return Err(self.error(value.span(), "must be a table"));
+            };
+            match inner.get(*name) {
+                Some(found) => value = found,
+                None => return Ok(None),
+            }
+        }
+        let mut value = value.clone();
+        if let DeValue::Table(own) = value.get_mut() {
+            let mut others = false;
+            for name in table.inside().filter_map(|part| part.path().get(path.len()).copied()) {
+                others |= own.remove(name).is_some();
+            }
+            if others && own.is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(value))
+    }
+
     /// One table of the file, strictly, with each key's rule checked against the file's level and sharing; `None` when
     /// the file doesn't set it.
     pub fn part<T: TableValue>(&self, table: Table) -> Result<Option<T>, ConfigError> {
         let document = self.document()?;
-        let Some(value) = document.get_ref().get(table.name()) else {
+        let Some(value) = self.find(document.get_ref(), table)? else {
             return Ok(None);
         };
         if let Some(rule) = table.rule() {
             self.check_rule(table.name(), rule)?;
         }
-        let value: T = T::read(value.clone()).map_err(|ReadError { message, span }| match span {
+        let value: T = T::read(value).map_err(|ReadError { message, span }| match span {
             Some(span) => self.error(span, message),
             None => ConfigError::Invalid {
                 path: self.origin.path.clone(),
                 at: Some(Location {
-                    key: Key::of(&[table.name()]),
+                    key: Key::of(&table.path()),
                     line: None,
                 }),
                 reason: message,
@@ -476,11 +513,11 @@ mod tests {
         assert!(err.to_string().contains("allw"), "{err}");
         // The host's and the apps' keys have their own files; pi's TUI keybindings are gone.
         for text in [
-            "[host]\nroots = []\n",
+            "[host]\nfolders = []\n",
             "[client]\ntheme = \"x\"\n",
             "[integrations.tailscale]\nport = 1\n",
-            "socket = \"/s\"\n",
-            "[debugging]\nsession_analysis = true\n",
+            "[development]\nsocket = \"/s\"\n",
+            "[development]\nsession_analysis = true\n",
             // Tool rules moved to `[tools.permissions]`; the old table is just an unknown key.
             "[permissions]\nallow = [\"read\"]\n",
         ] {
@@ -501,8 +538,30 @@ mod tests {
             let d = doc(text, LevelKind::Repository, Sharing::Shared).unwrap();
             assert!(d.part::<ToolsTable>(Table::Tools).is_err(), "{text}");
         }
-        let d = doc("tracker = 1\n", LevelKind::Repository, Sharing::Shared).unwrap();
+        let d = doc("workflows.tracker = 1\n", LevelKind::Repository, Sharing::Shared).unwrap();
         assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
+    }
+
+    /// The tables that moved inside `[workflows]` and `[tools]` are unknown at the top, on every level, with no alias.
+    #[test]
+    fn earlier_keys_are_unknown() {
+        for (text, key) in [
+            ("[branches]\nformat = \"tracker\"\n", "branches"),
+            ("[tracker]\nprovider = \"github\"\n", "tracker"),
+            ("[tracker.labels.groups.kind]\n", "tracker"),
+            ("[forge]\nprovider = \"github\"\n", "forge"),
+            ("[web_search]\napi_key = \"k\"\n", "web_search"),
+        ] {
+            for (level, sharing) in [
+                (LevelKind::Global, Sharing::Shared),
+                (LevelKind::Global, Sharing::Local),
+                (LevelKind::Repository, Sharing::Shared),
+                (LevelKind::Repository, Sharing::Local),
+            ] {
+                let err = doc(text, level, sharing).unwrap_err().to_string();
+                assert!(err.contains(&format!("unknown key `{key}`")), "{text:?}: {err}");
+            }
+        }
     }
 
     /// A table's error names its key and the line that sets it; a syntax error keeps toml's own message.
@@ -521,23 +580,26 @@ mod tests {
         // A schema error: an unknown key, a wrong value.
         assert_eq!(
             located(
-                "[branches]\nformat = \"x\"\n\n[tracker]\nprovider = \"github\"\nmcp_servr = \"g\"\n",
+                "[workflows.branches]\nformat = \"x\"\n\n[workflows.tracker]\nprovider = \"github\"\nmcp_servr = \"g\"\n",
                 &tracker
             ),
-            ("tracker.mcp_servr".into(), Some(6))
+            ("workflows.tracker.mcp_servr".into(), Some(6))
         );
         assert_eq!(
-            located("[branches]\n\nformat = \"x\"\n", &branches),
-            ("branches.format".into(), Some(3))
+            located("[workflows.branches]\n\nformat = \"x\"\n", &branches),
+            ("workflows.branches.format".into(), Some(3))
         );
         assert_eq!(
-            located("[tracker]\nprovider = \"jira\"\n", &tracker),
-            ("tracker.provider".into(), Some(2))
+            located("[workflows.tracker]\nprovider = \"jira\"\n", &tracker),
+            ("workflows.tracker.provider".into(), Some(2))
         );
         // A check's issue, inside an array.
         assert_eq!(
-            located("[workers]\nskip = [\n  \"ok\",\n  \"../out\",\n]\n", &workers),
-            ("workers.skip[1]".into(), Some(4))
+            located(
+                "[workers.clone]\nskipped_paths = [\n  \"ok\",\n  \"../out\",\n]\n",
+                &workers
+            ),
+            ("workers.clone.skipped_paths[1]".into(), Some(4))
         );
         // A whole-file error has no location.
         let err = doc("[tracker\n", LevelKind::Repository, Sharing::Shared).unwrap_err();
@@ -551,7 +613,7 @@ mod tests {
     #[test]
     fn tables_are_parsed_on_their_own() {
         let d = doc(
-            "[tracker]\nprovider = 1\n[branches]\nformt = \"x\"\n[tools.permissions]\nallow = [\"read\"]\n[sandbox]\npresets = [\"rust\"]\n",
+            "[workflows.tracker]\nprovider = 1\n[workflows.branches]\nformt = \"x\"\n[tools.permissions]\nallow = [\"read\"]\n[sandbox]\npresets = [\"rust\"]\n",
             LevelKind::Repository,
             Sharing::Shared,
         )
@@ -567,6 +629,57 @@ mod tests {
         );
         assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
         assert!(d.part::<ForgeTable>(Table::Forge).unwrap().is_none());
+    }
+
+    /// A table inside another is a part of its own: a mistake in either leaves the other working, and each refuses its
+    /// own unknown keys, with their line.
+    #[test]
+    fn a_table_inside_another_is_read_on_its_own() {
+        let read = |text: &str| doc(text, LevelKind::Repository, Sharing::Local).unwrap();
+        let d = read(
+            "[workflows]\nenabled = false\n[workflows.tracker]\nprovider = 1\n[workflows.branches]\nformat = \"tracker\"\n",
+        );
+        let workflows = d.part::<WorkflowsTable>(Table::Workflows).unwrap().unwrap();
+        assert_eq!(workflows.enabled, Some(false));
+        assert!(d.part::<BranchesTable>(Table::Branches).unwrap().is_some());
+        assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
+
+        let d = read("[tools.web_search]\nkey = \"k\"\n[tools.permissions]\ndeny = [\"bash(rm *)\"]\n");
+        let tools = d.part::<ToolsTable>(Table::Tools).unwrap().unwrap();
+        assert_eq!(tools.permissions.deny, ["bash(rm *)"]);
+        assert!(d.part::<WebSearchTable>(Table::WebSearch).is_err());
+
+        // Only the tables inside are set: the file sets nothing of the outer one's own.
+        let d = read("[workflows.forge]\nprovider = \"none\"\n[tools.web_search]\napi_key = \"k\"\n");
+        assert!(d.part::<WorkflowsTable>(Table::Workflows).unwrap().is_none());
+        assert!(d.part::<ToolsTable>(Table::Tools).unwrap().is_none());
+
+        for (text, at) in [
+            (
+                "[workflows.forge]\nprovider = \"none\"\n[workflows]\nenabld = true\n",
+                "line 4, workflows.enabld",
+            ),
+            (
+                "[workflows]\nenabled = true\n[workflows.trackr]\nx = 1\n",
+                "line 3, workflows.trackr",
+            ),
+        ] {
+            let d = read(text);
+            let error = d.part::<WorkflowsTable>(Table::Workflows).unwrap_err().to_string();
+            assert!(error.contains(at), "{error}");
+            assert!(d.part::<ForgeTable>(Table::Forge).is_ok(), "{text}");
+        }
+        let error = read("[tools]\nweb_serch = 1\n")
+            .part::<ToolsTable>(Table::Tools)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("line 2, tools.web_serch"), "{error}");
+
+        // The outer table isn't one: every part in it says so.
+        let d = read("workflows = 1\n");
+        assert!(d.part::<WorkflowsTable>(Table::Workflows).is_err());
+        assert!(d.part::<BranchesTable>(Table::Branches).is_err());
+        assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
     }
 
     /// Each key's rule, per level and file.
@@ -629,14 +742,14 @@ mod tests {
             ));
         }
         // A secret: local only everywhere.
-        let key = "[web_search]\napi_key = \"k\"\n";
+        let key = "[tools.web_search]\napi_key = \"k\"\n";
         assert!(matches!(
             part(key, Global, Shared, Table::WebSearch),
             Err(ConfigError::LocalOnly { .. })
         ));
         assert!(part(key, Repository, Local, Table::WebSearch).is_ok());
         // A name: local only in projects, either file in the global tier.
-        let name = "[branches]\nusername = \"me\"\n";
+        let name = "[workflows.branches]\nusername = \"me\"\n";
         assert!(matches!(
             part(name, Repository, Shared, Table::Branches),
             Err(ConfigError::NotInProjectConfig { .. })
@@ -663,11 +776,12 @@ mod tests {
     #[test]
     fn global_files_are_parsed_whole() {
         let path = Path::new("config.host.toml");
-        let host: HostFile = parse_global("roots = [\"~/p\"]\nkeep_awake = false\n", path).unwrap();
-        assert_eq!(host.keep_awake, Some(false));
+        let host: HostFile =
+            parse_global("[projects]\nfolders = [\"~/p\"]\n[daemon]\nkeep_awake = false\n", path).unwrap();
+        assert_eq!(host.daemon.keep_awake, Some(false));
         assert!(parse_global::<HostFile>("[sandbox]\ncommand = [\"nono\"]\n", path).is_err());
         assert!(parse_global::<HostFile>("[pi]\ncommand = []\n", path).is_err());
-        assert!(parse_global::<HostFile>("[host]\nroots = []\n", path).is_err());
+        assert!(parse_global::<HostFile>("[host]\nfolders = []\n", path).is_err());
         let client_path = Path::new("config.client.toml");
         let client: ClientFile = parse_global("[appearance]\ntheme = \"neon\"\n", client_path).unwrap();
         assert_eq!(

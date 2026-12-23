@@ -1,5 +1,5 @@
 //! Defaults for new sessions (checkout, runtime, the complete model selection and each gate inherit independently),
-//! `[sessions.permissions]`: whether a chat's agent may start sessions without asking the user, and `max_working`: how
+//! `[sessions.permissions]`: what a session's agent may do without asking the user, and `max_working`: how
 //! many sessions may be working at once before an agent's start is refused, counted in the pool of the folder that sets
 //! it ([`WorkingCap`]).
 use std::path::PathBuf;
@@ -32,8 +32,8 @@ pub enum Checkout {
 impl Checkout {
     /// Each checkout as Settings offers it.
     pub const CHOICES: [Choice; 2] = [
-        Choice::titled("new_worker", "New Worker", "A copy of the project of its own"),
-        Choice::described("source", "The project's own checkout"),
+        Choice::titled("new_worker", "New Worker", "In a worker clone of its own"),
+        Choice::described("source", "In the project's own checkout"),
     ];
 }
 
@@ -51,7 +51,7 @@ pub enum Selection {
 pub struct SessionsTable {
     /// What the apps and `piton start` use when a new session doesn't choose; each key inherits on its own.
     pub defaults: Defaults,
-    /// What a chat's agent may do with sessions without asking you.
+    /// What a session's agent may do without asking you: each `ask` (the default), `allow`, or `deny`.
     #[serde(skip_serializing_if = "SessionPermissions::is_empty")]
     pub permissions: SessionPermissions,
     /// How many sessions may be working at once (running a turn, or being created) before an agent's start
@@ -96,10 +96,37 @@ impl std::fmt::Display for CapPool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct SessionPermissions {
-    /// An agent starting a session you asked for (`start_session`): any session, or a project's or an Epic's chat. A
-    /// repository's committed `"allow"` counts only once you trust it.
+    /// An agent starting a session you asked for (`start_session`): any session, or a project's or an Epic's chat, in a
+    /// new worker when it needs one. A repository's committed `"allow"` counts only once you trust it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub start_by_agent: Option<PermissionMode>,
+    pub start_session: Option<PermissionMode>,
+    /// An agent deleting a worker (`delete_worker`). One with uncommitted or unpushed work asks you even when allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_worker: Option<PermissionMode>,
+}
+
+/// One key of `[sessions.permissions]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPermission {
+    StartSession,
+    DeleteWorker,
+}
+
+impl SessionPermission {
+    pub const ALL: [SessionPermission; 2] = [SessionPermission::StartSession, SessionPermission::DeleteWorker];
+
+    /// The key's name in `[sessions.permissions]`: the tool it's about.
+    pub fn key(self) -> &'static str {
+        match self {
+            SessionPermission::StartSession => "start_session",
+            SessionPermission::DeleteWorker => "delete_worker",
+        }
+    }
+
+    /// The full dotted key, `sessions.permissions.<key>`: what an "always" answer saves.
+    pub fn path(self) -> String {
+        format!("sessions.permissions.{}", self.key())
+    }
 }
 
 impl SessionPermissions {
@@ -107,19 +134,30 @@ impl SessionPermissions {
         *self == Self::default()
     }
 
-    /// Whether an agent may start a session: unset asks.
-    pub fn start_by_agent(&self) -> PermissionMode {
-        self.start_by_agent.unwrap_or(PermissionMode::Ask)
+    /// The decision for `permission`: unset asks.
+    pub fn get(&self, permission: SessionPermission) -> PermissionMode {
+        self.slot(permission).unwrap_or(PermissionMode::Ask)
+    }
+
+    fn slot(&self, permission: SessionPermission) -> Option<PermissionMode> {
+        match permission {
+            SessionPermission::StartSession => self.start_session,
+            SessionPermission::DeleteWorker => self.delete_worker,
+        }
+    }
+
+    fn slot_mut(&mut self, permission: SessionPermission) -> &mut Option<PermissionMode> {
+        match permission {
+            SessionPermission::StartSession => &mut self.start_session,
+            SessionPermission::DeleteWorker => &mut self.delete_worker,
+        }
     }
 }
 
-/// The key `start_by_agent` is saved under when the user answers "always".
-pub const START_BY_AGENT: &str = "sessions.permissions.start_by_agent";
-
 /// `"allow"` loosens what an agent may do: a grant in a repository's committed file.
-fn start_grant(mode: &PermissionMode) -> Option<GrantEntry> {
+fn permission_grant(permission: SessionPermission, mode: PermissionMode) -> Option<GrantEntry> {
     match mode {
-        PermissionMode::Allow => Some(GrantEntry::set(START_BY_AGENT, "allow")),
+        PermissionMode::Allow => Some(GrantEntry::set(&permission.path(), "allow")),
         PermissionMode::Ask | PermissionMode::Deny => None,
     }
 }
@@ -225,7 +263,11 @@ impl TableValue for SessionsTable {
                     .into_iter()
                     .filter_map(|(key, mode)| mode.as_ref().and_then(|mode| gate(key, mode))),
             )
-            .chain(self.permissions.start_by_agent.as_ref().and_then(start_grant))
+            .chain(SessionPermission::ALL.into_iter().filter_map(|permission| {
+                self.permissions
+                    .slot(permission)
+                    .and_then(|mode| permission_grant(permission, mode))
+            }))
             .collect()
     }
     fn gated(mut self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
@@ -234,7 +276,13 @@ impl TableValue for SessionsTable {
         for (key, mode) in self.defaults.gates.keys() {
             filter.retain_option(mode, |mode| gate(key, mode), &mut out);
         }
-        filter.retain_option(&mut self.permissions.start_by_agent, start_grant, &mut out);
+        for permission in SessionPermission::ALL {
+            filter.retain_option(
+                self.permissions.slot_mut(permission),
+                |mode| permission_grant(permission, *mode),
+                &mut out,
+            );
+        }
         (self, out)
     }
 }
@@ -246,7 +294,9 @@ impl Merge for SessionsTable {
         nearer(&mut self.defaults.gates.plan, n.defaults.gates.plan);
         nearer(&mut self.defaults.gates.submit, n.defaults.gates.submit);
         nearer(&mut self.defaults.gates.ship, n.defaults.gates.ship);
-        nearer(&mut self.permissions.start_by_agent, n.permissions.start_by_agent);
+        for permission in SessionPermission::ALL {
+            nearer(self.permissions.slot_mut(permission), n.permissions.slot(permission));
+        }
         nearer(&mut self.max_working, n.max_working);
     }
 }
@@ -307,24 +357,28 @@ mod tests {
         assert_eq!(kept.defaults.gates.ship, Some(false));
     }
 
-    /// `start_by_agent`: unset asks, the nearest level wins, and a committed `allow` is a grant kept only under trust.
+    /// Each permission: unset asks, the nearest level wins, and a committed `allow` is a grant kept only under trust.
     #[test]
-    fn starting_by_agent_asks_unless_set() {
-        assert_eq!(
-            SessionsTable::default().permissions.start_by_agent(),
-            PermissionMode::Ask
-        );
-        let mut global: SessionsTable = toml::from_str("[permissions]\nstart_by_agent='allow'").unwrap();
-        let project: SessionsTable = toml::from_str("[permissions]\nstart_by_agent='deny'").unwrap();
-        let committed = global.clone();
-        global.merge(project);
-        assert_eq!(global.permissions.start_by_agent(), PermissionMode::Deny);
-        let grants: Vec<String> = committed.grants().into_iter().map(|g| g.to_string()).collect();
-        assert_eq!(grants, ["sessions.permissions.start_by_agent = \"allow\""]);
-        let (safe, out) = committed.clone().gated(&GrantFilter::None);
-        assert_eq!((safe.permissions.start_by_agent(), out.len()), (PermissionMode::Ask, 1));
-        let (kept, _) = committed.gated(&GrantFilter::All);
-        assert_eq!(kept.permissions.start_by_agent(), PermissionMode::Allow);
-        assert!(toml::from_str::<SessionsTable>("[permissions]\nstart='allow'").is_err());
+    fn a_session_asks_unless_its_permission_is_set() {
+        for permission in SessionPermission::ALL {
+            let key = permission.key();
+            let table =
+                |mode: &str| toml::from_str::<SessionsTable>(&format!("[permissions]\n{key}='{mode}'")).unwrap();
+            let get = |table: &SessionsTable| table.permissions.get(permission);
+            assert_eq!(get(&SessionsTable::default()), PermissionMode::Ask);
+            let committed = table("allow");
+            let mut global = committed.clone();
+            global.merge(table("deny"));
+            assert_eq!(get(&global), PermissionMode::Deny);
+            let grants: Vec<String> = committed.grants().into_iter().map(|g| g.to_string()).collect();
+            assert_eq!(grants, [format!("sessions.permissions.{key} = \"allow\"")]);
+            let (safe, out) = committed.clone().gated(&GrantFilter::None);
+            assert_eq!((get(&safe), out.len()), (PermissionMode::Ask, 1));
+            let (kept, _) = committed.gated(&GrantFilter::All);
+            assert_eq!(get(&kept), PermissionMode::Allow);
+        }
+        for gone in ["start='allow'", "start_by_agent='allow'", "delete_by_agent='allow'"] {
+            assert!(toml::from_str::<SessionsTable>(&format!("[permissions]\n{gone}")).is_err());
+        }
     }
 }

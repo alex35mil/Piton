@@ -351,7 +351,10 @@ describe("native file permission execution", () => {
         const h = await fixture("allow")
         try {
             const file = path.join(h.root, ".piton/config.toml")
-            fs.writeFileSync(file, `tracker = 1\n${fs.readFileSync(file, "utf8")}[branches]\nunknown = 1\n`)
+            fs.writeFileSync(
+                file,
+                `workflows.tracker = 1\n${fs.readFileSync(file, "utf8")}[workflows.branches]\nunknown = 1\n`,
+            )
             const outcome = await h.run("write", args("write"))
             assert.equal(outcome.isError, false)
             assert.equal(h.writes(), 1)

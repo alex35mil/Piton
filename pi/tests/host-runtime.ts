@@ -39,8 +39,8 @@ process.env.PI_CODING_AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "piton-t
  * host file. Trust decisions live in its `piton.db`.
  */
 export const TEST_STATE = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "piton-test-state-")))
-/** The host file's line that keeps the state folder the test's; a test that rewrites the file keeps it. */
-export const TEST_HOST_FILE = `socket = ${JSON.stringify(path.join(TEST_STATE, "piton.sock"))}\n`
+/** The host file's table that keeps the state folder the test's; a test that rewrites the file keeps it. */
+export const TEST_HOST_FILE = `[development]\nsocket = ${JSON.stringify(path.join(TEST_STATE, "piton.sock"))}\n`
 fs.writeFileSync(path.join(TEST_CONFIG_HOME, "config.host.toml"), TEST_HOST_FILE)
 
 /**
@@ -75,9 +75,9 @@ export function writeGlobalSetting(name: string, value: unknown): string {
 
 /**
  * Writes settings to a configuration file through the binary, as the pi package does. `changes` has dotted keys as the
- * file names them (`"tools.permissions.allow"`, `"tracker"`), objects as tables; each named key is replaced whole. `dir` is a
+ * file names them (`"tools.permissions.allow"`, `"workflows.tracker"`), objects as tables; each named key is replaced whole. `dir` is a
  * repository (its source checkout's `.piton/config.toml`), `"global"` for the test's global `config.toml`, or `"host"`
- * for its `config.host.toml` (`[debugging]`). `local` writes the pair's `.local` file. Returns the file.
+ * for its `config.host.toml` (`[development]`). `local` writes the pair's `.local` file. Returns the file.
  */
 export function writeConfig(dir: string, changes: Record<string, unknown>, local = false): string {
     const args = ["config", "set", JSON.stringify(changes), "--changes"]

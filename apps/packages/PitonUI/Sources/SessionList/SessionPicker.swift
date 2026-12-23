@@ -81,10 +81,10 @@ struct SessionPicker: View {
         }
     }
 
-    /// A chat's kind tag: App, Project, or its parent's kind.
+    /// A chat's kind tag: Assistant, Project, or its parent's kind.
     private static func kind(_ chat: ChatEntry) -> String {
         switch chat.scope {
-        case .app: "App"
+        case .app: "Assistant"
         case .project: "Project"
         case .parent: chat.parentKind?.label ?? "Chat"
         }

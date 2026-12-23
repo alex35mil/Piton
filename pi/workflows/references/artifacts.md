@@ -11,7 +11,7 @@ The map of workflow directories, what each file means, and how it's kept out of 
 ## Names and branches
 
 - An entity's directory is `<reference>-<slug>`: `12-<slug>`, `ENG-12-<slug>`, or `<YYYYMMDD>-<slug>` for a Linear Epic or a local Task.
-- Code renders the one configured `branches.format` for every branch. Formats starting with `username` read the username from `.piton/config.local.toml` or the global `config.local.toml`; never infer it. Linear's `tracker` format uses the issue's exact `gitBranchName` for a Task. When configuring formats, read [setup](./setup.md#project-configuration).
+- Code renders the one configured `workflows.branches.format` for every branch. Formats starting with `username` read the username from `.piton/config.local.toml` or the global `config.local.toml`; never infer it. Linear's `tracker` format uses the issue's exact `gitBranchName` for a Task. When configuring formats, read [setup](./setup.md#project-configuration).
 - An Epic and a standalone Task start from the repository default branch; a planned Task from its parent's [child base](./plan-tasks.md#branch-relation). Never invent or rewrite a branch name or base.
 
 ## Project
@@ -71,5 +71,5 @@ Each `reviews/<phase>-NNN/` holds `candidate.md` (plan and final rounds: the doc
 - **In Git:** only `.piton/config.toml`, `mcp.json`, and `POLICIES.md`; nothing in a private setup.
 - **Kept out by:** the `/.piton/.local` rule in `.gitignore`, which setup writes, and `/.piton/*.local.*` in `.git/info/exclude`. A private setup puts `/.piton` in `.git/info/exclude` instead.
 - **Preparation stops when** no repository rule ignores `.piton/.local`, or anything under it or any `.piton/*.local.*` file is in Git or staged. Removing a path from Git needs separate user approval.
-- **In a worker** (a clone Piton made), `.piton/.local` must be a symlink to its source checkout's folder, or its artifacts would be lost with the worker. Starting or resuming an entity stops without it: run setup in the source checkout and recreate the worker.
+- **In a worker's clone**, `.piton/.local` must be a symlink to its source checkout's folder, or its artifacts would be lost with the worker. Starting or resuming an entity stops without it: run setup in the source checkout and recreate the worker.
 - Artifacts, tracker identity, relationships, branch contracts, and review rounds are authoritative. Lifecycle, Priority, and Phase are tracker values, read fresh. Never store credentials in `.piton/config.toml`.

@@ -120,18 +120,18 @@ pub enum ChangeReach {
 
 impl WriteLevel {
     /// What `changes` to this level's files can change. The host file decides the programs the daemon runs, so every
-    /// change to it reaches agents; a project table's reach is its own ([`crate::config::model::tables::Table::reach`]),
+    /// change to it reaches agents; a project table's reach is its own ([`crate::config::model::tables::Reach::of_key`]),
     /// and a key that isn't a table counts as reaching them (the write refuses it anyway).
     pub fn reach(&self, changes: &[KeyChange]) -> ChangeReach {
-        use crate::config::model::tables::{Reach, Table};
+        use crate::config::model::tables::Reach;
         let keys: Vec<String> = match self {
             WriteLevel::Client => Vec::new(),
             WriteLevel::Host => changes.iter().map(|change| change.key.to_string()).collect(),
             WriteLevel::Global | WriteLevel::Repository { .. } => changes
                 .iter()
-                .filter(|change| match Table::of_key(&change.key).map(Table::reach) {
-                    Some(Reach::Neutral) => false,
-                    Some(Reach::Agent) | None => true,
+                .filter(|change| match Reach::of_key(&change.key) {
+                    Reach::Neutral => false,
+                    Reach::Agent => true,
                 })
                 .map(|change| change.key.to_string())
                 .collect(),
@@ -153,7 +153,7 @@ pub struct Plan {
 }
 
 /// A key from the top of a file, as its parts: written as a TOML dotted key, with a part quoted when it isn't bare
-/// (`branches.format`, `sandbox.filesystem."~/.cache"`).
+/// (`workflows.branches.format`, `sandbox.filesystem."~/.cache"`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyPath(Vec<String>);
 
@@ -459,8 +459,8 @@ mod tests {
         assert_eq!(key.parts(), ["sandbox", "filesystem", "~/.ssh/config"]);
         assert_eq!(key.to_string(), "sandbox.filesystem.\"~/.ssh/config\"");
         assert_eq!(
-            KeyPath::parse("branches.format").unwrap().parts(),
-            ["branches", "format"]
+            KeyPath::parse("workflows.branches.format").unwrap().parts(),
+            ["workflows", "branches", "format"]
         );
         for bad in ["", "a..b", "a.", "sandbox.filesystem.~/x"] {
             assert!(KeyPath::parse(bad).is_err(), "{bad}");

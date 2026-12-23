@@ -1,4 +1,4 @@
-// What a chat's agent is for, from what it runs in: the app's chat helps with Piton itself, a project's is the
+// What a chat's agent is for, from what it runs in: the Assistant helps with Piton itself, a project's is the
 // project's agent, a thread is a focused chat of that project with the same role, and a parent's manages its Epic or
 // parent Task. Piton's role note says where the project's earlier work lives (its tracker and forge), since a chat's own
 // history holds only the conversation. A project's agent and a thread also take the user's own instructions, each
@@ -18,7 +18,7 @@ const EARLIER_WORK =
     "The project's plans, decisions, research, and what each Task delivered live in its tracker and forge (issues, their comments, pull requests), not in this chat. When the user asks what was decided or done, search there before answering from memory."
 
 const APP = [
-    "You are Piton's own chat: you help the user with Piton, how it works and how to configure it. You have no project: don't read or change repositories.",
+    "You are Piton's Assistant: you help the user with Piton, how it works and how to configure it. You have no project: don't read or change repositories.",
     "Answer from Piton's MCP server (`piton`): its `schema`, `explain`, `get`, and `check` tools for configuration, and `search_docs` and its docs resources for how Piton works, its workflows included. Don't answer from memory. Change configuration only with its `set`, which the user approves as a diff.",
 ].join("\n\n")
 
@@ -128,7 +128,7 @@ export function roleContribution(agent: ChatAgent, files: () => RoleInstructionF
     }
     switch (agent.kind) {
         case "app":
-            return piton("Your role: Piton's helper", APP)
+            return piton("Your role: Piton's Assistant", APP)
         case "parent":
             return piton(managerTitle(agent), PARENT)
         case "project":

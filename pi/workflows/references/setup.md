@@ -49,10 +49,10 @@ It works before configuration exists or while it's invalid, and touches no files
 
 ## Project configuration
 
-A branch format is required, `[branches]` in `.piton/config.toml`:
+A branch format is required, `[workflows.branches]` in `.piton/config.toml`:
 
 ```toml
-[branches]
+[workflows.branches]
 format = "identifier-title"
 ```
 
@@ -61,31 +61,31 @@ format = "identifier-title"
   - `identifier-title`: the entity's name in lowercase, the tracker's identifier then the slug, such as `12-fix-login`, `eng-12-fix-login`, or `20261026-billing-revamp` for a Linear Epic;
   - `username/identifier-title`: the same with a `<username>/` prefix;
   - `tracker`: Linear's own issue branch names.
-- `tracker` is allowed only with a Linear tracker. A Task then uses the exact issue branch name, and an umbrella branch its parent's directory name, such as an Epic's `<YYYYMMDD>-<slug>`. GitHub-tracked projects need a static format.
+- `tracker` needs a Linear tracker. A Task then uses the exact issue branch name, and an umbrella branch its parent's directory name, such as an Epic's `<YYYYMMDD>-<slug>`. GitHub-tracked projects need a static format.
 
 ### Username
 
 `username/identifier-title` needs a username: in the repository's `.piton/config.local.toml`, or in the global `config.toml` or `config.local.toml`.
 
 ```toml
-[branches]
+[workflows.branches]
 username = "alex"
 ```
 
 - The repository's value overrides the global one.
-- A username is non-empty and can't contain `/`, carriage return, or newline.
+- A username is non-empty, without `/` or line breaks.
 - A repository's committed `config.toml` can't hold it; that file is refused. Never infer it from Git or provider identity.
 
 ## Integration configuration
 
-Both roles are optional: `[tracker]` (GitHub or Linear) and `[forge]` (GitHub) in `.piton/config.toml`. A missing table turns the role off ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
+Both roles are optional: `[workflows.tracker]` (GitHub or Linear) and `[workflows.forge]` (GitHub) in `.piton/config.toml`. A missing table turns the role off ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
 
 - `provider = "none"`, with no other key, turns a role off explicitly, including one a parent folder configures. A person can set it in `.piton/config.local.toml` to work without the tracker.
 - An invalid table fails; it never turns a role off silently.
 
 - `configure_project` writes them from the objects the setup tools return. The examples below show those objects; the file holds the same values, its keys in snake_case (`mcp_server`).
-- Each role is read whole from the nearest folder that sets it: a repository's `[tracker]` replaces a parent folder's.
-- Every role has a non-empty MCP server name made of letters, digits, `_`, `.`, or `-`.
+- Each role is read whole from the nearest folder that sets it: a repository's `[workflows.tracker]` replaces a parent folder's.
+- Every role names an MCP server (letters, digits, `_`, `.`, `-`).
 - A GitHub repository identity is a non-empty `owner` and `repo`.
 
 ### Linear tracker
@@ -148,7 +148,7 @@ Example returned configuration for a Project-contained tracker (use the actual o
 
 ### Label groups
 
-`tracker.labels` is optional on both trackers. Never hand-build it: save the `configuration` that the approved `apply_label_setup` returns, which is the complete tracker with its labels.
+`workflows.tracker.labels` is optional on both trackers. Never hand-build it: save the `configuration` that the approved `apply_label_setup` returns, which is the complete tracker with its labels.
 
 ```json
 {

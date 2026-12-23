@@ -155,7 +155,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         levels: spec.levels.clone(),
         session_grants: HashMap::new(),
     });
-    let window_zones = config.zones.window;
+    let window_zones = config.zones.context;
     let mut view = match spec.numbering {
         super::Numbering::Session => View::new(spec.key),
         super::Numbering::Chat { base, earlier } => {
@@ -172,7 +172,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         identity: None,
         protected: spec.facts.protected,
         questions: Questions::default(),
-        workers_allowed: std::collections::HashSet::new(),
+        worker_deletes_allowed: false,
         commands,
         calls: commands::Calls::new(&session_tag),
         process: commands::ProcessBlocks::default(),
@@ -300,8 +300,8 @@ struct SessionTask {
     protected: crate::agent::Protected,
     /// Every question for the user: one showing, the rest waiting their turn (`questions.rs`).
     questions: Questions,
-    /// Worker operations the user allowed for the rest of this session.
-    workers_allowed: std::collections::HashSet<crate::agent::workers::WorkerOp>,
+    /// Whether the user allowed the agent's worker deletes for the rest of this session.
+    worker_deletes_allowed: bool,
     /// What approved commands run with: sandboxed sessions only.
     commands: Option<commands::Commands>,
     /// The bash calls pi is running, and whose sandbox each tag is.
@@ -341,7 +341,7 @@ struct SessionTask {
     /// What the session's widgets show, and the context last sent to watchers (sent again only when it changed).
     context: crate::session::context::Parts,
     context_sent: Option<Arc<str>>,
-    /// `[zones.window]` as last handed (`WindowZones`): the task's `config` is the one it started with.
+    /// `[workspace.widgets.context.zones]` as last handed (`WindowZones`): the task's `config` is the one it started with.
     window_zones: crate::config::Zones,
     /// The queue as attached clients last got it (pi's `queue_update`, made from the daemon's queue).
     queue_sent: Option<Value>,

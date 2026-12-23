@@ -2,7 +2,7 @@
 //! each key, which file it lives in (its scope), its type, whether a change applies to the next launch or needs a
 //! restart, whether the apps may change it, and where Settings shows it: its section, subsection, and title. Reads and
 //! writes go through [`crate::config`]; this module only describes the list. A value the files merge entry by entry (a
-//! map, the presets, `workers.skip`, the model profiles) is listed and changed one entry at a time: [`entries`]. The
+//! map, the presets, `workers.clone.skipped_paths`, the model profiles) is listed and changed one entry at a time: [`entries`]. The
 //! model settings reach the apps as model choices, not as the files' text: [`models`]. The user's theme token
 //! overrides aren't catalog entries: each is a client setting of its own, keyed by where it applies and its token
 //! ([`customization`]).
@@ -161,11 +161,12 @@ impl ValueType {
 pub enum Section {
     General,
     Connection,
-    Theme,
+    Appearance,
     Workspace,
     Keyboard,
     Sessions,
     Chats,
+    Workflows,
     Sandbox,
     Workers,
     Pi,
@@ -186,14 +187,15 @@ pub enum Group {
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::General,
         Section::Connection,
-        Section::Theme,
+        Section::Appearance,
         Section::Workspace,
         Section::Keyboard,
         Section::Sessions,
         Section::Chats,
+        Section::Workflows,
         Section::Sandbox,
         Section::Workers,
         Section::Pi,
@@ -203,10 +205,12 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Section::General | Section::Connection | Section::Theme | Section::Workspace | Section::Keyboard => {
+            Section::General | Section::Connection | Section::Appearance | Section::Workspace | Section::Keyboard => {
                 Group::App
             }
-            Section::Sessions | Section::Chats | Section::Sandbox | Section::Workers => Group::Agents,
+            Section::Sessions | Section::Chats | Section::Workflows | Section::Sandbox | Section::Workers => {
+                Group::Agents
+            }
             Section::Integrations | Section::Pi | Section::Logging => Group::System,
         }
     }
@@ -215,11 +219,12 @@ impl Section {
         match self {
             Section::General => "General",
             Section::Connection => "Connection",
-            Section::Theme => "Theme",
+            Section::Appearance => "Appearance",
             Section::Workspace => "Workspace",
             Section::Keyboard => "Keyboard",
             Section::Sessions => "Sessions",
             Section::Chats => "Chats",
+            Section::Workflows => "Workflows",
             Section::Sandbox => "Sandbox",
             Section::Workers => "Workers",
             Section::Integrations => "Integrations",
@@ -239,10 +244,11 @@ impl Section {
             | (
                 Section::General
                 | Section::Connection
-                | Section::Theme
+                | Section::Appearance
                 | Section::Workspace
                 | Section::Sessions
                 | Section::Chats
+                | Section::Workflows
                 | Section::Sandbox
                 | Section::Workers
                 | Section::Integrations
@@ -280,7 +286,7 @@ pub struct SectionInfo {
 pub struct SubsectionInfo {
     pub title: &'static str,
     /// The file and the table its keys share: `config.host.toml › [integrations.tailscale]`; the keys themselves when
-    /// they share none (`config.host.toml › roots, favorites`).
+    /// they share none.
     pub caption: String,
 }
 
@@ -392,17 +398,15 @@ impl Place {
 
 #[derive(Debug)]
 pub struct CatalogEntry {
-    /// The key as written in its file (`stop.kill_after` is `[stop] kill_after`).
+    /// The key as written in its file (`pi.stop.kill_after` is `[pi.stop] kill_after`).
     pub key: &'static str,
     /// The file family it lives in.
     pub scope: Scope,
     pub value_type: ValueType,
     pub applies: Applies,
-    /// `socket` is a test and development override the apps don't change.
-    pub editable: bool,
     /// Where Settings shows it.
     pub place: Place,
-    /// Its name in Settings, in words: "Keep Mac Awake", not `keep_awake`.
+    /// Its name in Settings, in words: "Keep Mac Awake", not `daemon.keep_awake`.
     pub title: &'static str,
     /// One line under the title, when the title alone doesn't say what it does.
     pub description: Option<&'static str>,
@@ -424,7 +428,6 @@ const fn catalog_entry_of(
         scope,
         value_type,
         applies,
-        editable: true,
         place,
         title,
         description: None,
@@ -607,21 +610,37 @@ const RESULTS: &str = "The most results one search returns";
 const RESULT_LENGTH: &str = "Longer results are cut to this";
 const MEMORY_BUDGET: &str = "Past this size, the agent can only shrink the memory";
 
-use Section::{Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Theme, Workers, Workspace};
+use Section::{
+    Appearance, Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Workers, Workflows, Workspace,
+};
 
 /// Every setting the apps show, in the order Settings lists them: by section, then by subsection in the order each
 /// first appears, then as listed.
 pub static CATALOG: &[CatalogEntry] = &[
     // General
-    host("keep_awake", at(General, "Power"), "Keep Mac Awake", Bool, Live, |c| {
-        json!(c.keep_awake)
-    })
+    host(
+        "daemon.keep_awake",
+        at(General, "Daemon"),
+        "Keep Mac Awake",
+        Bool,
+        Live,
+        |c| json!(c.keep_awake),
+    )
     .described("Hold the Mac awake while sessions are live, so the phone can reach them"),
+    host(
+        "daemon.login_shell",
+        at(General, "Daemon"),
+        "Login Shell",
+        Bool,
+        Restart,
+        |c| json!(c.env.login_shell),
+    )
+    .described("Sessions start with your login shell's environment ($SHELL -l)"),
     // Connection
     // Unset: what the daemon does without a file's say, used when installed (`integration_defaults`).
     host(
         "integrations.tailscale.enabled",
-        at(Connection, "Remote Access"),
+        at(Connection, "Tailscale"),
         "Tailscale",
         Bool,
         Restart,
@@ -630,7 +649,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Serve the apps on this Mac's tailnet addresses"),
     host(
         "integrations.tailscale.port",
-        at(Connection, "Remote Access").advanced(),
+        at(Connection, "Tailscale").advanced(),
         "Port",
         PORT,
         Restart,
@@ -638,7 +657,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     ),
     host(
         "integrations.tailscale.heartbeat",
-        at(Connection, "Remote Access").advanced(),
+        at(Connection, "Tailscale").advanced(),
         "Heartbeat",
         DURATION,
         Restart,
@@ -647,7 +666,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Ping each app this often; drop it after three unanswered pings"),
     host(
         "integrations.tailscale.retry",
-        at(Connection, "Remote Access").advanced(),
+        at(Connection, "Tailscale").advanced(),
         "Retry",
         DURATION,
         Restart,
@@ -656,20 +675,20 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("While Tailscale isn't up, try again this often"),
     host(
         "integrations.tailscale.command",
-        at(Connection, "Remote Access").advanced(),
+        at(Connection, "Tailscale").advanced(),
         "Command",
         TEXT_LIST,
         Restart,
         |c| json!(c.integrations.tailscale.command),
     )
     .described(INTEGRATION_COMMAND),
-    // Theme
+    // Appearance
     // Unset (`null`): the built-in theme, the system's appearance, the theme's palettes and fonts.
-    client("appearance.theme", at(Theme, "Appearance"), "Theme", Text),
+    client("appearance.theme", at(Appearance, "Theme"), "Theme", Text),
     catalog_entry_of(
         Scope::Client,
         "appearance.mode",
-        at(Theme, "Appearance"),
+        at(Appearance, "Theme"),
         "Mode",
         ValueType::Choice {
             options: &Choice::plain_all(["system", "light", "dark"]),
@@ -677,44 +696,44 @@ pub static CATALOG: &[CatalogEntry] = &[
         Live,
         |_| json!("system"),
     ),
-    client("appearance.dark_palette", at(Theme, "Appearance"), "Dark Palette", Text),
+    client("appearance.dark_palette", at(Appearance, "Theme"), "Dark Palette", Text),
     client(
         "appearance.light_palette",
-        at(Theme, "Appearance"),
+        at(Appearance, "Theme"),
         "Light Palette",
         Text,
     ),
     // The user's fonts: overrides of the font tokens for every theme.
-    client(TEXT_FONT, at(Theme, "Fonts"), "Text Font", Text),
-    client(CODE_FONT, at(Theme, "Fonts"), "Code Font", Text),
-    client(TEXT_SIZE, at(Theme, "Fonts"), "Text Size", TEXT_POINTS).described("Most text sizes and spacing follow it"),
+    client(TEXT_FONT, at(Appearance, "Fonts"), "Text Font", Text),
+    client(CODE_FONT, at(Appearance, "Fonts"), "Code Font", Text),
+    client(TEXT_SIZE, at(Appearance, "Fonts"), "Text Size", TEXT_POINTS).described("Most text sizes and spacing follow it"),
     // The corner style and each style's sizes: overrides of the shape tokens for every theme. Unset: the theme's.
     client(
         CORNER_STYLE,
-        at(Theme, "Shape"),
+        at(Appearance, "Shape"),
         "Corners",
         ValueType::Choice {
             options: &Choice::plain_all(crate::config::CornerStyle::NAMES),
         },
     ),
-    client(CORNER_ROUND_S, at(Theme, "Shape").advanced(), "Round Controls", CORNER),
-    client(CORNER_ROUND_M, at(Theme, "Shape").advanced(), "Round Overlays", CORNER),
-    client(CORNER_ROUND_L, at(Theme, "Shape").advanced(), "Round Panels", CORNER),
+    client(CORNER_ROUND_S, at(Appearance, "Shape").advanced(), "Round Controls", CORNER),
+    client(CORNER_ROUND_M, at(Appearance, "Shape").advanced(), "Round Overlays", CORNER),
+    client(CORNER_ROUND_L, at(Appearance, "Shape").advanced(), "Round Panels", CORNER),
     client(
         CORNER_CHAMFER_S,
-        at(Theme, "Shape").advanced(),
+        at(Appearance, "Shape").advanced(),
         "Chamfered Controls",
         CORNER,
     ),
     client(
         CORNER_CHAMFER_M,
-        at(Theme, "Shape").advanced(),
+        at(Appearance, "Shape").advanced(),
         "Chamfered Overlays",
         CORNER,
     ),
     client(
         CORNER_CHAMFER_L,
-        at(Theme, "Shape").advanced(),
+        at(Appearance, "Shape").advanced(),
         "Chamfered Panels",
         CORNER,
     ),
@@ -736,14 +755,14 @@ pub static CATALOG: &[CatalogEntry] = &[
         Scope::Client,
         COLUMN_MAX_WIDTH,
         at(Workspace, "Conversation"),
-        "Column Width",
+        "Max Width",
         COLUMN_WIDTH,
         Live,
         |_| json!(crate::config::ColumnWidth::DEFAULT),
     )
     .described("The widest the conversation and prompt box get"),
     host(
-        "verbs.use_defaults",
+        "workspace.runs.verbs.built_in",
         at(Workspace, "Run Verbs"),
         "Built-In Verbs",
         Bool,
@@ -752,7 +771,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Pick from Piton's own verbs too; off, only from yours"),
     host(
-        "verbs.pairs",
+        "workspace.runs.verbs.custom",
         at(Workspace, "Run Verbs").advanced(),
         "Custom Verbs",
         ValueType::TextPairs {
@@ -765,8 +784,8 @@ pub static CATALOG: &[CatalogEntry] = &[
     // Unset (`null`): every widget, in the apps' order; none extended.
     client(
         SESSION_WIDGETS,
-        at(Workspace, "Session Widgets"),
-        "Widgets",
+        at(Workspace, "Widgets"),
+        "Shown",
         ValueType::SessionWidgets {
             widgets: &crate::config::SessionWidget::CHOICES,
         },
@@ -775,25 +794,25 @@ pub static CATALOG: &[CatalogEntry] = &[
     // The widgets' bars, in percent, each bar a subsection of its own; the file's check keeps each in 1...100 and
     // warning below danger.
     host(
-        "zones.window.warning",
+        "workspace.widgets.context.zones.warning",
         at(Workspace, "Context Zones"),
         "Warning",
         PERCENT,
         Live,
-        |c| json!(c.zones.window.warning),
+        |c| json!(c.zones.context.warning),
     )
     .described("The Context widget's bar turns yellow from this percent"),
     host(
-        "zones.window.danger",
+        "workspace.widgets.context.zones.danger",
         at(Workspace, "Context Zones"),
         "Danger",
         PERCENT,
         Live,
-        |c| json!(c.zones.window.danger),
+        |c| json!(c.zones.context.danger),
     )
     .described("The Context widget's bar turns red from this percent"),
     host(
-        "zones.limits.warning",
+        "workspace.widgets.limits.zones.warning",
         at(Workspace, "Limits Zones"),
         "Warning",
         PERCENT,
@@ -802,7 +821,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The 5-hour and weekly limits bars turn yellow from this percent"),
     host(
-        "zones.limits.danger",
+        "workspace.widgets.limits.zones.danger",
         at(Workspace, "Limits Zones"),
         "Danger",
         PERCENT,
@@ -843,30 +862,38 @@ pub static CATALOG: &[CatalogEntry] = &[
     project(
         "sessions.defaults.gates.plan",
         at(Sessions, "Gates"),
-        "Wait for Plan Approval",
+        "Plan",
         Bool,
         no_wait,
-    ),
+    )
+    .described("Wait for your approval of a Task's plan before implementing it"),
     project(
         "sessions.defaults.gates.submit",
         at(Sessions, "Gates"),
-        "Wait to Submit",
+        "Submit",
         Bool,
         waits,
     )
-    .described("Commit, push, and open the pull request"),
+    .described("Wait for you to commit, push, and open the pull request"),
     project(
         "sessions.defaults.gates.ship",
         at(Sessions, "Gates"),
-        "Wait to Ship",
+        "Ship",
         Bool,
         waits,
     )
-    .described("Merge, Done, and cleanup"),
-    host("roots", at(Sessions, "Projects"), "Folders", FOLDER_LIST, Live, empty)
-        .described("Where the apps browse and start sessions"),
+    .described("Wait for you to merge, mark it Done, and clean up"),
     host(
-        "favorites",
+        "projects.folders",
+        at(Sessions, "Projects"),
+        "Folders",
+        FOLDER_LIST,
+        Live,
+        empty,
+    )
+    .described("Where the apps browse and start sessions"),
+    host(
+        "projects.favorites",
         at(Sessions, "Projects"),
         "Favorites",
         FOLDER_LIST,
@@ -875,26 +902,34 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Projects the new-session picker offers first"),
     host(
-        "approval_timeout",
+        "approvals.timeout",
         at(Sessions, "Approvals"),
-        "Wait for Answer",
+        "Timeout",
         ValueType::Duration { never: true },
         Live,
         |c| json!(c.approval_timeout),
     )
     .described("How long an approval waits for you; then the action doesn't happen"),
     project(
-        crate::config::tables::sessions::START_BY_AGENT,
-        at(Sessions, "Agent Requests"),
+        "sessions.permissions.start_session",
+        at(Sessions, "Permissions"),
         "Start Session",
         PERMISSION_MODE,
         ask,
     )
-    .described("An agent asks to start a session you asked it for"),
+    .described("An agent starts a session you asked it for, in a new worker when it needs one"),
+    project(
+        "sessions.permissions.delete_worker",
+        at(Sessions, "Permissions"),
+        "Delete Worker",
+        PERMISSION_MODE,
+        ask,
+    )
+    .described("An agent deletes a worker; one with uncommitted or unpushed work asks you even when allowed"),
     project(
         "sessions.max_working",
-        at(Sessions, "Agent Requests"),
-        "Working Sessions",
+        at(Sessions, "Permissions"),
+        "Max Working Sessions",
         WORKING_SESSIONS,
         |_| json!(crate::config::tables::sessions::DEFAULT_MAX_WORKING),
     )
@@ -909,73 +944,80 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Named models to choose together, here and in the model menu"),
     // Chats
     project(
-        "chats.app.memory.write_mode",
-        at(Chats, "App Chat"),
-        "Memory Writes",
+        "chats.assistant.memory.write_mode",
+        at(Chats, "Assistant"),
+        "Memory Write Mode",
         WRITE_MODE,
         write_mode,
     )
     .described("How the agent saves to the chat's memory"),
-    project("chats.app.stamps", at(Chats, "App Chat"), "Time Stamps", Bool, on).described(TIME_STAMPS),
     project(
-        "chats.app.idle_gap",
-        at(Chats, "App Chat").advanced(),
+        "chats.assistant.timestamps",
+        at(Chats, "Assistant"),
+        "Timestamps",
+        Bool,
+        on,
+    )
+    .described(TIME_STAMPS),
+    project(
+        "chats.assistant.idle_gap",
+        at(Chats, "Assistant").advanced(),
         "Idle Gap",
         DURATION,
         idle_gap,
     )
     .described(IDLE_GAP),
     project(
-        "chats.app.token_budget",
-        at(Chats, "App Chat").advanced(),
+        "chats.assistant.context_budget",
+        at(Chats, "Assistant").advanced(),
         "Context Budget",
         CONTEXT_BUDGET,
         window,
     )
     .described(BUDGET),
     project(
-        "chats.app.carry_over.exchanges",
-        at(Chats, "App Chat").advanced(),
-        "Carried Exchanges",
+        "chats.assistant.carry_over.exchanges",
+        at(Chats, "Assistant").advanced(),
+        "Carry-Over Exchanges",
         EXCHANGES,
         exchanges,
     )
     .described(CARRIED),
     project(
-        "chats.app.carry_over.max_chars",
-        at(Chats, "App Chat").advanced(),
-        "Carried Message Length",
+        "chats.assistant.carry_over.message_length",
+        at(Chats, "Assistant").advanced(),
+        "Carry-Over Message Length",
         MESSAGE_CHARS,
         message_chars,
     )
     .described(CARRIED_LENGTH),
     project(
-        "chats.app.history_search.enabled",
-        at(Chats, "App Chat").advanced(),
+        "chats.assistant.history_search.enabled",
+        at(Chats, "Assistant").advanced(),
         "History Search",
         Bool,
         on,
     )
     .described(SEARCH),
     project(
-        "chats.app.history_search.hits",
-        at(Chats, "App Chat").advanced(),
+        "chats.assistant.history_search.results",
+        at(Chats, "Assistant").advanced(),
         "Search Results",
         SEARCH_HITS,
         hits,
     )
     .described(RESULTS),
     project(
-        "chats.app.history_search.max_chars",
-        at(Chats, "App Chat").advanced(),
+        "chats.assistant.history_search.result_length",
+        at(Chats, "Assistant").advanced(),
         "Search Result Length",
         RESULT_CHARS,
         result_chars,
     )
     .described(RESULT_LENGTH),
     project(
-        "chats.app.memory.budget",
-        at(Chats, "App Chat").advanced(),
+        "chats.assistant.memory.budget",
+        at(Chats, "Assistant").advanced(),
         "Memory Budget",
         MEMORY_TOKENS,
         memory_budget,
@@ -984,15 +1026,15 @@ pub static CATALOG: &[CatalogEntry] = &[
     project(
         "chats.project.memory.write_mode",
         at(Chats, "Project Chats"),
-        "Memory Writes",
+        "Memory Write Mode",
         WRITE_MODE,
         write_mode,
     )
     .described("How the agent saves to the chat's memory; the project's threads follow it too"),
     project(
-        "chats.project.stamps",
+        "chats.project.timestamps",
         at(Chats, "Project Chats"),
-        "Time Stamps",
+        "Timestamps",
         Bool,
         on,
     )
@@ -1006,7 +1048,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(IDLE_GAP),
     project(
-        "chats.project.token_budget",
+        "chats.project.context_budget",
         at(Chats, "Project Chats").advanced(),
         "Context Budget",
         CONTEXT_BUDGET,
@@ -1016,15 +1058,15 @@ pub static CATALOG: &[CatalogEntry] = &[
     project(
         "chats.project.carry_over.exchanges",
         at(Chats, "Project Chats").advanced(),
-        "Carried Exchanges",
+        "Carry-Over Exchanges",
         EXCHANGES,
         exchanges,
     )
     .described(CARRIED),
     project(
-        "chats.project.carry_over.max_chars",
+        "chats.project.carry_over.message_length",
         at(Chats, "Project Chats").advanced(),
-        "Carried Message Length",
+        "Carry-Over Message Length",
         MESSAGE_CHARS,
         message_chars,
     )
@@ -1038,7 +1080,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(SEARCH),
     project(
-        "chats.project.history_search.hits",
+        "chats.project.history_search.results",
         at(Chats, "Project Chats").advanced(),
         "Search Results",
         SEARCH_HITS,
@@ -1046,7 +1088,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(RESULTS),
     project(
-        "chats.project.history_search.max_chars",
+        "chats.project.history_search.result_length",
         at(Chats, "Project Chats").advanced(),
         "Search Result Length",
         RESULT_CHARS,
@@ -1062,22 +1104,58 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(MEMORY_BUDGET),
     project(
-        "chats.parent.memory.write_mode",
-        at(Chats, "Epic Chats"),
-        "Memory Writes",
+        "chats.workstream.memory.write_mode",
+        at(Chats, "Workstream Chats"),
+        "Memory Write Mode",
         WRITE_MODE,
         write_mode,
     )
     .described("How the agent saves to the chat's memory"),
-    project("chats.parent.stamps", at(Chats, "Epic Chats"), "Time Stamps", Bool, on).described(TIME_STAMPS),
     project(
-        "chats.parent.memory.budget",
-        at(Chats, "Epic Chats").advanced(),
+        "chats.workstream.timestamps",
+        at(Chats, "Workstream Chats"),
+        "Timestamps",
+        Bool,
+        on,
+    )
+    .described(TIME_STAMPS),
+    project(
+        "chats.workstream.memory.budget",
+        at(Chats, "Workstream Chats").advanced(),
         "Memory Budget",
         MEMORY_TOKENS,
         memory_budget,
     )
     .described(MEMORY_BUDGET),
+    // Workflows
+    // Not the tracker and the forge: a project's own, never in the global files Settings edits.
+    project(
+        "workflows.enabled",
+        at(Workflows, "Workflows"),
+        "Workflows",
+        Bool,
+        on,
+    )
+    .described("The Epic and Task workflows, in projects that don't set it themselves"),
+    // Unset (`null`): there's no default; a project's workflows need one.
+    project(
+        "workflows.branches.format",
+        at(Workflows, "Branches"),
+        "Format",
+        ValueType::Choice {
+            options: &crate::config::BranchFormat::CHOICES,
+        },
+        null,
+    )
+    .described("How workflows name a Task's or an Epic's branch"),
+    project(
+        "workflows.branches.username",
+        at(Workflows, "Branches"),
+        "Username",
+        Text,
+        null,
+    )
+    .described("The prefix in the format with a username"),
     // Sandbox
     project(
         "sandbox.profile",
@@ -1146,7 +1224,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     project(
         "sandbox.network.unix_socket_connections",
         at(Sandbox, "Network").advanced(),
-        "Unix Sockets",
+        "Unix Socket Connections",
         effect_map("$SSH_AUTH_SOCK"),
         empty_map,
     )
@@ -1154,7 +1232,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     project(
         "sandbox.network.unix_socket_bindings",
         at(Sandbox, "Network").advanced(),
-        "Socket Bindings",
+        "Unix Socket Bindings",
         effect_map("~/project/run"),
         empty_map,
     )
@@ -1172,37 +1250,21 @@ pub static CATALOG: &[CatalogEntry] = &[
     // Not `sandbox.silence`: its entries are tables (`{ target, process }`), edited in the file; a notice names each.
     // Workers
     project(
-        "workers.permissions.create_by_agent",
-        at(Workers, "Agent Requests"),
-        "Create Worker",
+        "workers.permissions.update_protected_files",
+        at(Workers, "Permissions"),
+        "Update Protected Files",
         PERMISSION_MODE,
         ask,
     )
-    .described("An agent asks for a new worker"),
+    .described("Piton changes .piton/ or .pi/ in a new worker clone or your checkout, whoever started it"),
     project(
-        "workers.permissions.delete_by_agent",
-        at(Workers, "Agent Requests"),
-        "Delete Worker",
-        PERMISSION_MODE,
-        ask,
-    )
-    .described("An agent asks to delete a worker; even when allowed, one with uncommitted or unpushed work asks you"),
-    project(
-        "workers.permissions.protected_files_update",
-        at(Workers, "Agent Requests"),
-        "Protected Files",
-        PERMISSION_MODE,
-        ask,
-    )
-    .described("An update would change .piton/ or .pi/ in a new worker or your checkout, whoever started it"),
-    project(
-        "workers.skip",
-        at(Workers, "Copying"),
+        "workers.clone.skipped_paths",
+        at(Workers, "Worker Clone"),
         "Skipped Paths",
         ValueType::TextList { merge: Merge::PerEntry },
         empty,
     )
-    .described("Files and folders new workers don't get; each path is relative to the project"),
+    .described("Files and folders not copied into a new worker clone; each path is relative to the project"),
     // Pi
     host("pi.command", at(Pi, "Command"), "Command", TEXT_LIST, Live, |c| {
         json!(c.pi.command)
@@ -1213,17 +1275,8 @@ pub static CATALOG: &[CatalogEntry] = &[
     })
     .described("Added after --mode rpc"),
     host(
-        "env.login_shell",
-        at(Pi, "Environment"),
-        "Login Shell",
-        Bool,
-        Restart,
-        |c| json!(c.env.login_shell),
-    )
-    .described("Sessions start with your login shell's environment ($SHELL -l)"),
-    host(
-        "stop.terminate_after",
-        at(Pi, "Stopping"),
+        "pi.stop.terminate_after",
+        at(Pi, "Stop"),
         "Terminate After",
         DURATION,
         Live,
@@ -1231,8 +1284,8 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Time for Pi to finish once its input closes, before SIGTERM"),
     host(
-        "stop.kill_after",
-        at(Pi, "Stopping"),
+        "pi.stop.kill_after",
+        at(Pi, "Stop"),
         "Kill After",
         DURATION,
         Live,
@@ -1243,12 +1296,12 @@ pub static CATALOG: &[CatalogEntry] = &[
     host(
         "integrations.mise.enabled",
         at(Integrations, "mise"),
-        "Project Environments",
+        "mise",
         Bool,
         Restart,
         null,
     )
-    .described("Every launch gets its project's mise tools and variables, and new workers are trusted"),
+    .described("Project environments: every launch gets its project's mise tools and variables, and new worker clones are trusted"),
     host(
         "integrations.mise.command",
         at(Integrations, "mise").advanced(),
@@ -1261,13 +1314,13 @@ pub static CATALOG: &[CatalogEntry] = &[
     host(
         "integrations.fnox.enabled",
         at(Integrations, "fnox"),
-        "Credential Proxy",
+        "fnox",
         Bool,
         Restart,
         null,
     )
     .described(
-        "Pi holds placeholders, and fnox puts the real secrets into the requests its rules allow (experimental)",
+        "Credential proxy: Pi holds placeholders, and fnox puts the real secrets into the requests its rules allow (experimental)",
     ),
     host(
         "integrations.fnox.command",
@@ -1280,19 +1333,19 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described(INTEGRATION_COMMAND),
     // Live: `piton mcp` reads the file on each write.
     host(
-        "mcp.writes",
+        "mcp_server.allow_configuration_changes",
         at(Integrations, "MCP Server"),
         "Configuration Changes",
-        ValueType::Choice {
-            options: &crate::config::McpWrites::CHOICES,
-        },
+        Bool,
         Live,
-        |_| json!(crate::config::McpWrites::default()),
+        |_| json!(false),
     )
-    .described("What Piton's MCP server may do outside a session, such as in an editor"),
+    .described(
+        "Let Piton's MCP server change settings outside a session, such as from an editor; never what agents may do",
+    ),
     // Logging
     host(
-        "debugging.log_level",
+        "logging.default_level",
         at(Logging, "Host"),
         "Default Level",
         ValueType::Choice {
@@ -1303,21 +1356,14 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The level after a temporary one expires or the daemon restarts"),
     host(
-        "log",
+        "logging.file",
         at(Logging, "Host").advanced(),
-        "Daemon Log",
+        "Log File",
         Text,
         Restart,
         |c| json!(c.log),
     )
     .described("Five files at most, 2 MiB each"),
-    CatalogEntry {
-        editable: false,
-        ..host("socket", at(Logging, "Host").advanced(), "Socket", Text, Restart, |c| {
-            json!(c.socket)
-        })
-        .described("Used by debug builds only")
-    },
 ];
 
 /// The text font override's key: a token's key is quoted.
@@ -1337,11 +1383,11 @@ pub const CORNER_CHAMFER_M: &str = "appearance.tokens.\"corner.chamfer.m\"";
 pub const CORNER_CHAMFER_L: &str = "appearance.tokens.\"corner.chamfer.l\"";
 
 /// The conversation column's maximum width.
-pub const COLUMN_MAX_WIDTH: &str = "layout.column_max_width";
+pub const COLUMN_MAX_WIDTH: &str = "workspace.conversation.max_width";
 /// The session list's card density.
-pub const SESSION_CARDS: &str = "layout.session_cards";
+pub const SESSION_CARDS: &str = "workspace.session_list.cards";
 /// The session's widgets, in order, with their options.
-pub const SESSION_WIDGETS: &str = "session.widgets";
+pub const SESSION_WIDGETS: &str = "workspace.widgets.shown";
 
 /// What an integration's `command` is.
 const INTEGRATION_COMMAND: &str = "The program and its first arguments, found through your login shell's PATH";
@@ -1418,7 +1464,6 @@ pub struct SettingInfo {
     pub location: Location,
     pub value_type: ValueType,
     pub applies: AppliesInfo,
-    pub editable: bool,
     /// Where Settings shows it.
     pub place: Place,
     /// Its name in Settings.
@@ -1479,8 +1524,7 @@ pub struct Snapshot {
     sorted: BTreeMap<Id, Vec<usize>>,
     /// Restart-only values the daemon started with.
     started: BTreeMap<Id, Value>,
-    /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key; a `socket` a release build
-    /// ignores.
+    /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key.
     warnings: BTreeMap<Id, String>,
     /// The client file's keymap blocks at the last good read.
     pub keyboard_shortcuts: Vec<crate::config::KeymapBlock>,
@@ -1531,15 +1575,6 @@ impl Snapshot {
     pub fn reload(&mut self, paths: &Paths) {
         let GlobalConfig { host, client, project } = crate::config::global(paths);
         let defaults = DaemonConfig::defaults(paths.clone());
-        // A release build ignores the host file's `socket`: the row keeps the file's value and says so.
-        let socket_note = host
-            .as_ref()
-            .ok()
-            .and_then(|host| DaemonConfig::new(host, paths.clone()).ignored_socket_note());
-        match socket_note {
-            Some(note) => self.warnings.insert((Scope::Host, "socket"), note),
-            None => self.warnings.remove(&(Scope::Host, "socket")),
-        };
         let mut errors = Vec::new();
         if let Ok(client) = &client {
             self.keyboard_shortcuts = client.keyboard.shortcuts.clone();
@@ -1658,7 +1693,6 @@ impl Snapshot {
                     location,
                     value_type: entry.value_type,
                     applies,
-                    editable: entry.editable,
                     place: entry.place,
                     title: entry.title,
                     description: entry.description,
@@ -1824,6 +1858,11 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
     let chats = project.chats.map_err(|e| e.to_string())?;
+    let mut workflows = json!({ "branches": file_value(&project.branches.map_err(|e| e.to_string())?) });
+    workflows["enabled"] = match project.workflows.map_err(|e| e.to_string())? {
+        crate::config::Workflows::On => json!(true),
+        crate::config::Workflows::Off { .. } => json!(false),
+    };
     let mut sandbox_value = file_value(&sandbox);
     // An unset switch shows what sessions get: the profile's, or a preset's that opens it.
     let profile = sandbox.profile.unwrap_or_default();
@@ -1858,6 +1897,7 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
         "sandbox": sandbox_value,
         "workers": file_value(&workers),
         "chats": file_value(&chats),
+        "workflows": workflows,
         "sessions": sessions_value,
         "models": {"profiles": defaults.profiles},
     }))
@@ -1874,8 +1914,6 @@ fn lookup<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 pub enum SetError {
     #[error("unknown setting {key:?} in {scope:?}")]
     Unknown { scope: Scope, key: String },
-    #[error("{key} can't be changed from the apps")]
-    NotEditable { key: String },
     #[error("{key}: expected {expected}")]
     WrongType { key: String, expected: &'static str },
     #[error("{key} has no Local choice: a client setting is set per device section")]
@@ -1942,9 +1980,6 @@ pub fn validate(scope: Scope, key: &str, value: &Value, destination: Destination
         scope,
         key: key.to_string(),
     })?;
-    if !entry.editable {
-        return Err(SetError::NotEditable { key: entry.key.into() });
-    }
     let value = match (value, entry.value_type.shape()) {
         (Value::Null, _) => None,
         // A whole value would put both files' entries in one: each entry is changed in its own file.
@@ -2272,7 +2307,7 @@ mod tests {
             let pair = paths.global_files(entry.scope);
             let local = pair.local.clone().unwrap();
             let item = |name: &str| match entry.key {
-                "workers.skip" => name.to_string(),
+                "workers.clone.skipped_paths" => name.to_string(),
                 _ => format!("~/{name}"),
             };
             // `a.b.c = ["x"]` as a dotted key at the top of the file.
@@ -2333,8 +2368,8 @@ mod tests {
                     json!(unset != json!(true))
                 }
                 Text => json!("/x"),
-                // `workers.skip` takes relative paths.
-                ValueType::TextList { .. } if entry.key == "workers.skip" => json!(["x"]),
+                // `workers.clone.skipped_paths` takes relative paths.
+                ValueType::TextList { .. } if entry.key == "workers.clone.skipped_paths" => json!(["x"]),
                 ValueType::TextList { .. } => json!(["~/x"]),
                 // Keys by table: a host, a Mach service, or a path.
                 ValueType::Map { values, .. } if entry.key == "sandbox.network.connections" => {
@@ -2400,7 +2435,6 @@ mod tests {
                 );
                 continue;
             }
-            // `check_type` is what `validate` uses; calling it directly covers the non-editable `socket` too.
             let written = check_type(entry, &sample).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
             let target = match entry.scope {
                 Scope::Host | Scope::Project => Target::File(Placement::Current),
@@ -2437,7 +2471,7 @@ mod tests {
         let table = ChatsTable::default();
         let source = dir.path().to_path_buf();
         for (scope, name) in [
-            (chat::ChatScope::App, "app"),
+            (chat::ChatScope::App, "assistant"),
             (chat::ChatScope::Project { source }, "project"),
         ] {
             let chat::Settings::Rotating(runs) = scope.settings(&table) else {
@@ -2450,32 +2484,35 @@ mod tests {
                     runs.idle_gap.as_millis().try_into().unwrap()
                 ))
             );
-            assert_eq!(runs.token_budget, chat::Budget::Window);
-            assert_eq!(value("token_budget"), json!("window"));
+            assert_eq!(runs.context_budget, chat::Budget::Window);
+            assert_eq!(value("context_budget"), json!("window"));
             assert_eq!(value("carry_over.exchanges"), json!(runs.carry_over.exchanges));
-            assert_eq!(value("carry_over.max_chars"), json!(runs.carry_over.max_chars));
-            assert_eq!(value("stamps"), json!(runs.stamps));
-            let chat::HistorySearch::On { hits, max_chars } = runs.history_search else {
+            assert_eq!(
+                value("carry_over.message_length"),
+                json!(runs.carry_over.message_length)
+            );
+            assert_eq!(value("timestamps"), json!(runs.timestamps));
+            let chat::HistorySearch::On { results, result_length } = runs.history_search else {
                 panic!("{name} searches")
             };
             assert_eq!(value("history_search.enabled"), json!(true));
-            assert_eq!(value("history_search.hits"), json!(hits));
-            assert_eq!(value("history_search.max_chars"), json!(max_chars));
+            assert_eq!(value("history_search.results"), json!(results));
+            assert_eq!(value("history_search.result_length"), json!(result_length));
             assert_eq!(value("memory.budget"), json!(runs.memory.budget));
             assert_eq!(value("memory.write_mode"), json!(runs.memory.write_mode));
         }
         // Every kind of chat has the same memory defaults.
         let thread = chat::ChatScope::thread_settings(&table);
         let parent = thread.memory();
-        assert_eq!(value("chats.parent.stamps"), json!(true));
-        assert_eq!(value("chats.parent.memory.budget"), json!(parent.budget));
-        assert_eq!(value("chats.parent.memory.write_mode"), json!(parent.write_mode));
+        assert_eq!(value("chats.workstream.timestamps"), json!(true));
+        assert_eq!(value("chats.workstream.memory.budget"), json!(parent.budget));
+        assert_eq!(value("chats.workstream.memory.write_mode"), json!(parent.write_mode));
     }
 
     /// The context budget takes its word or a number in its range, and nothing else.
     #[test]
     fn the_context_budget_is_a_number_or_window() {
-        let set = |value: Value| validate(Scope::Project, "chats.app.token_budget", &value, file(None));
+        let set = |value: Value| validate(Scope::Project, "chats.assistant.context_budget", &value, file(None));
         for value in [json!("window"), json!(10_000), json!(1_000_000)] {
             assert_eq!(set(value.clone()).unwrap().value, Some(value));
         }
@@ -2609,7 +2646,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
-        std::fs::write(paths.global.join("config.host.toml"), "roots = [\"~/a\"]\n").unwrap();
+        std::fs::write(
+            paths.global.join("config.host.toml"),
+            "[projects]\nfolders = [\"~/a\"]\n",
+        )
+        .unwrap();
         let mut snapshot = Snapshot::new(&paths, &no_tools());
 
         assert!(matches!(
@@ -2617,28 +2658,28 @@ mod tests {
             Err(SetError::Unknown { .. })
         ));
         assert!(matches!(
-            validate(Scope::Client, "roots", &json!([]), file(None)),
+            validate(Scope::Client, "projects.folders", &json!([]), file(None)),
             Err(SetError::Unknown { .. })
         ));
         assert!(matches!(
-            validate(Scope::Host, "socket", &json!("/s"), file(None)),
-            Err(SetError::NotEditable { .. })
+            validate(Scope::Host, "development.socket", &json!("/s"), file(None)),
+            Err(SetError::Unknown { .. })
         ));
         assert!(matches!(
-            validate(Scope::Host, "roots", &json!("~/a"), file(None)),
+            validate(Scope::Host, "projects.folders", &json!("~/a"), file(None)),
             Err(SetError::WrongType { .. })
         ));
         assert!(matches!(
-            validate(Scope::Host, "debugging.log_level", &json!("loud"), file(None)),
+            validate(Scope::Host, "logging.default_level", &json!("loud"), file(None)),
             Err(SetError::WrongType { .. })
         ));
         // Durations are text in their grammar; only the question's timeout may be `never`.
         for (key, value) in [
-            ("stop.kill_after", json!(10000)),
-            ("stop.kill_after", json!("10")),
-            ("stop.kill_after", json!("never")),
-            ("stop.kill_after", json!("0s")),
-            ("approval_timeout", json!("1m30s")),
+            ("pi.stop.kill_after", json!(10000)),
+            ("pi.stop.kill_after", json!("10")),
+            ("pi.stop.kill_after", json!("never")),
+            ("pi.stop.kill_after", json!("0s")),
+            ("approvals.timeout", json!("1m30s")),
         ] {
             assert!(
                 matches!(
@@ -2648,7 +2689,7 @@ mod tests {
                 "{key} = {value}"
             );
         }
-        assert!(validate(Scope::Host, "approval_timeout", &json!("never"), file(None)).is_ok());
+        assert!(validate(Scope::Host, "approvals.timeout", &json!("never"), file(None)).is_ok());
         // A client setting is set per device section: no Local, and a section is required; only it takes one.
         let font = "appearance.theme";
         assert!(matches!(
@@ -2662,7 +2703,7 @@ mod tests {
         assert!(matches!(
             validate(
                 Scope::Host,
-                "roots",
+                "projects.folders",
                 &json!([]),
                 section(DeviceSection::Mac, Device::Mac)
             ),
@@ -2671,7 +2712,7 @@ mod tests {
 
         write(
             &paths,
-            &validate(Scope::Host, "roots", &json!(["~/b"]), file(Some(true))).unwrap(),
+            &validate(Scope::Host, "projects.folders", &json!(["~/b"]), file(Some(true))).unwrap(),
         )
         .unwrap();
         write(
@@ -2681,19 +2722,19 @@ mod tests {
         .unwrap();
         write(
             &paths,
-            &validate(Scope::Host, "keep_awake", &json!(false), file(None)).unwrap(),
+            &validate(Scope::Host, "daemon.keep_awake", &json!(false), file(None)).unwrap(),
         )
         .unwrap();
         write(
             &paths,
-            &validate(Scope::Host, "approval_timeout", &json!("10m"), file(None)).unwrap(),
+            &validate(Scope::Host, "approvals.timeout", &json!("10m"), file(None)).unwrap(),
         )
         .unwrap();
         snapshot.reload(&paths);
         assert_eq!(snapshot.error, None);
 
         let list = snapshot.info(Device::Mac);
-        let roots = info(&list, Scope::Host, "roots");
+        let roots = info(&list, Scope::Host, "projects.folders");
         assert_eq!(roots.value, json!(["~/b"]));
         assert_eq!(placement(roots), Some(Sharing::Local));
         assert_eq!(
@@ -2711,20 +2752,20 @@ mod tests {
             info(&list, Scope::Host, "integrations.tailscale.retry").applies,
             AppliesInfo::Restart { pending: false }
         );
-        assert_eq!(info(&list, Scope::Host, "keep_awake").value, json!(false));
+        assert_eq!(info(&list, Scope::Host, "daemon.keep_awake").value, json!(false));
         assert_eq!(
             info(&list, Scope::Host, "integrations.tailscale.enabled").value,
             json!(null)
         );
-        assert_eq!(info(&list, Scope::Host, "approval_timeout").value, json!("10m"));
-        assert_eq!(info(&list, Scope::Host, "stop.kill_after").value, json!("3s"));
+        assert_eq!(info(&list, Scope::Host, "approvals.timeout").value, json!("10m"));
+        assert_eq!(info(&list, Scope::Host, "pi.stop.kill_after").value, json!("3s"));
 
         // A value the schema refuses never reaches the file.
         let before = std::fs::read_to_string(paths.global.join("config.host.toml")).unwrap();
         assert!(
             before.contains("port = 9000")
                 && before.contains("keep_awake = false")
-                && before.contains("approval_timeout = \"10m\""),
+                && before.contains("timeout = \"10m\""),
             "{before}"
         );
         // A port outside its range is refused before the file is touched.
@@ -2738,7 +2779,7 @@ mod tests {
         );
 
         // A broken hand edit keeps that file's last good values and says why; the other files still update.
-        std::fs::write(paths.global.join("config.host.local.toml"), "roots = [\n").unwrap();
+        std::fs::write(paths.global.join("config.host.local.toml"), "[projects]\nfolders = [\n").unwrap();
         std::fs::write(
             paths.global.join("config.client.toml"),
             "[appearance]\ntheme = \"neon\"\n",
@@ -2747,7 +2788,7 @@ mod tests {
         snapshot.reload(&paths);
         assert!(snapshot.error.is_some());
         let list = snapshot.info(Device::Mac);
-        assert_eq!(info(&list, Scope::Host, "roots").value, json!(["~/b"]));
+        assert_eq!(info(&list, Scope::Host, "projects.folders").value, json!(["~/b"]));
         assert_eq!(info(&list, Scope::Client, font).value, json!("neon"));
     }
 
@@ -2973,7 +3014,6 @@ mod tests {
                 "sandbox.presets",
             )
             .clone();
-            assert!(shown.editable);
             match shown.location {
                 Location::Entries { entries } => entries,
                 Location::File { .. } | Location::Devices { .. } => panic!("presets are per entry"),
@@ -3076,18 +3116,18 @@ mod tests {
         std::fs::create_dir_all(&paths.global).unwrap();
         std::fs::write(
             paths.global.join("config.host.toml"),
-            "favorites = [\"~/b/web\", \"~/Zoo\", \"/a/web\", \"~/z/api\"]\n[pi]\nargs = [\"-z\", \"-a\"]\n",
+            "[projects]\nfavorites = [\"~/b/web\", \"~/Zoo\", \"/a/web\", \"~/z/api\"]\n[pi]\nargs = [\"-z\", \"-a\"]\n",
         )
         .unwrap();
         let list = Snapshot::new(&paths, &no_tools()).info(Device::Mac);
-        let favorites = info(&list, Scope::Host, "favorites");
+        let favorites = info(&list, Scope::Host, "projects.favorites");
         assert_eq!(favorites.value, json!(["~/b/web", "~/Zoo", "/a/web", "~/z/api"]));
         let mut webs = [(dir.path().join("b/web"), 0), ("/a/web".into(), 2)];
         webs.sort();
         assert_eq!(favorites.sorted, Some(vec![3, webs[0].1, webs[1].1, 1]));
-        assert_eq!(info(&list, Scope::Host, "roots").sorted, Some(vec![]));
+        assert_eq!(info(&list, Scope::Host, "projects.folders").sorted, Some(vec![]));
         assert_eq!(info(&list, Scope::Host, "pi.args").sorted, None);
-        assert_eq!(info(&list, Scope::Project, "workers.skip").sorted, None);
+        assert_eq!(info(&list, Scope::Project, "workers.clone.skipped_paths").sorted, None);
     }
 
     /// The defaults' models are a profile by its name, with the choice the nearest file gives it, or models of their own;
@@ -3207,7 +3247,7 @@ mod tests {
         assert_eq!(Snapshot::new(&paths, &no_tools()).error, None);
     }
 
-    /// The column width is set per device under `[layout]`; a width outside its range never reaches the file.
+    /// The column width is set per device under `[workspace.conversation]`; a width outside its range never reaches the file.
     #[test]
     fn the_column_width_is_a_checked_client_setting() {
         let dir = tempfile::tempdir().unwrap();
@@ -3225,7 +3265,10 @@ mod tests {
         };
         set(json!(960)).unwrap();
         let text = std::fs::read_to_string(paths.global.join("config.client.toml")).unwrap();
-        assert!(text.contains("[layout]\ncolumn_max_width = { mac = 960 }"), "{text}");
+        assert!(
+            text.contains("[workspace.conversation]\nmax_width = { mac = 960 }"),
+            "{text}"
+        );
         let snapshot = Snapshot::new(&paths, &no_tools());
         assert_eq!(snapshot.error, None);
         let width = |device| {
@@ -3269,7 +3312,7 @@ mod tests {
         );
         std::fs::write(
             paths.global.join("config.client.toml"),
-            "[layout]\nsession_cards = { iphone = \"compact\" }\n",
+            "[workspace.session_list]\ncards = { iphone = \"compact\" }\n",
         )
         .unwrap();
         assert_eq!(seen(SESSION_CARDS), (json!("normal"), 1, None));
@@ -3282,13 +3325,16 @@ mod tests {
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
         let set = |value: Value, local: Option<bool>| {
-            write(&paths, &validate(Scope::Host, "verbs.pairs", &value, file(local))?)
+            write(
+                &paths,
+                &validate(Scope::Host, "workspace.runs.verbs.custom", &value, file(local))?,
+            )
         };
         let seen = || {
             let snapshot = Snapshot::new(&paths, &no_tools());
             assert_eq!(snapshot.error, None);
             let list = snapshot.info(Device::Mac);
-            let pairs = info(&list, Scope::Host, "verbs.pairs");
+            let pairs = info(&list, Scope::Host, "workspace.runs.verbs.custom");
             (pairs.value.clone(), placement(pairs))
         };
         assert_eq!(seen(), (json!([]), None));
@@ -3362,7 +3408,7 @@ mod tests {
         std::fs::create_dir_all(&paths.global).unwrap();
         let path = paths.global.join("config.client.toml");
         // As Piton lays out a list it writes: one entry per line.
-        let original = "# mine\n[session]\nwidgets = [\n    \"work\",\n    \"diff\",\n]\n";
+        let original = "# mine\n[workspace.widgets]\nshown = [\n    \"work\",\n    \"diff\",\n]\n";
         std::fs::write(&path, original).unwrap();
         let set = |value: Value, to: DeviceSection, device| {
             write(
@@ -3374,10 +3420,10 @@ mod tests {
         set(json!([{"name": "work", "extended": true}, "diff"]), every, Device::Mac).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("widgets = [\n    { name = \"work\", extended = true },\n    \"diff\",\n]"),
+            text.contains("shown = [\n    { name = \"work\", extended = true },\n    \"diff\",\n]"),
             "{text}"
         );
-        // Every entry a table: still the setting's array, not `[[session.widgets]]` blocks.
+        // Every entry a table: still the setting's array, not `[[workspace.widgets.shown]]` blocks.
         set(
             json!([{"name": "work", "extended": true}, {"name": "diff", "extended": true}]),
             every,
@@ -3387,14 +3433,13 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.contains(
-                "widgets = [\n    { name = \"work\", extended = true },\n    { name = \"diff\", extended = true },\n]"
+                "shown = [\n    { name = \"work\", extended = true },\n    { name = \"diff\", extended = true },\n]"
             ),
             "{text}"
         );
         assert!(!text.contains("[["), "{text}");
         let snapshot = Snapshot::new(&paths, &no_tools());
         assert_eq!(snapshot.error, None);
-        assert!(info(&snapshot.info(Device::Mac), Scope::Client, SESSION_WIDGETS).editable);
         // Back, sent as tables with the option off: the names again.
         set(
             json!([{"name": "work", "extended": false}, {"name": "diff"}]),
@@ -3415,7 +3460,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.contains(
-                "widgets = { default = [\"work\", \"diff\"], iphone = [\"work\", \"limits\"], mac = [{ name = \"diff\", extended = true }] }"
+                "shown = { default = [\"work\", \"diff\"], iphone = [\"work\", \"limits\"], mac = [{ name = \"diff\", extended = true }] }"
             ),
             "{text}"
         );

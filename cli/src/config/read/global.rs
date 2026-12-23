@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::{
-    parse::{FileOrigin, GlobalFile, read_global},
+    parse::{FileOrigin, GlobalFile, read_config, read_global},
     resolve::{Resolved, Section, resolve_global_project, section},
 };
 use crate::config::{
@@ -15,9 +15,10 @@ use crate::config::{
     model::{
         client::ClientFile,
         daemon::DaemonConfig,
-        host::{DebuggingTable, HostFile},
+        host::{DevelopmentTable, HostFile},
         level::LevelKind,
         paths::{Paths, Scope},
+        tables::{SessionsTable, Table},
         theme::Catalog,
     },
 };
@@ -130,6 +131,19 @@ impl GlobalConfig {
     }
 }
 
+/// What each file of the global `config.toml` pair sets under `[sessions]`; a file that sets nothing there, or whose
+/// table can't be used, has none.
+pub fn global_sessions(paths: &Paths) -> Vec<SessionsTable> {
+    paths
+        .global_files(Scope::Project)
+        .paths()
+        .filter_map(|(sharing, path)| {
+            let doc = read_config(path, LevelKind::Global, sharing).ok()??;
+            doc.part(Table::Sessions).ok()?
+        })
+        .collect()
+}
+
 /// The global tier's files, each read on its own.
 pub fn global(paths: &Paths) -> GlobalConfig {
     GlobalConfig {
@@ -173,12 +187,12 @@ pub fn global_candidates(paths: &Paths) -> Vec<PathBuf> {
 }
 
 /// What `piton config resolve --global` prints: the global tier's settings the pi package reads, which never depend on
-/// a project. Today `[debugging]` from the host file.
+/// a project. Today `[development]` from the host file.
 #[derive(Debug, Serialize)]
 pub struct GlobalResolved {
     pub global: PathBuf,
     #[serde(serialize_with = "section")]
-    pub debugging: Section<DebuggingTable>,
+    pub development: Section<DevelopmentTable>,
     /// The host file's candidates: clients cache the result until one of them changes.
     pub watch: Vec<PathBuf>,
 }
@@ -187,7 +201,7 @@ pub fn resolve_global(paths: &Paths) -> GlobalResolved {
     let host_files = paths.global_files(Scope::Host);
     GlobalResolved {
         global: paths.global.clone(),
-        debugging: host(paths).map(|host| host.debugging),
+        development: host(paths).map(|host| host.development),
         watch: host_files.paths().map(|(_, path)| path.to_path_buf()).collect(),
     }
 }
@@ -226,12 +240,12 @@ mod tests {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::write(
             global.join("config.host.toml"),
-            "socket = \"/tmp/s.sock\"\nroots = [\"~/p\"]\n[stop]\nterminate_after = \"5ms\"\n[debugging]\nlog_level = \"debug\"\n",
+            "[development]\nsocket = \"/tmp/s.sock\"\n[projects]\nfolders = [\"~/p\"]\n[pi.stop]\nterminate_after = \"5ms\"\n[logging]\ndefault_level = \"debug\"\n",
         )
         .unwrap();
         std::fs::write(
             global.join("config.host.local.toml"),
-            "keep_awake = false\n[stop]\nkill_after = \"7ms\"\n",
+            "[daemon]\nkeep_awake = false\n[pi.stop]\nkill_after = \"7ms\"\n",
         )
         .unwrap();
         let config = daemon(Some(&global)).unwrap();
@@ -251,18 +265,26 @@ mod tests {
         assert_eq!(config.integrations.tailnet.port, 7357);
     }
 
-    /// `[zones]`' pair is checked once the local file is folded in: one of the pair in each file is fine, a merged pair
+    /// The zones' pair is checked once the local file is folded in: one of the pair in each file is fine, a merged pair
     /// with warning over danger is refused, naming both files.
     #[test]
     fn zones_are_checked_after_the_local_file_merges() {
         let dir = tempfile::tempdir().unwrap();
         let global = dir.path().join("piton");
         std::fs::create_dir_all(&global).unwrap();
-        std::fs::write(global.join("config.host.toml"), "[zones.window]\nwarning = 60\n").unwrap();
-        std::fs::write(global.join("config.host.local.toml"), "[zones.window]\ndanger = 75\n").unwrap();
+        std::fs::write(
+            global.join("config.host.toml"),
+            "[workspace.widgets.context.zones]\nwarning = 60\n",
+        )
+        .unwrap();
+        std::fs::write(
+            global.join("config.host.local.toml"),
+            "[workspace.widgets.context.zones]\ndanger = 75\n",
+        )
+        .unwrap();
         let config = daemon(Some(&global)).unwrap();
         assert_eq!(
-            config.zones.window,
+            config.zones.context,
             crate::config::Zones {
                 warning: 60,
                 danger: 75
@@ -277,13 +299,17 @@ mod tests {
         );
         std::fs::write(
             global.join("config.host.toml"),
-            "[zones.window]\nwarning = 95\ndanger = 99\n",
+            "[workspace.widgets.context.zones]\nwarning = 95\ndanger = 99\n",
         )
         .unwrap();
-        std::fs::write(global.join("config.host.local.toml"), "[zones.window]\ndanger = 90\n").unwrap();
+        std::fs::write(
+            global.join("config.host.local.toml"),
+            "[workspace.widgets.context.zones]\ndanger = 90\n",
+        )
+        .unwrap();
         let error = daemon(Some(&global)).unwrap_err().to_string();
         assert!(
-            error.contains("zones.window: warning (95) must be below danger (90)")
+            error.contains("workspace.widgets.context.zones: warning (95) must be below danger (90)")
                 && error.contains("config.host.toml with")
                 && error.contains("config.host.local.toml merged"),
             "{error}"
@@ -297,8 +323,12 @@ mod tests {
         let global = dir.path().join("piton");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::write(global.join("config.client.toml"), "theme = 1\n").unwrap();
-        std::fs::write(global.join("config.toml"), "[workers]\nskip = [\"../x\"]\n").unwrap();
-        std::fs::write(global.join("config.host.toml"), "[stop]\nterminate_after = \"5s\"\n").unwrap();
+        std::fs::write(
+            global.join("config.toml"),
+            "[workers.clone]\nskipped_paths = [\"../x\"]\n",
+        )
+        .unwrap();
+        std::fs::write(global.join("config.host.toml"), "[pi.stop]\nterminate_after = \"5s\"\n").unwrap();
         assert_eq!(
             daemon(Some(&global)).unwrap().stop.terminate_after,
             ConfigDuration::from_millis(5_000)
@@ -338,7 +368,7 @@ mod tests {
         std::fs::create_dir_all(&global).unwrap();
         let host_file = global.join("config.host.toml");
         let other = root.join("users/other/Projects");
-        std::fs::write(&host_file, format!("roots = [\"{}\"]\n", other.display())).unwrap();
+        std::fs::write(&host_file, format!("[projects]\nfolders = [\"{}\"]\n", other.display())).unwrap();
         std::fs::write(global.join("config.client.toml"), "theme = \"neon\"\n").unwrap();
         let paths = Paths {
             home: home.clone(),
@@ -351,7 +381,7 @@ mod tests {
         );
         let warnings = crate::config::check::portability::warnings(&files, &home);
         assert!(
-            matches!(&warnings[..], [crate::config::check::portability::Warning::ForeignHome { path, key, .. }] if *path == host_file && key == "roots"),
+            matches!(&warnings[..], [crate::config::check::portability::Warning::ForeignHome { path, key, .. }] if *path == host_file && key == "projects.folders"),
             "{warnings:?}"
         );
     }
@@ -363,11 +393,11 @@ mod tests {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::write(
             global.join("config.host.toml"),
-            "[debugging]\nsession_analysis = false\n",
+            "[development]\nsession_analysis = false\n",
         )
         .unwrap();
         let resolved = resolve_global(&paths(Some(&global)));
-        assert_eq!(resolved.debugging.unwrap().session_analysis, Some(false));
+        assert_eq!(resolved.development.unwrap().session_analysis, Some(false));
         assert!(resolved.watch.contains(&global.join("config.host.local.toml")));
     }
 }

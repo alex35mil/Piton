@@ -11,7 +11,7 @@
       "path": "/Users/me/old",
       "name": "old",
       "state": "unavailable",
-      "reason": "/Users/me/old isn't under a configured root"
+      "reason": "/Users/me/old isn't in a configured project folder"
     }
   ]
 }

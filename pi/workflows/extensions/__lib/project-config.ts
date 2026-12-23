@@ -31,23 +31,23 @@ export interface ProjectConfig {
 export type SessionAnalysis = "enabled" | "disabled"
 
 /**
- * The workflow configuration for `cwd`, from piton's resolved chain (`[branches]` of `config.toml` in the global tier,
+ * The workflow configuration for `cwd`, from piton's resolved chain (`[workflows.branches]` of `config.toml` in the global tier,
  * parent folders, and the source checkout's `.piton/`). Workflows need a branch format; formats starting with
- * `username` need `branches.username`, which is personal: only a `config.local.toml` sets it.
+ * `username` need `workflows.branches.username`, which is personal: only a `config.local.toml` sets it.
  */
 export function loadProjectConfig(cwd: string): ProjectConfig {
-    const branches = section(resolveSettings(cwd).branches)
+    const branches = section(resolveSettings(cwd)["workflows.branches"])
     const format = branches.format
     if (!format) {
         throw new Error(
-            `missing branches.format: set it in ${repositoryConfigFile("shared")} (project setup writes it) or a parent folder's`,
+            `missing workflows.branches.format: set it in ${repositoryConfigFile("shared")} (project setup writes it) or a parent folder's`,
         )
     }
     if (!formatUsesUsername(format)) return { branches: { format } }
     const username = branches.username
     if (!username) {
         throw new Error(
-            `invalid branch configuration: branches.username is required in ${repositoryConfigFile("local")} or the global ${configFileName("shared")} or ${configFileName("local")}`,
+            `invalid branch configuration: workflows.branches.username is required in ${repositoryConfigFile("local")} or the global ${configFileName("shared")} or ${configFileName("local")}`,
         )
     }
     return { branches: { format, username } }
@@ -102,7 +102,7 @@ function currentInstallation(): Installation {
 
 /**
  * Whether a finished workflow ends with session analysis: only in a development install, where it's on unless the
- * host file's `[debugging] session_analysis = false` turns it off.
+ * host file's `[development] session_analysis = false` turns it off.
  */
 export function loadSessionAnalysis(): SessionAnalysis {
     const install = currentInstallation()
@@ -110,7 +110,7 @@ export function loadSessionAnalysis(): SessionAnalysis {
         case "app":
             return "disabled"
         case "development":
-            return section(resolveGlobalSettings().debugging).session_analysis === false ? "disabled" : "enabled"
+            return section(resolveGlobalSettings().development).session_analysis === false ? "disabled" : "enabled"
     }
 }
 

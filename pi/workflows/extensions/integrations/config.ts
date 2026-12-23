@@ -15,7 +15,7 @@ import { GitHubLabelsSchema, LinearLabelsSchema, LinearPhaseGroupsSchema } from 
 import { linearPriorityNumber } from "./records.js"
 
 /*
- * The shapes of `[tracker]` and `[forge]` with the code's key names: the types the code reads, and the input schemas of
+ * The shapes of `[workflows.tracker]` and `[workflows.forge]` with the code's key names: the types the code reads, and the input schemas of
  * the setup tools that produce them. piton's config module owns their rules (which values are valid, which must be
  * distinct, the reserved label groups): `loadIntegrationRoles` reads tables it validated, and setup checks a table with
  * `validateIntegration` before changing anything at a provider. Keep these to shape: types, keys, and enums.
@@ -293,12 +293,12 @@ export const integrationDataKeys: DataKeys = (at) => {
     return tail === "labels.groups" || (at.length >= 2 && at[at.length - 2] === "*" && at[at.length - 1] === "values")
 }
 
-/** `[tracker]` and `[forge]` as the code names their keys. */
+/** `[workflows.tracker]` and `[workflows.forge]` as the code names their keys. */
 export function integrationsFromFile(value: unknown): unknown {
     return camelKeys(value, integrationDataKeys)
 }
 
-/** `[tracker]` or `[forge]` as the file names their keys, for setup to write. */
+/** `[workflows.tracker]` or `[workflows.forge]` as the file names their keys, for setup to write. */
 export function integrationsToFile(value: unknown): unknown {
     return snakeKeys(value, integrationDataKeys)
 }
@@ -311,8 +311,8 @@ export function integrationsToFile(value: unknown): unknown {
 export function loadIntegrationRoles(cwd: string): IntegrationRoles {
     const settings = resolveSettings(cwd)
     return {
-        tracker: role<TrackerConfig>(section(settings.tracker)),
-        forge: role<GitHubForge>(section(settings.forge)),
+        tracker: role<TrackerConfig>(section(settings["workflows.tracker"])),
+        forge: role<GitHubForge>(section(settings["workflows.forge"])),
     }
 }
 

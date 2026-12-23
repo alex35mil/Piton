@@ -292,18 +292,18 @@ impl Daemon {
         });
     }
 
-    /// `[verbs]` changed: every live session picks its next runs' verbs from these.
+    /// `[workspace.runs.verbs]` changed: every live session picks its next runs' verbs from these.
     pub(super) fn verbs_changed(self: &Arc<Self>, verbs: &crate::session::runs::Verbs) {
         for session in lock(&self.sessions).values() {
             let _ = session.tx.send(SessionCmd::Verbs(verbs.clone()));
         }
     }
 
-    /// `[zones]` changed: every live session zones its context window by the new thresholds, and every watched one
+    /// the widgets' `zones` changed: every live session zones its context window by the new thresholds, and every watched one
     /// gets its limits zoned again.
     pub(super) fn zones_changed(self: &Arc<Self>, zones: crate::config::ZonesConfig) {
         for session in lock(&self.sessions).values() {
-            let _ = session.tx.send(SessionCmd::WindowZones(zones.window));
+            let _ = session.tx.send(SessionCmd::WindowZones(zones.context));
         }
         let watched: Vec<SessionKey> = lock(&self.context_reads)
             .sessions

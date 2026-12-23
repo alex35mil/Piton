@@ -29,13 +29,11 @@ function setup(options = {}) {
     if (options.models) writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: options.models }));
     const socket = join(dir, "piton.sock");
     const config = writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []), "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
     });
     const env = testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40" });

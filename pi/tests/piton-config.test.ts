@@ -45,11 +45,11 @@ function resolved(watch: string[]) {
         tools: { ok: { permissions: { merged: { allow: ["read"], ask: [], deny: [] }, sources: [] } } },
         mcp: { ok: { servers: [] } },
         mcp_global: { ok: { servers: [] } },
-        web_search: { ok: {} },
-        branches: { error: { message: "invalid /w/.piton/config.toml" } },
-        tracker: { ok: null },
-        forge: { ok: null },
-        debugging: { ok: {} },
+        "tools.web_search": { ok: {} },
+        "workflows.branches": { error: { message: "invalid /w/.piton/config.toml" } },
+        "workflows.tracker": { ok: null },
+        "workflows.forge": { ok: null },
+        development: { ok: {} },
         policies: { ok: [] },
         instructions: { ok: { rules: [], skills: [] } },
         files: [],
@@ -66,7 +66,7 @@ describe("piton config resolve client", () => {
             const cwd = s.dir
             // A broken part fails only its readers.
             assert.deepEqual(section(resolveSettings(cwd, "host").tools).permissions.merged.allow, ["read"])
-            assert.throws(() => section(resolveSettings(cwd, "host").branches), /config\.toml/)
+            assert.throws(() => section(resolveSettings(cwd, "host")["workflows.branches"]), /config\.toml/)
             resolveSettings(cwd, "host")
             assert.equal(s.calls().length, 1)
             assert.match(s.calls()[0], /config resolve --workspace .* --runtime host/)

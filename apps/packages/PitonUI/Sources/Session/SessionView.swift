@@ -468,7 +468,7 @@ private struct LiveBox: View {
                 }
             }
             // A chat's session follows its chat's gates: changed here, they're the chat's. Only a parent's chat has
-            // them (the app's and a project's drive no work of their own).
+            // them (the Assistant's and a project's drive no work of their own).
             if let chat = store.chat(running: session) {
                 if let chatGates = chat.gates {
                     GatesControl(gates: chatGates) { gates in

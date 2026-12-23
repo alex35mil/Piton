@@ -23,7 +23,7 @@ use crate::{
     chat::{ChatId, ChatScope, models::ChatModels},
     config::{
         PermissionMode,
-        tables::sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
+        tables::sessions::{CapPool, DEFAULT_MAX_WORKING, SessionPermission, WorkingCap},
     },
     pi::models::{ModelChoice, ThinkingLevel},
     relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
@@ -230,8 +230,8 @@ impl PlannedStart {
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartRefusal {
-    /// The app's chat, which has no project, starts no sessions; nor does a session that's gone.
-    #[error("only a session or a project's or parent's chat starts sessions; the app's chat has no project")]
+    /// The Assistant, which has no project, starts no sessions; nor does a session that's gone.
+    #[error("only a session or a project's or parent's chat starts sessions; the Assistant has no project")]
     NotAStarter,
     #[error("{} sessions are working in {pool} (max {max_working}); start more when some finish", working.len())]
     LimitReached {
@@ -376,15 +376,10 @@ impl Daemon {
         }
     }
 
-    /// What `[sessions.permissions] start_by_agent` says in `project`, under the user's trust.
-    pub fn start_permission(&self, project: &Path) -> Result<PermissionMode, StartRefusal> {
-        let config = self
-            .project_config(project)
-            .map_err(|message| StartRefusal::Settings { message })?;
-        let sessions = config
-            .sessions
-            .map_err(|e| StartRefusal::Settings { message: e.to_string() })?;
-        Ok(sessions.permissions.start_by_agent())
+    /// What `[sessions.permissions]` says about `permission` in `project`, under the user's trust.
+    pub fn session_permission(&self, project: &Path, permission: SessionPermission) -> Result<PermissionMode, String> {
+        let sessions = self.project_config(project)?.sessions.map_err(|e| e.to_string())?;
+        Ok(sessions.permissions.get(permission))
     }
 
     /// The per-starter answers ("for this chat", "for this session").

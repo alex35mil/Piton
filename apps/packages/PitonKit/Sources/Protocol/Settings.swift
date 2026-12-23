@@ -14,7 +14,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
     /// This host's identity: stable across restarts and kept when the host's state moves to a replacement Mac.
     public let hostID: String
     /// Keep-awake is enabled: the Mac is held awake while sessions are live (idle ones too), so the phone can reach
-    /// them. `keep_awake` in the host's `config.host.toml`, toggled from the apps.
+    /// them. `daemon.keep_awake` in the host's `config.host.toml`, toggled from the apps.
     public let keepAwake: Bool
     /// The Mac is being held awake right now (enabled and at least one live session).
     public let awake: Bool
@@ -124,7 +124,7 @@ public enum SettingLocation: Codable, Sendable, Hashable {
     /// A client setting: every section the client file sets, and the one in effect on this device (nil: none applies,
     /// the default does).
     case devices(sections: [DeviceSection: JSON], section: DeviceSection?)
-    /// A value the shared and local files merge entry by entry (a map, the presets, `workers.skip`): each entry of each
+    /// A value the shared and local files merge entry by entry (a map, the presets, `workers.clone.skipped_paths`): each entry of each
     /// file, the local one before the shared one for the same entry.
     case entries([SettingEntry])
 
@@ -359,11 +359,12 @@ public struct SettingWidgetChoice: Codable, Sendable, Hashable {
 public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
     case general
     case connection
-    case theme
+    case appearance
     case workspace
     case keyboard
     case sessions
     case chats
+    case workflows
     case sandbox
     case workers
     case pi
@@ -455,7 +456,7 @@ public enum SettingTarget: Sendable, Hashable {
 
 /// One setting of the host: a key of one of its global files.
 public struct Setting: Codable, Sendable, Hashable, Identifiable {
-    /// The key as written in its file (`stop.kill_after` is `[stop] kill_after`).
+    /// The key as written in its file (`pi.stop.kill_after` is `[pi.stop] kill_after`).
     public let key: String
     public let scope: SettingScope
     /// The value in effect: the file's (for a client setting, on this device), else the default.
@@ -464,8 +465,6 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     public let location: SettingLocation
     public let valueType: SettingValueType
     public let applies: SettingApplies
-    /// Whether the apps may change it.
-    public let editable: Bool
     /// Where Settings shows it.
     public let place: SettingPlace
     /// Its name in Settings, in words.
@@ -481,7 +480,7 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     public var id: String { "\(scope.rawValue).\(key)" }
 
     enum CodingKeys: String, CodingKey {
-        case key, scope, value, location, applies, editable, place, title, description, warning, sorted
+        case key, scope, value, location, applies, place, title, description, warning, sorted
         case valueType = "value_type"
     }
 

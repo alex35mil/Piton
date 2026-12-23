@@ -41,7 +41,7 @@ pub fn decide(settings: &Settings, current: Option<&ChainLink>, moment: Moment) 
         return Ok(Decision::Keep);
     };
     let rotate = match moment {
-        Moment::Settled { context_tokens } => match settings.token_budget {
+        Moment::Settled { context_tokens } => match settings.context_budget {
             super::Budget::Tokens { tokens: budget } => context_tokens.is_some_and(|tokens| tokens > budget),
             // pi compacts near the window itself: the chat never starts a new session for its size.
             super::Budget::Window => false,
@@ -61,7 +61,7 @@ mod tests {
     use crate::chat::{ChatScope, MemorySettings};
 
     fn rotating() -> Settings {
-        ChatScope::App.settings(&toml::from_str("[app]\nidle_gap = '10s'\ntoken_budget = 100").unwrap())
+        ChatScope::App.settings(&toml::from_str("[assistant]\nidle_gap = '10s'\ncontext_budget = 100").unwrap())
     }
 
     fn link(last_message_at: Option<u64>) -> ChainLink {
@@ -104,7 +104,7 @@ mod tests {
     /// A chat whose budget is the model's window never rotates for its size; the gap and Clear still rotate it.
     #[test]
     fn a_window_budget_rotates_only_on_the_gap_or_clear() {
-        let s = ChatScope::App.settings(&toml::from_str("[app]\nidle_gap = '10s'").unwrap());
+        let s = ChatScope::App.settings(&toml::from_str("[assistant]\nidle_gap = '10s'").unwrap());
         let talked = link(Some(1_000));
         let at = |moment| decide(&s, Some(&talked), moment).unwrap();
         assert_eq!(
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn a_parent_chat_keeps_its_session_and_refuses_clear() {
         let parent = Settings::Parent(crate::chat::ParentSettings {
-            stamps: true,
+            timestamps: true,
             memory: MemorySettings {
                 budget: 1,
                 write_mode: crate::config::tables::chats::WriteMode::Manual,

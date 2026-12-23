@@ -57,7 +57,7 @@ struct ChatContent: View {
     }
 }
 
-/// What can be done to a chat: its memory, the floating chat on it, Clear Context (an app's or project's that ran), Stop
+/// What can be done to a chat: its memory, the floating chat on it, Clear Context (the Assistant's or a project's that ran), Stop
 /// while it runs, and for a parent's chat whose session runs in a worker, Delete Worker (the chat moves to History with
 /// it). A chat is always there: no rename, discard, or delete; its session resumes with its next message. The chat's
 /// heading menu and a sidebar row's context menu show them (`ChatMenuItems`).
@@ -165,7 +165,7 @@ private struct ChatStart: View {
                     request { try await store.chooseChatModels(chat.chat, .own(pick.choice)) }
                 }
                 // A parent's chat's gates: what its own work waits for ("drive this Epic unattended"), kept until
-                // changed. The app's and a project's chat have none.
+                // changed. The Assistant's and a project's chat have none.
                 if let chatGates = chat.gates {
                     GatesControl(gates: chatGates) { gates in
                         request { try await store.setChatGates(chat.chat, gates) }

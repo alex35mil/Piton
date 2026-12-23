@@ -1,4 +1,4 @@
-//! `[tracker]`: where workflow items live (a GitHub Project or a Linear team), how lifecycle, Priority, and Phase map
+//! `[workflows.tracker]`: where workflow items live (a GitHub Project or a Linear team), how lifecycle, Priority, and Phase map
 //! to the tracker's own fields, and the label groups workflows apply. Off when missing, or with `provider = "none"`.
 //!
 //! Keys are snake_case; the keys of `labels.groups` and of each group's `values` are names, kept as written.
@@ -10,12 +10,12 @@ use toml::{Spanned, de::DeValue};
 
 use self::labels::{GitHubLabels, LabelDefinition, LinearLabels, LinearPhaseLabels, LinearScope};
 use super::{
-    ReadError,
+    ReadError, Table,
     integration::{GitHubProvider, Line, McpServerName, Number, Providers, Repository, RoleTable, Text, read_provider},
 };
 use crate::config::model::key::{Issue, Key};
 
-/// `[tracker]` as written.
+/// `[workflows.tracker]` as written.
 pub type TrackerTable = RoleTable<TrackerProvider>;
 
 /// The tracker's provider and its configuration.
@@ -27,7 +27,7 @@ pub enum TrackerProvider {
 }
 
 impl Providers for TrackerProvider {
-    const TABLE: &'static str = "tracker";
+    const TABLE: Table = Table::Tracker;
     const NAMES: &'static [&'static str] = &["github", "linear"];
     const ROLE: &'static str = "Where workflow items (Epics and Tasks) live, how their lifecycle, Priority, and Phase map to the \
                                 tracker's fields, and the label groups workflows apply.";
@@ -41,7 +41,7 @@ impl Providers for TrackerProvider {
     }
 
     fn check(&self) -> Result<(), Issue> {
-        let key = Key::of(&["tracker"]);
+        let key = Key::of(&Table::Tracker.path());
         match self {
             TrackerProvider::GitHub(github) => github.check(&key),
             TrackerProvider::Linear(linear) => linear.check(&key),

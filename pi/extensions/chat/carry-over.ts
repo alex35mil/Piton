@@ -136,7 +136,7 @@ export interface CarryOverDetails {
  */
 export function carryOver(
     conversation: Conversation,
-    limits: { exchanges: number; max_chars: number },
+    limits: { exchanges: number; message_length: number },
     now: Date,
 ): { text: string; details: CarryOverDetails } | undefined {
     const kept = carriedExchanges(conversation, limits)
@@ -146,12 +146,15 @@ export function carryOver(
 }
 
 /** The exchanges a carry-over keeps: the last `exchanges` with any text, each side capped. */
-function carriedExchanges(conversation: Conversation, limits: { exchanges: number; max_chars: number }): Exchange[] {
+function carriedExchanges(
+    conversation: Conversation,
+    limits: { exchanges: number; message_length: number },
+): Exchange[] {
     if (limits.exchanges <= 0) return []
     return conversation.exchanges
         .filter((e) => e.user || e.assistant)
         .slice(-limits.exchanges)
-        .map((e) => ({ user: cap(e.user, limits.max_chars), assistant: cap(e.assistant, limits.max_chars) }))
+        .map((e) => ({ user: cap(e.user, limits.message_length), assistant: cap(e.assistant, limits.message_length) }))
 }
 
 /**
@@ -160,14 +163,14 @@ function carriedExchanges(conversation: Conversation, limits: { exchanges: numbe
  */
 export function carryOverText(
     conversation: Conversation,
-    limits: { exchanges: number; max_chars: number },
+    limits: { exchanges: number; message_length: number },
     now: Date,
 ): string | undefined {
     const kept = conversation.exchanges.filter((e) => e.user || e.assistant).slice(-limits.exchanges)
     if (kept.length === 0 || limits.exchanges <= 0) return undefined
     const lines = kept.flatMap((e) => [
-        `user: ${cap(e.user, limits.max_chars)}`,
-        ...(e.assistant ? [`assistant: ${cap(e.assistant, limits.max_chars)}`] : []),
+        `user: ${cap(e.user, limits.message_length)}`,
+        ...(e.assistant ? [`assistant: ${cap(e.assistant, limits.message_length)}`] : []),
     ])
     const ended = conversation.last
     const label =

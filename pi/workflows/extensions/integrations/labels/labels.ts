@@ -22,7 +22,7 @@ export const CardinalitySchema = Type.Enum(["exactlyOne", "zeroOrOne", "oneOrMor
 export type Cardinality = Static<typeof CardinalitySchema>
 
 /*
- * The shapes of `tracker.labels` and Linear's `tracker.phase`: types and setup tool inputs. piton's config module owns
+ * The shapes of `workflows.tracker.labels` and Linear's `workflows.tracker.phase`: types and setup tool inputs. piton's config module owns
  * their rules (key and color formats, distinct names, the reserved groups); see `config.ts`.
  */
 

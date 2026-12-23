@@ -20,7 +20,7 @@ use crate::config::{
 pub struct CheckReport {
     pub workspace: PathBuf,
     pub global: PathBuf,
-    /// Each part that can't be used, by name (`sandbox`, `tracker`, …, and the global tier's `host` and `client`).
+    /// Each part that can't be used, by name (`sandbox`, `workflows.tracker`, …, and the global tier's `host` and `client`).
     pub errors: Vec<PartError>,
     /// Every file read: the workspace's chain, then the global tier's host and client files.
     pub files: Vec<FileOrigin>,

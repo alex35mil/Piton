@@ -32,7 +32,7 @@ function setup() {
     mkdirSync(join(source, ".piton"));
     writeFileSync(
         join(source, ".piton/config.toml"),
-        '[workers]\nskip = ["apps/.build/index-build"]\n[sandbox.filesystem]\n"/source-grant" = "write"\n',
+        '[workers.clone]\nskipped_paths = ["apps/.build/index-build"]\n[sandbox.filesystem]\n"/source-grant" = "write"\n',
     );
     git(source, "add", ".");
     git(source, "commit", "-q", "-m", "init");
@@ -47,16 +47,14 @@ function setup() {
     const socket = join(dir, "state/piton.sock");
     const log = join(dir, "piton.log");
     writeConfig(dir, {
-        daemon: {
-            socket,
-            log,
+        host: {
+            projects: { folders: [dir] },
+            development: { socket },
+            logging: { file: log },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
         // The apps' `session.create` (used to watch a session's dialogs) takes checkouts under a root.
-        host: { roots: [dir] },
         project: { sandbox: { presets: ["rust"], filesystem: { "/global-grant": "write" } } },
     });
     const env = testEnv({ PI_CODING_AGENT_DIR: agent });

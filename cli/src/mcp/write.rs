@@ -1,5 +1,5 @@
 //! `piton mcp`'s `set`: in a Piton session, through the session's channel (`config_set`), so the daemon plans the
-//! change and the user approves its diff; outside one, only when the host file allows it (`[mcp] writes = "allow"`),
+//! change and the user approves its diff; outside one, only when the host file allows it (`[mcp_server] allow_configuration_changes = true`),
 //! and then only changes that don't decide what an agent may do (`WriteLevel::reach`). An outside tool never widens a
 //! sandbox.
 
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     agent::config::{ConfigLevel, ConfigSetOutcome},
-    config::{ChangeReach, ConfigFile, KeyChange, McpWrites, Sharing, WriteLevel},
+    config::{ChangeReach, ConfigFile, KeyChange, Sharing, WriteLevel},
 };
 
 /// Where the server runs, for writes.
@@ -170,17 +170,14 @@ where
 fn outside(server: &Server, call: SetCall) -> Answer {
     let allowed = crate::config::host(&server.paths)
         .ok()
-        .and_then(|host| host.mcp.writes)
-        .unwrap_or_default();
-    match allowed {
-        McpWrites::Deny => {
-            return refused(
-                "writes are off outside a Piton session: set `[mcp] writes = \"allow\"` in config.host.toml to allow \
+        .and_then(|host| host.mcp_server.allow_configuration_changes)
+        .unwrap_or(false);
+    if !allowed {
+        return refused(
+            "writes are off outside a Piton session: set `[mcp_server] allow_configuration_changes = true` in config.host.toml to allow \
                  changes that don't decide what an agent may do, or make this change in a Piton session, where you \
                  approve it",
-            );
-        }
-        McpWrites::Allow => {}
+        );
     }
     let level = match call.level {
         ConfigLevel::Global => WriteLevel::Global,

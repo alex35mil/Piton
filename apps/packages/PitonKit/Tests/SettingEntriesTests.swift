@@ -7,7 +7,7 @@ private func setting(_ type: SettingValueType, _ entries: [SettingEntry], key: S
 {
     Setting(
         key: key, scope: .project, value: .null, location: .entries(entries), valueType: type, applies: .live,
-        editable: true, place: SettingPlace(section: .sandbox, subsection: "S", advanced: false), title: "K",
+        place: SettingPlace(section: .sandbox, subsection: "S", advanced: false), title: "K",
         description: nil, warning: nil)
 }
 
@@ -105,8 +105,8 @@ private let presets = SettingValueType.choiceList(choices: [
 
 @Test func onlyPerEntrySettingsHaveRows() {
     let whole = Setting(
-        key: "roots", scope: .host, value: .array([]), location: .file(placement: nil), valueType: .textList,
-        applies: .live, editable: true, place: SettingPlace(section: .sessions, subsection: "S", advanced: false),
+        key: "projects.folders", scope: .host, value: .array([]), location: .file(placement: nil), valueType: .textList,
+        applies: .live, place: SettingPlace(section: .sessions, subsection: "S", advanced: false),
         title: "K", description: nil, warning: nil)
     #expect(SettingEntries(whole) == nil)
     #expect(SettingReach(setting(access, []), on: .mac).options.isEmpty)

@@ -101,7 +101,15 @@ pub fn explain(
     };
     match family {
         Family::Project => {
-            let table = Table::of(first).ok_or_else(|| unknown(Table::ALL.map(Table::name).to_vec()))?;
+            let table = Table::of_key(key).ok_or_else(|| {
+                let mut names: Vec<&str> = Vec::new();
+                for name in Table::ALL.iter().filter_map(|table| table.path().first().copied()) {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                unknown(names)
+            })?;
             let mut set_in = Vec::new();
             for level in &chain.piton {
                 let pair = FilePair::project(&level.dir);
@@ -122,7 +130,7 @@ pub fn explain(
             }
             let effective = match part_json(resolved, table) {
                 Ok(json) => Effective::Value {
-                    value: lookup(&json, &key.parts()[1..]).unwrap_or(serde_json::Value::Null),
+                    value: lookup(&json, &key.parts()[table.path().len()..]).unwrap_or(serde_json::Value::Null),
                 },
                 Err(message) => Effective::Invalid { message },
             };
@@ -238,7 +246,7 @@ fn part_json(resolved: &Resolved, table: Table) -> Result<serde_json::Value, Str
 }
 
 /// A resolved part in the file's shape: the parts that resolve to something else (`[tools]` to its merged and per-file
-/// rules, `[tracker]` and `[forge]` to the role's state) map back to what the file's keys mean.
+/// rules, `[workflows.tracker]` and `[workflows.forge]` to the role's state) map back to what the file's keys mean.
 fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
     match table {
         Table::Tools => serde_json::json!({ "permissions": part["permissions"]["merged"].clone() }),
@@ -267,7 +275,7 @@ fn merge_rule(table: Table) -> &'static str {
             "allow, ask, and deny lists add up across levels (deny and ask beat allow); default_mode and skill_grants \
              from the nearest table that sets them; the runtime's own table after each file's"
         }
-        Table::Workers => "skip adds up; each permission from the nearest level that sets it",
+        Table::Workers => "clone.skipped_paths adds up; each permission from the nearest level that sets it",
         Table::Tracker | Table::Forge => "the nearest level's table replaces farther ones whole",
         Table::Models => "profiles by name: a nearer profile replaces a farther one of the same name whole",
         Table::Sessions => {
@@ -311,16 +319,19 @@ mod tests {
             std::fs::create_dir_all(folder).unwrap();
         }
         let write = |path: PathBuf, text: &str| std::fs::write(path, text).unwrap();
-        write(global.join("config.toml"), "[chats.app]\nidle_gap = \"30m\"\n");
-        write(global.join("config.local.toml"), "[chats.app]\nidle_gap = \"40m\"\n");
-        write(parent.join("config.toml"), "[chats.app]\nidle_gap = \"50m\"\n");
+        write(global.join("config.toml"), "[chats.assistant]\nidle_gap = \"30m\"\n");
+        write(
+            global.join("config.local.toml"),
+            "[chats.assistant]\nidle_gap = \"40m\"\n",
+        );
+        write(parent.join("config.toml"), "[chats.assistant]\nidle_gap = \"50m\"\n");
         write(
             repo.join(".piton/config.toml"),
-            "[chats.app]\nidle_gap = \"1h\"\n[sandbox.filesystem]\n\"~/data\" = \"write\"\n\"~/secret\" = \"deny\"\n",
+            "[chats.assistant]\nidle_gap = \"1h\"\n[sandbox.filesystem]\n\"~/data\" = \"write\"\n\"~/secret\" = \"deny\"\n",
         );
         write(
             repo.join(".piton/config.local.toml"),
-            "[chats.app]\nidle_gap = \"2h\"\n",
+            "[chats.assistant]\nidle_gap = \"2h\"\n",
         );
         Tree {
             paths: Paths {
@@ -354,7 +365,7 @@ mod tests {
     #[test]
     fn every_level_in_merge_order() {
         let tree = tree();
-        let explained = run(&tree, "chats.app.idle_gap", &GrantFilter::All);
+        let explained = run(&tree, "chats.assistant.idle_gap", &GrantFilter::All);
         let order: Vec<_> = explained
             .set_in
             .iter()
@@ -404,7 +415,7 @@ mod tests {
         assert_eq!(value["~/data"], "write");
 
         // A key the left-out grant isn't under applies as written.
-        let other = run(&tree, "chats.app.idle_gap", &GrantFilter::None);
+        let other = run(&tree, "chats.assistant.idle_gap", &GrantFilter::None);
         assert!(other.set_in.iter().all(|s| s.trust == SettingTrust::Applies));
     }
 
@@ -424,7 +435,7 @@ mod tests {
         }
         let host = explain(
             Family::Host,
-            &KeyPath::parse("keep_awake").unwrap(),
+            &KeyPath::parse("daemon.keep_awake").unwrap(),
             &tree.paths,
             &chain,
             &resolved,

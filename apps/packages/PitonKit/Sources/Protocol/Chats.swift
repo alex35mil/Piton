@@ -47,7 +47,7 @@ public enum ChatScope: Codable, Sendable, Hashable {
         (try? JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(self))) ?? .null
     }
 
-    /// The project's source checkout; nil for the app's chat.
+    /// The project's source checkout; nil for the Assistant.
     public var project: String? {
         switch self {
         case .app: nil
@@ -55,7 +55,7 @@ public enum ChatScope: Codable, Sendable, Hashable {
         }
     }
 
-    /// Whether the chat runs a chain of sessions it rotates (the app's and a project's), and so can be cleared. A
+    /// Whether the chat runs a chain of sessions it rotates (the Assistant's and a project's), and so can be cleared. A
     /// parent's keeps one session.
     public var rotates: Bool {
         switch self {
@@ -134,7 +134,7 @@ public struct ChatModelsView: Codable, Sendable, Hashable {
 public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let chat: ChatID
     public let scope: ChatScope
-    /// What the apps call it, as the daemon names it ("Piton", "kiddo's agent", a parent's title).
+    /// What the apps call it, as the daemon names it ("Assistant", "kiddo's agent", a parent's title).
     public let name: String
     /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent not recorded yet.
     public let parentKind: SessionGroup.Kind?
@@ -145,7 +145,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     /// A project chat whose project is a favorite: the sidebar lists the project even with nothing running.
     public let favorite: Bool
     /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
-    /// configured defaults). Nil for the app's and a project's chat: they drive no work of their own.
+    /// configured defaults). Nil for the Assistant's and a project's chat: they drive no work of their own.
     public let gates: Gates?
     /// The models its sessions run with: its own, kept across them, or the configured default, followed.
     public let models: ChatModelsView

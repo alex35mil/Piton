@@ -7,7 +7,7 @@ import Foundation
     import AppKit
 #endif
 
-/// Fonts for Settings > Theme. The Mac lists the fonts installed on it. On the phone, fonts the user owns (a paid
+/// Fonts for Settings > Appearance. The Mac lists the fonts installed on it. On the phone, fonts the user owns (a paid
 /// one like Berkeley Mono can't be bundled) are imported from files: copied into this app's Application Support on
 /// this device and registered for the app's process at launch.
 public enum FontLibrary {

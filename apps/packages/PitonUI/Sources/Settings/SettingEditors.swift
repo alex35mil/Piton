@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// A list or map setting as its editor: a per-entry setting (a map, the presets, `workers.skip`) through
+/// A list or map setting as its editor: a per-entry setting (a map, the presets, `workers.clone.skipped_paths`) through
 /// `SettingEntries`, each row in its own file with its own scope; a list the files replace whole (of text, of pairs, the
 /// session's widgets) through `settings.set`, with the setting's one scope. The generic rows draw every list and map with
 /// it.

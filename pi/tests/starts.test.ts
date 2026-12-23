@@ -24,7 +24,7 @@ function registered(owner: FactOwner, api: StartApi = refusing): ToolDefinition[
 }
 
 describe("starts extension", () => {
-    it("gives every session the start tools but the app's chat", () => {
+    it("gives every session the start tools but the Assistant", () => {
         const owners: FactOwner[] = [
             { kind: "standalone" },
             { kind: "thread", chat: 1, source: "/p" },
@@ -46,7 +46,7 @@ describe("starts extension", () => {
         assert.deepEqual(
             registered({ kind: "chat", chat: 3, scope: { kind: "app" } }),
             [],
-            "the app's chat has no project",
+            "the Assistant has no project",
         )
     })
 

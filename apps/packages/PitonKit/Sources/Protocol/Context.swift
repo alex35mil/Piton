@@ -218,7 +218,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public let totalTokens: UInt64
         public let cost: Double
         public let toolCalls: UInt64
-        /// Where `percent` stands (the host's `[zones.window]`); nil with it.
+        /// Where `percent` stands (the host's `[workspace.widgets.context.zones]`); nil with it.
         public let zone: Zone?
 
         enum CodingKeys: String, CodingKey {
@@ -228,7 +228,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         }
     }
 
-    /// Where a bar's value stands against the host's thresholds (`[zones]`): the apps color it by this alone.
+    /// Where a bar's value stands against the host's thresholds (the widgets' `zones`): the apps color it by this alone.
     public enum Zone: String, Decodable, Sendable, Hashable {
         case normal, warning, danger
     }
@@ -252,7 +252,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
 
     /// A limits window as of the report, or reset since (its reset time passed).
     public enum Window: Decodable, Sendable, Hashable {
-        /// Its use, and where it stands (the host's `[zones.limits]`).
+        /// Its use, and where it stands (the host's `[workspace.widgets.limits.zones]`).
         case used(percent: UInt32, resetsAt: UInt64?, zone: Zone)
         case reset(at: UInt64)
 

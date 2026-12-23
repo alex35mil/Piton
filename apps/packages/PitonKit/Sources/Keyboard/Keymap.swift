@@ -435,8 +435,8 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
-            (KeySequence(KeyChord(.j, [.shift, .command])), .action(.openAppChat)),
-            // Parent's Chat has no key: the app's chat binds one for the user when asked.
+            (KeySequence(KeyChord(.j, [.shift, .command])), .action(.openAssistant)),
+            // Workstream Chat has no key: the Assistant binds one for the user when asked.
             (KeySequence(KeyChord(.p, [.shift, .command])), .action(.openProjectChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
             (KeySequence(KeyChord(.down, [.option])), .action(.selectNextSession)),

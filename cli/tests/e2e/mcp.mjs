@@ -99,13 +99,13 @@ const tests = {
         await s.req("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
         const file = join(ctx.repo, ".piton/config.toml");
         const before = readFileSync(file, "utf8");
-        const refused = await s.call("set", { changes: { "chats.project.stamps": false }, level: "repository" });
+        const refused = await s.call("set", { changes: { "chats.project.timestamps": false }, level: "repository" });
         assert.equal(refused.outcome, "refused");
         assert.match(refused.reason, /\[mcp\] writes/);
         assert.equal(readFileSync(file, "utf8"), before);
 
-        writeFileSync(join(configHome(ctx.dir), "config.host.toml"), '[mcp]\nwrites = "allow"\n');
-        const applied = await s.call("set", { changes: { "chats.project.stamps": false }, level: "repository" });
+        writeFileSync(join(configHome(ctx.dir), "config.host.toml"), '[mcp_server]\nallow_configuration_changes = true\n');
+        const applied = await s.call("set", { changes: { "chats.project.timestamps": false }, level: "repository" });
         assert.equal(applied.outcome, "applied", JSON.stringify(applied));
         assert.match(readFileSync(file, "utf8"), /^# mine\n[\s\S]*stamps = false/);
         const sandbox = await s.call("set", { changes: { "sandbox.profile": "yolo" }, level: "repository" });

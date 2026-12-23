@@ -9,7 +9,7 @@ public enum Endpoint: Sendable, Hashable, Codable {
     /// The tailnet WebSocket (`ws://<mac>:7357`), for the phone and other devices.
     case remote(url: URL)
 
-    /// The daemon's socket. Fixed: the daemon's `socket` setting is an override for tests and development, and a daemon
+    /// The daemon's socket. Fixed: the daemon's `development.socket` setting is an override for tests and development, and a daemon
     /// using another socket runs without the Mac app (docs/daemon.md).
     public static var defaultLocal: Endpoint {
         .local(socket: NSHomeDirectory() + "/.local/state/piton/piton.sock")
@@ -896,9 +896,12 @@ public final class Store {
         try await require().decide(session, question: question, decision)
     }
 
-    /// Turns keep-awake on or off: `keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
+    /// The host setting's key: whether the Mac is held awake while sessions are live.
+    public static let keepAwakeKey = "daemon.keep_awake"
+
+    /// Turns keep-awake on or off: `daemon.keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
     public func setKeepAwake(_ on: Bool) async -> Bool {
-        await setSetting(.host, "keep_awake", to: .bool(on), target: .file(local: nil))
+        await setSetting(.host, Self.keepAwakeKey, to: .bool(on), target: .file(local: nil))
     }
 
     /// Changes `setting` where its value comes from now (`Setting.changeTarget`), whatever its scope; whether the host
@@ -1205,7 +1208,7 @@ public final class Store {
     }
 
     /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
-    /// project), or a new session's. None over the app's chat or the project's own chat, or with nothing on screen.
+    /// project), or a new session's. None over the Assistant or the project's own chat, or with nothing on screen.
     public func projectChatSource(for focus: FloatingFocus) -> String? {
         Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
     }
@@ -1385,7 +1388,7 @@ public final class Store {
         try await read { try await $0.projects() }
     }
 
-    /// Adds `project` to the host's favorites (`favorites` in its host file) or removes it; the projects after.
+    /// Adds `project` to the host's favorites (`projects.favorites` in its host file) or removes it; the projects after.
     public func setFavorite(_ project: String, _ favorite: Bool) async throws -> Projects {
         try await require().setFavorite(project, favorite)
     }
@@ -1718,7 +1721,7 @@ public final class Store {
         }
     }
 
-    /// The app's chat, which the sidebar puts above every project.
+    /// The Assistant, which the sidebar puts above every project.
     public var appChat: ChatEntry? {
         chats.first { $0.scope == .app }
     }
@@ -1810,7 +1813,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Its project's source checkout; nil for the app's chat.
+    /// Its project's source checkout; nil for the Assistant.
     public var project: String? {
         switch self {
         case .session(let session, _): session.project

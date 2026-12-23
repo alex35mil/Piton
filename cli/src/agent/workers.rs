@@ -1,11 +1,12 @@
-//! Worker operations a session's agent asks for (`create_worker`, `list_workers`, `delete_worker`): the daemon decides
-//! from `[workers.permissions]`, asks the user when it says `"ask"`, then runs the shared operation
-//! (`daemon/workers.rs`). The agent never approves: answers come only from clients.
+//! Worker operations a session's agent asks for (`list_workers`, `delete_worker`): the daemon decides a delete from
+//! `[sessions.permissions] delete_worker`, asks the user when it says `"ask"`, then runs the shared operation
+//! (`daemon/workers.rs`). The agent never approves: answers come only from clients. An agent gets a new worker only by
+//! starting a session (`session_starts.rs`).
 //!
 //! A session works only on its own project: its source checkout and that source's workers. Only the wait for the
-//! user's first answer is tied to the agent's connection; once approved, the operation (and the follow-up questions it
-//! needs: a protected-files update, leftovers on delete) runs as its own task to the end, so a session that deletes the
-//! worker it runs in, which stops its own pi, still gets the worker deleted.
+//! user's first answer is tied to the agent's connection; once approved, the delete (and the follow-up questions it
+//! needs: leftovers, a protected-files update) runs as its own task to the end, so a session that deletes the worker it
+//! runs in, which stops its own pi, still gets the worker deleted.
 
 use std::path::{Path, PathBuf};
 
@@ -18,51 +19,20 @@ use super::{
     block::{CHOOSE_BELOW, PersistScope},
 };
 use crate::{
-    config::{PermissionMode, WorkerPermission},
+    config::{PermissionMode, SessionPermission},
     daemon::{Daemon, Deleted, WorkerEntry},
     project::{
-        CreateRequest, WorkerInfo, WorkerRefusal,
-        update::{Blocked, CreateUpdate, DeleteUpdate, UpdateTarget},
+        WorkerInfo, WorkerRefusal,
+        update::{Blocked, DeleteUpdate, UpdateTarget},
     },
     session::{SessionCmd, SessionKey},
 };
 
-/// A worker operation that asks the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WorkerOp {
-    Create,
-    Delete,
-}
-
-impl WorkerOp {
-    /// Its key in `[workers.permissions]`.
-    pub fn permission(self) -> WorkerPermission {
-        match self {
-            WorkerOp::Create => WorkerPermission::CreateByAgent,
-            WorkerOp::Delete => WorkerPermission::DeleteByAgent,
-        }
-    }
-
-    fn verb(self) -> &'static str {
-        match self {
-            WorkerOp::Create => "create",
-            WorkerOp::Delete => "delete",
-        }
-    }
-}
-
 /// What a session's agent asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerRequest {
-    Create {
-        name: String,
-        label: Option<String>,
-        item_id: Option<String>,
-    },
     List,
-    Delete {
-        path: PathBuf,
-    },
+    Delete { path: PathBuf },
 }
 
 /// For the rest of this session; nothing saved.
@@ -73,8 +43,8 @@ impl Offer for ForSession {
     const OFFERED: bool = true;
 }
 
-/// The user's answer to a worker operation: once (one operation the daemon bounds), for this session, always (saves
-/// `"allow"` in the chosen file's `[workers.permissions]`), or deny.
+/// The user's answer to a delete: once (one delete the daemon bounds), for this session, always (saves `delete_worker =
+/// "allow"` in the chosen file's `[sessions.permissions]`), or deny.
 pub type WorkerAnswer = super::answer::Answer<Once<()>, ForSession, PersistScope, ()>;
 
 /// Approve or not: a follow-up that has no broader answer.
@@ -97,16 +67,10 @@ pub enum DeleteUpdateAnswer {
 /// reply: the operation doesn't happen.
 #[derive(Debug)]
 pub enum Asked {
-    /// May the agent create or delete this worker?
-    Operation {
-        op: WorkerOp,
+    /// May the agent delete this worker?
+    Delete {
         lines: Vec<String>,
         reply: oneshot::Sender<WorkerAnswer>,
-    },
-    /// The new worker's protected files differ from its base branch's, which the daemon writes.
-    CreateUpdate {
-        blocked: Blocked,
-        reply: oneshot::Sender<Approval>,
     },
     /// Deleting fast-forwards the worker's base branch checked out in the source, which changes protected files.
     DeleteUpdate {
@@ -132,7 +96,7 @@ pub enum Asked {
 enum Choice {
     /// [`CHOOSE_BELOW`]: no answer yet; the question is shown again.
     AskAgain,
-    Operation(WorkerAnswerChoice),
+    Delete(WorkerAnswerChoice),
     Approval(Approval),
     DeleteUpdate(DeleteUpdateAnswer),
 }
@@ -151,30 +115,22 @@ impl Asked {
     fn options(&self) -> Vec<(String, Choice)> {
         let ask_again = (CHOOSE_BELOW.to_string(), Choice::AskAgain);
         match self {
-            Asked::Operation { .. } => vec![
+            Asked::Delete { .. } => vec![
                 ask_again,
-                ("Allow once".into(), Choice::Operation(WorkerAnswerChoice::Once)),
+                ("Allow once".into(), Choice::Delete(WorkerAnswerChoice::Once)),
                 (
                     "Allow for this session".into(),
-                    Choice::Operation(WorkerAnswerChoice::Session),
+                    Choice::Delete(WorkerAnswerChoice::Session),
                 ),
                 (
                     format!("Always allow {}", PersistScope::Project.label()),
-                    Choice::Operation(WorkerAnswerChoice::Always(PersistScope::Project)),
+                    Choice::Delete(WorkerAnswerChoice::Always(PersistScope::Project)),
                 ),
                 (
                     format!("Always allow {}", PersistScope::Global.label()),
-                    Choice::Operation(WorkerAnswerChoice::Always(PersistScope::Global)),
+                    Choice::Delete(WorkerAnswerChoice::Always(PersistScope::Global)),
                 ),
-                ("Deny".into(), Choice::Operation(WorkerAnswerChoice::Deny)),
-            ],
-            Asked::CreateUpdate { .. } => vec![
-                ask_again,
-                (
-                    "Write these files and create the worker".into(),
-                    Choice::Approval(Approval::Approved),
-                ),
-                ("Don't create the worker".into(), Choice::Approval(Approval::Denied)),
+                ("Deny".into(), Choice::Delete(WorkerAnswerChoice::Deny)),
             ],
             Asked::DeleteUpdate { .. } => vec![
                 ask_again,
@@ -209,10 +165,10 @@ impl Asked {
 
     fn title(&self) -> String {
         match self {
-            Asked::Operation { op, lines, .. } => {
-                format!("The agent asks to {} a worker.\n\n{}", op.verb(), lines.join("\n"))
+            Asked::Delete { lines, .. } => {
+                format!("The agent asks to delete a worker.\n\n{}", lines.join("\n"))
             }
-            Asked::CreateUpdate { blocked, .. } | Asked::DeleteUpdate { blocked, .. } => {
+            Asked::DeleteUpdate { blocked, .. } => {
                 let files = blocked
                     .files
                     .iter()
@@ -266,35 +222,27 @@ impl Asked {
     /// Whether the asker stopped waiting.
     pub fn abandoned(&self) -> bool {
         match self {
-            Asked::Operation { reply, .. } => reply.is_closed(),
-            Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } | Asked::Children { reply, .. } => {
-                reply.is_closed()
-            }
+            Asked::Delete { reply, .. } => reply.is_closed(),
+            Asked::Leftovers { reply, .. } | Asked::Children { reply, .. } => reply.is_closed(),
             Asked::DeleteUpdate { reply, .. } => reply.is_closed(),
         }
     }
 
-    /// The operation this question asks about, when it's the first question of one.
-    pub fn operation(&self) -> Option<WorkerOp> {
+    /// Whether an earlier "for this session" answers it: the question about a delete, never its follow-ups.
+    pub fn covered_by_session(&self) -> bool {
         match self {
-            Asked::Operation { op, .. } => Some(*op),
-            Asked::CreateUpdate { .. }
-            | Asked::DeleteUpdate { .. }
-            | Asked::Leftovers { .. }
-            | Asked::Children { .. } => None,
+            Asked::Delete { .. } => true,
+            Asked::DeleteUpdate { .. } | Asked::Leftovers { .. } | Asked::Children { .. } => false,
         }
     }
 
     /// Answers "for this session" without asking: the user already did, earlier in this session.
     pub fn approve_for_session(self) {
         match self {
-            Asked::Operation { reply, .. } => {
+            Asked::Delete { reply, .. } => {
                 let _ = reply.send(WorkerAnswer::Session(ForSession));
             }
-            Asked::CreateUpdate { .. }
-            | Asked::DeleteUpdate { .. }
-            | Asked::Leftovers { .. }
-            | Asked::Children { .. } => {}
+            Asked::DeleteUpdate { .. } | Asked::Leftovers { .. } | Asked::Children { .. } => {}
         }
     }
 
@@ -305,38 +253,35 @@ impl Asked {
         let choice = value.and_then(|v| self.options().into_iter().find(|(label, _)| label == v).map(|(_, c)| c));
         match (self, choice) {
             (asked, Some(Choice::AskAgain)) => Answered::AskAgain(asked),
-            (Asked::Operation { op, reply, .. }, Some(Choice::Operation(choice))) => {
-                let (answer, session) = match choice {
-                    WorkerAnswerChoice::Once => (WorkerAnswer::Narrowest(Once(())), None),
-                    WorkerAnswerChoice::Session => (WorkerAnswer::Session(ForSession), Some(op)),
-                    WorkerAnswerChoice::Always(scope) => (WorkerAnswer::Always(scope), None),
-                    WorkerAnswerChoice::Deny => (WorkerAnswer::Deny(()), None),
+            (Asked::Delete { reply, .. }, Some(Choice::Delete(choice))) => {
+                let (answer, for_session) = match choice {
+                    WorkerAnswerChoice::Once => (WorkerAnswer::Narrowest(Once(())), false),
+                    WorkerAnswerChoice::Session => (WorkerAnswer::Session(ForSession), true),
+                    WorkerAnswerChoice::Always(scope) => (WorkerAnswer::Always(scope), false),
+                    WorkerAnswerChoice::Deny => (WorkerAnswer::Deny(()), false),
                 };
                 let _ = reply.send(answer);
-                Answered::Done { for_session: session }
+                Answered::Done { for_session }
             }
-            (
-                Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } | Asked::Children { reply, .. },
-                Some(Choice::Approval(a)),
-            ) => {
+            (Asked::Leftovers { reply, .. } | Asked::Children { reply, .. }, Some(Choice::Approval(a))) => {
                 let _ = reply.send(a);
-                Answered::Done { for_session: None }
+                Answered::Done { for_session: false }
             }
             (Asked::DeleteUpdate { reply, .. }, Some(Choice::DeleteUpdate(a))) => {
                 let _ = reply.send(a);
-                Answered::Done { for_session: None }
+                Answered::Done { for_session: false }
             }
-            (Asked::Operation { reply, .. }, _) => {
+            (Asked::Delete { reply, .. }, _) => {
                 let _ = reply.send(WorkerAnswer::Deny(()));
-                Answered::Done { for_session: None }
+                Answered::Done { for_session: false }
             }
-            (Asked::CreateUpdate { reply, .. } | Asked::Leftovers { reply, .. } | Asked::Children { reply, .. }, _) => {
+            (Asked::Leftovers { reply, .. } | Asked::Children { reply, .. }, _) => {
                 let _ = reply.send(Approval::Denied);
-                Answered::Done { for_session: None }
+                Answered::Done { for_session: false }
             }
             (Asked::DeleteUpdate { reply, .. }, _) => {
                 let _ = reply.send(DeleteUpdateAnswer::Deny);
-                Answered::Done { for_session: None }
+                Answered::Done { for_session: false }
             }
         }
     }
@@ -347,17 +292,14 @@ impl Asked {
 pub enum Answered {
     /// No answer yet: show the question again.
     AskAgain(Asked),
-    /// Answered; `for_session` is the operation the user allowed for the rest of the session.
-    Done { for_session: Option<WorkerOp> },
+    /// Answered; `for_session`: the user allowed deletes for the rest of the session.
+    Done { for_session: bool },
 }
 
 /// What the agent gets back, one line.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorkerResponse {
-    WorkerCreated {
-        worker: Box<WorkerInfo>,
-    },
     Workers {
         workers: Vec<WorkerEntry>,
     },
@@ -403,31 +345,6 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
             Ok(workers) => WorkerResponse::Workers { workers },
             Err(refusal) => WorkerResponse::WorkerRefused { refusal },
         },
-        WorkerRequest::Create { name, label, item_id } => {
-            // An unusable name is refused before the user is asked about it.
-            let Some(slug) = crate::project::name::slug(&name) else {
-                return WorkerResponse::WorkerRefused {
-                    refusal: crate::project::WorkerRefusal::InvalidName { name },
-                };
-            };
-            let lines = vec![
-                format!("Source: {}", source.display()),
-                format!("Worker: {}", crate::project::worker_path(&source, &slug).display()),
-                format!("Label: {}", label.as_deref().unwrap_or(&name)),
-                format!("Item: {}", item_id.as_deref().unwrap_or("none")),
-            ];
-            if let Some(response) = approve(&daemon, session, &source, WorkerOp::Create, lines).await {
-                return response;
-            }
-            let request = CreateRequest {
-                source: source.clone(),
-                name,
-                label,
-                item_id,
-                update: CreateUpdate::Ask,
-            };
-            detached(create(daemon.clone(), session, request)).await
-        }
         WorkerRequest::Delete { path } => {
             let worker = match tokio::task::spawn_blocking({
                 let daemon = daemon.clone();
@@ -448,7 +365,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
                 };
             }
             let lines = delete_lines(&daemon, &worker, &workspace);
-            if let Some(response) = approve(&daemon, session, &source, WorkerOp::Delete, lines).await {
+            if let Some(response) = approve(&daemon, session, &source, lines).await {
                 return response;
             }
             detached(delete(daemon.clone(), session, source, worker.path)).await
@@ -476,59 +393,53 @@ async fn detached(work: impl std::future::Future<Output = WorkerResponse> + Send
         .unwrap_or_else(|e| not_done(format!("the operation failed: {e}")))
 }
 
-/// Decides `op` from `[workers.permissions]`, asking the user on `"ask"`: `None` when it may run, otherwise the answer.
+/// Decides a delete from `[sessions.permissions]`, asking the user on `"ask"`: `None` when it may run, otherwise the
+/// answer.
 async fn approve(
-    daemon: &Daemon,
+    daemon: &std::sync::Arc<Daemon>,
     session: SessionKey,
     source: &Path,
-    op: WorkerOp,
     lines: Vec<String>,
 ) -> Option<WorkerResponse> {
-    let paths = daemon.config().paths.clone();
-    let filter = daemon.source_filter(source);
-    let permissions = match tokio::task::spawn_blocking({
-        let source = source.to_path_buf();
-        move || crate::project::worker_permissions(&source, &paths, &filter)
+    let permission = SessionPermission::DeleteWorker;
+    let mode = match tokio::task::spawn_blocking({
+        let (daemon, source) = (daemon.clone(), source.to_path_buf());
+        move || daemon.session_permission(&source, permission)
     })
     .await
     {
-        Ok(Ok(permissions)) => permissions,
-        Ok(Err(refusal)) => return Some(WorkerResponse::WorkerRefused { refusal }),
+        Ok(Ok(mode)) => mode,
+        Ok(Err(message)) => {
+            return Some(WorkerResponse::WorkerRefused {
+                refusal: WorkerRefusal::InvalidConfiguration { message },
+            });
+        }
         Err(e) => return Some(not_done(e.to_string())),
     };
-    let key = op.permission();
-    match permissions.get(key) {
+    match mode {
         PermissionMode::Allow => return None,
         PermissionMode::Deny => {
             return Some(not_done(format!(
-                "off: `{} = \"deny\"` in [workers.permissions]; don't ask again",
-                key.key()
+                "off: `{} = \"deny\"` in [sessions.permissions]; don't ask again",
+                permission.key()
             )));
         }
         PermissionMode::Ask => {}
     }
     let (reply, answer) = oneshot::channel();
-    let answer = match ask(daemon, session, Asked::Operation { op, lines, reply }, answer).await {
+    let answer = match ask(daemon, session, Asked::Delete { lines, reply }, answer).await {
         Ok(answer) => answer,
         Err(response) => return Some(response),
     };
     match answer {
         WorkerAnswer::Narrowest(Once(())) | WorkerAnswer::Session(ForSession) => None,
         WorkerAnswer::Always(scope) => {
-            match persist(&daemon.config().paths, source, scope, key) {
-                Ok(file) => crate::log!(
-                    "session {session}: saved `{} = \"allow\"` in {}",
-                    key.path(),
-                    file.display()
-                ),
-                Err(e) => crate::log!("session {session}: couldn't save `{} = \"allow\"`: {e}", key.path()),
-            }
+            scope.allow_logged(daemon, session, source, permission);
             None
         }
-        WorkerAnswer::Deny(()) => Some(not_done(format!(
-            "the user denied it; don't {} this worker again unless they ask",
-            op.verb()
-        ))),
+        WorkerAnswer::Deny(()) => Some(not_done(
+            "the user denied it; don't delete this worker again unless they ask",
+        )),
     }
 }
 
@@ -551,64 +462,6 @@ async fn ask<T>(
     answer
         .await
         .map_err(|_| not_done("the user didn't answer (dismissed, timed out, or the run ended)"))
-}
-
-/// Saves `<key> = "allow"` in `scope`'s file: this project's `.piton/config.local.toml`, or the global `config.toml`.
-fn persist(
-    paths: &crate::config::Paths,
-    source: &Path,
-    scope: PersistScope,
-    key: WorkerPermission,
-) -> Result<PathBuf, String> {
-    use crate::config::{ConfigFile, KeyChange, KeyPath, Sharing, WriteLevel};
-    let file = match scope {
-        PersistScope::Global => ConfigFile {
-            level: WriteLevel::Global,
-            sharing: Sharing::Shared,
-        },
-        PersistScope::Project => ConfigFile {
-            level: WriteLevel::Repository {
-                source: source.to_path_buf(),
-            },
-            sharing: Sharing::Local,
-        },
-    };
-    let path = file.path(paths).map_err(|e| e.to_string())?;
-    file.write(
-        paths,
-        &[KeyChange {
-            key: KeyPath::new(vec!["workers".into(), "permissions".into(), key.key().into()]),
-            value: Some(json!("allow")),
-        }],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(path)
-}
-
-/// Creates the worker, asking about a protected-files update when the setting says `"ask"`.
-async fn create(daemon: std::sync::Arc<Daemon>, session: SessionKey, mut request: CreateRequest) -> WorkerResponse {
-    loop {
-        match daemon.create_worker(request.clone()).await {
-            Ok(worker) => {
-                crate::log!("session {session}: created worker {}", worker.path.display());
-                return WorkerResponse::WorkerCreated {
-                    worker: Box::new(worker),
-                };
-            }
-            Err(WorkerRefusal::ProtectedFilesUpdate(blocked)) if matches!(request.update, CreateUpdate::Ask) => {
-                let target = blocked.target.clone();
-                let (reply, answer) = oneshot::channel();
-                match ask(&daemon, session, Asked::CreateUpdate { blocked, reply }, answer).await {
-                    Ok(Approval::Approved) => request.update = CreateUpdate::Approve { target },
-                    Ok(Approval::Denied) => {
-                        return not_done("the user declined the new worker's protected files; nothing was created");
-                    }
-                    Err(response) => return response,
-                }
-            }
-            Err(refusal) => return WorkerResponse::WorkerRefused { refusal },
-        }
-    }
 }
 
 /// Deletes the worker, asking about a parent's children's workers, leftovers ("Delete anyway", once), and a
@@ -684,11 +537,10 @@ mod tests {
         json!({ "value": value }).as_object().unwrap().clone()
     }
 
-    fn operation() -> (Asked, oneshot::Receiver<WorkerAnswer>) {
+    fn delete_question() -> (Asked, oneshot::Receiver<WorkerAnswer>) {
         let (reply, rx) = oneshot::channel();
         (
-            Asked::Operation {
-                op: WorkerOp::Create,
+            Asked::Delete {
                 lines: vec!["Worker: /p/r.workers/x".into()],
                 reply,
             },
@@ -710,21 +562,17 @@ mod tests {
             ("Deny", WorkerAnswer::Deny(())),
         ];
         for (label, expected) in cases {
-            let (asked, mut rx) = operation();
+            let (asked, mut rx) = delete_question();
             let for_session = match asked.answer(&answered(label)) {
                 Answered::Done { for_session } => for_session,
                 Answered::AskAgain(_) => panic!("{label} asked again"),
             };
-            assert_eq!(
-                for_session,
-                matches!(expected, WorkerAnswer::Session(_)).then_some(WorkerOp::Create),
-                "{label}"
-            );
+            assert_eq!(for_session, matches!(expected, WorkerAnswer::Session(_)), "{label}");
             assert_eq!(rx.try_recv().unwrap(), expected, "{label}");
         }
-        let (asked, _rx) = operation();
+        let (asked, _rx) = delete_question();
         assert!(matches!(asked.answer(&answered(CHOOSE_BELOW)), Answered::AskAgain(_)));
-        let (asked, mut rx) = operation();
+        let (asked, mut rx) = delete_question();
         asked.answer(&json!({"cancelled": true}).as_object().unwrap().clone());
         assert_eq!(rx.try_recv().unwrap(), WorkerAnswer::Deny(()));
     }
@@ -777,7 +625,7 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), DeleteUpdateAnswer::Skip);
     }
 
-    /// "Always" saves `"allow"` in the chosen file's `[workers.permissions]`.
+    /// "Always" saves `"allow"` in the chosen file's `[sessions.permissions]`.
     #[test]
     fn always_saves_allow() {
         let dir = tempfile::tempdir().unwrap();
@@ -788,12 +636,14 @@ mod tests {
             home: root.clone(),
             global: root.join(".config/piton"),
         };
-        let file = persist(&paths, &source, PersistScope::Project, WorkerPermission::CreateByAgent).unwrap();
+        let file = PersistScope::Project
+            .allow(&paths, &source, SessionPermission::DeleteWorker)
+            .unwrap();
         assert_eq!(file, source.join(".piton/config.local.toml"));
         let text = std::fs::read_to_string(&file).unwrap();
         let parsed: toml::Value = toml::from_str(&text).unwrap();
         assert_eq!(
-            parsed["workers"]["permissions"]["create_by_agent"].as_str(),
+            parsed["sessions"]["permissions"]["delete_worker"].as_str(),
             Some("allow")
         );
     }

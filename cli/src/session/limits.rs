@@ -78,7 +78,7 @@ pub enum WindowNow {
         used: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
         resets_at: Option<u64>,
-        /// Where `used` stands against `[zones.limits]`.
+        /// Where `used` stands against `[workspace.widgets.limits.zones]`.
         zone: super::context::Zone,
     },
     Reset {

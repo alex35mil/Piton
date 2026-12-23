@@ -1,11 +1,10 @@
 //! `config.host.toml` and `config.host.local.toml` in the global tier: how the daemon runs on this host, and this
-//! host's preferences the apps change. `config.host.local.toml` wins per key. The pi package reads `[debugging]` on
+//! host's preferences the apps change. `config.host.local.toml` wins per key. The pi package reads `[development]` on
 //! whichever machine pi runs.
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    choice::Choice,
     duration::{ConfigDuration, Timeout},
     tables::nearer,
 };
@@ -13,126 +12,155 @@ use super::{
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostFile {
-    /// The daemon's socket: a test and development override.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub socket: Option<String>,
-    /// The daemon's log file (five files, 2 MiB each). Default: `~/.local/state/piton/logs/daemon/current.log`.
-    /// Applies when the daemon restarts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub log: Option<String>,
-    /// Where the apps may browse and start sessions (`["~/Projects"]`); none until you list some. `piton attach` and
-    /// the CLI aren't limited.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub roots: Option<Vec<String>>,
-    /// Projects the apps' new-session picker offers first (`["~/Projects/app"]`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub favorites: Option<Vec<String>>,
-    /// How long an approval (a blocked command, a held connection) waits for an answer before the action doesn't happen.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_timeout: Option<Timeout>,
-    /// Hold the Mac awake while sessions are live.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keep_awake: Option<bool>,
+    /// The projects the apps offer.
+    #[serde(default, skip_serializing_if = "ProjectsTable::is_empty")]
+    pub projects: ProjectsTable,
+    /// How the daemon itself runs.
+    #[serde(default, skip_serializing_if = "DaemonTable::is_empty")]
+    pub daemon: DaemonTable,
+    /// What Piton logs on this host.
+    #[serde(default, skip_serializing_if = "LoggingTable::is_empty")]
+    pub logging: LoggingTable,
+    /// The questions Piton asks you before something happens.
+    #[serde(default, skip_serializing_if = "ApprovalsTable::is_empty")]
+    pub approvals: ApprovalsTable,
     /// How the daemon runs pi.
     #[serde(default, skip_serializing_if = "PiTable::is_empty")]
     pub pi: PiTable,
-    /// The environment sessions start with.
-    #[serde(default, skip_serializing_if = "EnvTable::is_empty")]
-    pub env: EnvTable,
-    #[serde(default, skip_serializing_if = "StopTable::is_empty")]
-    pub stop: StopTable,
-    /// The external programs piton runs, each used only when enabled and available (`crate::integrations`).
+    /// What a session's view shows that the daemon decides, the same on every device; the rest is the client file's.
+    #[serde(default, skip_serializing_if = "WorkspaceTable::is_empty")]
+    pub workspace: WorkspaceTable,
+    /// The external programs piton runs, each used only when enabled and available.
     #[serde(default, skip_serializing_if = "IntegrationsTable::is_empty")]
     pub integrations: IntegrationsTable,
-    #[serde(default, skip_serializing_if = "DebuggingTable::is_empty")]
-    pub debugging: DebuggingTable,
-    #[serde(default, skip_serializing_if = "ZonesTable::is_empty")]
-    pub zones: ZonesTable,
-    #[serde(default, skip_serializing_if = "VerbsTable::is_empty")]
-    pub verbs: VerbsTable,
     /// What Piton's MCP server (`piton mcp`) may do outside a Piton session.
-    #[serde(default, skip_serializing_if = "McpTable::is_empty")]
-    pub mcp: McpTable,
+    #[serde(default, skip_serializing_if = "McpServerTable::is_empty")]
+    pub mcp_server: McpServerTable,
+    /// Switches for developing Piton itself.
+    #[serde(default, skip_serializing_if = "DevelopmentTable::is_empty")]
+    pub development: DevelopmentTable,
 }
 
-/// `[mcp]`: what `piton mcp`, Piton's MCP server, may do when it runs outside a Piton session (in an editor or another
-/// tool). Inside a session every change is asked of the user instead.
+/// `[projects]`: the projects the apps offer.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct McpTable {
-    /// `deny` (the default): outside a session the server only reads. `allow`: it may also change settings that don't
-    /// decide what an agent may do (`[chats]`, `[branches]`, `[workflows]`, `[rules]`, `[web_search]`, the client
-    /// file); never `[sandbox]`, `[tools]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[tracker]`, `[forge]`,
-    /// or this file.
+pub struct ProjectsTable {
+    /// Where the apps may browse and start sessions (`["~/Projects"]`); none until you list some. `piton attach` and
+    /// the CLI aren't limited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writes: Option<McpWrites>,
+    pub folders: Option<Vec<String>>,
+    /// Projects the apps' new-session picker offers first (`["~/Projects/app"]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorites: Option<Vec<String>>,
 }
 
-/// Whether `piton mcp` writes outside a session.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum McpWrites {
-    #[default]
-    Deny,
-    Allow,
+/// `[daemon]`: how the daemon itself runs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DaemonTable {
+    /// Hold the Mac awake while sessions are live. Default: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
+    /// Start each session's environment from `$SHELL -l`, whose PATH the integrations' commands are found through too.
+    /// Default: true. Applies when the daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_shell: Option<bool>,
 }
 
-impl McpWrites {
-    pub const CHOICES: [Choice; 2] = [
-        Choice::described("deny", "Only read the configuration"),
-        Choice::described(
-            "allow",
-            "Change settings that don't decide what agents may do or how the daemon runs",
-        ),
-    ];
+/// `[logging]`: what Piton logs on this host.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoggingTable {
+    /// Host logging's level, `info` or `debug`, when nothing overrides it: `piton logging` and the apps switch it until the
+    /// switch expires or the daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_level: Option<crate::logging::Mode>,
+    /// The daemon's log file (five files, 2 MiB each). Default: `~/.local/state/piton/logs/daemon/current.log`.
+    /// Applies when the daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
-impl McpTable {
-    fn merge(&mut self, n: Self) {
-        nearer(&mut self.writes, n.writes);
-    }
+/// `[approvals]`: the questions Piton asks before something happens (a blocked command, a held connection).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalsTable {
+    /// How long an approval waits for an answer before the action doesn't happen; `"never"` waits. Default: `"10m"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<Timeout>,
 }
 
-/// `[verbs]`: the pairs a run's verbs are picked from (`session/runs.rs`):
+/// `[workspace]`: what the daemon decides about a session's view. The client file's `[workspace]` has what each device
+/// decides.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceTable {
+    /// A run's line in the conversation.
+    #[serde(default, skip_serializing_if = "RunsTable::is_empty")]
+    pub runs: RunsTable,
+    /// The session's widgets.
+    #[serde(default, skip_serializing_if = "WidgetsTable::is_empty")]
+    pub widgets: WidgetsTable,
+}
+
+/// `[workspace.runs]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunsTable {
+    /// The verbs a run's line shows (`Brewing coffee`, then `Brewed coffee`), picked per run.
+    #[serde(default, skip_serializing_if = "VerbsTable::is_empty")]
+    pub verbs: VerbsTable,
+}
+
+/// `[workspace.runs.verbs]`: the pairs a run's verbs are picked from (`session/runs.rs`):
 ///
 /// ```toml
-/// [verbs]
-/// use_defaults = true                          # add to the defaults (true) or replace them (false); unset: true
-/// pairs = [["Brewing coffee", "Brewed coffee"]]  # [active, done]
+/// [workspace.runs.verbs]
+/// built_in = true                                 # pick from Piton's own too; unset: true
+/// custom = [["Brewing coffee", "Brewed coffee"]]  # [active, done]
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerbsTable {
-    /// `true` (the default): your pairs are added to the built-in ones; `false`: they replace them.
+    /// `true` (the default): Piton's own verbs are picked from too; `false`: only yours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_defaults: Option<bool>,
+    pub built_in: Option<bool>,
     /// Your pairs of `[active, done]` verbs (`["Brewing coffee", "Brewed coffee"]`); one is picked per run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pairs: Option<Vec<[String; 2]>>,
+    pub custom: Option<Vec<[String; 2]>>,
 }
 
-/// `[zones]`: where the widgets' bars turn yellow and red, in percent of what they measure:
+/// `[workspace.widgets]`: where the widgets' bars turn yellow and red, in percent of what they measure:
 ///
 /// ```toml
-/// [zones.window]                  # the context window; unset: 80 and 90
+/// [workspace.widgets.context.zones]  # the context window; unset: 80 and 90
 /// warning = 80
 /// danger = 90
-/// [zones.limits]                  # the account's 5-hour and weekly limits; unset: 70 and 90
+/// [workspace.widgets.limits.zones]   # the account's 5-hour and weekly limits; unset: 70 and 90
 /// warning = 70
 /// danger = 90
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ZonesTable {
-    /// The Context widget's window bar. Default: 80 and 90.
-    #[serde(default, skip_serializing_if = "ZoneTable::is_empty")]
-    pub window: ZoneTable,
-    /// The 5-hour and weekly limits bars. Default: 70 and 90.
-    #[serde(default, skip_serializing_if = "ZoneTable::is_empty")]
-    pub limits: ZoneTable,
+pub struct WidgetsTable {
+    /// The Context widget.
+    #[serde(default, skip_serializing_if = "WidgetTable::is_empty")]
+    pub context: WidgetTable,
+    /// The Limits widget.
+    #[serde(default, skip_serializing_if = "WidgetTable::is_empty")]
+    pub limits: WidgetTable,
 }
 
-/// One bar's thresholds: from `warning` percent it's yellow, from `danger` red.
+/// One widget's settings.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetTable {
+    /// Where its bars turn yellow and red, in percent. Default: 80 and 90 for the context window, 70 and 90 for the limits.
+    #[serde(default, skip_serializing_if = "ZoneTable::is_empty")]
+    pub zones: ZoneTable,
+}
+
+/// A bar's thresholds: from `warning` percent it's yellow, from `danger` red.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ZoneTable {
@@ -142,6 +170,32 @@ pub struct ZoneTable {
     /// From this percent the bar is red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub danger: Option<u8>,
+}
+
+/// `[mcp_server]`: what `piton mcp`, Piton's MCP server, may do when it runs outside a Piton session (in an editor or
+/// another tool). Inside a session every change is asked of the user instead.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerTable {
+    /// Whether the server may change settings outside a session. `false` (the default): it only reads. `true`: it may also
+    /// change settings that don't decide what an agent may do (`[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`,
+    /// `[tools.web_search]`, the client file); never `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`,
+    /// `[sessions]`, `[models]`, `[workflows.tracker]`, `[workflows.forge]`, or this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_configuration_changes: Option<bool>,
+}
+
+/// `[development]`: switches for developing Piton itself, documented in docs/development.md.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DevelopmentTable {
+    /// The daemon's socket: a test override, read by debug builds only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket: Option<String>,
+    /// In a development install (the pi package running from a git checkout of piton), a shipped Deliverable ends with an
+    /// analysis of the session for workflow problems. Default: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_analysis: Option<bool>,
 }
 
 /// How the daemon runs pi.
@@ -157,17 +211,12 @@ pub struct PiTable {
     /// The pi package's folder, instead of the one bundled with Piton: a development install's checkout `pi/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
+    /// How a session's pi is stopped.
+    #[serde(default, skip_serializing_if = "StopTable::is_empty")]
+    pub stop: StopTable,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EnvTable {
-    /// Start each session's environment from `$SHELL -l`. Default: true.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub login_shell: Option<bool>,
-}
-
-/// How a session's pi is stopped.
+/// `[pi.stop]`: how a session's pi is stopped.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StopTable {
@@ -249,19 +298,6 @@ impl TailscaleTable {
     }
 }
 
-/// Logging, and switches for a development install (the pi package running from a git checkout of piton), the
-/// latter documented in docs/development.md.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DebuggingTable {
-    /// Host logging's default level; `piton logging` and the apps switch it until it expires or the daemon restarts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub log_level: Option<crate::logging::Mode>,
-    /// A shipped Deliverable ends with an analysis of the session for workflow problems. Absent: on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_analysis: Option<bool>,
-}
-
 macro_rules! is_empty {
     ($($ty:ty),*) => {$(
         impl $ty {
@@ -272,18 +308,47 @@ macro_rules! is_empty {
     )*};
 }
 is_empty!(
+    ProjectsTable,
+    DaemonTable,
+    LoggingTable,
+    ApprovalsTable,
     PiTable,
-    EnvTable,
     StopTable,
+    WorkspaceTable,
+    RunsTable,
+    VerbsTable,
+    WidgetsTable,
+    WidgetTable,
+    ZoneTable,
     IntegrationsTable,
     IntegrationTable,
     TailscaleTable,
-    DebuggingTable,
-    ZonesTable,
-    ZoneTable,
-    VerbsTable,
-    McpTable
+    McpServerTable,
+    DevelopmentTable
 );
+
+impl WidgetsTable {
+    /// Each widget's zones, by the widget's name.
+    fn zones(&self) -> [(&'static str, &ZoneTable); 2] {
+        [("context", &self.context.zones), ("limits", &self.limits.zones)]
+    }
+}
+
+impl WorkspaceTable {
+    fn merge(&mut self, n: Self) {
+        nearer(&mut self.runs.verbs.built_in, n.runs.verbs.built_in);
+        nearer(&mut self.runs.verbs.custom, n.runs.verbs.custom);
+        self.widgets.context.zones.merge(n.widgets.context.zones);
+        self.widgets.limits.zones.merge(n.widgets.limits.zones);
+    }
+}
+
+impl ZoneTable {
+    fn merge(&mut self, n: Self) {
+        nearer(&mut self.warning, n.warning);
+        nearer(&mut self.danger, n.danger);
+    }
+}
 
 impl HostFile {
     /// Values the schema accepts but piton can't use.
@@ -302,26 +367,28 @@ impl HostFile {
         }
         // Each value alone; how warning and danger relate is the merged files' (`check_merged`): a local file may set
         // one of the pair.
-        for (name, zone) in [("window", &self.zones.window), ("limits", &self.zones.limits)] {
+        for (name, zone) in self.workspace.widgets.zones() {
             if [zone.warning, zone.danger]
                 .into_iter()
                 .flatten()
                 .any(|p| !(1..=100).contains(&p))
             {
                 return Err(format!(
-                    "zones.{name}: warning and danger are percentages from 1 to 100"
+                    "workspace.widgets.{name}.zones: warning and danger are percentages from 1 to 100"
                 ));
             }
         }
         if self
+            .workspace
+            .runs
             .verbs
-            .pairs
+            .custom
             .iter()
             .flatten()
             .flatten()
             .any(|verb| verb.trim().is_empty())
         {
-            return Err("verbs.pairs: every verb needs text".into());
+            return Err("workspace.runs.verbs.custom: every verb needs text".into());
         }
         Ok(())
     }
@@ -329,11 +396,11 @@ impl HostFile {
     /// Values that are only wrong together, checked once the local file is folded in: each bar's warning must be
     /// below its danger (the defaults filling what neither file sets).
     pub fn check_merged(&self) -> Result<(), String> {
-        let zones = super::daemon::ZonesConfig::new(&self.zones);
-        for (name, zones) in [("window", zones.window), ("limits", zones.limits)] {
+        let zones = super::daemon::ZonesConfig::new(&self.workspace.widgets);
+        for (name, zones) in [("context", zones.context), ("limits", zones.limits)] {
             if zones.warning >= zones.danger {
                 return Err(format!(
-                    "zones.{name}: warning ({}) must be below danger ({})",
+                    "workspace.widgets.{name}.zones: warning ({}) must be below danger ({})",
                     zones.warning, zones.danger
                 ));
             }
@@ -343,30 +410,28 @@ impl HostFile {
 
     /// Folds the local file in: per key, its value wins.
     pub fn merge(&mut self, n: Self) {
-        nearer(&mut self.socket, n.socket);
-        nearer(&mut self.log, n.log);
-        nearer(&mut self.roots, n.roots);
-        nearer(&mut self.favorites, n.favorites);
-        nearer(&mut self.approval_timeout, n.approval_timeout);
-        nearer(&mut self.keep_awake, n.keep_awake);
+        nearer(&mut self.projects.folders, n.projects.folders);
+        nearer(&mut self.projects.favorites, n.projects.favorites);
+        nearer(&mut self.daemon.keep_awake, n.daemon.keep_awake);
+        nearer(&mut self.daemon.login_shell, n.daemon.login_shell);
+        nearer(&mut self.logging.default_level, n.logging.default_level);
+        nearer(&mut self.logging.file, n.logging.file);
+        nearer(&mut self.approvals.timeout, n.approvals.timeout);
         nearer(&mut self.pi.command, n.pi.command);
         nearer(&mut self.pi.args, n.pi.args);
         nearer(&mut self.pi.package, n.pi.package);
-        nearer(&mut self.env.login_shell, n.env.login_shell);
-        nearer(&mut self.stop.terminate_after, n.stop.terminate_after);
-        nearer(&mut self.stop.kill_after, n.stop.kill_after);
+        nearer(&mut self.pi.stop.terminate_after, n.pi.stop.terminate_after);
+        nearer(&mut self.pi.stop.kill_after, n.pi.stop.kill_after);
+        self.workspace.merge(n.workspace);
         self.integrations.mise.merge(n.integrations.mise);
         self.integrations.fnox.merge(n.integrations.fnox);
         self.integrations.tailscale.merge(n.integrations.tailscale);
-        nearer(&mut self.debugging.log_level, n.debugging.log_level);
-        nearer(&mut self.debugging.session_analysis, n.debugging.session_analysis);
-        nearer(&mut self.zones.window.warning, n.zones.window.warning);
-        nearer(&mut self.zones.window.danger, n.zones.window.danger);
-        nearer(&mut self.zones.limits.warning, n.zones.limits.warning);
-        nearer(&mut self.zones.limits.danger, n.zones.limits.danger);
-        nearer(&mut self.verbs.use_defaults, n.verbs.use_defaults);
-        nearer(&mut self.verbs.pairs, n.verbs.pairs);
-        self.mcp.merge(n.mcp);
+        nearer(
+            &mut self.mcp_server.allow_configuration_changes,
+            n.mcp_server.allow_configuration_changes,
+        );
+        nearer(&mut self.development.socket, n.development.socket);
+        nearer(&mut self.development.session_analysis, n.development.session_analysis);
     }
 }
 
@@ -376,33 +441,36 @@ mod tests {
 
     #[test]
     fn the_local_file_wins_per_key() {
-        let mut base: HostFile =
-            toml::from_str("roots = [\"~/a\"]\n[stop]\nterminate_after = \"1s\"\nkill_after = \"2s\"\n").unwrap();
-        base.merge(toml::from_str("keep_awake = false\n[stop]\nterminate_after = \"9s\"\n").unwrap());
+        let mut base: HostFile = toml::from_str(
+            "[projects]\nfolders = [\"~/a\"]\n[pi.stop]\nterminate_after = \"1s\"\nkill_after = \"2s\"\n",
+        )
+        .unwrap();
+        base.merge(toml::from_str("[daemon]\nkeep_awake = false\n[pi.stop]\nterminate_after = \"9s\"\n").unwrap());
         assert_eq!(
-            (base.stop.terminate_after, base.stop.kill_after),
+            (base.pi.stop.terminate_after, base.pi.stop.kill_after),
             (
                 Some(ConfigDuration::from_millis(9_000)),
                 Some(ConfigDuration::from_millis(2_000))
             )
         );
-        assert_eq!(base.roots.as_deref(), Some(&["~/a".to_string()][..]));
-        assert_eq!(base.keep_awake, Some(false));
+        assert_eq!(base.projects.folders.as_deref(), Some(&["~/a".to_string()][..]));
+        assert_eq!(base.daemon.keep_awake, Some(false));
     }
 
     #[test]
     fn verbs_parse_merge_and_refuse_empty_ones() {
-        let mut file: HostFile = toml::from_str("[verbs]\npairs = [[\"Brewing\", \"Brewed\"]]\n").unwrap();
+        let mut file: HostFile =
+            toml::from_str("[workspace.runs.verbs]\ncustom = [[\"Brewing\", \"Brewed\"]]\n").unwrap();
         assert_eq!(file.check(), Ok(()));
-        file.merge(toml::from_str("[verbs]\nuse_defaults = false\n").unwrap());
-        assert_eq!(file.verbs.use_defaults, Some(false));
+        file.merge(toml::from_str("[workspace.runs.verbs]\nbuilt_in = false\n").unwrap());
+        assert_eq!(file.workspace.runs.verbs.built_in, Some(false));
         assert_eq!(
-            file.verbs.pairs,
+            file.workspace.runs.verbs.custom,
             Some(vec![["Brewing".to_string(), "Brewed".to_string()]])
         );
-        let empty: HostFile = toml::from_str("[verbs]\npairs = [[\"Brewing\", \" \"]]\n").unwrap();
-        assert!(empty.check().unwrap_err().contains("verbs.pairs"));
-        assert!(toml::from_str::<HostFile>("[verbs]\npairs = [[\"one\"]]\n").is_err());
+        let empty: HostFile = toml::from_str("[workspace.runs.verbs]\ncustom = [[\"Brewing\", \" \"]]\n").unwrap();
+        assert!(empty.check().unwrap_err().contains("workspace.runs.verbs.custom"));
+        assert!(toml::from_str::<HostFile>("[workspace.runs.verbs]\ncustom = [[\"one\"]]\n").is_err());
     }
 
     #[test]
@@ -417,33 +485,34 @@ mod tests {
 
     #[test]
     fn zones_are_checked_alone_then_together() {
-        let file: HostFile = toml::from_str("[zones.window]\nwarning = 60\n").unwrap();
+        let file: HostFile = toml::from_str("[workspace.widgets.context.zones]\nwarning = 60\n").unwrap();
         assert_eq!((file.check(), file.check_merged()), (Ok(()), Ok(())));
         // Alone, against the defaults: warning 95 over the default danger 90.
-        let file: HostFile = toml::from_str("[zones.window]\nwarning = 95\n").unwrap();
+        let file: HostFile = toml::from_str("[workspace.widgets.context.zones]\nwarning = 95\n").unwrap();
         assert_eq!(file.check(), Ok(()), "one of the pair is fine in one file");
         assert!(
             file.check_merged()
                 .unwrap_err()
-                .contains("zones.window: warning (95) must be below danger (90)")
+                .contains("workspace.widgets.context.zones: warning (95) must be below danger (90)")
         );
         // The local file sets one of the pair: the merged pair is what's checked.
-        let mut shared: HostFile = toml::from_str("[zones.window]\nwarning = 95\ndanger = 99\n").unwrap();
-        shared.merge(toml::from_str("[zones.window]\ndanger = 90\n").unwrap());
+        let mut shared: HostFile =
+            toml::from_str("[workspace.widgets.context.zones]\nwarning = 95\ndanger = 99\n").unwrap();
+        shared.merge(toml::from_str("[workspace.widgets.context.zones]\ndanger = 90\n").unwrap());
         assert!(shared.check_merged().is_err(), "95 over the local 90");
-        let mut shared: HostFile = toml::from_str("[zones.window]\nwarning = 60\n").unwrap();
-        shared.merge(toml::from_str("[zones.window]\ndanger = 75\n").unwrap());
+        let mut shared: HostFile = toml::from_str("[workspace.widgets.context.zones]\nwarning = 60\n").unwrap();
+        shared.merge(toml::from_str("[workspace.widgets.context.zones]\ndanger = 75\n").unwrap());
         assert_eq!(
             shared.check_merged(),
             Ok(()),
             "75 over the shared 60, not the default 80"
         );
-        let file: HostFile = toml::from_str("[zones.limits]\ndanger = 0\n").unwrap();
-        assert!(file.check().unwrap_err().contains("zones.limits"));
-        let file: HostFile = toml::from_str("[zones.limits]\ndanger = 101\n").unwrap();
+        let file: HostFile = toml::from_str("[workspace.widgets.limits.zones]\ndanger = 0\n").unwrap();
+        assert!(file.check().unwrap_err().contains("workspace.widgets.limits.zones"));
+        let file: HostFile = toml::from_str("[workspace.widgets.limits.zones]\ndanger = 101\n").unwrap();
         assert!(file.check().is_err());
         assert!(
-            toml::from_str::<HostFile>("[zones.window]\nwarning = 300\n").is_err(),
+            toml::from_str::<HostFile>("[workspace.widgets.context.zones]\nwarning = 300\n").is_err(),
             "not a percentage"
         );
     }
@@ -470,15 +539,20 @@ mod tests {
     #[test]
     fn earlier_keys_are_unknown() {
         for text in [
-            "[env]\nmise = false\n",
-            "[tailnet]\nport = 1\n",
-            "[tools.mise]\nenabled = true\n",
-            "[development]\nsession_analysis = false\n",
-            "logging = \"debug\"\n",
-            "empty_grace_ms = 1\n",
-            "confirmation_timeout_ms = 1\n",
-            "[stop]\ngrace_ms = 1\n",
-            "[integrations.tailscale]\nheartbeat_ms = 1\n",
+            "roots = []\n",
+            "favorites = []\n",
+            "keep_awake = true\n",
+            "log = \"/l\"\n",
+            "socket = \"/s\"\n",
+            "approval_timeout = \"1m\"\n",
+            "[env]\nlogin_shell = true\n",
+            "[stop]\nkill_after = \"1s\"\n",
+            "[verbs]\nuse_defaults = true\n",
+            "[zones.window]\nwarning = 1\n",
+            "[mcp]\nwrites = \"allow\"\n",
+            "[debugging]\nlog_level = \"debug\"\n",
+            "[projects]\nroots = []\n",
+            "[logging]\nlevel = \"debug\"\n",
             "[integrations.mise]\nport = 1\n",
         ] {
             assert!(toml::from_str::<HostFile>(text).is_err(), "{text:?}");
@@ -487,11 +561,12 @@ mod tests {
 
     #[test]
     fn durations_are_strings_and_only_the_question_may_never_time_out() {
-        let file: HostFile = toml::from_str("approval_timeout = \"never\"\n[stop]\nkill_after = \"30s\"\n").unwrap();
-        assert_eq!(file.approval_timeout, Some(Timeout::Never));
-        assert!(toml::from_str::<HostFile>("[stop]\nkill_after = \"never\"\n").is_err());
-        assert!(toml::from_str::<HostFile>("approval_timeout = 600000\n").is_err());
-        assert!(toml::from_str::<HostFile>("approval_timeout = \"0s\"\n").is_err());
+        let file: HostFile =
+            toml::from_str("[approvals]\ntimeout = \"never\"\n[pi.stop]\nkill_after = \"30s\"\n").unwrap();
+        assert_eq!(file.approvals.timeout, Some(Timeout::Never));
+        assert!(toml::from_str::<HostFile>("[pi.stop]\nkill_after = \"never\"\n").is_err());
+        assert!(toml::from_str::<HostFile>("[approvals]\ntimeout = 600000\n").is_err());
+        assert!(toml::from_str::<HostFile>("[approvals]\ntimeout = \"0s\"\n").is_err());
         assert!(toml::from_str::<HostFile>("[integrations.tailscale]\nretry = \"never\"\n").is_err());
     }
 }

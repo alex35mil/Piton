@@ -21,12 +21,12 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(home.join(".config/piton")).unwrap();
     std::fs::write(
         repo.join(".piton/config.toml"),
-        "# the project's\n[branches]\nformat = \"identifier-title\"\n[chats.project]\nidle_gap = \"1h\"\n",
+        "# the project's\n[workflows.branches]\nformat = \"identifier-title\"\n[chats.project]\nidle_gap = \"1h\"\n",
     )
     .unwrap();
     std::fs::write(
         home.join(".config/piton/config.toml"),
-        "[chats.project]\nidle_gap = \"30m\"\nstamps = false\n",
+        "[chats.project]\nidle_gap = \"30m\"\ntimestamps = false\n",
     )
     .unwrap();
     Fixture { _dir: dir, home, repo }
@@ -92,7 +92,12 @@ async fn initializes_and_lists() {
     )
     .await
     .unwrap();
-    assert!(read["contents"][0]["text"].as_str().unwrap().contains("[chats.app]"));
+    assert!(
+        read["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("[chats.assistant]")
+    );
     let missing = answer(&server, "resources/read", &json!({ "uri": "piton://docs/nope" }), &out).await;
     assert_eq!(missing.unwrap_err().code, protocol::RESOURCE_NOT_FOUND);
     let unknown = answer(&server, "nope", &json!({}), &out).await;
@@ -106,12 +111,17 @@ async fn reads() {
     let f = fixture();
     let server = server(&f, Writer::Outside);
 
-    let schema = call(&server, "schema", json!({ "key": "branches.username" })).await;
+    let schema = call(&server, "schema", json!({ "key": "workflows.branches.username" })).await;
     assert!(!is_error(&schema));
     let node = &structured(&schema)["schema"];
     assert!(node["description"].as_str().unwrap().contains("prefix"), "{node}");
     assert_eq!(node["x-piton-files"], "users-own");
-    let host = call(&server, "schema", json!({ "family": "host", "key": "mcp.writes" })).await;
+    let host = call(
+        &server,
+        "schema",
+        json!({ "family": "host", "key": "mcp_server.allow_configuration_changes" }),
+    )
+    .await;
     assert!(
         structured(&host)["schema"]["description"]
             .as_str()
@@ -131,7 +141,7 @@ async fn reads() {
             .unwrap()
             .starts_with("How each kind of chat runs")
     );
-    assert_eq!(tables["tracker"]["x-piton-levels"], "project");
+    assert_eq!(tables["workflows"]["keys"]["tracker"]["x-piton-levels"], "project");
     assert!(
         tables["sandbox"]["keys"]["filesystem"]["type"]
             .as_str()
@@ -148,7 +158,7 @@ async fn reads() {
     );
     // A table's outline goes two levels below it, and says how many keys a deeper table has.
     let chats = call(&server, "schema", json!({ "key": "chats" })).await;
-    let app = &structured(&chats)["outline"]["keys"]["app"]["keys"];
+    let app = &structured(&chats)["outline"]["keys"]["assistant"]["keys"];
     assert!(app["idle_gap"]["summary"].as_str().unwrap().contains("gap"));
     assert_eq!(app["memory"]["key_count"], 2);
     assert_eq!(structured(&chats)["key"], "chats");
@@ -167,7 +177,7 @@ async fn reads() {
     assert_eq!(set_in[1]["level"], "repository");
     assert_eq!(set_in[1]["value"], "1h");
     assert_eq!(explained["effective"], json!({ "state": "value", "value": "1h" }));
-    let inherited = call(&server, "explain", json!({ "key": "chats.project.stamps" })).await;
+    let inherited = call(&server, "explain", json!({ "key": "chats.project.timestamps" })).await;
     assert_eq!(structured(&inherited)["effective"]["value"], false);
 
     let got = call(&server, "get", json!({ "part": "chats", "key": "project.idle_gap" })).await;
@@ -208,7 +218,7 @@ async fn writes_outside_a_session() {
     let refused = call(
         &server,
         "set",
-        set(json!({ "chats.project.stamps": true }), "repository"),
+        set(json!({ "chats.project.timestamps": true }), "repository"),
     )
     .await;
     assert!(is_error(&refused));
@@ -217,7 +227,7 @@ async fn writes_outside_a_session() {
         structured(&refused)["reason"]
             .as_str()
             .unwrap()
-            .contains("[mcp] writes")
+            .contains("[mcp_server] allow_configuration_changes")
     );
     assert_eq!(
         std::fs::read_to_string(f.repo.join(".piton/config.toml")).unwrap(),
@@ -226,13 +236,13 @@ async fn writes_outside_a_session() {
 
     std::fs::write(
         f.home.join(".config/piton/config.host.toml"),
-        "[mcp]\nwrites = \"allow\"\n",
+        "[mcp_server]\nallow_configuration_changes = true\n",
     )
     .unwrap();
     let applied = call(
         &server,
         "set",
-        set(json!({ "chats.project.stamps": true }), "repository"),
+        set(json!({ "chats.project.timestamps": true }), "repository"),
     )
     .await;
     assert!(!is_error(&applied), "{applied}");
@@ -243,11 +253,11 @@ async fn writes_outside_a_session() {
     );
     let after = std::fs::read_to_string(f.repo.join(".piton/config.toml")).unwrap();
     assert!(after.starts_with("# the project's\n"), "{after}");
-    assert!(after.contains("stamps = true"), "{after}");
+    assert!(after.contains("timestamps = true"), "{after}");
     let unchanged = call(
         &server,
         "set",
-        set(json!({ "chats.project.stamps": true }), "repository"),
+        set(json!({ "chats.project.timestamps": true }), "repository"),
     )
     .await;
     assert_eq!(structured(&unchanged)["outcome"], "unchanged");
@@ -259,13 +269,13 @@ async fn writes_outside_a_session() {
         (json!({ "sessions.defaults.runtime": "host" }), "global"),
         (json!({ "trust.reconfirm": "never" }), "global"),
         (json!({ "tools.permissions.default_mode": "allow" }), "repository"),
-        (json!({ "workers.permissions.create_by_agent": "allow" }), "repository"),
+        (json!({ "sessions.permissions.start_session": "allow" }), "repository"),
         (
-            json!({ "chats.app.stamps": false, "models.profiles.a.main": "x/y" }),
+            json!({ "chats.assistant.timestamps": false, "models.profiles.a.main": "x/y" }),
             "global",
         ),
-        (json!({ "keep_awake": false }), "host"),
-        (json!({ "mcp.writes": "deny" }), "host"),
+        (json!({ "daemon.keep_awake": false }), "host"),
+        (json!({ "mcp_server.allow_configuration_changes": false }), "host"),
     ] {
         let refused = call(&server, "set", set(changes.clone(), level)).await;
         assert_eq!(structured(&refused)["outcome"], "refused", "{changes}: {refused}");
@@ -281,7 +291,7 @@ async fn writes_outside_a_session() {
     let client = call(
         &server,
         "set",
-        set(json!({ "layout.session_cards": "compact" }), "client"),
+        set(json!({ "workspace.session_list.cards": "compact" }), "client"),
     )
     .await;
     assert_eq!(structured(&client)["outcome"], "applied", "{client}");
@@ -353,7 +363,7 @@ async fn writes_in_a_session() {
     let rejected = write::over(
         ours,
         "t",
-        set_call(json!({ "chats.app.stamps": false }), "global"),
+        set_call(json!({ "chats.assistant.timestamps": false }), "global"),
         || {},
     )
     .await;
@@ -371,7 +381,7 @@ async fn writes_in_a_session() {
     let refused = write::over(
         ours,
         "t",
-        set_call(json!({ "chats.app.stamps": false }), "global"),
+        set_call(json!({ "chats.assistant.timestamps": false }), "global"),
         || {},
     )
     .await;
@@ -420,7 +430,7 @@ async fn a_session_changes_only_its_project() {
     let elsewhere = call(
         &server,
         "set",
-        json!({ "changes": { "chats.project.stamps": false }, "level": "repository", "workspace": other }),
+        json!({ "changes": { "chats.project.timestamps": false }, "level": "repository", "workspace": other }),
     )
     .await;
     assert_eq!(structured(&elsewhere)["outcome"], "refused", "{elsewhere}");
@@ -432,8 +442,8 @@ async fn a_session_changes_only_its_project() {
     );
     // Its own project (named, or by default) goes to the daemon: here unreachable, so the call got that far.
     for arguments in [
-        json!({ "changes": { "chats.project.stamps": false }, "level": "repository", "workspace": f.repo }),
-        json!({ "changes": { "chats.project.stamps": false }, "level": "repository" }),
+        json!({ "changes": { "chats.project.timestamps": false }, "level": "repository", "workspace": f.repo }),
+        json!({ "changes": { "chats.project.timestamps": false }, "level": "repository" }),
     ] {
         let own = call(&server, "set", arguments).await;
         assert_eq!(structured(&own)["error"]["kind"], "unreachable", "{own}");
@@ -453,7 +463,7 @@ async fn session_progress_and_unreachable() {
     let unreachable = call(
         &server,
         "set",
-        json!({ "changes": { "chats.app.stamps": false }, "level": "global" }),
+        json!({ "changes": { "chats.assistant.timestamps": false }, "level": "global" }),
     )
     .await;
     assert!(is_error(&unreachable));

@@ -152,7 +152,7 @@ impl PackageLoad {
         Ok(Self { folder, workflows })
     }
 
-    /// The same package with only its general part: for the app's chat, which is about Piton, not a project's work.
+    /// The same package with only its general part: for the Assistant, which is about Piton, not a project's work.
     pub fn without_workflows(self) -> Self {
         Self {
             workflows: false,
@@ -264,7 +264,7 @@ mod tests {
             PackageLoad::decide(&package, &unreadable).unwrap().args(),
             with_workflows
         );
-        // The app's chat: only the general part, whatever the workspace decided.
+        // The Assistant: only the general part, whatever the workspace decided.
         assert_eq!(
             PackageLoad::decide(&package, &Ok(Workflows::On))
                 .unwrap()

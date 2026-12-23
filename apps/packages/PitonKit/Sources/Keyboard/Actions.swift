@@ -195,12 +195,12 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case editChatMemory = "app.edit_chat_memory"
     /// A chat over what's open, without leaving it: the chat for what's selected, switchable to any other.
     case openFloatingChat = "app.open_floating_chat"
-    /// The app's chat over the window: Piton's own helper, from anywhere.
-    case openAppChat = "app.open_app_chat"
+    /// The Assistant over the window: Piton's own helper, from anywhere.
+    case openAssistant = "app.open_assistant"
     /// The chat of the project on screen over the window, from anywhere in it (an Epic's worker included).
     case openProjectChat = "app.open_project_chat"
     /// The chat of the Epic or parent Task holding what's on screen, over the window. No default key.
-    case openParentChat = "app.open_parent_chat"
+    case openWorkstreamChat = "app.open_workstream_chat"
     /// Picks up rotated credentials: the host clears the chosen secrets from its credential proxy's cache and restarts
     /// the sessions that use them, once they're idle.
     case refreshCredentials = "app.refresh_credentials"
@@ -333,9 +333,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .clearContext: "Clear Context"
         case .editChatMemory: "Chat Memory…"
         case .openFloatingChat: "Floating Chat"
-        case .openAppChat: "Piton's Chat"
+        case .openAssistant: "Assistant"
         case .openProjectChat: "Project's Chat"
-        case .openParentChat: "Parent's Chat"
+        case .openWorkstreamChat: "Workstream Chat"
         case .switchFloatingChat: "Switch Chat…"
         case .openFloatingChatInWindow: "Open in Window"
         case .refreshCredentials: "Refresh Credentials…"
@@ -417,8 +417,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
-            .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
@@ -456,8 +456,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
-            .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
@@ -495,8 +495,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .renameSession,
-            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat, .openProjectChat,
-            .openParentChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
+            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant, .openProjectChat,
+            .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
             .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
@@ -520,8 +520,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAppChat,
-            .openProjectChat, .openParentChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,

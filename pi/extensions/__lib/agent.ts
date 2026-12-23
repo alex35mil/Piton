@@ -546,11 +546,10 @@ export type WorkerRefusal = { kind: string } & Record<string, unknown>
 export type WorkerOutcome<T> =
     | { kind: "done"; value: T }
     | { kind: "refused"; refusal: WorkerRefusal }
-    /** Not done: the user denied it or didn't answer, or `[workers.permissions]` turns it off. */
+    /** Not done: the user denied it or didn't answer, or `[sessions.permissions]` turns it off. */
     | { kind: "notDone"; reason: string }
 
 type WorkerLine =
-    | { type: "worker_created"; worker: WorkerInfo }
     | { type: "workers"; workers: WorkerEntry[] }
     | { type: "worker_deleted"; stopped: number; warning: string | null }
     | { type: "worker_refused"; refusal: WorkerRefusal }
@@ -574,7 +573,6 @@ function workerRequest<T>(
                     return { done: { kind: "notDone", reason: line.reason } }
                 case "ended":
                     throw new Error("the session ended before the daemon answered")
-                case "worker_created":
                 case "workers":
                 case "worker_deleted": {
                     const value = done(line)
@@ -584,23 +582,6 @@ function workerRequest<T>(
                 }
             }
         },
-        signal,
-    )
-}
-
-/**
- * Asks the daemon to create a worker of this session's source. The daemon decides from `[workers.permissions]
- * create_by_agent` and asks the user when it says so; waits as long as the user takes.
- */
-export function createWorker(
-    session: SessionChannel,
-    request: { name: string; label?: string; item_id?: string },
-    signal?: AbortSignal,
-): Promise<WorkerOutcome<WorkerInfo>> {
-    return workerRequest(
-        session,
-        { type: "worker_create", ...request },
-        (line) => (line.type === "worker_created" ? line.worker : undefined),
         signal,
     )
 }
@@ -616,7 +597,7 @@ export function listWorkers(session: SessionChannel, signal?: AbortSignal): Prom
 }
 
 /**
- * Asks the daemon to delete one of this session's source's workers, as `[workers.permissions] delete_by_agent` says.
+ * Asks the daemon to delete one of this session's source's workers, as `[sessions.permissions] delete_worker` says.
  * Its sessions stop; when this session runs in it, this session ends.
  */
 export function deleteWorker(
@@ -633,7 +614,7 @@ export function deleteWorker(
 }
 
 // Sessions a chat's agent starts for the user (`cli/src/agent/session_starts.rs`): the daemon resolves the work and
-// its settings, checks the chat's limit, and asks the user as `[sessions.permissions] start_by_agent` says.
+// its settings, checks the chat's limit, and asks the user as `[sessions.permissions] start_session` says.
 
 /** What a chat's agent starts: a tracker item by its reference or link, or a prompt for work with no item. */
 export type StartWork = { kind: "item"; item: string } | { kind: "prompt"; text: string; title?: string }
@@ -1337,10 +1318,10 @@ export interface ChatMemorySettings {
  * How large a rotating chat's session grows before the chat acts on its size: a number of tokens (a long run's earlier
  * steps are summarized past it, and a settled session rotates), or the model's window (pi's own compaction).
  */
-export type ChatTokenBudget = { kind: "tokens"; tokens: number } | { kind: "window" }
+export type ChatContextBudget = { kind: "tokens"; tokens: number } | { kind: "window" }
 
 /**
- * A chat's settings, by its kind: a rotating chat (the app's, a project's), a parent's, which keeps one session, or a
+ * A chat's settings, by its kind: a rotating chat (the Assistant's, a project's), a parent's, which keeps one session, or a
  * thread's: its project chat's memory settings, and nothing else of a chat.
  */
 export type ChatSettings =
@@ -1348,13 +1329,13 @@ export type ChatSettings =
           kind: "rotating"
           /** Milliseconds. */
           idle_gap: number
-          token_budget: ChatTokenBudget
-          carry_over: { exchanges: number; max_chars: number }
-          stamps: boolean
-          history_search: { state: "on"; hits: number; max_chars: number } | { state: "off" }
+          context_budget: ChatContextBudget
+          carry_over: { exchanges: number; message_length: number }
+          timestamps: boolean
+          history_search: { state: "on"; results: number; result_length: number } | { state: "off" }
           memory: ChatMemorySettings
       }
-    | { kind: "parent"; stamps: boolean; memory: ChatMemorySettings }
+    | { kind: "parent"; timestamps: boolean; memory: ChatMemorySettings }
     | { kind: "thread"; memory: ChatMemorySettings }
 
 /** The chat a session runs, as `state` answers (a thread's: its project's chat). `previous` is the session before this one, by its pi file. */

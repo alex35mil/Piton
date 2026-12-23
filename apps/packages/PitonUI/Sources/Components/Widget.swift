@@ -361,7 +361,7 @@ struct PitonMeter: View {
         .padding(.vertical, theme.space.s)
     }
 
-    /// The host's zone for the value (`[zones]`): normal draws the bar neutral (`meter.normal.color`), so only a
+    /// The host's zone for the value (the widgets' `zones`): normal draws the bar neutral (`meter.normal.color`), so only a
     /// warning or danger zone gets a color, its role's fill (a bar is a filled shape, not text).
     private var color: Color {
         switch zone {

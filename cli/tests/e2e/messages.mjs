@@ -50,15 +50,13 @@ function setup() {
     mkdirSync(join(dir, "state"));
     const socket = join(dir, "state/piton.sock");
     writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            projects: { folders: [projects] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "-e", queueExt, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
-        host: { roots: [projects] },
         // A parent's chat runs in the project's default runtime: the host here.
         project: { sessions: { defaults: { runtime: "host" } } },
     });
@@ -489,7 +487,7 @@ const tests = {
         const c = viewClient(ctx);
         // The project's chat starts a session for work the user asked for. It's no manager: the session has no parent,
         // and writes to the chat as to any agent of its project.
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "allow"\n');
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_session = "allow"\n');
         const scope = { kind: "project", source: ctx.source };
         const chat = (await c.req("chat.open", { scope })).chat;
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
@@ -519,7 +517,7 @@ const tests = {
         // The gap passes; the child's message wakes the chat, which first starts a new session.
         writeFileSync(
             join(ctx.source, ".piton/config.local.toml"),
-            '[sessions.permissions]\nstart_by_agent = "allow"\n[chats.project]\nidle_gap = "1s"\n',
+            '[sessions.permissions]\nstart_session = "allow"\n[chats.project]\nidle_gap = "1s"\n',
         );
         await sleep(1500);
         const orphan = await agentRequest(child.relay, child.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "done" });

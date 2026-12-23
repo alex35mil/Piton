@@ -185,11 +185,12 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // Copy Inspected's default is ⌘C, the Edit menu's: the window answers it while the Inspector is open, not a binding. A picker
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
-    // reached through its overview (⇧⌘M). Parent's Chat has no key: the app's chat binds one when asked.
+    // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
     #expect(
         bound
             == Set(AppAction.allCases).subtracting([
-                .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite, .openParentChat,
+                .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite,
+                .openWorkstreamChat,
                 .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
@@ -480,7 +481,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         AppAction.available(on: window, device: .mac) == [
             .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
             .startSessionFromTrackerInCurrentProject, .renameSession, .stopSession, .clearContext, .editChatMemory,
-            .openFloatingChat, .openAppChat, .openProjectChat, .openParentChat, .refreshCredentials,
+            .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp,
             .scrollSidebarDown,
         ])

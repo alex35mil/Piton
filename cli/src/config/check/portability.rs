@@ -172,13 +172,13 @@ mod tests {
         std::fs::write(
             &shared,
             format!(
-                "[sandbox.filesystem]\n\"{}\" = \"read\"\n\"{}\" = \"read\"\n\"~/x\" = \"read\"\n[web_search]\napi_key = \"sk-1\"\n",
+                "[sandbox.filesystem]\n\"{}\" = \"read\"\n\"{}\" = \"read\"\n\"~/x\" = \"read\"\n[tools.web_search]\napi_key = \"sk-1\"\n",
                 other.display(),
                 home.join("mine").display()
             ),
         )
         .unwrap();
-        std::fs::write(&local, "[web_search]\napi_key = \"sk-2\"\n").unwrap();
+        std::fs::write(&local, "[tools.web_search]\napi_key = \"sk-2\"\n").unwrap();
         std::fs::write(
             &mcp,
             r#"{"mcpServers": {"a": {"headers": {"Authorization": "Bearer ${KEY}"}}}}"#,
@@ -205,7 +205,7 @@ mod tests {
                 // The tracked file's literal key; the untracked local file and an environment reference are fine.
                 Warning::TrackedSecret {
                     path: shared,
-                    key: "web_search.api_key".into(),
+                    key: "tools.web_search.api_key".into(),
                 },
             ]
         );

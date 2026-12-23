@@ -1,6 +1,7 @@
-//! `[chats]`: how each kind of chat runs, per scope (`[chats.app]`, `[chats.project]`, `[chats.parent]`). Every key is
-//! optional and the nearest level that sets it wins; the defaults are the chat's (`crate::chat::Settings`). A parent
-//! chat never rotates, so `[chats.parent]` takes no rotation, carry-over, or history keys.
+//! `[chats]`: how each kind of chat runs: `[chats.assistant]` (the Assistant), `[chats.project]`, and
+//! `[chats.workstream]` (an Epic's or a parent Task's). Every key is optional and the nearest level that sets it wins; the
+//! defaults are the chat's (`crate::chat::Settings`). A workstream's chat never rotates, so it takes no rotation,
+//! carry-over, or history keys.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,20 +11,20 @@ use crate::config::{
     model::key::{Issue, Key},
 };
 
-/// How each kind of chat runs: the app's chat (read from the global `config.toml`), each project's, and each Epic's or
-/// parent Task's. Each key merges on its own, the nearest level winning; unset keys take the defaults shown.
+/// How each kind of chat runs: the Assistant (read from the global `config.toml`), each project's chat, and each
+/// workstream's (an Epic's or a parent Task's). Each key merges on its own, the nearest level winning; unset keys take the defaults shown.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ChatsTable {
     #[serde(skip_serializing_if = "RotatingChat::is_empty")]
-    pub app: RotatingChat,
+    pub assistant: RotatingChat,
     #[serde(skip_serializing_if = "RotatingChat::is_empty")]
     pub project: RotatingChat,
-    #[serde(skip_serializing_if = "ParentChat::is_empty")]
-    pub parent: ParentChat,
+    #[serde(skip_serializing_if = "WorkstreamChat::is_empty")]
+    pub workstream: WorkstreamChat,
 }
 
-/// An app or project chat: a chain of pi sessions, rotated after an idle gap or past a token budget.
+/// The Assistant's or a project's chat: a chain of pi sessions, rotated after an idle gap or past its context budget.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct RotatingChat {
@@ -34,12 +35,12 @@ pub struct RotatingChat {
     /// are summarized, and a settled session starts a new one), or `"window"`: the model's whole context window, where
     /// pi's own compaction takes over and the chat never starts a new session for its size. Default: `"window"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub token_budget: Option<TokenBudget>,
+    pub context_budget: Option<ContextBudget>,
     #[serde(skip_serializing_if = "CarryOver::is_empty")]
     pub carry_over: CarryOver,
     /// Whether each message carries its date and time, and the gap since the last one. Default: true.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stamps: Option<bool>,
+    pub timestamps: Option<bool>,
     /// The agent's search of the chat's earlier sessions, used when the user refers back.
     #[serde(skip_serializing_if = "HistorySearch::is_empty")]
     pub history_search: HistorySearch,
@@ -48,13 +49,13 @@ pub struct RotatingChat {
     pub memory: Memory,
 }
 
-/// A parent's chat: one session, with pi's own compaction.
+/// A workstream's chat (an Epic's or a parent Task's): one session, with pi's own compaction.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, default)]
-pub struct ParentChat {
+pub struct WorkstreamChat {
     /// Whether each message carries its date and time, and the gap since the last one. Default: true.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stamps: Option<bool>,
+    pub timestamps: Option<bool>,
     /// The chat's essential memory: a small file of preferences and facts loaded into every session.
     #[serde(skip_serializing_if = "Memory::is_empty")]
     pub memory: Memory,
@@ -69,7 +70,7 @@ pub struct CarryOver {
     pub exchanges: Option<u32>,
     /// Each carried message's cap, in characters.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_chars: Option<u32>,
+    pub message_length: Option<u32>,
 }
 
 /// The agent's search of the chat's earlier sessions.
@@ -81,10 +82,10 @@ pub struct HistorySearch {
     pub enabled: Option<bool>,
     /// Hits a search returns at most.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hits: Option<u32>,
+    pub results: Option<u32>,
     /// Each hit's snippet cap, in characters.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_chars: Option<u32>,
+    pub result_length: Option<u32>,
 }
 
 /// The chat's essential memory.
@@ -132,7 +133,7 @@ impl RotatingChat {
     }
 }
 
-impl ParentChat {
+impl WorkstreamChat {
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -159,7 +160,7 @@ impl Memory {
 /// A chat's context budget: a number of tokens, or the model's context window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub enum TokenBudget {
+pub enum ContextBudget {
     Tokens(u64),
     Window(WindowWord),
 }
@@ -171,7 +172,7 @@ pub enum WindowWord {
     Window,
 }
 
-crate::config::model::schema::described!(TokenBudget, "TokenBudget", {
+crate::config::model::schema::described!(ContextBudget, "ContextBudget", {
     "oneOf": [
         { "type": "integer", "minimum": 1, "description": "Tokens." },
         { "const": "window", "description": "The model's context window: pi's own compaction." }
@@ -182,25 +183,25 @@ impl TableValue for ChatsTable {
     /// Counts of zero can't run a chat: a zero budget would rotate after every run, and a zero cap carries nothing.
     fn check(&self) -> Result<(), Issue> {
         let zero = |keys: &[&str]| Err(Issue::new(Key::of(keys), "must be more than 0"));
-        for (scope, chat) in [("app", &self.app), ("project", &self.project)] {
-            if chat.token_budget == Some(TokenBudget::Tokens(0)) {
-                return zero(&["chats", scope, "token_budget"]);
+        for (scope, chat) in [("assistant", &self.assistant), ("project", &self.project)] {
+            if chat.context_budget == Some(ContextBudget::Tokens(0)) {
+                return zero(&["chats", scope, "context_budget"]);
             }
-            if chat.carry_over.max_chars == Some(0) {
-                return zero(&["chats", scope, "carry_over", "max_chars"]);
+            if chat.carry_over.message_length == Some(0) {
+                return zero(&["chats", scope, "carry_over", "message_length"]);
             }
-            if chat.history_search.hits == Some(0) {
-                return zero(&["chats", scope, "history_search", "hits"]);
+            if chat.history_search.results == Some(0) {
+                return zero(&["chats", scope, "history_search", "results"]);
             }
-            if chat.history_search.max_chars == Some(0) {
-                return zero(&["chats", scope, "history_search", "max_chars"]);
+            if chat.history_search.result_length == Some(0) {
+                return zero(&["chats", scope, "history_search", "result_length"]);
             }
             if chat.memory.budget == Some(0) {
                 return zero(&["chats", scope, "memory", "budget"]);
             }
         }
-        if self.parent.memory.budget == Some(0) {
-            return zero(&["chats", "parent", "memory", "budget"]);
+        if self.workstream.memory.budget == Some(0) {
+            return zero(&["chats", "workstream", "memory", "budget"]);
         }
         Ok(())
     }
@@ -208,23 +209,23 @@ impl TableValue for ChatsTable {
 
 impl Merge for ChatsTable {
     fn merge(&mut self, n: Self) {
-        self.app.merge(n.app);
+        self.assistant.merge(n.assistant);
         self.project.merge(n.project);
-        nearer(&mut self.parent.stamps, n.parent.stamps);
-        self.parent.memory.merge(n.parent.memory);
+        nearer(&mut self.workstream.timestamps, n.workstream.timestamps);
+        self.workstream.memory.merge(n.workstream.memory);
     }
 }
 
 impl RotatingChat {
     fn merge(&mut self, n: Self) {
         nearer(&mut self.idle_gap, n.idle_gap);
-        nearer(&mut self.token_budget, n.token_budget);
+        nearer(&mut self.context_budget, n.context_budget);
         nearer(&mut self.carry_over.exchanges, n.carry_over.exchanges);
-        nearer(&mut self.carry_over.max_chars, n.carry_over.max_chars);
-        nearer(&mut self.stamps, n.stamps);
+        nearer(&mut self.carry_over.message_length, n.carry_over.message_length);
+        nearer(&mut self.timestamps, n.timestamps);
         nearer(&mut self.history_search.enabled, n.history_search.enabled);
-        nearer(&mut self.history_search.hits, n.history_search.hits);
-        nearer(&mut self.history_search.max_chars, n.history_search.max_chars);
+        nearer(&mut self.history_search.results, n.history_search.results);
+        nearer(&mut self.history_search.result_length, n.history_search.result_length);
         self.memory.merge(n.memory);
     }
 }
@@ -243,26 +244,26 @@ mod tests {
     #[test]
     fn nearer_keys_win_one_by_one() {
         let mut far: ChatsTable = toml::from_str(
-            "[app]\nidle_gap = '30m'\ntoken_budget = 30000\nmemory = { budget = 1500, write_mode = 'manual' }",
+            "[assistant]\nidle_gap = '30m'\ncontext_budget = 30000\nmemory = { budget = 1500, write_mode = 'manual' }",
         )
         .unwrap();
         let near: ChatsTable = toml::from_str(
-            "[app]\nidle_gap = '5m'\nmemory = { write_mode = 'save-explicit' }\n[parent]\nstamps = false",
+            "[assistant]\nidle_gap = '5m'\nmemory = { write_mode = 'save-explicit' }\n[workstream]\ntimestamps = false",
         )
         .unwrap();
         near.check().unwrap();
         far.merge(near);
-        assert_eq!(far.app.idle_gap, Some(ConfigDuration::from_millis(300_000)));
-        assert_eq!(far.app.token_budget, Some(TokenBudget::Tokens(30000)));
-        let window: ChatsTable = toml::from_str("[project]\ntoken_budget = 'window'").unwrap();
+        assert_eq!(far.assistant.idle_gap, Some(ConfigDuration::from_millis(300_000)));
+        assert_eq!(far.assistant.context_budget, Some(ContextBudget::Tokens(30000)));
+        let window: ChatsTable = toml::from_str("[project]\ncontext_budget = 'window'").unwrap();
         assert_eq!(
-            window.project.token_budget,
-            Some(TokenBudget::Window(WindowWord::Window))
+            window.project.context_budget,
+            Some(ContextBudget::Window(WindowWord::Window))
         );
-        assert!(toml::from_str::<ChatsTable>("[project]\ntoken_budget = 'huge'").is_err());
-        assert_eq!(far.app.memory.budget, Some(1500));
-        assert_eq!(far.app.memory.write_mode, Some(WriteMode::SaveExplicit));
-        assert_eq!(far.parent.stamps, Some(false));
+        assert!(toml::from_str::<ChatsTable>("[project]\ncontext_budget = 'huge'").is_err());
+        assert_eq!(far.assistant.memory.budget, Some(1500));
+        assert_eq!(far.assistant.memory.write_mode, Some(WriteMode::SaveExplicit));
+        assert_eq!(far.workstream.timestamps, Some(false));
         assert!(far.project.is_empty());
     }
 
@@ -270,27 +271,36 @@ mod tests {
     fn a_parent_chat_takes_no_rotation_keys_and_counts_are_positive() {
         for key in [
             "idle_gap = '1m'",
-            "token_budget = 1",
+            "context_budget = 1",
             "carry_over = {}",
             "history_search = {}",
         ] {
             assert!(
-                toml::from_str::<ChatsTable>(&format!("[parent]\n{key}")).is_err(),
+                toml::from_str::<ChatsTable>(&format!("[workstream]\n{key}")).is_err(),
                 "{key}"
             );
         }
         for bad in [
-            "[project]\ntoken_budget = 0",
-            "[app]\ncarry_over = { max_chars = 0 }",
-            "[app]\nhistory_search = { hits = 0 }",
-            "[parent]\nmemory = { budget = 0 }",
+            "[project]\ncontext_budget = 0",
+            "[assistant]\ncarry_over = { message_length = 0 }",
+            "[assistant]\nhistory_search = { results = 0 }",
+            "[workstream]\nmemory = { budget = 0 }",
         ] {
             let table: ChatsTable = toml::from_str(bad).unwrap();
             assert!(table.check().is_err(), "{bad}");
         }
-        assert!(toml::from_str::<ChatsTable>("[app]\nmemory = { write_mode = 'sometimes' }").is_err());
-        // The start limit is `[sessions] max_working` now.
-        for gone in ["[project]\nmax_running = 2", "[parent]\nmax_running = 2"] {
+        assert!(toml::from_str::<ChatsTable>("[assistant]\nmemory = { write_mode = 'sometimes' }").is_err());
+        // Keys and tables this file had before.
+        for gone in [
+            "[project]\nmax_running = 2",
+            "[app]\nidle_gap = '1m'",
+            "[parent]\ntimestamps = true",
+            "[project]\ntoken_budget = 1",
+            "[project]\nstamps = true",
+            "[project]\ncarry_over = { max_chars = 1 }",
+            "[project]\nhistory_search = { hits = 1 }",
+            "[project]\nhistory_search = { max_chars = 1 }",
+        ] {
             assert!(toml::from_str::<ChatsTable>(gone).is_err(), "{gone}");
         }
     }

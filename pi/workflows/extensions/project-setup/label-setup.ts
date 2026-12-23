@@ -371,7 +371,7 @@ function desiredFor(input: DesiredInput) {
 }
 
 /**
- * The managed set setup last applied: the nearest `[tracker]`, committed or not, when piton accepts it and it
+ * The managed set setup last applied: the nearest `[workflows.tracker]`, committed or not, when piton accepts it and it
  * describes the same tracker target. Anything else, such as an invalid table or another repository or team, means
  * there's none.
  */

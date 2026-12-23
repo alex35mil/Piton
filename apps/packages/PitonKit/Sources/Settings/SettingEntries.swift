@@ -1,7 +1,7 @@
 import Foundation
 
 /// A per-entry setting's rows: the model of its editor. The shared and local files merge such a value entry by entry
-/// (a `[sandbox]` map, the presets, `workers.skip`), so each entry of each file is its own row, changed in the file
+/// (a `[sandbox]` map, the presets, `workers.clone.skipped_paths`), so each entry of each file is its own row, changed in the file
 /// that holds it and nowhere else. A key in both files is two rows, together: the local one first, in effect; the shared
 /// one after it, overridden (a map key) or with the options the local one sets overridden (a preset).
 public struct SettingEntries: Equatable, Sendable {

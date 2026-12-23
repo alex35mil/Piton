@@ -601,7 +601,7 @@ pub struct View {
     /// A notice about how this pi started (secrets fnox couldn't read), not part of pi's conversation: it follows the
     /// conversation's items, and comes back after it whenever the list is rebuilt.
     startup_notice: Option<StartupNotice>,
-    /// The pairs runs' verbs are picked from (`[verbs]`).
+    /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     verbs: Verbs,
     run: Run,
     /// What this view saw of the current conversation that pi doesn't persist.
@@ -4081,13 +4081,13 @@ mod tests {
                         },
                     ],
                 }],
-                // The app's chat (never used), a favorite project's chat running in session 11, and Epic #10's.
+                // The Assistant (never used), a favorite project's chat running in session 11, and Epic #10's.
                 "chats": [
                     crate::daemon::ChatEntry {
                         chat: 1,
                         scope: crate::chat::ChatScope::App,
                         created_at: 1,
-                        name: "Piton".into(),
+                        name: "Assistant".into(),
                         parent: None,
                         session: None,
                         message_at: None,
@@ -4195,7 +4195,7 @@ mod tests {
                         path: "/Users/me/old".into(),
                         name: "old".into(),
                         state: crate::daemon::ProjectState::Unavailable {
-                            reason: "/Users/me/old isn't under a configured root".into(),
+                            reason: "/Users/me/old isn't in a configured project folder".into(),
                         },
                     }],
                 })
@@ -4324,21 +4324,21 @@ mod tests {
                             SettingOverridden, SettingPlace, SettingsSection, ValueType,
                         };
                         use crate::config::{DeviceSection, Scope, Sharing};
-                        let setting = |scope, key: &str, value, placement, value_type, applies, editable| SettingInfo {
+                        let setting = |scope, key: &str, value, placement, value_type, applies| SettingInfo {
                             key: key.to_string(),
                             scope,
                             value,
                             location: SettingLocation::File { placement },
                             value_type,
                             applies,
-                            editable,
                             place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false },
                             title: "Folders",
                             description: None,
                             warning: None,
                             sorted: None,
                         };
-                        // Settings > Workspace as the daemon lists it, from files that set its lists.
+                        // Settings > Workspace and Workflows as the daemon lists them, from files that set some, and General's
+                        // Login Shell.
                         let workspace = {
                             use crate::integrations::{IntegrationState, Integrations, OffReason};
                             let dir = tempfile::tempdir().unwrap();
@@ -4346,13 +4346,13 @@ mod tests {
                             std::fs::create_dir_all(&paths.global).unwrap();
                             std::fs::write(
                                 paths.global.join("config.host.toml"),
-                                "[verbs]\npairs = [[\"Brewing coffee\", \"Brewed coffee\"], [\"Herding cats\", \"Herded cats\"]]\n\
-                                 [zones.window]\nwarning = 75\n",
+                                "[workspace.runs.verbs]\ncustom = [[\"Brewing coffee\", \"Brewed coffee\"], [\"Herding cats\", \"Herded cats\"]]\n\
+                                 [workspace.widgets.context.zones]\nwarning = 75\n",
                             )
                             .unwrap();
                             std::fs::write(
                                 paths.global.join("config.client.toml"),
-                                "[session]\nwidgets = [\"limits\", { name = \"work\", extended = true }, \"diff\"]\n",
+                                "[workspace.widgets]\nshown = [\"limits\", { name = \"work\", extended = true }, \"diff\"]\n",
                             )
                             .unwrap();
                             let off = || IntegrationState::Off(OffReason::Disabled);
@@ -4360,19 +4360,26 @@ mod tests {
                             crate::apps::SettingsSnapshot::new(&paths, &tools)
                                 .info(crate::config::Device::Mac)
                                 .into_iter()
-                                .filter(|setting| setting.place.section == SettingsSection::Workspace)
+                                .filter(|setting| {
+                                    matches!(setting.place.section, SettingsSection::Workspace | SettingsSection::Workflows)
+                                        || setting.key == "daemon.login_shell"
+                                })
                                 .collect::<Vec<_>>()
                         };
                         let mut settings = vec![
-                            setting(Scope::Host, "keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
+                            SettingInfo {
+                                place: SettingPlace { section: SettingsSection::General, subsection: "Daemon", advanced: false },
+                                title: "Keep Mac Awake",
+                                ..setting(Scope::Host, "daemon.keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live)
+                            },
                             SettingInfo {
                                 sorted: Some(vec![0]),
-                                ..setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::ByName) }, AppliesInfo::Live, true)
+                                ..setting(Scope::Host, "projects.folders", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::ByName) }, AppliesInfo::Live)
                             },
-                            setting(Scope::Host, "pi.args", json!(["-v", "x", "-v"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::AsListed) }, AppliesInfo::Live, true),
+                            setting(Scope::Host, "pi.args", json!(["-v", "x", "-v"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::AsListed) }, AppliesInfo::Live),
                             setting(
                                 Scope::Host,
-                                "debugging.log_level",
+                                "logging.default_level",
                                 json!("info"),
                                 None,
                                 ValueType::Choice {
@@ -4383,13 +4390,12 @@ mod tests {
                                     },
                                 },
                                 AppliesInfo::Live,
-                                true,
                             ),
-                            setting(Scope::Host, "approval_timeout", json!("never"), Some(Sharing::Shared), ValueType::Duration { never: true }, AppliesInfo::Live, true),
-                            setting(Scope::Host, "stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live, true),
+                            setting(Scope::Host, "approvals.timeout", json!("never"), Some(Sharing::Shared), ValueType::Duration { never: true }, AppliesInfo::Live),
+                            setting(Scope::Host, "pi.stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live),
                             setting(
                                 Scope::Project,
-                                "chats.app.token_budget",
+                                "chats.assistant.context_budget",
                                 json!("window"),
                                 None,
                                 ValueType::IntegerOrWord {
@@ -4402,34 +4408,32 @@ mod tests {
                                     word: crate::config::Choice { title: Some("Model's Window"), ..crate::config::Choice::plain("window") },
                                 },
                                 AppliesInfo::Live,
-                                true,
                             ),
                             setting(
                                 Scope::Host,
-                                "socket",
-                                json!("/Users/me/.local/state/piton/piton.sock"),
+                                "logging.file",
+                                json!("/Users/me/.local/state/piton/logs/daemon/current.log"),
                                 None,
                                 ValueType::Text,
                                 AppliesInfo::Restart { pending: false },
-                                false,
                             ),
                             SettingInfo {
                                 location: SettingLocation::Devices {
                                     sections: [(DeviceSection::Default, json!("Inter")), (DeviceSection::Ipad, json!("Berkeley Mono"))].into(),
                                     section: Some(DeviceSection::Default),
                                 },
-                                ..setting(Scope::Client, crate::apps::TEXT_FONT, json!("Inter"), None, ValueType::Text, AppliesInfo::Live, true)
+                                ..setting(Scope::Client, crate::apps::TEXT_FONT, json!("Inter"), None, ValueType::Text, AppliesInfo::Live)
                             },
                             SettingInfo {
                                 location: SettingLocation::Devices { sections: Default::default(), section: None },
-                                ..setting(Scope::Client, crate::apps::CODE_FONT, json!(null), None, ValueType::Text, AppliesInfo::Live, true)
+                                ..setting(Scope::Client, crate::apps::CODE_FONT, json!(null), None, ValueType::Text, AppliesInfo::Live)
                             },
                             SettingInfo {
                                 location: SettingLocation::Devices {
                                     sections: [(DeviceSection::Mac, json!("midnight"))].into(),
                                     section: Some(DeviceSection::Mac),
                                 },
-                                ..setting(Scope::Client, "appearance.dark_palette", json!("midnight"), None, ValueType::Text, AppliesInfo::Live, true)
+                                ..setting(Scope::Client, "appearance.dark_palette", json!("midnight"), None, ValueType::Text, AppliesInfo::Live)
                             },
                             SettingInfo {
                                 location: SettingLocation::Entries {
@@ -4441,7 +4445,7 @@ mod tests {
                                         options: Vec::new(),
                                     }],
                                 },
-                                ..setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList { merge: crate::apps::SettingMerge::PerEntry }, AppliesInfo::Live, true)
+                                ..setting(Scope::Project, "workers.clone.skipped_paths", json!([".build"]), None, ValueType::TextList { merge: crate::apps::SettingMerge::PerEntry }, AppliesInfo::Live)
                             },
                             SettingInfo {
                                 location: SettingLocation::Entries {
@@ -4469,7 +4473,6 @@ mod tests {
                                     None,
                                     ValueType::Map { values: &crate::config::FileAccess::CHOICES, placeholder: "~/path" },
                                     AppliesInfo::Live,
-                                    true,
                                 )
                             },
                             SettingInfo {
@@ -4508,7 +4511,6 @@ mod tests {
                                     None,
                                     ValueType::ChoiceList { choices: &crate::config::Preset::CHOICES },
                                     AppliesInfo::Live,
-                                    true,
                                 )
                             },
                             SettingInfo {
@@ -4521,7 +4523,6 @@ mod tests {
                                     Some(Sharing::Shared),
                                     ValueType::Models,
                                     AppliesInfo::Live,
-                                    true,
                                 )
                             },
                             SettingInfo {
@@ -4543,20 +4544,19 @@ mod tests {
                                     None,
                                     ValueType::ModelProfiles,
                                     AppliesInfo::Live,
-                                    true,
                                 )
                             },
                             SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
-                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Remote Access", advanced: false },
+                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: false },
                                 title: "Tailscale",
                                 description: Some("Serve the apps on this Mac's tailnet addresses"),
-                                ..setting(Scope::Host, "integrations.tailscale.enabled", json!(true), Some(Sharing::Shared), ValueType::Bool, AppliesInfo::Restart { pending: false }, true)
+                                ..setting(Scope::Host, "integrations.tailscale.enabled", json!(true), Some(Sharing::Shared), ValueType::Bool, AppliesInfo::Restart { pending: false })
                             },
                             SettingInfo {
-                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Remote Access", advanced: true },
+                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: true },
                                 title: "Port",
-                                ..setting(Scope::Host, "integrations.tailscale.port", json!(9000), Some(Sharing::Shared), ValueType::Integer { min: 1, max: 65535, step: 1, unit: None }, AppliesInfo::Restart { pending: true }, true)
+                                ..setting(Scope::Host, "integrations.tailscale.port", json!(9000), Some(Sharing::Shared), ValueType::Integer { min: 1, max: 65535, step: 1, unit: None }, AppliesInfo::Restart { pending: true })
                             },
                         ];
                         settings.extend(workspace);

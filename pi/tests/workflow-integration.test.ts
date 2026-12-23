@@ -449,7 +449,7 @@ describe("workflow-source queue context", () => {
         writeProjectConfig(f.source, { tracker: config(), forge: forgeConfig() })
         await assert.rejects(
             () => buildIntegrationContext(f.ctx, { operation: "inspect", target: "workflow" }, mcpTools),
-            /missing branches\.format/,
+            /missing workflows\.branches\.format/,
         )
     })
 
@@ -492,14 +492,14 @@ describe("workflow-source queue context", () => {
         const before = fileSnapshot(f.root)
         assert.deepEqual(await inspect(), { sessionAnalysis: "enabled" })
         assert.deepEqual(fileSnapshot(f.root), before)
-        writeConfig("host", { "debugging.session_analysis": false })
+        writeConfig("host", { "development.session_analysis": false })
         assert.deepEqual(await inspect(), { sessionAnalysis: "disabled" })
         setInstallationForTests({ kind: "app" })
-        writeConfig("host", { "debugging.session_analysis": true })
+        writeConfig("host", { "development.session_analysis": true })
         assert.deepEqual(await inspect(), { sessionAnalysis: "disabled" })
         // A broken setting is reported, not read as off.
         setInstallationForTests({ kind: "development", checkout: f.source })
-        fs.writeFileSync(path.join(TEST_CONFIG_HOME, "config.host.toml"), "[debugging]\nsession_analysis = 1\n")
+        fs.writeFileSync(path.join(TEST_CONFIG_HOME, "config.host.toml"), "[development]\nsession_analysis = 1\n")
         clearSettingsCache()
         await assert.rejects(inspect, /session_analysis/)
     })
@@ -609,7 +609,7 @@ describe("workflow integration configuration", () => {
             writeInvalidIntegrations(cwd, { tracker: { provider: "none", mcpServer: "github" }, forge: forgeConfig() })
             assert.throws(
                 () => loadIntegrationRoles(cwd),
-                /invalid .*\.piton\/config\.toml: line \d+, tracker\.mcp_server/,
+                /invalid .*\.piton\/config\.toml: line \d+, workflows\.tracker\.mcp_server/,
             )
             writeInvalidIntegrations(cwd, { tracker: { provider: "jira" } })
             assert.throws(() => loadIntegrationRoles(cwd), /tracker\.provider: unknown provider "jira"/)
@@ -780,7 +780,7 @@ describe("workflow integration configuration", () => {
             write(duplicateStatuses)
             assert.throws(
                 () => loadTracker(cwd),
-                /invalid .*\.piton\/config\.toml: line \d+, tracker\.statuses\.issues: /,
+                /invalid .*\.piton\/config\.toml: line \d+, workflows\.tracker\.statuses\.issues: /,
             )
 
             const missingProjectCanceled = linearConfig()
@@ -1804,7 +1804,7 @@ describe("workflow integration configuration", () => {
                 ...valid,
                 labels: kindLabels({ ...otherKinds, review: audit } as unknown as typeof kindLabelNames),
             })
-            assert.throws(() => loadTracker(cwd), /line \d+, tracker\.labels\.groups\.kind\.values: /)
+            assert.throws(() => loadTracker(cwd), /line \d+, workflows\.tracker\.labels\.groups\.kind\.values: /)
             write({ ...valid, fields: { ...valid.fields, type: { scope: "project", field: "Kind" } } })
             assert.throws(() => loadTracker(cwd), /tracker\.fields\.type: unknown field/)
             // The labels' old shape is an unknown key.

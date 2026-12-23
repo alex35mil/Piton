@@ -298,7 +298,7 @@ function M.describe(refusal_value)
         )
     elseif r.kind == "update_denied" then
         local into = r.into.kind == "new_worker" and ("the new agent " .. r.into.worker) or r.into.checkout
-        return ("Updating %s changes protected files, and `protected_files_update = \"deny\"` in [workers.permissions] refuses it:\n%s"):format(
+        return ("Updating %s changes protected files, and `update_protected_files = \"deny\"` in [workers.permissions] refuses it:\n%s"):format(
             into,
             table.concat(util.head(r.files, 15), "\n")
         )

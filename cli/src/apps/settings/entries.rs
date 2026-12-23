@@ -1,9 +1,9 @@
-//! A setting the global pair merges entry by entry (a `[sandbox]` map, the presets, `workers.skip`, the model profiles), listed and changed
+//! A setting the global pair merges entry by entry (a `[sandbox]` map, the presets, `workers.clone.skipped_paths`, the model profiles), listed and changed
 //! one entry at a time, each in the file that holds it. Writing such a value whole would copy one file's entries into
 //! the other and leave a removed entry in effect where the other file still sets it, so `settings.set` refuses it and
 //! `settings.entry` changes one entry of one file.
 //!
-//! A key in both files is two entries: a map's or `workers.skip`'s local one is in effect and the shared one is
+//! A key in both files is two entries: a map's or `workers.clone.skipped_paths`'s local one is in effect and the shared one is
 //! overridden whole. A preset in both files is one preset whose options come from the nearer file that sets each
 //! (`Preset::merge`), so only the options the local entry sets override the shared entry's.
 
@@ -228,9 +228,6 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
         scope: request.scope,
         key: request.key.clone(),
     })?;
-    if !entry.editable {
-        return Err(SetError::NotEditable { key: entry.key.into() });
-    }
     let shape = entry
         .value_type
         .shape()

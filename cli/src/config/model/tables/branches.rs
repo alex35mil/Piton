@@ -1,9 +1,10 @@
-//! `[branches]`: how workflows name branches. Merged per key, so a level can set the format and leave the username to
+//! `[workflows.branches]`: how workflows name branches. Merged per key, so a level can set the format and leave the username to
 //! `config.local.toml`.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Merge, Rule, TableValue, nearer, present};
+use crate::config::Choice;
 
 /// How the Epic and Task workflows name branches. Each key merges on its own, the nearest level winning.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -19,7 +20,7 @@ pub struct BranchesTable {
 }
 
 /// The branch name of every Epic and Task: `identifier-title` (the tracker's identifier then a slug of the title, like
-/// `12-fix-login`), `username/identifier-title` (the same after `<username>/`, from `branches.username`), or `tracker`
+/// `12-fix-login`), `username/identifier-title` (the same after `<username>/`, from `workflows.branches.username`), or `tracker`
 /// (Linear's own issue branch names; Linear trackers only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub enum BranchFormat {
@@ -31,10 +32,25 @@ pub enum BranchFormat {
     Tracker,
 }
 
+impl BranchFormat {
+    pub const CHOICES: [Choice; 3] = [
+        Choice::titled("identifier-title", "Identifier and Title", "12-fix-login"),
+        Choice::titled(
+            "username/identifier-title",
+            "Username, Identifier, and Title",
+            "alex/12-fix-login",
+        ),
+        Choice::titled("tracker", "Tracker's Name", "Linear's own branch name for the issue"),
+    ];
+}
+
 impl TableValue for BranchesTable {
     /// A name: never in a project's committed `config.toml`.
     fn ruled_keys(&self) -> Vec<(&'static str, Rule)> {
-        present(Rule::USERS_OWN, &[("branches.username", self.username.is_some())])
+        present(
+            Rule::USERS_OWN,
+            &[("workflows.branches.username", self.username.is_some())],
+        )
     }
 }
 

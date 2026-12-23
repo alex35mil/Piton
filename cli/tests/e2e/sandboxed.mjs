@@ -54,13 +54,11 @@ export function setup(prefix, { settings = {}, files = {}, integrations = {}, en
     }
     mkdirSync(join(dir, "state"));
     const config = writeConfig(dir, {
-        daemon: {
-            socket: join(dir, "state/piton.sock"),
-            log: join(dir, "piton.log"),
+        host: {
+            development: { socket: join(dir, "state/piton.sock") },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, tailscale: { enabled: false }, ...integrations },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
         project: { tools: { permissions: { default_mode: "allow" } } },
     });

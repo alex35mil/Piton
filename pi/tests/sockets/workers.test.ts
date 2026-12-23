@@ -64,8 +64,6 @@ describe("workers extension in a session", () => {
     it("sends each operation as its own request with pi's token, and reports the typed outcome", async () => {
         const daemon = await fakeDaemon((request) => {
             switch (request.type) {
-                case "worker_create":
-                    return { type: "worker_created", worker }
                 case "worker_list":
                     return { type: "workers", workers: [{ ...worker, sessions: [] }] }
                 case "worker_delete":
@@ -76,25 +74,17 @@ describe("workers extension in a session", () => {
         })
         try {
             const tools = register(daemon.socket)
-            const created = await run(tools.get("create_worker"), { name: "fix", item_id: "github:7" })
-            assert.match(created.text, /repo\.workers\/fix on 7-rollout/)
-            assert.deepEqual(created.details, { kind: "done", value: worker })
             assert.match((await run(tools.get("list_workers"), {})).text, /item=github:7/)
             assert.match((await run(tools.get("delete_worker"), { path: "/p/repo.workers/fix" })).text, /1 session/)
             assert.deepEqual(
                 daemon.requests.map((r) => [r.type, r.token]),
                 [
-                    ["worker_create", "pi-token"],
                     ["worker_list", "pi-token"],
                     ["worker_delete", "pi-token"],
                 ],
             )
-            assert.deepEqual(daemon.requests[0], {
-                type: "worker_create",
-                name: "fix",
-                item_id: "github:7",
-                token: "pi-token",
-            })
+            assert.equal(daemon.requests[1].path, "/p/repo.workers/fix")
+            assert.equal(tools.has("create_worker"), false, "a new worker comes with a session")
         } finally {
             await daemon.close()
         }
@@ -102,13 +92,13 @@ describe("workers extension in a session", () => {
 
     it("tells the agent a denial or a refusal, typed", async () => {
         const daemon = await fakeDaemon((request) =>
-            request.type === "worker_create"
+            request.path === "/p/repo.workers/x"
                 ? { type: "not_done", reason: "the user denied it" }
                 : { type: "worker_refused", refusal: { kind: "outside_project", path: "/q", project: "/p/repo" } },
         )
         try {
             const tools = register(daemon.socket)
-            const denied = await run(tools.get("create_worker"), { name: "x" })
+            const denied = await run(tools.get("delete_worker"), { path: "/p/repo.workers/x" })
             assert.deepEqual(denied.details, { kind: "notDone", reason: "the user denied it" })
             const refused = await run(tools.get("delete_worker"), { path: "/q" })
             assert.equal((refused.details as { kind: string }).kind, "refused")

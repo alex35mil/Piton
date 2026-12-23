@@ -11,26 +11,25 @@ const toml = (value) =>
         ? `{ ${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)} = ${toml(v)}`).join(", ")} }`
         : JSON.stringify(value);
 
-/// `daemon` and `host` are flat objects of TOML values for the host file; table keys (`pi`, `env`, `stop`,
-/// `integrations`, `debugging`) are objects of their own, and an object inside one is a table of its own
-/// (`integrations: { mise: { enabled: false } }` writes `[integrations.mise]` with `enabled = false`), as a person
-/// writes it, so the apps' writes can add keys to it. Durations
-/// are strings (`"3s"`). `project` is the global `config.toml` (sandbox policy, the defaults every project inherits).
-/// Keep-awake is off unless `keepAwake`, so no `caffeinate` runs. fnox is off unless `daemon.integrations.fnox` says
+/// `host` is the host file's tables as objects, an object inside one a table of its own (`integrations: { mise: { enabled:
+/// false } }` writes `[integrations.mise]` with `enabled = false`), as a person writes it, so the apps' writes can add keys
+/// to it. Durations are strings (`"3s"`). Sessions start from the daemon's own environment, and pi is stopped fast.
+/// `project` is the global `config.toml` (sandbox policy, the defaults every project inherits).
+/// Keep-awake is off unless `keepAwake`, so no `caffeinate` runs. fnox is off unless `host.integrations.fnox` says
 /// otherwise: the user's own fnox config (with secrets behind it) applies to any folder. Every launch needs the pi
-/// package: `[pi] package` is an empty stand-in (`emptyPackage`) unless `daemon.pi.package` names one, so a test's pi
+/// package: `[pi] package` is an empty stand-in (`emptyPackage`) unless `host.pi.package` names one, so a test's pi
 /// loads only what the test passes.
-export function writeConfig(dir, { daemon = {}, host = {}, project = {}, keepAwake = false } = {}) {
+export function writeConfig(dir, { host = {}, project = {}, keepAwake = false } = {}) {
     const home = configHome(dir);
     mkdirSync(home, { recursive: true });
-    const integrations = { fnox: { enabled: false }, ...daemon.integrations };
-    const pi = { package: emptyPackage(dir), ...daemon.pi };
+    const integrations = { fnox: { enabled: false }, ...host.integrations };
+    const pi = { package: emptyPackage(dir), stop: { terminate_after: "3s", kill_after: "1s" }, ...host.pi };
     writeFileSync(
         join(home, "config.host.toml"),
-        render({ keep_awake: keepAwake, ...daemon, pi, integrations, ...host }),
+        render({ daemon: { keep_awake: keepAwake, login_shell: false }, ...host, pi, integrations }),
     );
     if (Object.keys(project).length > 0) writeFileSync(join(home, "config.toml"), render(project));
-    if (daemon.socket) seedState(join(dirname(daemon.socket), "piton.db"));
+    if (host.development?.socket) seedState(join(dirname(host.development.socket), "piton.db"));
     return home;
 }
 

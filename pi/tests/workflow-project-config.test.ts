@@ -42,9 +42,9 @@ function repository(): string {
     return root
 }
 
-/** `[branches]` of the repository's config.toml. */
+/** `[workflows.branches]` of the repository's config.toml. */
 function writeConfig(root: string, input: { branches: { format?: string } }): void {
-    writeSettings(root, { branches: input.branches })
+    writeSettings(root, { "workflows.branches": input.branches })
 }
 
 function config(branches: { format?: string } = { format: "identifier-title" }) {
@@ -62,12 +62,12 @@ describe("workflow project configuration", () => {
         try {
             writeConfig(root, config({ format: "username/identifier-title" }))
             assert.throws(() => loadProjectConfig(root), /username is required/)
-            writeSettings("global", { "branches.username": "global-user" }, true)
+            writeSettings("global", { "workflows.branches.username": "global-user" }, true)
             assert.equal(loadProjectConfig(root).branches.username, "global-user")
-            writeSettings(root, { "branches.username": "local-user" }, true)
+            writeSettings(root, { "workflows.branches.username": "local-user" }, true)
             assert.equal(loadProjectConfig(root).branches.username, "local-user")
             // A shared file can't hold it.
-            assert.throws(() => writeSettings(root, { "branches.username": "x" }), /config\.local\.toml/)
+            assert.throws(() => writeSettings(root, { "workflows.branches.username": "x" }), /config\.local\.toml/)
         } finally {
             resetGlobalSettings()
             fs.rmSync(root, { recursive: true, force: true })
@@ -118,12 +118,12 @@ describe("workflow project configuration", () => {
         try {
             setInstallationForTests({ kind: "development", checkout: root })
             assert.equal(loadSessionAnalysis(), "enabled")
-            writeSettings("host", { "debugging.session_analysis": false })
+            writeSettings("host", { "development.session_analysis": false })
             assert.equal(loadSessionAnalysis(), "disabled")
             // It's a host setting: a project's config.toml has no such table.
-            assert.throws(() => writeSettings(root, { "debugging.session_analysis": true }), /debugging/)
+            assert.throws(() => writeSettings(root, { "development.session_analysis": true }), /development/)
             setInstallationForTests({ kind: "app" })
-            writeSettings("host", { "debugging.session_analysis": true })
+            writeSettings("host", { "development.session_analysis": true })
             assert.equal(loadSessionAnalysis(), "disabled")
         } finally {
             setInstallationForTests(undefined)
@@ -253,8 +253,11 @@ describe("workflow project configuration", () => {
     // `project`: the repository's config.toml, as text.
     for (const scenario of [
         { name: "missing", project: undefined },
-        { name: "existing", project: '[branches]\nformat = "identifier-title"\n' },
-        { name: "incompatible", project: '[branches]\nunsupported = true\n\n[tracker]\nprovider = "github"\n' },
+        { name: "existing", project: '[workflows.branches]\nformat = "identifier-title"\n' },
+        {
+            name: "incompatible",
+            project: '[workflows.branches]\nunsupported = true\n\n[workflows.tracker]\nprovider = "github"\n',
+        },
         { name: "malformed", project: "[branches\n" },
     ]) {
         it(`shares a read-only command/tool snapshot with ${scenario.name} setup`, async () => {
@@ -367,8 +370,16 @@ describe("workflow project configuration", () => {
                     missing: [],
                     existing: [],
                     // piton validates the tracker: a GitHub tracker with only its provider is incomplete.
-                    incompatible: ["branches", "tracker"],
-                    malformed: ["tools", "web_search", "branches", "tracker", "forge", "rules", "workflows"],
+                    incompatible: ["workflows.branches", "workflows.tracker"],
+                    malformed: [
+                        "tools",
+                        "tools.web_search",
+                        "workflows.branches",
+                        "workflows.tracker",
+                        "workflows.forge",
+                        "rules",
+                        "workflows",
+                    ],
                 }
                 assert.deepEqual(
                     broken.map((error) => error.part),
@@ -615,21 +626,24 @@ describe("workflow project configuration", () => {
     it("requires strict explicit configuration", () => {
         const root = repository()
         try {
-            assert.throws(() => loadProjectConfig(root), /missing branches\.format/)
+            assert.throws(() => loadProjectConfig(root), /missing workflows\.branches\.format/)
             const file = path.join(root, ".piton", "config.toml")
             const raw = (text: string) => {
                 fs.mkdirSync(path.dirname(file), { recursive: true })
                 fs.writeFileSync(file, text)
                 clearSettingsCache()
             }
-            raw('[branches]\nformat = "identifier-title"\nextra = true\n')
-            assert.throws(() => loadProjectConfig(root), /config\.toml: line 3, branches\.extra: unknown field `extra`/)
-            raw('[branches]\nformat = "feature/identifier"\n')
+            raw('[workflows.branches]\nformat = "identifier-title"\nextra = true\n')
             assert.throws(
                 () => loadProjectConfig(root),
-                /config\.toml: line 2, branches\.format: unknown variant `feature\/identifier`/,
+                /config\.toml: line 3, workflows\.branches\.extra: unknown field `extra`/,
             )
-            raw('[branches.format]\nepic = "identifier"\n')
+            raw('[workflows.branches]\nformat = "feature/identifier"\n')
+            assert.throws(
+                () => loadProjectConfig(root),
+                /config\.toml: line 2, workflows\.branches\.format: unknown variant `feature\/identifier`/,
+            )
+            raw('[workflows.branches.format]\nepic = "identifier"\n')
             assert.throws(() => loadProjectConfig(root), /config\.toml/)
 
             // The removed blocked-review setting is an unknown key like any other.
@@ -650,10 +664,10 @@ describe("workflow project configuration", () => {
             writeConfig(root, config({ format: "username/identifier-title" }))
             assert.throws(() => loadProjectConfig(root), /username is required/)
 
-            writeSettings("global", { "branches.username": "global-user" }, true)
+            writeSettings("global", { "workflows.branches.username": "global-user" }, true)
             assert.equal(loadProjectConfig(root).branches.username, "global-user")
 
-            const localSettingsPath = writeSettings(root, { "branches.username": "alex" }, true)
+            const localSettingsPath = writeSettings(root, { "workflows.branches.username": "alex" }, true)
             const configured = loadProjectConfig(root)
             assert.equal(configured.branches.format, "username/identifier-title")
             assert.equal(configured.branches.username, "alex")
@@ -668,7 +682,7 @@ describe("workflow project configuration", () => {
             )
             assert.doesNotMatch(fs.readFileSync(path.join(root, ".piton", "config.toml"), "utf-8"), /alex/)
 
-            fs.writeFileSync(localSettingsPath, '[branches]\nusername = "alex"\nextra = true\n')
+            fs.writeFileSync(localSettingsPath, '[workflows.branches]\nusername = "alex"\nextra = true\n')
             clearSettingsCache()
             assert.throws(() => loadProjectConfig(root), /unknown field `extra`/)
         } finally {
@@ -898,7 +912,7 @@ describe("workflow project configuration", () => {
         try {
             writeConfig(root, config({ format: "username/identifier-title" }))
             fs.writeFileSync(path.join(root, ".gitignore"), `${PROJECT_LOCAL_IGNORE}\n`)
-            writeSettings(root, { "branches.username": "alex" }, true)
+            writeSettings(root, { "workflows.branches.username": "alex" }, true)
             const exclude = path.join(root, ".git", "info", "exclude")
             const before = fs.readFileSync(exclude, "utf-8")
             assert.throws(() => assertArtifactPersistencePrepared(root), /not prepared/)

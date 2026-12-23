@@ -23,7 +23,7 @@ import { setupRoot } from "./root.js"
 /**
  * The approved workflow configuration of a repository. Each part is optional: omitted parts stay as they are. The
  * tracker and forge are the exact objects the setup tools returned (`trackerConfig`, label setup's `configuration`), in
- * the tools' own key names, or `{ provider: "none" }` to turn a role off; they're written as `[tracker]` and `[forge]`
+ * the tools' own key names, or `{ provider: "none" }` to turn a role off; they're written as `[workflows.tracker]` and `[workflows.forge]`
  * with the file's key names.
  */
 export const ProjectConfigurationSchema = Type.Object(
@@ -45,7 +45,7 @@ export interface PlannedFile {
 }
 
 /**
- * Writes the approved configuration: `[branches] format`, `[tracker]`, and `[forge]` in `.piton/config.toml`, the
+ * Writes the approved configuration: `[workflows.branches] format`, `[workflows.tracker]`, and `[workflows.forge]` in `.piton/config.toml`, the
  * username in `.piton/config.local.toml`. `piton config set` makes each file's new text (keeping its comments and
  * layout, refusing a result the resolver wouldn't accept); each file is then written as one protected write, which
  * under piton's daemon shows the user the diff for approval. Both files are planned before either is written.
@@ -54,10 +54,11 @@ export async function configureProject(cwd: string, input: unknown) {
     const parsed = parse(ProjectConfigurationValidator, input)
     const root = setupRoot(cwd)
     const shared: Record<string, unknown> = {}
-    if (parsed.branchFormat !== undefined) shared["branches.format"] = parsed.branchFormat
-    if (parsed.tracker !== undefined) shared.tracker = integrationsToFile(parsed.tracker)
-    if (parsed.forge !== undefined) shared.forge = integrationsToFile(parsed.forge)
-    const local: Record<string, unknown> = parsed.username === undefined ? {} : { "branches.username": parsed.username }
+    if (parsed.branchFormat !== undefined) shared["workflows.branches.format"] = parsed.branchFormat
+    if (parsed.tracker !== undefined) shared["workflows.tracker"] = integrationsToFile(parsed.tracker)
+    if (parsed.forge !== undefined) shared["workflows.forge"] = integrationsToFile(parsed.forge)
+    const local: Record<string, unknown> =
+        parsed.username === undefined ? {} : { "workflows.branches.username": parsed.username }
     if (Object.keys(shared).length + Object.keys(local).length === 0) throw new Error("nothing to configure")
 
     const planned = (

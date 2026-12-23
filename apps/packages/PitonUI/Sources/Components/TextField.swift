@@ -30,12 +30,13 @@ struct PitonTextField: View {
     }
 
     var body: some View {
-        TextField(placeholder, text: $text, axis: axis)
+        TextField("", text: $text, prompt: nil, axis: axis)
             .lineLimit(lines)
             .textFieldStyle(.plain)
-            .font(mono ? theme.typography.data(.callout) : theme.typography.content())
             .foregroundStyle(theme.text)
             .focused($focused)
+            .drawnPlaceholder(placeholder, shown: text.isEmpty, lines: lines.upperBound)
+            .font(mono ? theme.typography.data(.callout) : theme.typography.content())
             .scrollsOverflow(axis == .vertical)
             .fieldSurface(focused: focused)
             .task {
@@ -48,8 +49,7 @@ struct PitonTextField: View {
 }
 
 /// A search field: a magnifier, the query, and a clear button once there's text. The picker's and menus' field. It
-/// has focus while `focus` is `equals`. The placeholder is drawn here, not by the field: AppKit's own moves a point or
-/// two when the field takes focus.
+/// has focus while `focus` is `equals`.
 struct PitonSearchField<Focus: Hashable>: View {
     let placeholder: String
     @Binding var text: String
@@ -61,20 +61,11 @@ struct PitonSearchField<Focus: Hashable>: View {
         HStack(spacing: theme.space.s) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.dim)
             TextField("", text: $text, prompt: nil)
-                .accessibilityLabel(placeholder)
                 .textFieldStyle(.plain)
-                .font(theme.typography.content())
                 .foregroundStyle(theme.text)
                 .focused(focus, equals: equals)
-                .background(alignment: .leading) {
-                    if text.isEmpty {
-                        Text(placeholder)
-                            .font(theme.typography.content())
-                            .foregroundStyle(theme.dim)
-                            .lineLimit(1)
-                            .allowsHitTesting(false)
-                    }
-                }
+                .drawnPlaceholder(placeholder, shown: text.isEmpty)
+                .font(theme.typography.content())
             if !text.isEmpty {
                 Button("Clear", systemImage: "xmark.circle.fill") { text = "" }
                     .labelStyle(.iconOnly)
@@ -85,7 +76,34 @@ struct PitonSearchField<Focus: Hashable>: View {
     }
 }
 
+/// A field's placeholder, drawn behind it instead of by the field: AppKit's own moves a point or two when the field
+/// takes focus, and is drawn in the text's color. In the font set outside it, like the field's text.
+private struct DrawnPlaceholder: ViewModifier {
+    let placeholder: String
+    let shown: Bool
+    let lines: Int
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityLabel(placeholder)
+            .background(alignment: .leading) {
+                if shown {
+                    Text(placeholder)
+                        .foregroundStyle(theme.dim)
+                        .lineLimit(lines)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 extension View {
+    fileprivate func drawnPlaceholder(_ placeholder: String, shown: Bool, lines: Int = 1) -> some View {
+        modifier(DrawnPlaceholder(placeholder: placeholder, shown: shown, lines: lines))
+    }
+
     /// The field surface: the field's background and shape, its border, and the focus ring while `focused`.
     /// `padded: false` for content that brings its own room to the edges (a stepper's buttons).
     func fieldSurface(focused: Bool, padded: Bool = true) -> some View {

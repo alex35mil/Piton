@@ -19,9 +19,8 @@ export function setup() {
     mkdirSync(guarded);
     mkdirSync(join(dir, "state"));
     writeConfig(dir, {
-        daemon: {
-            socket: join(dir, "state/piton.sock"),
-            env: { login_shell: false },
+        host: {
+            development: { socket: join(dir, "state/piton.sock") },
             integrations: { mise: { enabled: true } },
         },
         project: { sandbox: { filesystem: { [guarded]: "deny" } } },

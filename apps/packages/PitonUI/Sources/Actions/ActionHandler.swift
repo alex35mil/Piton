@@ -213,11 +213,11 @@ public final class ActionHandler {
             return store.link == .connected && shownProject != nil
         case .renameSession: return store.link == .connected && selectedStandaloneSession != nil
         case .stopSession: return activeSession != nil
-        // An app or project chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
+        // The Assistant's or a project's chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
         case .clearContext:
             return modals.isEmpty && selectedChat.map { $0.scope.rotates && $0.session != nil } ?? false
         case .editChatMemory: return store.link == .connected && modals.isEmpty && selectedChat != nil
-        case .openAppChat: return store.link == .connected && store.appChat != nil && floating != store.appChat?.chat
+        case .openAssistant: return store.link == .connected && store.appChat != nil && floating != store.appChat?.chat
         case .openFloatingChat:
             return store.link == .connected && floating == nil && store.floatingChat(for: floatingFocus) != nil
         case .openProjectChat:
@@ -225,7 +225,7 @@ public final class ActionHandler {
                 return false
             }
             return floating.flatMap { store.chat($0)?.scope } != .project(source: source)
-        case .openParentChat:
+        case .openWorkstreamChat:
             guard store.link == .connected, let parent = store.parentChat(for: floatingFocus) else { return false }
             return floating != parent
         // The floating chat's, while it's in front.
@@ -299,9 +299,9 @@ public final class ActionHandler {
         case .clearContext: if let chat = selectedChat { confirmClear(chat) }
         case .editChatMemory: editingMemory = selectedChat
         case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
-        case .openAppChat: floating = store.appChat?.chat
+        case .openAssistant: floating = store.appChat?.chat
         case .openProjectChat: openProjectChat()
-        case .openParentChat: floating = store.parentChat(for: floatingFocus)
+        case .openWorkstreamChat: floating = store.parentChat(for: floatingFocus)
         case .switchFloatingChat: switchingFloatingChat = true
         case .openFloatingChatInWindow: openFloatingInWindow()
         case .refreshCredentials: refreshCredentials()
@@ -576,7 +576,7 @@ public final class ActionHandler {
         matcher.cancel()
     }
 
-    /// The rows the session list shows, in its order: the app's chat, then in each project its chat, its drafts, then
+    /// The rows the session list shows, in its order: the Assistant, then in each project its chat, its drafts, then
     /// its rows (a group's chat before its sessions), its stopped ones only while it's unfolded.
     private var sessionOrder: [SessionListRow] {
         let app = store.appChat.map { [SessionListRow.chat($0.chat)] } ?? []

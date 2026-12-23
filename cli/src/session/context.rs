@@ -189,7 +189,7 @@ pub struct ContextUse {
     pub total_tokens: u64,
     pub cost: f64,
     pub tool_calls: u64,
-    /// Where `percent` stands against `[zones.window]`; absent with it.
+    /// Where `percent` stands against `[workspace.widgets.context.zones]`; absent with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zone: Option<Zone>,
 }
@@ -211,7 +211,7 @@ impl ContextUse {
         })
     }
 
-    /// The same use with its zone by other thresholds (`[zones]` changed).
+    /// The same use with its zone by other thresholds (the widgets' `zones` changed).
     pub fn rezoned(self, zones: crate::config::Zones) -> Self {
         Self {
             zone: self.percent.map(|percent| Zone::of(percent, zones)),
@@ -220,7 +220,7 @@ impl ContextUse {
     }
 }
 
-/// Where a bar's value stands against its thresholds (`[zones]`): the apps color it by this alone.
+/// Where a bar's value stands against its thresholds (the widgets' `zones`): the apps color it by this alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Zone {
@@ -353,7 +353,7 @@ mod tests {
             "cost": 0.45, "toolCalls": 12,
             "contextUsage": {"tokens": 60000, "contextWindow": 200000, "percent": 30}
         });
-        let zones = crate::config::ZonesConfig::default().window;
+        let zones = crate::config::ZonesConfig::default().context;
         assert_eq!(
             ContextUse::from_stats(&data, zones),
             Some(ContextUse {
@@ -401,7 +401,7 @@ mod tests {
                 })
                 .zone,
             Some(Zone::Danger),
-            "a changed [zones] applies to the use already read"
+            "changed zones apply to the use already read"
         );
     }
 

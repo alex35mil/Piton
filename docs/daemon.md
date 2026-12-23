@@ -39,21 +39,23 @@ file, and can delete a worker with all its sessions. See "Sessions" in [design.m
 
 ## Workers
 
-Copy-on-write clones for agents; see "Workers" in [design.md](design.md).
+A worker is an agent together with its clone: a copy-on-write copy of your checkout that it works in, so many work on one
+project at once without touching your files. See "Workers" in [design.md](design.md). `piton worker create` makes a
+worker's clone, for a session you start there yourself; starting a session in a new worker makes it for you.
 
 ```sh
 piton worker create "Fix login" --item-id KID-5   # from the current checkout: ../<repo>.workers/fix-login
 piton worker create "Fix login" --source ~/p/app  # from another checkout (or any of its workers)
 piton worker ls [--source <checkout>]
-piton worker info [<path>]                         # the worker containing a path; works without the daemon
+piton worker info [<path>]                         # the worker whose clone contains a path; works without the daemon
 piton worker delete ../<repo>.workers/fix-login [--force] [--with-children]  # a parent's: its children's workers too
 ```
 
-Each repository's workers live in one folder beside it, `<repo>.workers/`, created with the first worker and removed
-with the last. Workers stay inside the repository's parent folders, so mise, fnox, and `AGENTS.md` files there apply in
+Each repository's workers have their clones in one folder beside it, `<repo>.workers/`, created with the first worker and
+removed with the last. Clones stay inside the repository's parent folders, so mise, fnox, and `AGENTS.md` files there apply in
 workers as in the repository.
 
-A worker's folder is its name as a slug: letters transliterated to ASCII (`Ünïcödé` → `unicode`, `Привет` →
+A clone's folder is the worker's name as a slug: letters transliterated to ASCII (`Ünïcödé` → `unicode`, `Привет` →
 `privet`), lowercased, every other run of characters one `-`, cut at a word boundary to 48 characters. A name with
 nothing left (only emoji) is refused.
 
@@ -61,28 +63,26 @@ nothing left (only emoji) is refused.
 for, in the worker's row in the state database, with its base branch. `piton worker info` reads that row without the
 daemon. A worker made before the daemon kept rows has no item and the default branch as its base.
 
-An agent in a session can create, list, and delete its own project's workers too, through the `create_worker`,
-`list_workers`, and `delete_worker` tools (the pi package's `workers` extension). Piton asks you in the session first,
-unless `[workers.permissions]` answers (below); listing never asks. Deleting a worker with uncommitted or unpushed
+An agent in a session can list and delete its own project's workers too, through the `list_workers` and `delete_worker`
+tools (the pi package's `workers` extension). Piton asks you in the session first, unless `[sessions.permissions]
+delete_worker` answers ("Agents start sessions" below); listing never asks. It gets a new worker only by starting a
+session in one. Deleting a worker with uncommitted or unpushed
 work asks again every time, showing that work. A session may delete the worker it runs in; it ends with it.
 
 Per-project settings live in `.piton/config.toml` in the source checkout (read only from there, never from a worker):
-`[workers] skip` lists paths not copied into new workers, `[workers.permissions]` decides what Piton does without
+`[workers.clone]` says how clones are made, `[workers.permissions]` decides what Piton does for workers without
 asking, and `[sandbox]` adds grants for sandboxed pis (see "Sandbox" below).
 
 ```toml
-[workers]
-skip = ["apps/.build/index-build"]
+[workers.clone]
+skipped_paths = ["apps/.build/index-build"]  # not copied into a new worker's clone
 
 [workers.permissions]
-# "ask" | "allow" | "deny"; every key defaults to "ask".
-create_by_agent = "ask"          # a session's create_worker; "Always" in the question saves "allow" here
-delete_by_agent = "ask"          # a session's delete_worker
-protected_files_update = "ask"   # a new worker's .pi/ differing from yours, or a source update changing .piton/ or .pi/
+update_protected_files = "ask"   # ask, allow, or deny: a new worker's .pi/ differing from yours, or a source update
+                                 # changing .piton/ or .pi/, whoever started it
 ```
 
-`create_by_agent` and `delete_by_agent` apply only to an agent's requests: `piton worker` and the Neovim plugin are
-you. Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
+Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
 committed `"allow"` counts only once you trust the repository.
 
 Creating a worker copies your checkout as it is, on any branch and with uncommitted work, and never changes it. In the
@@ -107,7 +107,7 @@ the rest, with your hooks, still runs in the sandbox, so a hook can't change any
 nothing is created (when deleting, you can delete without updating the source). The Neovim plugin and a session's
 question ask; `piton worker` refuses (`protected_files_update`) and prints the flag that answers it
 (`--approve-protected-files <sha>`, or `--skip-source-update` when deleting). To answer once for all of them, set
-`protected_files_update` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
+`update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves the source as it is when deleting one.
 
 Operations on one source run one at a time, whoever asks: a second create or delete there waits for the first.
@@ -135,22 +135,22 @@ for tests). Inside a session, `piton` uses the session's (it asks the daemon). E
 
 - **`config.host.toml`** (and `config.host.local.toml`, not committed): how the daemon runs on this host and this
   host's preferences. Only this file can stop the daemon from starting; a typo in it does.
-- **`config.client.toml`:** the apps' preferences, grouped (`[appearance]`, `[layout]`, `[session]`, and `[keyboard]` for the keymap), each for every device or per
+- **`config.client.toml`:** the apps' preferences, grouped (`[appearance]`, `[workspace]`, and `[keyboard]` for the keymap), each for every device or per
   device (below); the host serves each client the values for its device.
 - **`config.toml`** (and `config.local.toml`): the defaults every project inherits, the chain's farthest level. The
   daemon reads `[sessions.defaults]` and `[models.profiles]` when starting a session, and `[sandbox]` and `[workers]` for launches.
 
 Unknown keys are refused. The daemon watches the files: a change applies to the next session at once, and the apps
-show `log`, `[env]`, and `[integrations]` changes as waiting for a restart (`piton service install`). An invalid edit keeps
-that file's last good values and the apps say why. The apps change the keys below (`socket` shown read-only), keeping
+show `logging.file`, `daemon.login_shell`, and `[integrations]` changes as waiting for a restart (`piton service install`). An invalid edit keeps
+that file's last good values and the apps say why. The apps change the keys below (not `[development]` or `pi.package`), keeping
 your comments and order, writing through a symlink into a dotfiles repository, and moving a key to the `.local` file
 when you check Local. A list they write goes one item per line once it has two items, and its items keep their
 comments. The whole layout, including repository and parent-folder levels and where each key may be set,
 is in "Configuration and state" in [design.md](design.md); `piton config check` validates a workspace's configuration
-(`[tracker]` and `[forge]` included) and the host and client files, naming each error's line and key, lists the files
+(`[workflows.tracker]` and `[workflows.forge]` included) and the host and client files, naming each error's line and key, lists the files
 it reads, and warns about a path under another user's home or a secret in a file Git tracks; `piton config set KEY
 VALUE [--global | --scope host|client] [--local]` changes one key the same way the apps do; `piton config validate
-TABLE VALUE` checks one table's JSON value (`piton config validate forge '{"provider": "none"}'`) without a file.
+TABLE VALUE` checks one table's JSON value (`piton config validate workflows.forge '{"provider": "none"}'`) without a file.
 
 An MCP server's `"auth": { "provider": "<name>" }` sends that provider's stored credential to the server's URL.
 Set it only in `~/.config/piton/mcp.json` or `~/.config/piton/mcp.local.json`. Piton rejects it in parent-folder
@@ -159,42 +159,47 @@ and repository MCP files, including their `.local` variants.
 `config.host.toml`:
 
 ```toml
-socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
-                                            # closes the socket's folder, and the Mac app uses this default)
-log = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
-roots = []                # where the apps may browse and start sessions; none until you list some,
+[projects]
+folders = []              # where the apps may browse and start sessions; none until you list some,
                           # e.g. ["~/Projects"]; piton attach and the CLI aren't limited
 favorites = []            # projects the apps' new-session picker offers first, e.g. ["~/Projects/app"];
                           # the picker's ⌘K adds and removes them here. The apps list both by name, not in this order
-approval_timeout = "10m"  # an approval (a blocked command, a held connection, a protected write, delete, or
-                          # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
-                          # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
+
+[daemon]
 keep_awake = true         # hold the Mac awake while sessions are live; toggled from the apps
                           # (put it in config.host.local.toml to keep toggles out of a dotfiles diff)
+login_shell = true        # base environment from `$SHELL -l`; the integrations' commands are found through its PATH
+
+[logging]
+default_level = "info"    # host logging level ("info" or "debug"); `piton logging` and the Mac app switch it
+                          # until it expires or the daemon restarts
+file = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
+
+[approvals]
+timeout = "10m"           # an approval (a blocked command, a held connection, a protected write, delete, or
+                          # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
+                          # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
 [pi]
 command = ["pi"]
 args = []                 # added after `--mode rpc`
 # package = "~/Projects/piton/pi"  # the pi package; unset: the copy bundled with Piton (below)
 
-[env]
-login_shell = true        # base environment from `$SHELL -l`
-
-[stop]
+[pi.stop]
 terminate_after = "15s"   # after closing stdin, before SIGTERM
 kill_after = "3s"         # after SIGTERM, before SIGKILL
 
-[zones.window]            # the Context widget's window bar, in percent: yellow from warning, red from danger
+[workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
+built_in = true           # pick from Piton's own too; false: only from yours
+custom = []               # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]
+
+[workspace.widgets.context.zones]  # the Context widget's bar, in percent: yellow from warning, red from danger
 warning = 80              # defaults tuned for 1M-token windows (pi compacts at about 98%)
 danger = 90
 
-[zones.limits]            # the 5-hour and weekly limits bars
+[workspace.widgets.limits.zones]   # the 5-hour and weekly limits bars
 warning = 70
 danger = 90
-
-[verbs]                   # a run's verbs, picked at random per run (below)
-use_defaults = true       # your pairs are added to the defaults; false: they replace them
-pairs = []                # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]
 
 [integrations.mise]       # `mise env -C <workspace>` for every launch, trust for workers
 enabled = true            # unset: used when installed, off otherwise
@@ -211,16 +216,16 @@ port = 7357
 heartbeat = "10s"         # ping each app this often; drop it after three unanswered pings
 retry = "10s"             # while Tailscale isn't up, try again this often
 
-[debugging]
-log_level = "info"        # host logging level ("info" or "debug"); `piton logging` and the Mac app switch it
-                          # until it expires or the daemon restarts
-session_analysis = true   # development installs only (development.md)
+[mcp_server]              # Piton's MCP server outside a Piton session (below)
+allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
 
-[mcp]                     # Piton's MCP server outside a Piton session (below)
-writes = "deny"           # "allow": it may change settings that don't decide what an agent may do
+[development]
+socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
+                                            # closes the socket's folder, and the Mac app uses this default)
+session_analysis = true   # development installs only (development.md)
 ```
 
-**Run verbs** (`[verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
+**Run verbs** (`[workspace.runs.verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
 While the run works, the conversation shows the active verb with a spinner ("Cooking spaghetti…"); when it ends, a line
 with the done verb and how long it took ("Cooked in 1m 3s"; "8h 27m", never "507m 8s"), or "Aborted" or "Failed". Every
 run gets its line: one under a second reads in milliseconds ("Cooked in 450ms"), and one with no time to measure "in no
@@ -228,12 +233,12 @@ time". The defaults are pi.nvim's (at `17684b4`) without "Opening
 kournikova.jpg" and "Agently replacing you": rm -rf'ing /, Cooking spaghetti, Burning tokens, Shaving yaks, Racking up debt, Mining bitcoins,
 Stacking overflow, Deploying on Friday (picked only on Fridays, this Mac's time), Jiggling wiggling, Rewriting in Rust,
 Git blaming, Tail-recursing, Making no mistakes, Making your codebase great again, Dangerously skipping permissions.
-With no pairs at all (`use_defaults = false` and none of your own), a run is "Working" and
+With no pairs at all (`built_in = false` and none of your own), a run is "Working" and
 "Completed". A change applies to the next run. The lines exist only for runs the daemon saw: pi doesn't record runs, so a
 conversation opened after pi or the daemon restarted has none for its earlier runs.
 
 Durations are a whole number and one unit: `ms`, `s`, `m`, or `h` (`"500ms"`, `"10s"`, `"10m"`, `"1h"`). Only
-`approval_timeout` also takes `"never"`; zero isn't a duration.
+`approvals.timeout` also takes `"never"`; zero isn't a duration.
 
 `config.client.toml`:
 
@@ -251,15 +256,15 @@ dark_palette = { default = "night", ipad = "midnight" }  # unset: the theme's de
 "font.body.size" = 15
 [appearance.overrides.neon.palettes.night]    # one theme's palette: colors
 "color.accent.fg" = "#7AE7FF"
-# Settings > Theme lists every token of the theme in use by readable name, and a change writes these overrides.
+# Settings > Appearance lists every token of the theme in use by readable name, and a change writes these overrides.
 
-[layout]
-column_max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get;
-                                                 # unset: 860
-session_cards = { default = "normal", iphone = "compact" }  # normal, compact: how much a session list card shows;
-                                                         # unset: normal
+[workspace.session_list]
+cards = { default = "normal", iphone = "compact" }  # normal, compact: how much a session list card shows; unset: normal
 
-[session.widgets]         # the session's widgets, in order: a name, or a table with its name and options;
+[workspace.conversation]
+max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get; unset: 860
+
+[workspace.widgets.shown] # the session's widgets, in order: a name, or a table with its name and options;
                           # unset: all five, none extended
 default = [{ name = "work", extended = true }, "diff", "context", "limits", "environment"]
 mac     = [{ name = "work", extended = true }, { name = "diff", extended = true }, "context", "limits", "environment"]
@@ -293,7 +298,7 @@ bindings = {
 }
 ```
 
-`[session] widgets` lists the session's widgets (`work`, `diff`, `context`, `limits`, `environment`) in display order.
+`[workspace.widgets] shown` lists the session's widgets (`work`, `diff`, `context`, `limits`, `environment`) in display order.
 Each entry is a widget's name, or a table with its `name` and options: `extended = true` starts it extended (every
 widget but `limits`, which has one form). Per device only at the setting level: a device's list says which widgets it
 shows, in what order, and each one's options. An unknown or repeated name, or an option the widget doesn't take, fails
@@ -326,9 +331,9 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (an app's or project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating),
-  `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_parent_chat` (no key: the chat of
+  `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘J: the Assistant, floating),
+  `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
   `switch_session` (⌘T), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
@@ -392,9 +397,9 @@ A client setting is one value for every device, or a table of device sections: `
 `mobile` (iPhone and iPad), `iphone`, `ipad`. The most specific section that applies wins: a Mac reads `mac`, then
 `default`; an iPhone `iphone`, then `mobile`, then `default`; an iPad likewise with `ipad`. With no section for a
 device, the app's default applies. Unset, the fonts are the theme's. A font override may also be a list of families
-in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. The file
+in order of preference, as in a theme; Settings > Appearance shows its first and writes one family when you pick. The file
 keeps only the family's name: each device has its own copy of the font (installed on the Mac, imported on iPhone and
-iPad), and Settings > Theme says when this device lacks it. Settings > Theme also sets the text size
+iPad), and Settings > Appearance says when this device lacks it. Settings > Appearance also sets the text size
 (`"font.body.size"`, 10 to 24 pt), which most sizes and spacing follow. Each row's scope icon moves its value to
 another device section; choosing a section also removes the narrower sections that would hide it on that device.
 
@@ -466,7 +471,7 @@ is reported in Settings and the apps keep the last good theme.
 The daemon also checks the resolved palettes' contrast (`theme/contrast.rs`): text 4.5:1 on every surface (WCAG), the
 accent 3:1, status colors 3:1 (their color is shared by text, icons, and borders), text on a fill 4.5:1, a field's
 resting outline 1.75:1 and its focus ring 3:1. The built-in palettes keep every pair (a test); a theme of yours that
-doesn't gets a warning in Settings > Theme, naming each pair, and is used anyway.
+doesn't gets a warning in Settings > Appearance, naming each pair, and is used anyway.
 
 A pi gets `PITON_AGENT_SOCKET`, `PITON_AGENT_TOKEN`, and `PITON_BIN` after the workspace's mise environment. What
 else a session needs to know (its runtime, kept grants, protected files, global tier, workspace) `piton` and the pi
@@ -513,17 +518,17 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   enabled = false           # no workflow commands, skills, tools, rule, or Project Policies
   ```
 
-  It doesn't depend on `[tracker]` or `[forge]`: with workflows on and neither set, `/project-setup` is how a project
+  It doesn't depend on `[workflows.tracker]` or `[workflows.forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
   `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
-  the workflow tools until it restarts. The app's chat never loads them.
+  the workflow tools until it restarts. The Assistant never loads them.
 - **Project Policies:** `POLICIES.md` in any `.piton/` level, and `POLICIES.local.md` beside it for your own, never
   committed; every one is combined, farthest first.
 
 ### Tracker issues in the apps
 
-With workflows on and a `[tracker]`, the apps' creation route lists the project's open issues (and Linear Projects)
+With workflows on and a `[workflows.tracker]`, the apps' creation route lists the project's open issues (and Linear Projects)
 that none of its workers is for yet, in two tabs (by Priority, and most recent) and a search, read by the daemon with
 the credential your sessions use there: the variable the tracker's MCP server names in its
 `Authorization: Bearer ${VAR}` header.
@@ -685,41 +690,41 @@ settings, `models.json`, packages, or extensions change: a first title takes abo
 ### Chats
 
 Chats are standing conversations the daemon keeps: one for the app, one per project, and one per Epic or parent
-Task (see "Chats" in [design.md](design.md)). The app's chat runs sandboxed in Piton's own folder,
+Task (see "Chats" in [design.md](design.md)). The Assistant runs sandboxed in Piton's own folder,
 `$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
-conversation. The apps' sidebar lists the app's chat first, every favorite project with its chat (even with nothing
+conversation. The apps' sidebar lists the Assistant first, every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
 for New Session that Piton has never worked in opens its chat first.
 
-`[chats]` sets how each kind runs, per key, nearest file first; the app's chat reads the global `config.toml`, the
+`[chats]` sets how each kind runs, per key, nearest file first; the Assistant reads the global `config.toml`, the
 others their project's chain. Settings › Chats edits the global files. The values below are the defaults:
 
 ```toml
-[chats.app]       # and [chats.project]: the same keys
+[chats.assistant]       # and [chats.project]: the same keys
 idle_gap = "30m"         # a prompt after this gap starts a new session first
-token_budget = "window"  # or a number of tokens: past it a settled session starts a new one, and a long run's
+context_budget = "window"  # or a number of tokens: past it a settled session starts a new one, and a long run's
                          # earlier steps are summarized; "window" leaves it to pi's compaction near the model's window
-carry_over = { exchanges = 2, max_chars = 2000 }
-stamps = true
-history_search = { enabled = true, hits = 5, max_chars = 400 }
+carry_over = { exchanges = 2, message_length = 2000 }
+timestamps = true
+history_search = { enabled = true, results = 5, result_length = 400 }
 memory = { budget = 1500, write_mode = "save-explicit" }   # autonomous | save-explicit | always-ask | manual
 
-[chats.parent]    # one session with pi's own compaction: no rotation, carry-over, or history keys
-stamps = true
+[chats.workstream]    # one session with pi's own compaction: no rotation, carry-over, or history keys
+timestamps = true
 memory = { budget = 1500, write_mode = "save-explicit" }
 ```
 
-An app or project chat starts a new pi session after the idle gap, past a token budget in tokens, or when you clear
+The Assistant's or a project's chat starts a new pi session after the idle gap, past a context budget in tokens, or when you clear
 its context; with `"window"`, a long discussion keeps its conversation, and pi compacts it near the model's window; the sessions before stay searchable for the chat's agent. Each chat's essential memory is a small file in
 the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
-budget it still loads, with a warning, and the agent can only shrink it. Carry-over, stamps, and the write mode are
+budget it still loads, with a warning, and the agent can only shrink it. Carry-over, timestamps, and the write mode are
 the chat extension's to apply.
 
 #### What each chat's agent does
 
-- **The app's chat** helps with Piton: how it works and how to configure it, from Piton's MCP server (below) and its
+- **The Assistant** helps with Piton: how it works and how to configure it, from Piton's MCP server (below) and its
   docs. It loads no workflows and touches no repository; it explains the workflows when you ask.
 - **A project's chat** is the project's agent: it discusses what to build and whether it's worth it, files the work,
   and starts sessions for it, fire and forget: it doesn't follow or manage them. The sessions implement, not the
@@ -755,7 +760,7 @@ start sessions you ask them for: "file this bug and start a worker for it", "sta
 tracker item, or a prompt) and the settings you mentioned (a model profile or model, thinking, gates); the rest is
 the project's default, and Piton decides the worker (the item's own when it has one), the first prompt, and the base
 branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
-under their Epic, in the project's default runtime: the agent can't choose the host. The app's chat has no project
+under their Epic, in the project's default runtime: the agent can't choose the host. The Assistant has no project
 and starts nothing. Only an Epic's or parent Task's chat follows what it starts; the project's chat and sessions
 start work and forget it: what they start has no parent to report to (it can still write to them, below).
 
@@ -764,7 +769,9 @@ start work and forget it: what they start has no parent to report to (it can sti
 max_working = 8         # sessions working at once before an agent's start is refused
 
 [sessions.permissions]
-start_by_agent = "ask"   # ask (the default), allow, or deny; the nearest file wins
+# ask (the default), allow, or deny; the nearest file that sets one wins
+start_session = "ask"    # an agent starting a session you asked for
+delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work asks you even when allowed
 ```
 
 On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until
@@ -1152,7 +1159,7 @@ gets a gate: a proxy on 127.0.0.1 that the sandbox's processes reach through the
 5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Allow in
    this project** or **everywhere** (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
    project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Not now** (refused this
-   time). There's no Deny: a host you never want is a `"deny"` you write. No answer within `approval_timeout`
+   time). There's no Deny: a host you never want is a `"deny"` you write. No answer within `approvals.timeout`
    refuses it.
 
 A refused connection gets `403` with the reason, which curl and most clients print, and a failed bash call lists it
@@ -1381,7 +1388,7 @@ Once** (**Run Once on Host**), **For This Session**, and **Deny**, and the patte
 first option, **Choose an answer below**, decides nothing and shows the question again, so Enter alone never answers;
 its last option switches to the other runtime and asks again.
 
-No answer within `approval_timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
+No answer within `approvals.timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
 `osascript` is never offered, and neither is `open` of a file or app the sandbox could have written, as a path or a
 `file:` URL. `open` of a web link says it opens in the browser; another URL scheme names the app macOS hands it to,
 and is refused when no app handles it or the app is one the sandbox could have written. A blocked Mach service of a
@@ -1634,11 +1641,11 @@ them on demand: nothing goes into a system prompt.
 - **Inside a Piton session:** `set` asks the daemon over the session's channel (`config_set`). The daemon makes the
   file's new text itself and shows it in the usual protected-file review, so you approve or reject the diff in any
   client. `repository` is the session's own project; naming another is refused. While you decide, the server sends progress notifications, so the client doesn't time out. An approval
-  waits as long as `approval_timeout` allows. If the call ends first, the review closes and nothing is written.
-- **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets `[mcp] writes =
-  "allow"`. Even then, `set` changes only `[chats]`, `[branches]`, `[workflows]`, `[rules]`, `[web_search]`, and the
-  client file. It refuses `[sandbox]`, `[tools]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[tracker]`,
-  `[forge]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
+  waits as long as `approvals.timeout` allows. If the call ends first, the review closes and nothing is written.
+- **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
+  `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
+  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
+  `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 
 The server only reads and changes configuration. It can't start sessions or workers. Outside a session it never
@@ -1647,7 +1654,7 @@ contacts the daemon.
 ## Logging
 
 `piton logging status`, `piton logging debug [--until-disabled]`, and `piton logging info` switch host logging through
-the daemon without restarting sessions, until the switch expires or the daemon restarts. `[debugging] log_level` in
+the daemon without restarting sessions, until the switch expires or the daemon restarts. `[logging] default_level` in
 `config.host.toml` is the default; debug expires after one hour unless kept on. The independent phone collector is installed with
 `mise run logs:install` (host only) and removed with `piton logging uninstall`. App settings, collection, paths, and limits: [logging.md](logging.md).
 

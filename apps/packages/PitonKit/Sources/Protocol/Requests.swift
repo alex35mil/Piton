@@ -11,7 +11,7 @@ public enum Request: Sendable, Hashable {
     /// Changes one setting of `scope`; `value: .null` returns it to the default (for a client setting, removes the
     /// section). `target` is a file for host and project settings, a device section for client ones.
     case settingsSet(scope: SettingScope, key: String, value: JSON, target: SettingTarget)
-    /// Changes one entry of a per-entry setting (a map, the presets, `workers.skip`), in the file `file` names only.
+    /// Changes one entry of a per-entry setting (a map, the presets, `workers.clone.skipped_paths`), in the file `file` names only.
     case settingsEntry(
         scope: SettingScope, key: String, entry: String, file: SettingPlacement, change: SettingEntryChange)
     /// Changes bindings in the client file's keymap blocks, in one write: each edit to the last block with its context
@@ -111,7 +111,7 @@ public enum Request: Sendable, Hashable {
     case chatSend(ChatID, messageID: String, text: String, mode: SendMode, draft: String?)
     /// Stops a chat's session; the next message resumes it.
     case chatStop(ChatID)
-    /// Clear Context: an app's or project's chat starts a new session now.
+    /// Clear Context: the Assistant's or a project's chat starts a new session now.
     case chatClear(ChatID)
     /// Which workflow gates wait for the user in a chat, kept until changed.
     case chatSetGates(ChatID, Gates)

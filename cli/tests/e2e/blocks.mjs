@@ -15,6 +15,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
+import { pitonArgs } from "./config.mjs";
 import { attach, away, piton, runSuite, setup, sleep } from "./sandboxed.mjs";
 
 // The block question's title in either runtime.
@@ -99,7 +100,7 @@ const tests = {
         const target = join(ctx.ws, ".pi", "host-wrote");
         // Only a host run writes a protected file, and only a host run can start a sandbox (they don't nest). The helper
         // applies the policy in its environment: the one a launch in this workspace gets.
-        const policy = `${piton} sandbox show | node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0)).policy))'`;
+        const policy = `${[piton, ...pitonArgs(ctx.dir, ["sandbox", "show"])].join(" ")} | node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0)).policy))'`;
         const command =
             `mkdir -p .pi && touch ${target} && ` +
             `PITON_SANDBOX_POLICY="$(${policy})" ${piton} sandbox-exec -- /usr/bin/true && echo nested-ok`;

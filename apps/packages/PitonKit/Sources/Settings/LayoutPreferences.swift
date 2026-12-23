@@ -1,6 +1,6 @@
 import Foundation
 
-/// How the session list draws a session (`[layout] session_cards`).
+/// How the session list draws a session (`[workspace.session_list] cards`).
 public enum SessionCards: String, Sendable, CaseIterable {
     /// Where it runs and its state, the title, then its item, draft, mode, clients, and last activity.
     case normal
@@ -8,15 +8,15 @@ public enum SessionCards: String, Sendable, CaseIterable {
     case compact
 }
 
-/// The host's `[layout]` values for this device (`config.client.toml`), and this device's copy of them for starting
+/// The host's `[workspace]` values for this device (`config.client.toml`), and this device's copy of them for starting
 /// offline. The host checks every value; an unset one is the app's default.
 public struct LayoutPreferences {
     let defaults: UserDefaults
 
     /// The client setting's key: the conversation column's maximum width, in points.
-    public static let columnMaxWidthKey = "layout.column_max_width"
+    public static let columnMaxWidthKey = "workspace.conversation.max_width"
     /// The client setting's key: the session list's card density.
-    public static let sessionCardsKey = "layout.session_cards"
+    public static let sessionCardsKey = "workspace.session_list.cards"
     /// Where this device keeps the host's last values.
     static let cacheKey = "layout.shared.column_max_width"
     static let cardsCacheKey = "layout.shared.session_cards"

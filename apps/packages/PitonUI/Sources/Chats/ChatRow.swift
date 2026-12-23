@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// A chat in the session list: one compact single-line tile with the name the daemon gives it ("Piton", "kiddo's
+/// A chat in the session list: one compact single-line tile with the name the daemon gives it ("Assistant", "kiddo's
 /// agent", a parent's title), the app's or a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, the status dot while
 /// its session runs, and when it last moved. A chat that never ran shows neither. Only the title gives way when the row
 /// is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
@@ -46,7 +46,7 @@ struct ChatRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// The app's chat stands out a little: it heads the whole list.
+    /// The Assistant stands out a little: it heads the whole list.
     private var weight: Font.Weight {
         switch chat.scope {
         case .app: .semibold

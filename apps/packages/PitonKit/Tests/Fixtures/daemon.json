@@ -18,7 +18,7 @@
     },
     "settings": [
       {
-        "key": "keep_awake",
+        "key": "daemon.keep_awake",
         "scope": "host",
         "value": true,
         "location": {
@@ -31,16 +31,15 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
-          "section": "sessions",
-          "subsection": "Projects",
+          "section": "general",
+          "subsection": "Daemon",
           "advanced": false
         },
-        "title": "Folders"
+        "title": "Keep Mac Awake"
       },
       {
-        "key": "roots",
+        "key": "projects.folders",
         "scope": "host",
         "value": [
           "~/Projects"
@@ -55,7 +54,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -84,7 +82,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -93,7 +90,7 @@
         "title": "Folders"
       },
       {
-        "key": "debugging.log_level",
+        "key": "logging.default_level",
         "scope": "host",
         "value": "info",
         "location": {
@@ -115,7 +112,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -124,7 +120,7 @@
         "title": "Folders"
       },
       {
-        "key": "approval_timeout",
+        "key": "approvals.timeout",
         "scope": "host",
         "value": "never",
         "location": {
@@ -138,7 +134,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -147,7 +142,7 @@
         "title": "Folders"
       },
       {
-        "key": "stop.kill_after",
+        "key": "pi.stop.kill_after",
         "scope": "host",
         "value": "3s",
         "location": {
@@ -161,7 +156,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -170,7 +164,7 @@
         "title": "Folders"
       },
       {
-        "key": "chats.app.token_budget",
+        "key": "chats.assistant.context_budget",
         "scope": "project",
         "value": "window",
         "location": {
@@ -193,7 +187,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -202,9 +195,9 @@
         "title": "Folders"
       },
       {
-        "key": "socket",
+        "key": "logging.file",
         "scope": "host",
-        "value": "/Users/me/.local/state/piton/piton.sock",
+        "value": "/Users/me/.local/state/piton/logs/daemon/current.log",
         "location": {
           "kind": "file",
           "placement": null
@@ -216,7 +209,6 @@
           "kind": "restart",
           "pending": false
         },
-        "editable": false,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -242,7 +234,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -265,7 +256,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -290,7 +280,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -299,7 +288,7 @@
         "title": "Folders"
       },
       {
-        "key": "workers.skip",
+        "key": "workers.clone.skipped_paths",
         "scope": "project",
         "value": [
           ".build"
@@ -323,7 +312,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -379,7 +367,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -487,7 +474,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Projects",
@@ -519,7 +505,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Defaults",
@@ -564,7 +549,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "sessions",
           "subsection": "Model Profiles",
@@ -587,10 +571,9 @@
           "kind": "restart",
           "pending": false
         },
-        "editable": true,
         "place": {
           "section": "connection",
-          "subsection": "Remote Access",
+          "subsection": "Tailscale",
           "advanced": false
         },
         "title": "Tailscale",
@@ -615,16 +598,38 @@
           "kind": "restart",
           "pending": true
         },
-        "editable": true,
         "place": {
           "section": "connection",
-          "subsection": "Remote Access",
+          "subsection": "Tailscale",
           "advanced": true
         },
         "title": "Port"
       },
       {
-        "key": "layout.session_cards",
+        "key": "daemon.login_shell",
+        "scope": "host",
+        "value": true,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "bool"
+        },
+        "applies": {
+          "kind": "restart",
+          "pending": false
+        },
+        "place": {
+          "section": "general",
+          "subsection": "Daemon",
+          "advanced": false
+        },
+        "title": "Login Shell",
+        "description": "Sessions start with your login shell's environment ($SHELL -l)"
+      },
+      {
+        "key": "workspace.session_list.cards",
         "scope": "client",
         "value": "normal",
         "location": {
@@ -648,7 +653,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Session List",
@@ -658,7 +662,7 @@
         "description": "How much a session list card shows"
       },
       {
-        "key": "layout.column_max_width",
+        "key": "workspace.conversation.max_width",
         "scope": "client",
         "value": 860,
         "location": {
@@ -676,17 +680,16 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Conversation",
           "advanced": false
         },
-        "title": "Column Width",
+        "title": "Max Width",
         "description": "The widest the conversation and prompt box get"
       },
       {
-        "key": "verbs.use_defaults",
+        "key": "workspace.runs.verbs.built_in",
         "scope": "host",
         "value": true,
         "location": {
@@ -699,7 +702,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Run Verbs",
@@ -709,7 +711,7 @@
         "description": "Pick from Piton's own verbs too; off, only from yours"
       },
       {
-        "key": "verbs.pairs",
+        "key": "workspace.runs.verbs.custom",
         "scope": "host",
         "value": [
           [
@@ -735,7 +737,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Run Verbs",
@@ -745,7 +746,7 @@
         "description": "Each pair is what a run shows while it works, then once it's done"
       },
       {
-        "key": "session.widgets",
+        "key": "workspace.widgets.shown",
         "scope": "client",
         "value": [
           "limits",
@@ -802,17 +803,16 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
-          "subsection": "Session Widgets",
+          "subsection": "Widgets",
           "advanced": false
         },
-        "title": "Widgets",
+        "title": "Shown",
         "description": "What a session's view shows, in this order"
       },
       {
-        "key": "zones.window.warning",
+        "key": "workspace.widgets.context.zones.warning",
         "scope": "host",
         "value": 75,
         "location": {
@@ -829,7 +829,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Context Zones",
@@ -839,7 +838,7 @@
         "description": "The Context widget's bar turns yellow from this percent"
       },
       {
-        "key": "zones.window.danger",
+        "key": "workspace.widgets.context.zones.danger",
         "scope": "host",
         "value": 90,
         "location": {
@@ -856,7 +855,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Context Zones",
@@ -866,7 +864,7 @@
         "description": "The Context widget's bar turns red from this percent"
       },
       {
-        "key": "zones.limits.warning",
+        "key": "workspace.widgets.limits.zones.warning",
         "scope": "host",
         "value": 70,
         "location": {
@@ -883,7 +881,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Limits Zones",
@@ -893,7 +890,7 @@
         "description": "The 5-hour and weekly limits bars turn yellow from this percent"
       },
       {
-        "key": "zones.limits.danger",
+        "key": "workspace.widgets.limits.zones.danger",
         "scope": "host",
         "value": 90,
         "location": {
@@ -910,7 +907,6 @@
         "applies": {
           "kind": "live"
         },
-        "editable": true,
         "place": {
           "section": "workspace",
           "subsection": "Limits Zones",
@@ -918,6 +914,89 @@
         },
         "title": "Danger",
         "description": "The 5-hour and weekly limits bars turn red from this percent"
+      },
+      {
+        "key": "workflows.enabled",
+        "scope": "project",
+        "value": true,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "bool"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "workflows",
+          "subsection": "Workflows",
+          "advanced": false
+        },
+        "title": "Workflows",
+        "description": "The Epic and Task workflows, in projects that don't set it themselves"
+      },
+      {
+        "key": "workflows.branches.format",
+        "scope": "project",
+        "value": null,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "choice",
+          "options": [
+            {
+              "name": "identifier-title",
+              "title": "Identifier and Title",
+              "description": "12-fix-login"
+            },
+            {
+              "name": "username/identifier-title",
+              "title": "Username, Identifier, and Title",
+              "description": "alex/12-fix-login"
+            },
+            {
+              "name": "tracker",
+              "title": "Tracker's Name",
+              "description": "Linear's own branch name for the issue"
+            }
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "workflows",
+          "subsection": "Branches",
+          "advanced": false
+        },
+        "title": "Format",
+        "description": "How workflows name a Task's or an Epic's branch"
+      },
+      {
+        "key": "workflows.branches.username",
+        "scope": "project",
+        "value": null,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "text"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "workflows",
+          "subsection": "Branches",
+          "advanced": false
+        },
+        "title": "Username",
+        "description": "The prefix in the format with a username"
       }
     ],
     "settings_sections": [
@@ -928,8 +1007,8 @@
         "title": "General",
         "subsections": [
           {
-            "title": "Power",
-            "caption": "config.host.toml › keep_awake"
+            "title": "Daemon",
+            "caption": "config.host.toml › [daemon]"
           }
         ]
       },
@@ -940,19 +1019,19 @@
         "title": "Connection",
         "subsections": [
           {
-            "title": "Remote Access",
+            "title": "Tailscale",
             "caption": "config.host.toml › [integrations.tailscale]"
           }
         ]
       },
       {
-        "section": "theme",
+        "section": "appearance",
         "group": "app",
         "group_title": "App",
-        "title": "Theme",
+        "title": "Appearance",
         "subsections": [
           {
-            "title": "Appearance",
+            "title": "Theme",
             "caption": "config.client.toml › [appearance]"
           },
           {
@@ -973,27 +1052,27 @@
         "subsections": [
           {
             "title": "Session List",
-            "caption": "config.client.toml › [layout]"
+            "caption": "config.client.toml › [workspace.session_list]"
           },
           {
             "title": "Conversation",
-            "caption": "config.client.toml › [layout]"
+            "caption": "config.client.toml › [workspace.conversation]"
           },
           {
             "title": "Run Verbs",
-            "caption": "config.host.toml › [verbs]"
+            "caption": "config.host.toml › [workspace.runs.verbs]"
           },
           {
-            "title": "Session Widgets",
-            "caption": "config.client.toml › [session]"
+            "title": "Widgets",
+            "caption": "config.client.toml › [workspace.widgets]"
           },
           {
             "title": "Context Zones",
-            "caption": "config.host.toml › [zones.window]"
+            "caption": "config.host.toml › [workspace.widgets.context.zones]"
           },
           {
             "title": "Limits Zones",
-            "caption": "config.host.toml › [zones.limits]"
+            "caption": "config.host.toml › [workspace.widgets.limits.zones]"
           }
         ]
       },
@@ -1020,14 +1099,14 @@
           },
           {
             "title": "Projects",
-            "caption": "config.host.toml › roots, favorites"
+            "caption": "config.host.toml › [projects]"
           },
           {
             "title": "Approvals",
-            "caption": "config.host.toml › approval_timeout"
+            "caption": "config.host.toml › [approvals]"
           },
           {
-            "title": "Agent Requests",
+            "title": "Permissions",
             "caption": "config.toml › [sessions]"
           },
           {
@@ -1043,16 +1122,32 @@
         "title": "Chats",
         "subsections": [
           {
-            "title": "App Chat",
-            "caption": "config.toml › [chats.app]"
+            "title": "Assistant",
+            "caption": "config.toml › [chats.assistant]"
           },
           {
             "title": "Project Chats",
             "caption": "config.toml › [chats.project]"
           },
           {
-            "title": "Epic Chats",
-            "caption": "config.toml › [chats.parent]"
+            "title": "Workstream Chats",
+            "caption": "config.toml › [chats.workstream]"
+          }
+        ]
+      },
+      {
+        "section": "workflows",
+        "group": "agents",
+        "group_title": "Agents",
+        "title": "Workflows",
+        "subsections": [
+          {
+            "title": "Workflows",
+            "caption": "config.toml › [workflows]"
+          },
+          {
+            "title": "Branches",
+            "caption": "config.toml › [workflows.branches]"
           }
         ]
       },
@@ -1087,12 +1182,12 @@
         "title": "Workers",
         "subsections": [
           {
-            "title": "Agent Requests",
+            "title": "Permissions",
             "caption": "config.toml › [workers.permissions]"
           },
           {
-            "title": "Copying",
-            "caption": "config.toml › [workers]"
+            "title": "Worker Clone",
+            "caption": "config.toml › [workers.clone]"
           }
         ]
       },
@@ -1107,12 +1202,8 @@
             "caption": "config.host.toml › [pi]"
           },
           {
-            "title": "Environment",
-            "caption": "config.host.toml › [env]"
-          },
-          {
-            "title": "Stopping",
-            "caption": "config.host.toml › [stop]"
+            "title": "Stop",
+            "caption": "config.host.toml › [pi.stop]"
           }
         ]
       },
@@ -1132,7 +1223,7 @@
           },
           {
             "title": "MCP Server",
-            "caption": "config.host.toml › [mcp]"
+            "caption": "config.host.toml › [mcp_server]"
           }
         ]
       },
@@ -1144,7 +1235,7 @@
         "subsections": [
           {
             "title": "Host",
-            "caption": "config.host.toml › debugging.log_level, log, socket"
+            "caption": "config.host.toml › [logging]"
           }
         ]
       }
@@ -3622,9 +3713,8 @@
             "applies": {
               "kind": "live"
             },
-            "editable": true,
             "place": {
-              "section": "theme",
+              "section": "appearance",
               "subsection": "Spacing and Layout",
               "advanced": true
             },
@@ -3664,9 +3754,8 @@
             "applies": {
               "kind": "live"
             },
-            "editable": true,
             "place": {
-              "section": "theme",
+              "section": "appearance",
               "subsection": "Controls",
               "advanced": true
             },
@@ -3701,9 +3790,8 @@
             "applies": {
               "kind": "live"
             },
-            "editable": true,
             "place": {
-              "section": "theme",
+              "section": "appearance",
               "subsection": "Role Colors",
               "advanced": false
             },

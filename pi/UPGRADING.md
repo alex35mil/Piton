@@ -145,7 +145,7 @@ No `.piton/.local` migration is needed.
 The `kind` label group's `applies_to` is now fixed by the tracker, and `/project-setup` no longer asks about it. A `kind` group with any other `applies_to` fails validation, which stops every workflow command.
 
 - **GitHub:** `applies_to = ["epic", "deliverable"]`, with the `epic` value and the six Deliverable kinds. Epics and Tasks are both issues, so `Kind: Epic` tells them apart.
-- **Linear:** `applies_to = ["deliverable"]`, with only the six Deliverable kinds. An Epic is a Project, so a Kind label on it tells nothing apart. Remove `"epic"` from `applies_to` and delete `[tracker.labels.groups.kind.values.epic]`, then run `/project-setup` and choose to remove the old `Kind: Epic` Project label.
+- **Linear:** `applies_to = ["deliverable"]`, with only the six Deliverable kinds. An Epic is a Project, so a Kind label on it tells nothing apart. Remove `"epic"` from `applies_to` and delete `[workflows.tracker.labels.groups.kind.values.epic]`, then run `/project-setup` and choose to remove the old `Kind: Epic` Project label.
 
 Projects without a `kind` group are unaffected. No `.piton/.local` artifact migration is needed.
 
@@ -154,9 +154,9 @@ Projects without a `kind` group are unaffected. No `.piton/.local` artifact migr
 The package no longer reads configuration itself: it asks `piton config resolve` (the daemon sets `PITON_BIN`; outside Piton, `piton` must be on `PATH`). Earlier files (`.project/`, `.agents/*.json`, `.nono.json`, `.piton.toml`, `.piton/`'s separate JSON files, and Piton's files in pi's agent folder) are no longer read; move their settings into these tables by hand.
 
 - **Each folder** (a repository's `.piton/`, a parent folder's, and the global folder `$XDG_CONFIG_HOME/piton/`, default `~/.config/piton/`) has one `config.toml` and a `config.local.toml` that isn't committed. `mcp.json` and `policies.md` stay separate.
-- **The global folder also has** `config.host.toml` (with `config.host.local.toml`) for how the daemon runs, this host's preferences, and `[debugging]`, and `config.client.toml` for the apps' preferences.
+- **The global folder also has** `config.host.toml` (with `config.host.local.toml`) for how the daemon runs, this host's preferences, and `[development]`, and `config.client.toml` for the apps' preferences.
 - **Keys are snake_case:** `default_mode`, `mcp_server`, `owner_type`, `in_progress`, `self_review`, `api_key`. Label keys you chose, like `pi-workflows`, stay as written.
-- **Where keys may go:** `web_search.api_key` only in a `config.local.toml`; `branches.username` only in a project's `config.local.toml` (either file in the global folder); `[tracker]` and `[forge]` only in a project or parent folder.
+- **Where keys may go:** `tools.web_search.api_key` only in a `config.local.toml`; `workflows.branches.username` only in a project's `config.local.toml` (either file in the global folder); `[workflows.tracker]` and `[workflows.forge]` only in a project or parent folder.
 - **Removed:** `[permissions.keybindings]`. Use `/permissions-toggle-auto-accept`.
 - **Skill grants are off by default:** a skill's `allowed-tools` grants nothing unless `skill_grants = true` in `[permissions]` (or `[permissions.host]` / `[permissions.sandbox]`). Without it, allow the tools you want by name. Skills are no longer protected files.
 - **Removed:** `workflowProject` and `sessionAnalysis`. Workflow reports open a pre-filled GitHub issue for you to submit; a development install (the package running from a git checkout of Piton) files them in that checkout's tracker and runs session analysis.
@@ -206,7 +206,7 @@ No `.project` artifact migration is needed.
 
 ## Label groups
 
-Labels in `.project/integrations.json` are now label groups under `tracker.labels.groups`. Each label stores its name, color, and description. Kind is the group with the reserved key `kind`. A configuration in the old shape fails validation, which stops every workflow command until it's migrated.
+Labels in `.project/integrations.json` are now label groups under `workflows.tracker.labels.groups`. Each label stores its name, color, and description. Kind is the group with the reserved key `kind`. A configuration in the old shape fails validation, which stops every workflow command until it's migrated.
 
 **GitHub Kind labels.** Replace `tracker.labels.kind`:
 
@@ -241,7 +241,7 @@ with the `kind` group:
 - Copy each label's current color and description from the repository's label settings, so the next setup run proposes no changes.
 - Without Kind labels, leave `labels` out.
 
-**Linear Phase groups.** In `tracker.phase.issues` and `tracker.phase.projects`, `group` and each Phase value change from a name to a label definition. `"group": "Phase"` becomes `"group": { "name": "Phase", "color": "#…", "description": "…" }`, and the same applies to `planning`, `execution`, and `selfReview`. Use the existing names and the current colors and descriptions from Linear's label settings.
+**Linear Phase groups.** In `workflows.tracker.phase.issues` and `workflows.tracker.phase.projects`, `group` and each Phase value change from a name to a label definition. `"group": "Phase"` becomes `"group": { "name": "Phase", "color": "#…", "description": "…" }`, and the same applies to `planning`, `execution`, and `selfReview`. Use the existing names and the current colors and descriptions from Linear's label settings.
 
 After editing, run `/project-setup` once. It checks the configured labels against the tracker and lists every label outside the configuration, and you decide whether to keep or remove each one. Your answers are saved, so later runs ask only about labels added since.
 

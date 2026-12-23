@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// Settings > Theme: how the apps look, in the subsections the daemon places its settings in. Appearance (the theme, light
+/// Settings > Appearance: how the apps look, in the subsections the daemon places its settings in. Theme (the theme, light
 /// or dark, and the palette for each), Fonts (the text and code fonts and the text size, with a preview), Font Files
 /// (iPhone and iPad: fonts imported into the app), and Shape (the corners); then every other token of the theme in use as
 /// a row per area, each with a page of its own (`TokenAreas`). Every value is the host's (`config.client.toml`), written
@@ -12,7 +12,7 @@ struct ThemeSettings: View {
 
     var body: some View {
         if let daemon = store.daemon {
-            PitonPage(settingsTitle(.theme, store), lead: SettingsSection.theme.lead) {
+            PitonPage(settingsTitle(.appearance, store), lead: SettingsSection.appearance.lead) {
                 SettingsFileError(store: store)
                 ColorSettings(store: store, daemon: daemon)
                 FontSettings(store: store, daemon: daemon)
@@ -23,7 +23,7 @@ struct ThemeSettings: View {
                 TokenAreas(store: store, daemon: daemon)
             }
         } else {
-            NotConnectedPage(section: .theme, store: store)
+            NotConnectedPage(section: .appearance, store: store)
         }
     }
 }
@@ -55,7 +55,7 @@ struct ClientValues {
     }
 }
 
-/// Appearance: the theme, light or dark, and the theme's palette for each appearance. Changing the theme drops the palette
+/// Theme: the theme, light or dark, and the theme's palette for each appearance. Changing the theme drops the palette
 /// choices, which name the old theme's palettes; choosing the theme's default palette removes the choice.
 struct ColorSettings: View {
     let store: Store

@@ -116,10 +116,10 @@ function rotating(overrides: Partial<Extract<ChatSettings, { kind: "rotating" }>
     return {
         kind: "rotating",
         idle_gap: 1_800_000,
-        token_budget: { kind: "tokens", tokens: 30_000 },
-        carry_over: { exchanges: 2, max_chars: 2000 },
-        stamps: true,
-        history_search: { state: "on", hits: 5, max_chars: 400 },
+        context_budget: { kind: "tokens", tokens: 30_000 },
+        carry_over: { exchanges: 2, message_length: 2000 },
+        timestamps: true,
+        history_search: { state: "on", results: 5, result_length: 400 },
         memory: { budget: 100, write_mode: "save-explicit" },
         ...overrides,
     }
@@ -226,7 +226,7 @@ describe("chat extension in a chat's session", () => {
     })
 
     it("cuts a tool run past the budget at turn_end, and the run finishes", async () => {
-        const daemon = await chatDaemon(rotating({ token_budget: { kind: "tokens", tokens: 1 } }))
+        const daemon = await chatDaemon(rotating({ context_budget: { kind: "tokens", tokens: 1 } }))
         const h = await nativeSessionFixture({ extensions: [chat], tools: ["read"] })
         try {
             fs.writeFileSync(path.join(h.root, "a.txt"), "a")
