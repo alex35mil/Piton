@@ -185,6 +185,13 @@ export function slugify(value: string): string {
     return slug
 }
 
+/** A new entity's slug from `value`, without its own reference in front: `entityName` adds that. */
+export function entitySlug(reference: TrackerReference, value: string): string {
+    const slug = slugify(value)
+    const prefix = entityName(reference, "").toLowerCase()
+    return slug.startsWith(prefix) ? slug.slice(prefix.length) : slug
+}
+
 export function normalizePriority(value: string): Priority {
     const priority = value.trim()
     if (!PriorityValidator.check(priority)) {

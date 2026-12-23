@@ -21,7 +21,7 @@ import {
 } from "./workflow-phase-fixtures.ts"
 
 import { compile, parse, SchemaValidationError } from "../extensions/__lib/schema.ts"
-import { entityName, formatBranchName, readyBranch, slugify } from "../workflows/extensions/__lib/domain.ts"
+import { entityName, entitySlug, formatBranchName, readyBranch, slugify } from "../workflows/extensions/__lib/domain.ts"
 import {
     type EntityStatus,
     readEntityStatus,
@@ -272,6 +272,18 @@ describe("workflow domain", () => {
                 /\/count:/.test(error.message) &&
                 error.cause.some((cause) => cause.path === "/count"),
         )
+    })
+
+    it("leaves an entity's own reference out of its slug, since its name adds it", () => {
+        const github = { provider: "github", issueNumber: 12 } as const
+        assert.equal(entitySlug(github, "12-fix-login"), "fix-login")
+        assert.equal(entitySlug(github, "#12 Fix login"), "fix-login")
+        assert.equal(entitySlug({ provider: "linear", identifier: "ENG-7" }, "ENG-7 Fix login"), "fix-login")
+        const local = { provider: "local", createdAt: "2026-10-01T09:00:00Z" } as const
+        assert.equal(entitySlug(local, "20261001-fix-login"), "fix-login")
+        // Another number is part of the name, and so is its own when nothing follows it.
+        assert.equal(entitySlug(github, "128-bit-keys"), "128-bit-keys")
+        assert.equal(entitySlug(github, "12"), "12")
     })
 
     it("names entities and branches from the tracker reference", async () => {
