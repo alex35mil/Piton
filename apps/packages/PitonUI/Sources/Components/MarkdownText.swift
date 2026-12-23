@@ -108,50 +108,6 @@ struct MarkdownEmbeds: Equatable {
     }
 }
 
-/// A table too wide for its message: its rows in a text view that doesn't wrap, scrolling sideways.
-private struct WideTable: View {
-    let text: NSAttributedString
-    let style: MarkdownStyle
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            PitonTextView(source: TableText(text: text, style: style))
-        }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-    }
-}
-
-/// A wide table's rows, as `PitonTextView` text that doesn't wrap.
-struct TableText: TextSource {
-    let text: NSAttributedString
-    let style: MarkdownStyle
-
-    var wraps: Bool { false }
-    /// The outline's room above the first row (its pad, which TextKit drops on a text's first paragraph) and below the
-    /// last.
-    var vertical: CGFloat { style.space.xs }
-
-    static func == (a: TableText, b: TableText) -> Bool { a.text.isEqual(b.text) && a.style == b.style }
-
-    func pieces(width: CGFloat) -> [TextPiece] {
-        [TextPiece(key: ObjectIdentifier(text)) { [text] in text }]
-    }
-
-    /// The rows' height laid out unbounded, with the outline's room above and below.
-    @MainActor
-    static func height(_ text: NSAttributedString, style: MarkdownStyle) -> CGFloat {
-        let storage = NSTextContentStorage()
-        let manager = NSTextLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: 1_000_000, height: CGFloat.greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        manager.textContainer = container
-        storage.addTextLayoutManager(manager)
-        storage.attributedString = text
-        manager.ensureLayout(for: manager.documentRange)
-        return ceil(manager.usageBoundsForTextContainer.height) + style.space.xs * 2
-    }
-}
-
 /// A message's Markdown as text for one native text view: each top-level block a piece (`TextPiece`), so a streaming
 /// message rebuilds only its changed blocks.
 struct MarkdownText: TextSource {
@@ -365,7 +321,7 @@ private struct MarkdownBuilder {
     }
 
     /// A table that fits: tab-aligned rows in the message's text, one paragraph each, with its lines drawn around them.
-    /// One that doesn't: the same rows in their own text view that scrolls sideways, embedded (`EmbeddedBlock`), so a
+    /// One that doesn't: the same rows in their own view that scrolls sideways (`TableBlockView`), embedded, so a
     /// selection that crosses it takes it whole and a copy gives its rows as tab-separated cells.
     private mutating func table(_ table: MarkdownTable, context: Context, before: CGFloat) {
         let rows = tableRows(table, at: context.indent, bars: context.bars, before: before)
@@ -378,9 +334,16 @@ private struct MarkdownBuilder {
         // after the last.
         let alone = NSMutableAttributedString(attributedString: tableRows(table, at: 0, bars: [], before: 0).text)
         if alone.string.hasSuffix("\n") { alone.deleteCharacters(in: NSRange(location: alone.length - 1, length: 1)) }
+        let source = TableText(text: alone, style: style)
+        let content = EmbeddedBlock.Content(
+            make: { TableBlockView(source) },
+            update: { view in
+                guard let view = view as? TableBlockView else { return false }
+                view.show(source)
+                return true
+            })
         embed(
-            .swiftUI(AnyView(WideTable(text: alone, style: style))),
-            size: CGSize(width: available, height: TableText.height(alone, style: style)),
+            content, size: CGSize(width: available, height: source.height),
             copy: CopiedText.plain(alone, in: NSRange(location: 0, length: alone.length)), context: context,
             before: before)
     }

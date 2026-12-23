@@ -6,8 +6,8 @@ import SwiftUI
     import UIKit
 #endif
 
-// The parts a block embedded in a message's text shares (`CodeBlockView`, `DiagramBlockView`): its header, its
-// sideways scrolling, and marking a view to draw or lay out again.
+// The parts the blocks embedded in a message's text share (`CodeBlockView`, `DiagramBlockView`, `TableBlockView`): a
+// header, sideways scrolling, and marking a view to draw or lay out again.
 
 #if os(macOS)
     typealias PlatformLabel = NSTextField
@@ -120,8 +120,8 @@ enum SidewaysScroll {
     #endif
 }
 
-/// A block a message embeds in its text as its own view (`CodeBlockView`, `DiagramBlockView`): what a vertical scroll
-/// inside it passes (`SidewaysScroll.route`).
+/// A block a message embeds in its text as its own view (`CodeBlockView`, `DiagramBlockView`, `TableBlockView`):
+/// what a vertical scroll inside it passes (`SidewaysScroll.route`).
 @MainActor
 protocol EmbeddedBlockView: AnyObject {}
 
