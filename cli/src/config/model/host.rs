@@ -202,10 +202,11 @@ pub struct DevelopmentTable {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PiTable {
-    /// pi executable and leading arguments. Default: `["pi"]`.
+    /// pi's executable, and arguments for its every run: sessions, and one-off runs such as writing a title. Default:
+    /// `["pi"]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
-    /// Arguments added after `--mode rpc`.
+    /// Arguments added only when pi runs a session, after `--mode rpc`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// The pi package's folder, instead of the one bundled with Piton: a development install's checkout `pi/`.

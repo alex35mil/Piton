@@ -1270,11 +1270,11 @@ pub static CATALOG: &[CatalogEntry] = &[
     host("pi.command", at(Pi, "Command"), "Command", ValueType::CommandLine, Live, |c| {
         json!(c.pi.command)
     })
-    .described("What starts Pi, typed as in a terminal; quote an argument that has spaces"),
+    .described("The pi program, and arguments for its every run: sessions and title writing. Typed as in a terminal"),
     host("pi.args", at(Pi, "Command"), "Arguments", ValueType::CommandLine, Live, |c| {
         json!(c.pi.args)
     })
-    .described("Added after --mode rpc, typed as in a terminal"),
+    .described("Added only when Pi runs a session. Typed as in a terminal"),
     host(
         "pi.stop.terminate_after",
         at(Pi, "Stop"),

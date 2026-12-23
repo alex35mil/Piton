@@ -181,8 +181,8 @@ timeout = "10m"           # an approval (a blocked command, a held connection, a
                           # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
 [pi]
-command = ["pi"]
-args = []                 # added after `--mode rpc`
+command = ["pi"]          # and arguments for its every run: sessions, and one-off runs such as writing a title
+args = []                 # added only for sessions, after `--mode rpc`
 # package = "~/Projects/piton/pi"  # the pi package; unset: the copy bundled with Piton (below)
 
 [pi.stop]
