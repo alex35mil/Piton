@@ -736,7 +736,7 @@
         "place": {
           "section": "workspace",
           "subsection": "Run Verbs",
-          "advanced": true
+          "advanced": false
         },
         "title": "Custom Verbs",
         "description": "Each pair is what a run shows while it works, then once it's done"

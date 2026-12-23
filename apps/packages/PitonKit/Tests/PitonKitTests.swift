@@ -470,7 +470,7 @@ private let decoder = JSONDecoder()
     // Settings > Workspace as the daemon lists it: pairs of text, and the widgets with what each shows.
     let verbs = try #require(state.setting(.host, "workspace.runs.verbs.custom"))
     #expect(verbs.valueType == .textPairs(first: "Brewing coffee", second: "Brewed coffee"))
-    #expect(verbs.place.advanced && verbs.placement == .shared)
+    #expect(!verbs.place.advanced && verbs.placement == .shared)
     #expect(verbs.valueType.text(verbs.value) == "Brewing coffee, Brewed coffee\nHerding cats, Herded cats")
     guard case .sessionWidgets(let widgets)? = state.setting(.client, SessionWidgetPreferences.key)?.valueType else {
         Issue.record("the widgets' own type")

@@ -773,7 +773,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Pick from Piton's own verbs too; off, only from yours"),
     host(
         "workspace.runs.verbs.custom",
-        at(Workspace, "Run Verbs").advanced(),
+        at(Workspace, "Run Verbs"),
         "Custom Verbs",
         ValueType::TextPairs {
             placeholders: ["Brewing coffee", "Brewed coffee"],
@@ -1122,7 +1122,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described(TIME_STAMPS),
     project(
         "chats.workstream.memory.budget",
-        at(Chats, "Workstream Chats").advanced(),
+        at(Chats, "Workstream Chats"),
         "Memory Budget",
         MEMORY_TOKENS,
         memory_budget,
@@ -1305,7 +1305,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Project environments: every launch gets its project's mise tools and variables, and new worker clones are trusted"),
     host(
         "integrations.mise.command",
-        at(Integrations, "mise").advanced(),
+        at(Integrations, "mise"),
         "Command",
         ValueType::CommandLine,
         Restart,
@@ -1325,7 +1325,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     ),
     host(
         "integrations.fnox.command",
-        at(Integrations, "fnox").advanced(),
+        at(Integrations, "fnox"),
         "Command",
         ValueType::CommandLine,
         Restart,
@@ -1358,7 +1358,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("The level after a temporary one expires or the daemon restarts"),
     host(
         "logging.file",
-        at(Logging, "Host").advanced(),
+        at(Logging, "Host"),
         "Log File",
         Text,
         Restart,
@@ -3108,6 +3108,15 @@ mod tests {
             shown("sandbox.allow_launching_apps"),
             (json!(false), Some(Sharing::Shared))
         );
+    }
+
+    /// Advanced hides several rows, never one: opening it for a single row costs more than showing the row.
+    #[test]
+    fn advanced_never_hides_a_single_setting() {
+        for entry in CATALOG.iter().filter(|entry| entry.place.advanced) {
+            let hidden = CATALOG.iter().filter(|other| other.place == entry.place).count();
+            assert!(hidden > 1, "{} is alone under Advanced", entry.key);
+        }
     }
 
     /// A widget's own settings name one the apps offer, each in a subsection with no other's: a phone moves it whole.

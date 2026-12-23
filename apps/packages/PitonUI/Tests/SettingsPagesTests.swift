@@ -164,7 +164,6 @@
                         connection: .mac(role: .host, hostAddress: "", change: {}))
                 }
             }
-            // Behind the Advanced fold.
             let verbs = try #require(store.daemon?.setting(.host, "workspace.runs.verbs.custom"))
             let pairs = PitonPage("Run Verbs") { PitonSection { SettingEditor(store: store, setting: verbs) } }
             let limits = EditorRow<EmptyView>(
