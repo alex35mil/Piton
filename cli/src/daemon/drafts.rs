@@ -74,6 +74,15 @@ pub struct Saved {
 
 type Result<T> = std::result::Result<T, RouteError>;
 
+/// Refuses a prompt over the size a draft may have.
+fn check_text(text: &str) -> Result<()> {
+    crate::state::check_draft(text).map_err(|e| RouteError::DraftTooLarge {
+        size: e.size,
+        limit: e.limit,
+        message: e.to_string(),
+    })
+}
+
 /// [`Daemon::worker_item`]'s rule, with `known` the relations' record of an item.
 fn worker_item(
     worker: &crate::project::WorkerInfo,
@@ -233,11 +242,7 @@ impl Daemon {
         at: u64,
         caller: super::Caller,
     ) -> Result<Saved> {
-        crate::state::check_draft(&text).map_err(|e| RouteError::DraftTooLarge {
-            size: e.size,
-            limit: e.limit,
-            message: e.to_string(),
-        })?;
+        check_text(&text)?;
         let mut drafts = lock(&self.drafts.0);
         if let Some(kept) = drafts.get(&key)
             && kept.updated_at > at
@@ -504,22 +509,35 @@ impl Daemon {
         Ok(kept)
     }
 
-    /// Moves a submitted new-session draft to the session it created: its text is the first prompt until it's sent.
-    pub(super) fn attach_draft(&self, draft: &Draft, session: SessionKey) -> Result<()> {
-        let moved = Draft {
-            target: DraftTarget::Session { session },
-            ..draft.clone()
-        };
-        lock(&self.state).put_draft(&moved)?;
-        lock(&self.drafts.0).insert(moved.key.clone(), moved);
-        Ok(())
+    /// Keeps in memory a draft the state database has already: a new session's first prompt, saved with its record. A
+    /// submitted new-session draft becomes the session's this way, under its own key.
+    pub(super) fn keep_saved(&self, draft: Draft) {
+        self.keep(&mut lock(&self.drafts.0), draft);
     }
 
-    /// A new-session draft made by the daemon itself (`piton start` without a prompt), keyed by a fresh id.
-    pub fn new_draft(&self, target: TargetRequest, text: String, caller: super::Caller) -> Result<Draft> {
-        let key = DraftKey::parse(&format!("d{}", self.next_key())).ok_or_else(|| RouteError::State {
+    /// The first prompt of a session created directly, as a draft checked as a saved one is, for the session to take.
+    /// Neither saved nor listed: it's no draft of the user's.
+    pub(super) fn given_draft(&self, target: TargetRequest, text: String, caller: super::Caller) -> Result<Draft> {
+        check_text(&text)?;
+        Ok(Draft {
+            key: self.fresh_key()?,
+            text,
+            images: Vec::new(),
+            target: self.draft_target(target, caller)?,
+            updated_at: crate::session::now_ms(),
+        })
+    }
+
+    /// A key for a draft the daemon makes itself.
+    fn fresh_key(&self) -> Result<DraftKey> {
+        DraftKey::parse(&format!("d{}", self.next_key())).ok_or_else(|| RouteError::State {
             message: "can't make a draft key".into(),
-        })?;
+        })
+    }
+
+    /// A new-session draft made by the daemon itself (`piton start --draft`), keyed by a fresh id.
+    pub fn new_draft(&self, target: TargetRequest, text: String, caller: super::Caller) -> Result<Draft> {
+        let key = self.fresh_key()?;
         let saved = self.save_draft(key, target, text, crate::session::now_ms(), caller)?;
         saved.draft.ok_or_else(|| RouteError::WrongState {
             state: "draft",

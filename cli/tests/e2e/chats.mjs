@@ -874,6 +874,24 @@ const tests = {
         );
         assert.ok(first.content.some((b) => b.type === "image"), `the image went with it: ${JSON.stringify(first)}`);
         await c.req("session.unwatch", { session: opened.session.key });
+        // Another Epic, started directly with its prompt (`piton start`): the prompt goes to its chat, never listed as a draft.
+        const other = await agentRequest(pi.relay, pi.token, {
+            type: "workflow_entity_started",
+            directory: join(ctx.source, ".piton/.local/epics/41-e"),
+            owner: { kind: "tracked", item: item(41, "Epic 41") },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        assert.equal(other.type, "relations", JSON.stringify(other));
+        await c.req("sessions.subscribe");
+        const from = c.lines.length;
+        const direct = await c.req("session.create", { target: { ...target, item: item(41, "Epic 41") }, text: "/epic #41 Epic 41" });
+        assert.ok(direct.chat, JSON.stringify(direct));
+        const scope41 = { kind: "parent", source: ctx.source, item: item(41, "Epic 41") };
+        await until(() => c.req("chat.open", { scope: scope41 }), (o) => o.session?.state === "live", "no session in Epic 41's chat", 60000);
+        const lists = c.lines.slice(from).filter((m) => m.type === "sessions");
+        assert.ok(lists.length > 0, "the lists were sent");
+        assert.ok(lists.every((m) => m.drafts.length === 0), "no list had the Epic's prompt as a draft");
         // Task #50's plan lists subtasks: it's recorded as a parent Task, and its session becomes its chat's. Sent here
         // while the session is idle, so its pi restarts at once and may close this channel before the reply (from pi's
         // own tool, mid-run, the restart waits for the run to end).
@@ -958,6 +976,31 @@ const tests = {
         assert.match(asked.title, /In a new worker/);
         await answer(asked, "Deny");
         assert.equal((await denied).type, "not_done");
+        // #65 is split into subtasks while its question is open: it starts its chat, with the gates the user chose.
+        const recordFromChat = (request, shape) =>
+            agentRequest(pi.relay, pi.token, {
+                ...request,
+                directory: join(ctx.source, ".piton/.local/tasks/65-t"),
+                owner: { kind: "tracked", item: item(65, "Task 65") },
+                shape,
+                workflow: { kind: "feature" },
+            });
+        const planned65 = await recordFromChat({ type: "workflow_entity_started" }, task(65));
+        assert.equal(planned65.type, "relations", JSON.stringify(planned65));
+        const splitting = itemStart(65, { gates: { plan: true, ship: false } });
+        const asked65 = await dialog();
+        assert.match(asked65.title, /Task: #65 Task 65/);
+        const split = await recordFromChat(
+            { type: "workflow_entity_changed", revision: planned65.workflow_entity.revision },
+            { kind: "parent_task", branches: { base: "main", relation: "none" } },
+        );
+        assert.equal(split.type, "relations", JSON.stringify(split));
+        await answer(asked65, "Allow once");
+        const started65 = await splitting;
+        assert.equal(started65.started?.kind, "chat", JSON.stringify(started65));
+        const chat65 = await idle(c, { kind: "parent", source: ctx.source, item: item(65, "Task 65") });
+        assert.equal(chat65.chat, started65.started.chat);
+        assert.deepEqual(chat65.gates, { plan: true, submit: true, ship: false }, "the chat took the chosen gates");
         // Once, with the gates the user chose: a new worker for the item, the first prompt the item's, started by the chat.
         const once = itemStart(61, { gates: { plan: true } });
         const second = await dialog();

@@ -19,7 +19,10 @@ pub(in crate::daemon) use parents::ItemStart;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Caller, Created, Daemon, RouteError, route::CreateRequest};
+use super::{
+    Caller, Daemon, RouteError,
+    route::{CreateRequest, OwnSession},
+};
 use crate::{
     chat::{
         ChainChange, Chat, ChatError, ChatId, ChatScope, Place, Rotation, Settings,
@@ -577,9 +580,9 @@ impl Daemon {
                 title: Some(list::chat_name(&chat.scope)),
             },
         };
-        let created = self.create_session(request, caller).await?;
-        match created {
-            Created::Session(entry) => {
+        // The chat's own session is the parent's chat: the route doesn't ask what its item starts.
+        match self.create_own_session(request, caller).await? {
+            OwnSession::Created(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
                 lock(&self.state).set_chat_session(chat.id, entry.key)?;
@@ -588,9 +591,7 @@ impl Daemon {
                 let _ = self.list_changed.send(());
                 Ok(json!({"session": entry.key}))
             }
-            Created::TrustNeeded(needed) => Ok(json!({"trust_needed": needed})),
-            // A chat's own session is never rerouted (`create_session` matches its caller).
-            Created::Chat(other) => Err(self.chat_failed(&format!("the session went to chat {other}"))),
+            OwnSession::TrustNeeded(needed) => Ok(json!({"trust_needed": needed})),
         }
     }
 

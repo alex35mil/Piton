@@ -24,9 +24,9 @@ use crate::{
     },
     relations::TrackerItem,
     session::{
-        self, CheckoutOf, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next, PendingWorkerStatus,
-        Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step, StepError, ViewCommand,
-        WorkerPlacement, lock,
+        self, CheckoutOf, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next,
+        PendingWorkerStatus, Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step,
+        StepError, ViewCommand, WorkerPlacement, lock,
     },
 };
 
@@ -249,6 +249,50 @@ pub enum Created {
     TrustNeeded(crate::trust::TrustNeeded),
 }
 
+/// [`Created`] for a caller whose session is its own ([`Daemon::create_own_session`]): no parent's chat takes it.
+#[derive(Debug)]
+pub(super) enum OwnSession {
+    Created(Box<SessionEntry>),
+    TrustNeeded(crate::trust::TrustNeeded),
+}
+
+/// A new session's first prompt, as a draft for the session to keep until it's sent.
+#[derive(Debug)]
+enum FirstPrompt {
+    /// The user's new-session draft: saved and listed, and kept until the prompt is the session's or the chat has it.
+    Saved(Draft),
+    /// Given with the request (`CreateRequest::Direct`): never saved or listed before the session is.
+    Given(Draft),
+}
+
+impl FirstPrompt {
+    fn draft(&self) -> &Draft {
+        match self {
+            FirstPrompt::Saved(draft) | FirstPrompt::Given(draft) => draft,
+        }
+    }
+}
+
+/// A session to create, checked, with nothing saved for it yet.
+#[derive(Debug)]
+struct NewSession {
+    project: PathBuf,
+    checkout: NewCheckout,
+    runtime: SessionRuntime,
+    item: Option<TrackerItem>,
+    choice: Box<crate::pi::models::ModelChoice>,
+    gates: session::gates::Gates,
+    title: Option<String>,
+    prompt: FirstPrompt,
+}
+
+/// A creation request's check: ready to create, or the repository's trust question first.
+#[derive(Debug)]
+enum Checked {
+    Ready(Box<NewSession>),
+    TrustNeeded(crate::trust::TrustNeeded),
+}
+
 /// What a client joining a checkout finds there.
 pub enum Joinable {
     Live(SessionHandle),
@@ -423,16 +467,23 @@ impl Daemon {
         }
     }
 
-    /// Saves a new record, with its first item when it was created for one, and tells the apps: no list has the session
-    /// without its item, so a parent's child is in the parent's group from its first list. A session of the user's saves
-    /// its project's chat too, so the list has it.
-    fn insert(&self, record: &Record) -> Result<()> {
-        let mut records = lock(&self.records.records);
+    /// Saves a new record, with its first item when it was created for one and `draft` (its first prompt, moved to it),
+    /// and tells the apps: no list has the session without its item or its prompt, so a parent's child is in the parent's
+    /// group from its first list. A session of the user's saves its project's chat too, so the list has it.
+    ///
+    /// The drafts and the records are never locked together here: a draft's save reads a record under the drafts' lock.
+    fn insert(&self, record: &Record, draft: Option<Draft>) -> Result<()> {
+        let draft = draft.map(|draft| Draft {
+            target: DraftTarget::Session { session: record.key },
+            ..draft
+        });
         lock(&self.state)
-            .create_session(record)
+            .create_session(record, draft.as_ref())
             .map_err(|e| RouteError::State { message: e.to_string() })?;
-        records.insert(record.key, record.clone());
-        drop(records);
+        if let Some(draft) = draft {
+            self.keep_saved(draft);
+        }
+        lock(&self.records.records).insert(record.key, record.clone());
         match record.owner {
             session::Owner::Standalone => self.ensure_project_chat(&record.project),
             session::Owner::Chat { .. } => {}
@@ -618,10 +669,69 @@ impl Daemon {
         Ok((source, checkout))
     }
 
-    /// Creates a session from a new-session draft or a target and its first prompt: checks the project and its trust,
-    /// saves the record at its first step with the prompt as its draft, and runs the steps in the background.
+    /// Creates a session for the apps or the CLI, from a new-session draft or a target and its first prompt. An Epic's or a
+    /// parent Task's item starts in the parent's chat, never a session of its own. What the item starts is decided before
+    /// anything is saved: reading it can take seconds, or fail.
     pub async fn create_session(self: &Arc<Self>, request: CreateRequest, caller: Caller) -> Result<Created> {
-        let (draft, title) = match request {
+        let new = match self.check_request(request, caller)? {
+            Checked::Ready(new) => new,
+            Checked::TrustNeeded(needed) => return Ok(Created::TrustNeeded(needed)),
+        };
+        if let Some(item) = &new.item {
+            match self.item_start(&new.project, item).await? {
+                super::chats::ItemStart::Session => {}
+                super::chats::ItemStart::ParentChat => {
+                    let chat = self.send_to_parent(&new.project, item.clone(), &new.prompt).await?;
+                    return Ok(Created::Chat(chat));
+                }
+            }
+        }
+        Ok(Created::Session(self.save_new_session(*new, caller).await?))
+    }
+
+    /// Creates a session known to be its own, without asking what its item starts: a chat's session (it is the parent's
+    /// chat), or an agent's start, whose planning has decided it.
+    pub(super) async fn create_own_session(
+        self: &Arc<Self>,
+        request: CreateRequest,
+        caller: Caller,
+    ) -> Result<OwnSession> {
+        match self.check_request(request, caller)? {
+            Checked::Ready(new) => Ok(OwnSession::Created(self.save_new_session(*new, caller).await?)),
+            Checked::TrustNeeded(needed) => Ok(OwnSession::TrustNeeded(needed)),
+        }
+    }
+
+    /// Sends a new session's first prompt to its item's parent's chat. A saved draft goes with the message (its images
+    /// too): a new chat session is created from it, an existing one sends them. One left as a new session's is done.
+    async fn send_to_parent(
+        self: &Arc<Self>,
+        project: &Path,
+        item: TrackerItem,
+        prompt: &FirstPrompt,
+    ) -> Result<crate::chat::ChatId> {
+        match prompt {
+            FirstPrompt::Given(draft) => {
+                self.start_in_parent_chat(project, item, draft.text.clone(), None, None)
+                    .await
+            }
+            FirstPrompt::Saved(draft) => {
+                let chat = self
+                    .start_in_parent_chat(project, item, draft.text.clone(), Some(draft.key.clone()), None)
+                    .await?;
+                match self.drafts.get(&draft.key).map(|kept| kept.target) {
+                    Some(DraftTarget::NewSession { .. }) => self.drop_draft(&draft.key)?,
+                    Some(DraftTarget::Session { .. }) | None => {}
+                }
+                Ok(chat)
+            }
+        }
+    }
+
+    /// Checks a creation request: the draft or target, the project, its trust, and that there's a first prompt. Saves
+    /// nothing.
+    fn check_request(&self, request: CreateRequest, caller: Caller) -> Result<Checked> {
+        let (prompt, title) = match request {
             CreateRequest::Draft { draft, expected } => {
                 let draft = self.drafts.get(&draft).ok_or(RouteError::NoDraft { key: draft })?;
                 if draft.target != *expected {
@@ -655,16 +765,17 @@ impl Daemon {
                     }
                 };
                 self.check_new_session(&target, caller)?;
-                (draft, None)
+                (FirstPrompt::Saved(draft), None)
             }
             CreateRequest::Direct { target, text, title } => {
                 self.check_new_session(&target, caller)?;
                 if let Some(needed) = self.trust_question(&target)? {
-                    return Ok(Created::TrustNeeded(needed));
+                    return Ok(Checked::TrustNeeded(needed));
                 }
-                (self.new_draft(*target, text, caller)?, title)
+                (FirstPrompt::Given(self.given_draft(*target, text, caller)?), title)
             }
         };
+        let draft = prompt.draft();
         if draft.text.trim().is_empty() && draft.images.is_empty() {
             return Err(RouteError::WrongState {
                 state: "draft",
@@ -694,38 +805,35 @@ impl Daemon {
             gates: Some(gates),
         };
         if let Some(needed) = self.trust_question(&request)? {
-            return Ok(Created::TrustNeeded(needed));
+            return Ok(Checked::TrustNeeded(needed));
         }
-        // An Epic's or a parent Task's item starts in the parent's chat, never a session of its own. A chat's own session
-        // is the parent's chat: never rerouted.
-        let start = match (&item, caller) {
-            (Some(item), Caller::Apps | Caller::Cli | Caller::Agent { .. }) => self.item_start(&project, item).await?,
-            (Some(_), Caller::Chat { .. })
-            | (None, Caller::Apps | Caller::Cli | Caller::Chat { .. } | Caller::Agent { .. }) => {
-                super::chats::ItemStart::Session
-            }
+        Ok(Checked::Ready(Box::new(NewSession {
+            project,
+            checkout,
+            runtime,
+            item,
+            choice,
+            gates,
+            title,
+            prompt,
+        })))
+    }
+
+    /// Saves a checked session at its first step with its prompt as its draft, and runs the steps in the background.
+    async fn save_new_session(self: &Arc<Self>, new: NewSession, caller: Caller) -> Result<Box<SessionEntry>> {
+        let NewSession {
+            project,
+            checkout,
+            runtime,
+            item,
+            choice,
+            gates,
+            title,
+            prompt,
+        } = new;
+        let draft = match prompt {
+            FirstPrompt::Saved(draft) | FirstPrompt::Given(draft) => draft,
         };
-        match (start, &item) {
-            (super::chats::ItemStart::ParentChat, Some(item)) => {
-                // The draft goes with the first message (its images too): a new chat session is created from it, an
-                // existing one sends them. One left as a new session's is done.
-                let chat = self
-                    .start_in_parent_chat(
-                        &project,
-                        item.clone(),
-                        draft.text.clone(),
-                        Some(draft.key.clone()),
-                        None,
-                    )
-                    .await?;
-                match self.drafts.get(&draft.key).map(|kept| kept.target) {
-                    Some(DraftTarget::NewSession { .. }) => self.drop_draft(&draft.key)?,
-                    Some(DraftTarget::Session { .. }) | None => {}
-                }
-                return Ok(Created::Chat(chat));
-            }
-            (super::chats::ItemStart::ParentChat, None) | (super::chats::ItemStart::Session, _) => {}
-        }
         let now = session::now_ms();
         let key = self.next_key();
         let title = title
@@ -755,8 +863,7 @@ impl Daemon {
             model: None,
         };
         let held = self.records.lock_of(key).lock_owned().await;
-        self.insert(&record)?;
-        self.attach_draft(&draft, key)?;
+        self.insert(&record, Some(draft))?;
         // A project the user started a session in; a chat's own session is no such start.
         match record.owner {
             session::Owner::Standalone => {
@@ -768,9 +875,7 @@ impl Daemon {
         }
         crate::log!("session {key}: created in {}", project.display());
         self.spawn_steps(key, None, held);
-        Ok(Created::Session(Box::new(
-            self.session_entry(key).ok_or(RouteError::Unknown { key })?,
-        )))
+        Ok(Box::new(self.session_entry(key).ok_or(RouteError::Unknown { key })?))
     }
 
     /// Checks a new session's target as a draft's is checked.
@@ -1120,7 +1225,7 @@ impl Daemon {
             model: None,
         };
         let key = record.key;
-        self.insert(&record)?;
+        self.insert(&record, None)?;
         self.resume_session(key, caller).await?;
         Ok(key)
     }
