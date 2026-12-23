@@ -436,7 +436,7 @@ private let decoder = JSONDecoder()
         Issue.record("not a daemon line")
         return
     }
-    #expect(state.version == "0.1.0 (abc1234567)")
+    #expect(state.version == "0.1.0 (abc1234)")
     #expect(state.hostID == "0123456789abcdef0123456789abcdef")
     #expect(state.settingsError == nil)
     #expect(state.setting(.host, "daemon.keep_awake")?.placement == .local)

@@ -4307,7 +4307,7 @@ mod tests {
                 "daemon.json",
                 json!({"type": "daemon", "state": crate::apps::DaemonState {
                     // Fixed: the real one changes with every commit.
-                    version: "0.1.0 (abc1234567)".into(),
+                    version: "0.1.0 (abc1234)".into(),
                     host_id: "0123456789abcdef0123456789abcdef".into(),
                     keep_awake: true,
                     awake: true,
