@@ -74,6 +74,7 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
         | ValueType::Map { .. }
+        | ValueType::TextPairs { .. }
         | ValueType::SessionWidgets { .. }
         | ValueType::Token { .. } => &[],
     };
@@ -251,6 +252,7 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
                 | ValueType::Map { .. }
+                | ValueType::TextPairs { .. }
                 | ValueType::SessionWidgets { .. }
                 | ValueType::Token { .. } => {}
             }
@@ -299,6 +301,7 @@ fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), Se
         | ValueType::Integer { .. }
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
+        | ValueType::TextPairs { .. }
         | ValueType::SessionWidgets { .. }
         | ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
     };

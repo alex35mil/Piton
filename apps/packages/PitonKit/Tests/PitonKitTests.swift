@@ -454,6 +454,23 @@ private let decoder = JSONDecoder()
     #expect(port.applies == .restart(pending: true))
     #expect(roots.applies == .live)
     #expect(state.setting(.host, "socket")?.editable == false)
+    // Settings > Workspace as the daemon lists it: pairs of text, and the widgets with what each shows.
+    let verbs = try #require(state.setting(.host, "verbs.pairs"))
+    #expect(verbs.valueType == .textPairs(first: "Brewing coffee", second: "Brewed coffee"))
+    #expect(verbs.place.advanced && verbs.placement == .shared)
+    #expect(verbs.valueType.text(verbs.value) == "Brewing coffee, Brewed coffee\nHerding cats, Herded cats")
+    guard case .sessionWidgets(let widgets)? = state.setting(.client, SessionWidgetPreferences.key)?.valueType else {
+        Issue.record("the widgets' own type")
+        return
+    }
+    #expect(widgets.map(\.name) == SessionWidget.allCases.map(\.rawValue), "every widget the app draws")
+    #expect(widgets.filter { !$0.extends }.map(\.name) == ["limits"])
+    // Unset, a client setting is its default with no section. The apps' own defaults, for before a host answers, are
+    // the same.
+    let width = try #require(state.setting(.client, LayoutPreferences.columnMaxWidthKey))
+    #expect(width.location == .devices(sections: [:], section: nil))
+    #expect(LayoutPreferences.columnMaxWidth(in: state) == LayoutPreferences.defaultColumnMaxWidth)
+    #expect(LayoutPreferences.sessionCards(in: state) == LayoutPreferences.defaultSessionCards)
     // Client settings are per device section: every section the file sets, and the one in effect here.
     #expect(
         state.setting(.client, ThemeFont.text.key)?.location

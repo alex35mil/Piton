@@ -14,7 +14,8 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), a floating view swiped up out of sight on touch (`pitonSwipeAway`), badges, keycaps, shortcut fields
   (`PitonShortcutField`), settings pages (`PitonPage`, with an accessory in its head that stays while it scrolls; a long section pushes pages, never jumps within one), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), list and map editors (`PitonListEditor`, `PitonMapEditor`: entries on a nested
-  panel, each row's own scope), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
+  panel, each row's own scope; a list's entry may be a pair of text fields, and is dragged by a handle where the
+  order matters: `RowReorder`), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
   (`PitonColorWell`: a hex field and a swatch that opens the system's color picker), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
   `ActionHandler.dialog`, a sheet's over its content), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,

@@ -10,7 +10,8 @@ private func state(_ value: JSON) throws -> DaemonState {
         "location": .object(["kind": .string("devices"), "sections": .object([:]), "section": .null]),
         "value_type": .object([
             "kind": .string("session_widgets"),
-            "names": .array(SessionWidget.allCases.map { .string($0.rawValue) }),
+            "widgets": .array(
+                SessionWidget.allCases.map { .object(["name": .string($0.rawValue), "extends": .bool(true)]) }),
         ]),
         "applies": .object(["kind": .string("live")]), "editable": .bool(true),
         "place": .object([
@@ -62,16 +63,14 @@ private func entry(_ widget: SessionWidget, extended: Bool = false) -> SessionWi
     #expect(
         extended.json == .array([.string("work"), .object(["name": .string("diff"), "extended": .bool(true)])]))
     #expect(extended.extending(.diff, false).json == start.json, "back to the names")
-    #expect(start.extending(.limits, true) == start, "Limits has one form")
     #expect(start.extending(.context, true) == start, "not listed")
 
     #expect(start.showing(.limits, true).widgets == [.work, .diff, .limits], "shown last")
     #expect(extended.showing(.diff, false).json == .array([.string("work")]))
     #expect(extended.showing(.diff, false).showing(.diff, true).json == start.json, "shown again in its default form")
 
-    #expect(extended.moving(.diff, by: -1).entries == [entry(.diff, extended: true), entry(.work)])
-    #expect(start.moving(.work, by: -1) == start, "already first")
-    #expect(start.moving(.limits, by: 1) == start, "not listed")
+    #expect(extended.ordered([.diff, .work]).entries == [entry(.diff, extended: true), entry(.work)])
+    #expect(extended.ordered([.limits, .diff]).widgets == [.diff, .work], "only the listed ones, none lost")
 }
 
 @Test func theWidgetsAreTheHostsThenTheCacheThenAll() throws {

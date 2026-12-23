@@ -191,7 +191,7 @@ pub fn list(appearance: &AppearanceGroup, theme: &ResolvedTheme, device: Device)
                 setting: SettingInfo {
                     key,
                     scope: Scope::Client,
-                    value,
+                    value: value.unwrap_or(Value::Null),
                     location,
                     value_type: ValueType::Token {
                         token: TokenValueType::of(token),

@@ -898,12 +898,19 @@ public final class Store {
 
     /// Turns keep-awake on or off: `keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
     public func setKeepAwake(_ on: Bool) async -> Bool {
-        await setSetting(.host, "keep_awake", to: .bool(on))
+        await setSetting(.host, "keep_awake", to: .bool(on), target: .file(local: nil))
     }
 
-    /// Changes one of the host's settings (see `Request.settingsSet`).
+    /// Changes `setting` where its value comes from now (`Setting.changeTarget`), whatever its scope; whether the host
+    /// took it.
+    @discardableResult
+    public func changeSetting(_ setting: Setting, to value: JSON) async -> Bool {
+        await setSetting(setting.scope, setting.key, to: value, target: setting.changeTarget)
+    }
+
     /// Sets a client setting where this device takes it from: the device section in effect here for `key`, or every
-    /// device (`default`) when no section applies yet. The one rule for every client setting a screen changes.
+    /// device (`default`) when no section applies yet: `changeSetting` for a key that may not be in the list (a theme
+    /// customization).
     @discardableResult
     public func setClientSetting(_ key: String, to value: JSON) async -> Bool {
         await setSetting(.client, key, to: value, target: .section(sectionInEffect(for: key)))
@@ -917,8 +924,9 @@ public final class Store {
         }
     }
 
+    /// Changes one of the host's settings at `target` (see `Request.settingsSet`).
     public func setSetting(
-        _ scope: SettingScope, _ key: String, to value: JSON, target: SettingTarget = .file(local: nil)
+        _ scope: SettingScope, _ key: String, to value: JSON, target: SettingTarget
     ) async -> Bool {
         do {
             let state = try await require().setSetting(scope, key, to: value, target: target)

@@ -1,0 +1,127 @@
+#if os(macOS)
+    import AppKit
+    import SwiftUI
+    import Testing
+
+    /// Tests that type into a field, one at a time across all of them: a field taking the focus in one window takes it
+    /// from another test's. A suite of them is an extension of this one.
+    @MainActor
+    @Suite(.serialized)
+    enum FieldTypingTests {
+        /// Says it's key without being shown: SwiftUI takes the focus from a field in a window that isn't.
+        final class KeyWindow: NSWindow {
+            override var isKeyWindow: Bool { true }
+            override var canBecomeKey: Bool { true }
+
+            /// `view` in a window of `size`, laid out.
+            static func showing(_ view: some View, size: CGSize) async -> KeyWindow {
+                let host = NSHostingView(rootView: view)
+                host.frame = CGRect(origin: .zero, size: size)
+                let window = KeyWindow(
+                    contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = host
+                await window.settle()
+                return window
+            }
+
+            func settle() async {
+                for _ in 0..<8 {
+                    contentView?.layoutSubtreeIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+
+            /// The editable fields, from the leading edge.
+            var fields: [NSTextField] {
+                func all(_ view: NSView) -> [NSTextField] {
+                    if let field = view as? NSTextField, field.isEditable { return [field] }
+                    return view.subviews.flatMap(all)
+                }
+                func leading(_ field: NSTextField) -> CGFloat { field.convert(field.bounds, to: nil).minX }
+                return contentView.map(all)?.sorted { leading($0) < leading($1) } ?? []
+            }
+
+            /// Replaces the field's text, as typing over it does; the field keeps the focus.
+            func type(_ text: String, into field: NSTextField) async throws {
+                if field.currentEditor() == nil { #expect(makeFirstResponder(field)) }
+                let editor = try #require(field.currentEditor() as? NSTextView)
+                editor.selectAll(nil)
+                editor.insertText(text, replacementRange: editor.selectedRange())
+                await settle()
+            }
+
+            /// Return in the field being edited.
+            func submit(_ field: NSTextField) async throws {
+                try #require(field.currentEditor() as? NSTextView).insertNewline(nil)
+                await settle()
+            }
+
+            /// Presses the button named `label` as VoiceOver does (the one at `index` of them, from the top); false when
+            /// it's disabled.
+            func press(_ label: String, at index: Int = 0) async throws -> Bool {
+                let buttons = await elements(label).filter { $0.accessibilityRole?() == .button }
+                try #require(buttons.indices.contains(index), "no \(label) button at \(index)")
+                guard buttons[index].isAccessibilityEnabled?() == true else { return false }
+                let pressed = buttons[index].accessibilityPerformPress?() ?? false
+                await settle()
+                return pressed
+            }
+
+            /// Runs `action` of the view named `label` as VoiceOver does; false when it hasn't that action.
+            func perform(_ action: String, on label: String) async throws -> Bool {
+                let element = try #require(await elements(label).first, "no \(label)")
+                let actions = (element.accessibilityCustomActions?() ?? nil) ?? []
+                guard let found = actions.first(where: { $0.name == action }) else { return false }
+                let done = found.handler?() ?? false
+                await settle()
+                return done
+            }
+
+            /// Runs `action` of the view named `label`, then reads that view's value every few milliseconds: each
+            /// different one it had, in order.
+            func values(on label: String, after action: String) async throws -> [String] {
+                let element = try #require(await elements(label).first, "no \(label)")
+                let actions = (element.accessibilityCustomActions?() ?? nil) ?? []
+                let found = try #require(actions.first { $0.name == action })
+                var values: [String] = []
+                _ = found.handler?()
+                for _ in 0..<150 {
+                    contentView?.layoutSubtreeIfNeeded()
+                    let shown = find(label).first as? NSObject
+                    if let value = shown?.value(forKey: "accessibilityValueDescription") as? String,
+                        value != values.last
+                    {
+                        values.append(value)
+                    }
+                    try await Task.sleep(for: .milliseconds(3))
+                }
+                return values
+            }
+
+            /// The views named `label`, from the top.
+            private func elements(_ label: String) async -> [AnyObject] {
+                // SwiftUI describes its views only once an assistive app asks.
+                NSApplication.shared.accessibilitySetValue(
+                    true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+                await settle()
+                return find(label)
+            }
+
+            private func find(_ label: String) -> [AnyObject] {
+                // SwiftUI's elements answer the accessibility messages without declaring the protocol.
+                func find(_ element: AnyObject) -> [AnyObject] {
+                    if element.accessibilityLabel?() == label { return [element] }
+                    let children = (element.accessibilityChildren?() ?? nil) ?? []
+                    return children.flatMap { find($0 as AnyObject) }
+                }
+                return contentView.map(find) ?? []
+            }
+
+            func leaveField() async {
+                makeFirstResponder(nil)
+                await settle()
+            }
+        }
+    }
+#endif

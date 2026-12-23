@@ -59,12 +59,20 @@
           "caption": "config.client.toml › [layout]"
         },
         {
+          "title": "Run Verbs",
+          "caption": "config.host.toml › [verbs]"
+        },
+        {
           "title": "Session Widgets",
           "caption": "config.client.toml › [session]"
         },
         {
-          "title": "Widget Zones",
-          "caption": "config.host.toml › [zones]"
+          "title": "Context Zones",
+          "caption": "config.host.toml › [zones.window]"
+        },
+        {
+          "title": "Limits Zones",
+          "caption": "config.host.toml › [zones.limits]"
         }
       ]
     },
@@ -255,12 +263,20 @@
           "caption": "config.client.toml › [layout]"
         },
         {
+          "title": "Run Verbs",
+          "caption": "config.host.toml › [verbs]"
+        },
+        {
           "title": "Session Widgets",
           "caption": "config.client.toml › [session]"
         },
         {
-          "title": "Widget Zones",
-          "caption": "config.host.toml › [zones]"
+          "title": "Context Zones",
+          "caption": "config.host.toml › [zones.window]"
+        },
+        {
+          "title": "Limits Zones",
+          "caption": "config.host.toml › [zones.limits]"
         }
       ]
     },
@@ -444,12 +460,20 @@
           "caption": "config.client.toml › [layout]"
         },
         {
+          "title": "Run Verbs",
+          "caption": "config.host.toml › [verbs]"
+        },
+        {
           "title": "Session Widgets",
           "caption": "config.client.toml › [session]"
         },
         {
-          "title": "Widget Zones",
-          "caption": "config.host.toml › [zones]"
+          "title": "Context Zones",
+          "caption": "config.host.toml › [zones.window]"
+        },
+        {
+          "title": "Limits Zones",
+          "caption": "config.host.toml › [zones.limits]"
         }
       ]
     },

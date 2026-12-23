@@ -119,7 +119,63 @@
             let window = SettingsSplit(sections: settingsSections(store), sidebarWidth: 215) { _ in
                 ThemeSettings(store: store)
             }
+            func workspace() -> some View {
+                NavigationStack {
+                    SettingsPage(
+                        section: .workspace, store: store,
+                        connection: .mac(role: .host, hostAddress: "", change: {}))
+                }
+            }
+            // Behind the Advanced fold.
+            let verbs = try #require(store.daemon?.setting(.host, "verbs.pairs"))
+            let pairs = PitonPage("Run Verbs") { PitonSection { SettingEditor(store: store, setting: verbs) } }
+            let widget = EditorRow<EmptyView>(
+                id: "work", text: "Work", description: "The tracker item, its plan, and its pull requests",
+                name: .badge,
+                selects: [
+                    SettingSelect(
+                        title: "Starts", selection: .constant(true),
+                        options: [
+                            SelectOption(value: false, title: "Default"), SelectOption(value: true, title: "Extended"),
+                        ])
+                ], remove: {})
+            let pair = EditorRow<EmptyView>(
+                id: "0", text: "Brewing coffee", name: .pair(second: "Brewed coffee", change: { _, _ in true }),
+                remove: {})
+            // A widget's row lifted halfway to the next one's place.
+            let order = ["Limits", "Work", "Diff"]
+            let reorder = RowReorder()
+            for id in order { reorder.measured(id, height: 44) }
+            reorder.drag("Limits", by: 30)
+            let dragged = PitonPage("Widgets") {
+                PitonSection {
+                    ForEach(order, id: \.self) { id in
+                        HStack(spacing: 0) {
+                            RowReorderHandle(
+                                reorder: reorder, id: id, title: id, order: order, save: { _ in true }
+                            )
+                            .padding(.leading, 12)
+                            PitonSettingRow(id, trailing: .page(nil) { AnyView(EmptyView()) })
+                        }
+                        .reordered(id, in: order, by: reorder)
+                    }
+                }
+            }
             let shots: [(String, AnyView, UserInterfaceSizeClass, CGSize)] = [
+                (
+                    "dragged-phone", AnyView(NavigationStack { dragged }), .compact, CGSize(width: 390, height: 300)
+                ),
+                ("workspace-phone", AnyView(workspace()), .compact, CGSize(width: 390, height: 900)),
+                ("workspace-mac", AnyView(workspace()), .regular, CGSize(width: 645, height: 1000)),
+                ("verbs-mac", AnyView(NavigationStack { pairs }), .regular, CGSize(width: 645, height: 300)),
+                (
+                    "widget-phone", AnyView(NavigationStack { EditorEntryPage(row: widget) }), .compact,
+                    CGSize(width: 390, height: 700)
+                ),
+                (
+                    "verb-phone", AnyView(NavigationStack { EditorEntryPage(row: pair) }), .compact,
+                    CGSize(width: 390, height: 500)
+                ),
                 ("theme-phone", AnyView(NavigationStack { ThemeSettings(store: store) }), .compact, phone),
                 ("theme-mac", AnyView(window), .regular, mac),
                 ("text-mac", AnyView(area("Text")), .regular, CGSize(width: 645, height: 700)),

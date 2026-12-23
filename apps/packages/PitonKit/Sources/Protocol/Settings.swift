@@ -321,6 +321,19 @@ public struct SettingChoiceOption: Codable, Sendable, Hashable {
     }
 }
 
+/// A widget of the session's view as Settings offers it: what it shows, and whether it may start extended.
+public struct SettingWidgetChoice: Codable, Sendable, Hashable {
+    public let name: String
+    public let description: String?
+    public let extends: Bool
+
+    public init(name: String, description: String? = nil, extends: Bool) {
+        self.name = name
+        self.description = description
+        self.extends = extends
+    }
+}
+
 /// A section of Settings. The daemon places every setting in one and lists them in order; the apps draw each and add
 /// the device's own rows (the connection, the version) to the sections that have them.
 public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
@@ -449,6 +462,15 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
         case valueType = "value_type"
     }
 
+    /// Where a changed value goes: the file that sets it now (the shared one when none does), or the device section in
+    /// effect here (every device when none is).
+    public var changeTarget: SettingTarget {
+        switch location {
+        case .file, .entries: .file(local: nil)
+        case .devices(_, let section): .section(section ?? .default)
+        }
+    }
+
     /// The file of its pair a host or project setting is in; nil for a client setting, a per-entry setting (each entry
     /// has its own), or when no file sets it.
     public var placement: SettingPlacement? {
@@ -481,14 +503,16 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     /// A table of keys (paths, hosts, names) to one of the listed values: one row per entry. Per entry. `placeholder`
     /// names the forms a key takes.
     case map(values: [SettingChoice], placeholder: String)
-    /// The session's widgets: a list of the listed names, each once, each its name or a table with its `name` and
-    /// options. Settings > Appearance edits it with its own control.
-    case sessionWidgets(names: [String])
+    /// A list of pairs of text, which the files replace whole. The placeholders are an example of each half.
+    case textPairs(first: String, second: String)
+    /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
+    /// and, for one that extends, `extended`.
+    case sessionWidgets([SettingWidgetChoice])
     /// A theme token's value (a customization): its type decides the control.
     case token(TokenType)
 
     enum CodingKeys: String, CodingKey {
-        case kind, options, choices, values, placeholder, never, names, min, max, step, unit
+        case kind, options, choices, values, placeholder, placeholders, never, widgets, min, max, step, unit
         case tokenType = "token_type"
     }
 
@@ -509,7 +533,15 @@ public enum SettingValueType: Codable, Sendable, Hashable {
             self = .map(
                 values: try c.decode([SettingChoice].self, forKey: .values),
                 placeholder: try c.decode(String.self, forKey: .placeholder))
-        case "session_widgets": self = .sessionWidgets(names: try c.decode([String].self, forKey: .names))
+        case "text_pairs":
+            let placeholders = try c.decode([String].self, forKey: .placeholders)
+            guard placeholders.count == 2 else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .placeholders, in: c, debugDescription: "a pair has two placeholders")
+            }
+            self = .textPairs(first: placeholders[0], second: placeholders[1])
+        case "session_widgets":
+            self = .sessionWidgets(try c.decode([SettingWidgetChoice].self, forKey: .widgets))
         case "token": self = .token(try c.decode(TokenType.self, forKey: .tokenType))
         case let other:
             throw DecodingError.dataCorruptedError(
@@ -542,9 +574,12 @@ public enum SettingValueType: Codable, Sendable, Hashable {
             try c.encode("map", forKey: .kind)
             try c.encode(values, forKey: .values)
             try c.encode(placeholder, forKey: .placeholder)
-        case .sessionWidgets(let names):
+        case .textPairs(let first, let second):
+            try c.encode("text_pairs", forKey: .kind)
+            try c.encode([first, second], forKey: .placeholders)
+        case .sessionWidgets(let widgets):
             try c.encode("session_widgets", forKey: .kind)
-            try c.encode(names, forKey: .names)
+            try c.encode(widgets, forKey: .widgets)
         case .token(let type):
             try c.encode("token", forKey: .kind)
             try c.encode(type, forKey: .tokenType)

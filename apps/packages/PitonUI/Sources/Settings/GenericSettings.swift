@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A section's settings as the daemon places them, before the section has a design of its own: one `PitonSection` per
 /// subsection, each setting a row with the control its type takes, its scope, and Advanced settings folded. `content`
-/// comes first: views the section already has (Workspace's layout and widgets), whose keys are left out of the rows.
+/// comes first: views of the section's own, whose keys (`drawn`) are left out of the rows.
 struct GenericSettings<Content: View>: View {
     let store: Store
     let section: SettingsSection
@@ -37,9 +37,8 @@ struct GenericSettings<Content: View>: View {
     /// The keys a section's own views draw, left out of its generic rows.
     static func drawn(_ section: SettingsSection) -> Set<String> {
         switch section {
-        case .workspace:
-            [LayoutPreferences.columnMaxWidthKey, LayoutPreferences.sessionCardsKey, SessionWidgetPreferences.key]
-        case .general, .connection, .theme, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations, .pi,
+        case .general, .connection, .theme, .workspace, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations,
+            .pi,
             .logging:
             []
         }
@@ -81,7 +80,8 @@ struct GenericSettingRow: View {
             if let amount = setting.valueType.amount {
                 PitonSettingRow(
                     setting, store: store,
-                    trailing: .number(setting.title, value: number(unset: min), amount: amount))
+                    trailing: .number(setting.title, value: number(unset: min), amount: amount),
+                    resetTitle: "Reset to Default")
             }
         case (true, .text), (true, .duration):
             let text = setting.valueType.text(setting.value)
@@ -90,11 +90,10 @@ struct GenericSettingRow: View {
                 trailing: .wide(
                     TextSettingField(text: text, parse: setting.valueType.parse(_:), save: save(_:)),
                     value: .text(text.isEmpty ? "Default" : text)))
-        case (true, .textList), (true, .choiceList), (true, .map):
+        case (true, .textList), (true, .choiceList), (true, .map), (true, .textPairs), (true, .sessionWidgets):
             SettingEditor(store: store, setting: setting)
-        // A setting with a control of its own elsewhere (the session's widgets, a theme customization), or read only:
-        // its value.
-        case (false, _), (true, .sessionWidgets), (true, .token):
+        // A setting with a control of its own elsewhere (a theme customization), or read only: its value.
+        case (false, _), (true, .token):
             PitonSettingRow<EmptyView, SettingReachMenu>(
                 setting, store: store, trailing: .value(setting.valueType.text(setting.value)))
         }
@@ -120,7 +119,7 @@ struct GenericSettingRow: View {
             set: { save(.integer(Int64($0))) })
     }
 
-    private func select(_ options: [SettingChoice]) -> SettingSelect {
+    func select(_ options: [SettingChoice]) -> SettingSelect {
         let value = setting.value.string ?? ""
         return SettingSelect(
             selection: Binding(get: { value }, set: { save(.string($0)) }),
@@ -133,7 +132,7 @@ struct GenericSettingRow: View {
     private func save(_ value: JSON) {
         saving = true
         Task {
-            _ = await store.setSetting(setting.scope, setting.key, to: value)
+            await store.changeSetting(setting, to: value)
             saving = false
         }
     }

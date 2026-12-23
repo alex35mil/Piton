@@ -6,13 +6,6 @@
     @testable import PitonKit
     @testable import PitonUI
 
-    extension NSHostingView {
-        /// The width the content takes when it's offered `width`.
-        fileprivate func sizeThatFits(in width: CGFloat) -> CGFloat {
-            NSHostingController(rootView: rootView).sizeThatFits(in: CGSize(width: width, height: 100)).width
-        }
-    }
-
     /// A settings row at each width: a wide control leaves a compact row for the setting's page; a switch stays.
     @MainActor
     struct SettingRowTests {
@@ -128,19 +121,6 @@
                 Issue.record("a value that's set can be moved or reset")
                 return
             }
-        }
-
-        /// A segmented control keeps its size on a row and fills a setting's page.
-        @Test func aControlFixedOnTheRowFillsThePage() async {
-            func width(_ place: SettingControlPlace) -> CGFloat {
-                let host = NSHostingView(
-                    rootView: PitonSegmented(selection: .constant(1), options: [(1, "One"), (2, "Two")])
-                        .fixedSizeOnRow()
-                        .environment(\.settingControlPlace, place))
-                return host.sizeThatFits(in: 350)
-            }
-            #expect(width(.row) < 200)
-            #expect(width(.page) == 350)
         }
 
         /// A token's length says its unit on a compact row; an expression and a plain number show as written.
@@ -379,8 +359,8 @@
                     AnyView(
                         EditorEntryPage(
                             row: EditorRow<Image>(
-                                id: "a", text: "~/Library/Caches/tool", selects: [Self.profile], scope: scope,
-                                rename: { _ in true }, remove: {}))), .compact
+                                id: "a", text: "~/Library/Caches/tool", name: .field(rename: { _ in true }),
+                                selects: [Self.profile], scope: scope, remove: {}))), .compact
                 ),
                 ("list", AnyView(ListEditorPage(editor: editor)), .compact),
                 (

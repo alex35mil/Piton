@@ -24,7 +24,7 @@ pub use self::{
 };
 use crate::config::{
     Choice, DaemonConfig, Device, DeviceSection, EditError, GlobalConfig, KeyChange, ListChoice, Paths, PerDevice,
-    Placement, Resolved, Scope, Sharing,
+    Placement, Resolved, Scope, Sharing, WidgetChoice,
 };
 
 /// When a changed value takes effect.
@@ -74,10 +74,15 @@ pub enum ValueType {
         /// An example key, for an empty key field.
         placeholder: &'static str,
     },
-    /// The session's widgets: a list of the listed names, each once, each its name or a table with its `name` and
-    /// options (`extended`).
+    /// A list of pairs of text (`[active, done]`), which the nearer file replaces whole. The same pair may repeat.
+    TextPairs {
+        /// An example of each half, for an empty pair's fields.
+        placeholders: [&'static str; 2],
+    },
+    /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
+    /// and, for one that extends, `extended`.
     SessionWidgets {
-        names: &'static [&'static str],
+        widgets: &'static [WidgetChoice],
     },
     /// A theme token's value (a customization): `token` names its type, which decides the control (a color, a number,
     /// a font, a keyword).
@@ -110,6 +115,7 @@ impl ValueType {
             | ValueType::Integer { .. }
             | ValueType::Duration { .. }
             | ValueType::Choice { .. }
+            | ValueType::TextPairs { .. }
             | ValueType::SessionWidgets { .. }
             | ValueType::Token { .. } => None,
         }
@@ -304,6 +310,7 @@ fn caption(entries: &[&CatalogEntry]) -> String {
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
                 | ValueType::ChoiceList { .. }
+                | ValueType::TextPairs { .. }
                 | ValueType::SessionWidgets { .. }
                 | ValueType::Token { .. } => &key.parts()[..key.parts().len() - 1],
             };
@@ -603,38 +610,65 @@ pub static CATALOG: &[CatalogEntry] = &[
         CORNER,
     ),
     // Workspace
-    // Unset (`null`): the apps' normal cards.
-    client(
+    catalog_entry_of(
+        Scope::Client,
         SESSION_CARDS,
         at(Workspace, "Session List"),
         "Cards",
         ValueType::Choice {
-            options: &Choice::plain_all(crate::config::SessionCards::NAMES),
+            options: &crate::config::SessionCards::CHOICES,
         },
+        Live,
+        |_| json!(crate::config::SessionCards::default()),
     )
     .described("How much a session list card shows"),
-    // Unset (`null`): the apps' default width. The range is the file's check (`ColumnWidth::RANGE`).
-    client(
+    // The range is the file's check (`ColumnWidth::RANGE`).
+    catalog_entry_of(
+        Scope::Client,
         COLUMN_MAX_WIDTH,
         at(Workspace, "Conversation"),
         "Column Width",
         COLUMN_WIDTH,
+        Live,
+        |_| json!(crate::config::ColumnWidth::DEFAULT),
     )
-    .described("The widest the conversation and prompt box get, in points"),
+    .described("The widest the conversation and prompt box get"),
+    host(
+        "verbs.use_defaults",
+        at(Workspace, "Run Verbs"),
+        "Built-In Verbs",
+        Bool,
+        Live,
+        |_| json!(true),
+    )
+    .described("Pick from Piton's own verbs too; off, only from yours"),
+    host(
+        "verbs.pairs",
+        at(Workspace, "Run Verbs").advanced(),
+        "Custom Verbs",
+        ValueType::TextPairs {
+            placeholders: ["Brewing coffee", "Brewed coffee"],
+        },
+        Live,
+        empty,
+    )
+    .described("Each pair is what a run shows while it works, then once it's done"),
     // Unset (`null`): every widget, in the apps' order; none extended.
     client(
         SESSION_WIDGETS,
         at(Workspace, "Session Widgets"),
         "Widgets",
         ValueType::SessionWidgets {
-            names: &crate::config::SessionWidget::NAMES,
+            widgets: &crate::config::SessionWidget::CHOICES,
         },
-    ),
-    // The widgets' bars, in percent; the file's check keeps each in 1...100 and warning below danger.
+    )
+    .described("What a session's view shows, in this order"),
+    // The widgets' bars, in percent, each bar a subsection of its own; the file's check keeps each in 1...100 and
+    // warning below danger.
     host(
         "zones.window.warning",
-        at(Workspace, "Widget Zones"),
-        "Context Warning",
+        at(Workspace, "Context Zones"),
+        "Warning",
         PERCENT,
         Live,
         |c| json!(c.zones.window.warning),
@@ -642,17 +676,17 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("The Context widget's bar turns yellow from this percent"),
     host(
         "zones.window.danger",
-        at(Workspace, "Widget Zones"),
-        "Context Danger",
+        at(Workspace, "Context Zones"),
+        "Danger",
         PERCENT,
         Live,
         |c| json!(c.zones.window.danger),
     )
-    .described("And red from this one"),
+    .described("The Context widget's bar turns red from this percent"),
     host(
         "zones.limits.warning",
-        at(Workspace, "Widget Zones"),
-        "Limits Warning",
+        at(Workspace, "Limits Zones"),
+        "Warning",
         PERCENT,
         Live,
         |c| json!(c.zones.limits.warning),
@@ -660,13 +694,13 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("The 5-hour and weekly limits bars turn yellow from this percent"),
     host(
         "zones.limits.danger",
-        at(Workspace, "Widget Zones"),
-        "Limits Danger",
+        at(Workspace, "Limits Zones"),
+        "Danger",
         PERCENT,
         Live,
         |c| json!(c.zones.limits.danger),
     )
-    .described("And red from this one"),
+    .described("The 5-hour and weekly limits bars turn red from this percent"),
     // Sessions
     project(
         "sessions.defaults.gates.plan",
@@ -1040,8 +1074,11 @@ type Id = (Scope, &'static str);
 /// What the files said at the last good read, and why they can't be used now if they can't.
 #[derive(Debug)]
 pub struct Snapshot {
-    /// Values as the files set them (a client setting with its device sections), else the default.
+    /// Values as the files set them, else the default. A client setting's is as written, with its device sections
+    /// (`null` when unset): its default applies per device, where no section does (`client_defaults`).
     values: BTreeMap<Id, Value>,
+    /// Each client setting's value on a device no section applies to.
+    client_defaults: BTreeMap<Id, Value>,
     placements: BTreeMap<Id, Option<Sharing>>,
     /// Each per-entry setting's entries, per file.
     entries: BTreeMap<Id, Vec<EntryInfo>>,
@@ -1066,6 +1103,7 @@ impl Snapshot {
     pub fn new(paths: &Paths, integrations: &crate::integrations::Integrations) -> Self {
         let mut snapshot = Self {
             values: BTreeMap::new(),
+            client_defaults: BTreeMap::new(),
             placements: BTreeMap::new(),
             entries: BTreeMap::new(),
             started: BTreeMap::new(),
@@ -1140,9 +1178,15 @@ impl Snapshot {
                 (Ok(value), Ok(placements)) => {
                     for entry in CATALOG.iter().filter(|entry| entry.scope == scope) {
                         let id = (scope, entry.key);
-                        let current = lookup(&value, entry.key)
-                            .cloned()
-                            .unwrap_or_else(|| (entry.default)(&defaults));
+                        let default = (entry.default)(&defaults);
+                        let unset = match scope {
+                            Scope::Host | Scope::Project => default,
+                            Scope::Client => {
+                                self.client_defaults.insert(id, default);
+                                Value::Null
+                            }
+                        };
+                        let current = lookup(&value, entry.key).cloned().unwrap_or(unset);
                         let origin = match entry.key {
                             TITLES if current.is_null() => None,
                             TITLES => match &title_profile {
@@ -1207,7 +1251,11 @@ impl Snapshot {
                             placement: self.placements.get(&id).copied().flatten(),
                         },
                     ),
-                    (Scope::Client, Some(_) | None) => resolve_client(&written, device),
+                    (Scope::Client, Some(_) | None) => {
+                        let (value, location) = resolve_client(&written, device);
+                        let value = value.or_else(|| self.client_defaults.get(&id).cloned());
+                        (value.unwrap_or(Value::Null), location)
+                    }
                 };
                 let applies = match entry.applies {
                     Live => AppliesInfo::Live,
@@ -1309,8 +1357,8 @@ fn per_device(written: &Value) -> Option<PerDevice<Value>> {
     }
 }
 
-/// A client setting as `device` sees it: its value there (`null`: the default) and every section the file sets.
-fn resolve_client(written: &Value, device: Device) -> (Value, Location) {
+/// A client setting as `device` sees it: its value there (`None`: the default applies) and every section the file sets.
+fn resolve_client(written: &Value, device: Device) -> (Option<Value>, Location) {
     let value = per_device(written);
     let sections = DeviceSection::ALL
         .iter()
@@ -1323,7 +1371,7 @@ fn resolve_client(written: &Value, device: Device) -> (Value, Location) {
         .collect();
     let resolved = value.as_ref().and_then(|value| value.resolve(device));
     (
-        resolved.map_or(Value::Null, |(value, _)| value.clone()),
+        resolved.map(|(value, _)| value.clone()),
         Location::Devices {
             sections,
             section: resolved.map(|(_, section)| section),
@@ -1535,6 +1583,19 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
         }
         // A customization isn't a catalog entry: `customization::validate` checks its value.
         ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
+        ValueType::TextPairs { .. } => (
+            value.as_array().is_some_and(|pairs| {
+                pairs.iter().all(|pair| {
+                    pair.as_array().is_some_and(|pair| {
+                        pair.len() == 2
+                            && pair
+                                .iter()
+                                .all(|text| text.as_str().is_some_and(|text| !text.trim().is_empty()))
+                    })
+                })
+            }),
+            "a list of pairs of text",
+        ),
         ValueType::SessionWidgets { .. } => {
             return <crate::config::SessionWidgets as serde::Deserialize>::deserialize(value)
                 .map(|widgets| file_value(&widgets))
@@ -1755,7 +1816,10 @@ mod tests {
             let default = (entry.default)(&defaults);
             let sample = match entry.value_type {
                 ValueType::ChoiceList { choices } => json!([choices[0].choice.name]),
-                ValueType::SessionWidgets { names } => json!([{ "name": names[0], "extended": true }, names[1]]),
+                ValueType::TextPairs { placeholders } => json!([placeholders]),
+                ValueType::SessionWidgets { widgets } => {
+                    json!([{ "name": widgets[0].choice.name, "extended": true }, widgets[1].choice.name])
+                }
                 ValueType::Token { .. } => panic!("{}: a customization isn't a catalog entry", entry.key),
                 // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
                 Bool => {
@@ -2492,7 +2556,7 @@ mod tests {
                 .clone()
         };
         assert_eq!(width(Device::Mac), json!(960));
-        assert_eq!(width(Device::Iphone), Value::Null, "the apps' default");
+        assert_eq!(width(Device::Iphone), json!(860), "the default");
         assert!(set(json!(100)).is_err());
         assert_eq!(
             std::fs::read_to_string(paths.global.join("config.client.toml")).unwrap(),
@@ -2501,7 +2565,81 @@ mod tests {
         );
     }
 
-    /// The card density is a client setting per device; unset is the apps' default, and only its options are taken.
+    /// A client setting no file sets has its default and no section: nothing to move or reset. One set for other
+    /// devices only is unset here too.
+    #[test]
+    fn an_unset_client_setting_has_its_default_and_no_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let seen = |key: &str| {
+            let snapshot = Snapshot::new(&paths, &no_tools());
+            assert_eq!(snapshot.error, None);
+            let setting = info(&snapshot.info(Device::Mac), Scope::Client, key).clone();
+            match setting.location {
+                Location::Devices { sections, section } => (setting.value, sections.len(), section),
+                Location::File { .. } | Location::Entries { .. } => panic!("a client setting"),
+            }
+        };
+        assert_eq!(seen("appearance.mode"), (json!("system"), 0, None));
+        assert_eq!(seen(SESSION_CARDS), (json!("normal"), 0, None));
+        assert_eq!(seen(COLUMN_MAX_WIDTH), (json!(860), 0, None));
+        assert_eq!(
+            seen(SESSION_WIDGETS),
+            (Value::Null, 0, None),
+            "every widget, the apps' own list"
+        );
+        std::fs::write(
+            paths.global.join("config.client.toml"),
+            "[layout]\nsession_cards = { iphone = \"compact\" }\n",
+        )
+        .unwrap();
+        assert_eq!(seen(SESSION_CARDS), (json!("normal"), 1, None));
+    }
+
+    /// The verb pairs are one list, written whole in one file of the pair; a blank or lone verb never reaches it.
+    #[test]
+    fn verb_pairs_are_set_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let set = |value: Value, local: Option<bool>| {
+            write(&paths, &validate(Scope::Host, "verbs.pairs", &value, file(local))?)
+        };
+        let seen = || {
+            let snapshot = Snapshot::new(&paths, &no_tools());
+            assert_eq!(snapshot.error, None);
+            let list = snapshot.info(Device::Mac);
+            let pairs = info(&list, Scope::Host, "verbs.pairs");
+            (pairs.value.clone(), placement(pairs))
+        };
+        assert_eq!(seen(), (json!([]), None));
+        // The same pair twice is fine: it's picked more often.
+        let pairs = json!([
+            ["Brewing", "Brewed"],
+            ["Brewing", "Brewed"],
+            ["rm -rf'ing /", "rm -rf'd /"]
+        ]);
+        set(pairs.clone(), None).unwrap();
+        assert_eq!(seen(), (pairs.clone(), Some(Sharing::Shared)));
+        set(pairs.clone(), Some(true)).unwrap();
+        assert_eq!(seen(), (pairs.clone(), Some(Sharing::Local)));
+        for bad in [
+            json!([["Brewing"]]),
+            json!([["Brewing", " "]]),
+            json!([["a", "b", "c"]]),
+            json!(["Brewing"]),
+            json!({"Brewing": "Brewed"}),
+        ] {
+            assert!(
+                matches!(set(bad.clone(), None), Err(SetError::WrongType { .. })),
+                "{bad}"
+            );
+        }
+        assert_eq!(seen(), (pairs, Some(Sharing::Local)));
+    }
+
+    /// The card density is a client setting per device; unset is its default, and only its options are taken.
     #[test]
     fn session_cards_are_a_choice_per_device() {
         let dir = tempfile::tempdir().unwrap();
@@ -2533,7 +2671,7 @@ mod tests {
         assert_eq!(snapshot.error, None);
         let cards = |device| info(&snapshot.info(device), Scope::Client, SESSION_CARDS).value.clone();
         assert_eq!(cards(Device::Iphone), json!("compact"));
-        assert_eq!(cards(Device::Mac), Value::Null, "the apps' default");
+        assert_eq!(cards(Device::Mac), json!("normal"), "the default");
     }
 
     /// Settings writes the whole list of the section in effect. Extending a widget writes its table, an inline array

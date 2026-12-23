@@ -2,8 +2,9 @@ import PitonKit
 import SwiftUI
 
 /// A list or map setting as its editor: a per-entry setting (a map, the presets, `workers.skip`) through
-/// `SettingEntries`, each row in its own file with its own scope; a list the files replace whole through `settings.set`,
-/// with the setting's one scope. The generic rows draw every list and map with it.
+/// `SettingEntries`, each row in its own file with its own scope; a list the files replace whole (of text, of pairs, the
+/// session's widgets) through `settings.set`, with the setting's one scope. The generic rows draw every list and map with
+/// it.
 struct SettingEditor: View {
     let store: Store
     let setting: Setting
@@ -12,7 +13,14 @@ struct SettingEditor: View {
         if let entries = SettingEntries(setting) {
             EntriesEditor(store: store, setting: setting, entries: entries)
         } else {
-            WholeListEditor(store: store, setting: setting)
+            switch setting.valueType {
+            case .textPairs(let first, let second):
+                PairListEditor(store: store, setting: setting, placeholders: (first, second))
+            case .sessionWidgets(let widgets):
+                WidgetListEditor(store: store, setting: setting, choices: widgets)
+            case .textList, .bool, .text, .integer, .duration, .choice, .choiceList, .map, .token:
+                WholeListEditor(store: store, setting: setting)
+            }
         }
     }
 }
@@ -48,8 +56,9 @@ private struct EntriesEditor: View {
                 setting.title, description: setting.description,
                 rows: entries.rows.map { row in
                     EditorRow(
-                        id: row.id, text: row.entry, notes: notes(row), muted: row.isOverridden, scope: scope(row),
-                        rename: { await apply(entries.rename(row, to: $0)) }, remove: { send(entries.remove(row)) })
+                        id: row.id, text: row.entry, notes: notes(row), muted: row.isOverridden,
+                        name: .field(rename: { await apply(entries.rename(row, to: $0)) }), scope: scope(row),
+                        remove: { send(entries.remove(row)) })
                 },
                 add: .draft(
                     placeholder: "Item", commit: { send(entries.add($0)) }, cancel: {}),
@@ -152,13 +161,13 @@ private struct WholeListEditor: View {
             rows: items.enumerated().map { index, item in
                 EditorRow<EmptyView>(
                     id: "\(index).\(item)", text: item,
-                    rename: { new in
+                    name: .field(rename: { new in
                         let new = new.trimmingCharacters(in: .whitespaces)
                         guard !new.isEmpty else { return false }
                         var list = items
                         list[index] = new
                         return await write(list)
-                    },
+                    }),
                     remove: {
                         var list = items
                         list.remove(at: index)
@@ -176,6 +185,121 @@ private struct WholeListEditor: View {
 
     /// Saves the whole list; whether the host took it.
     @discardableResult private func write(_ list: [String]) async -> Bool {
-        await store.setSetting(setting.scope, setting.key, to: list.isEmpty ? .null : .array(list.map(JSON.string)))
+        await store.changeSetting(setting, to: list.isEmpty ? .null : .array(list.map(JSON.string)))
+    }
+}
+
+/// A list of pairs the files replace whole (a run's verbs): each pair as two fields, saved together. As with a list of
+/// text, each change saves the whole list in the file that sets it. The same pair may be in it twice.
+private struct PairListEditor: View {
+    let store: Store
+    let setting: Setting
+    let placeholders: (String, String)
+
+    private struct Pair {
+        let first: String
+        let second: String
+    }
+
+    private var pairs: [Pair] {
+        guard case .array(let items) = setting.value else { return [] }
+        return items.compactMap { item in
+            guard case .array(let halves) = item, halves.count == 2, let first = halves[0].string,
+                let second = halves[1].string
+            else { return nil }
+            return Pair(first: first, second: second)
+        }
+    }
+
+    var body: some View {
+        let pairs = pairs
+        PitonListEditor(
+            title: setting.title, description: setting.description, notes: SettingRowNotes(setting).notes,
+            rows: pairs.enumerated().map { index, pair in
+                EditorRow<EmptyView>(
+                    id: "\(index).\(pair.first).\(pair.second)", text: pair.first,
+                    name: .pair(
+                        second: pair.second,
+                        change: { first, second in
+                            let first = first.trimmingCharacters(in: .whitespaces)
+                            let second = second.trimmingCharacters(in: .whitespaces)
+                            guard !first.isEmpty, !second.isEmpty else { return false }
+                            var list = pairs
+                            list[index] = Pair(first: first, second: second)
+                            return await write(list)
+                        }),
+                    remove: {
+                        var list = pairs
+                        list.remove(at: index)
+                        Task { await write(list) }
+                    })
+            },
+            add: .pair(
+                first: placeholders.0, second: placeholders.1,
+                commit: { first, second in
+                    Task { await write(pairs + [Pair(first: first, second: second)]) }
+                }),
+            headerScope: SettingRowScope(setting, store: store), reset: SettingReset(setting, store: store),
+            scoped: true)
+    }
+
+    /// Saves the whole list; whether the host took it.
+    @discardableResult private func write(_ list: [Pair]) async -> Bool {
+        await store.changeSetting(
+            setting,
+            to: list.isEmpty ? .null : .array(list.map { .array([.string($0.first), .string($0.second)]) }))
+    }
+}
+
+/// The session's widgets: the ones shown, in order, each with how it starts when it extends; Add offers the hidden ones.
+/// Each change writes the whole list to the device section in effect here (every device when none is yet). Unset is every
+/// widget, so a list with none left is written empty, not removed.
+private struct WidgetListEditor: View {
+    let store: Store
+    let setting: Setting
+    let choices: [SettingWidgetChoice]
+
+    var body: some View {
+        let list = SessionWidgetList(setting.value) ?? .all
+        PitonListEditor(
+            title: setting.title, description: setting.description, notes: SettingRowNotes(setting).notes,
+            rows: list.widgets.map { widget in
+                let choice = choices.first { $0.name == widget.rawValue }
+                return EditorRow<EmptyView>(
+                    id: widget.rawValue, text: Self.title(widget), description: choice?.description, name: .badge,
+                    selects: choice?.extends == true ? [starts(widget, list)] : [],
+                    remove: { write(list.showing(widget, false)) })
+            },
+            add: add(list), headerScope: SettingRowScope(setting, store: store),
+            reset: SettingReset(setting, store: store), scoped: true,
+            reorder: { order in
+                await store.changeSetting(
+                    setting, to: list.ordered(order.compactMap(SessionWidget.init(rawValue:))).json)
+            })
+    }
+
+    /// The hidden widgets this app can draw.
+    private func add(_ list: SessionWidgetList) -> EditorAdd {
+        let hidden = choices.compactMap { choice -> MenuEntry? in
+            guard let widget = SessionWidget(rawValue: choice.name), !list.widgets.contains(widget) else { return nil }
+            return MenuEntry(
+                id: choice.name, title: Self.title(widget), description: choice.description,
+                run: { write(list.showing(widget, true)) })
+        }
+        return hidden.isEmpty ? .none : .menu(hidden)
+    }
+
+    private func starts(_ widget: SessionWidget, _ list: SessionWidgetList) -> SettingSelect {
+        SettingSelect(
+            title: "Starts",
+            selection: Binding(
+                get: { list.extended.contains(widget) }, set: { write(list.extending(widget, $0)) }),
+            options: [SelectOption(value: false, title: "Default"), SelectOption(value: true, title: "Extended")])
+    }
+
+    private static func title(_ widget: SessionWidget) -> String { widget.rawValue.capitalized }
+
+    private func write(_ list: SessionWidgetList) {
+        Task { await store.changeSetting(setting, to: list.json) }
     }
 }

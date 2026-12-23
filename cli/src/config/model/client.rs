@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::choice::Choice;
+
 /// A device a client runs on, as its view hello says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -319,6 +321,15 @@ pub enum SessionWidget {
 impl SessionWidget {
     pub const NAMES: [&'static str; 5] = ["work", "diff", "context", "limits", "environment"];
 
+    /// Every widget as Settings offers it, in the apps' order.
+    pub const CHOICES: [WidgetChoice; 5] = [
+        WidgetChoice::new("work", "The tracker item, its plan, and its pull requests", true),
+        WidgetChoice::new("diff", "What the checkout changes against its base", true),
+        WidgetChoice::new("context", "How full the context window is", true),
+        WidgetChoice::new("limits", "The account's 5-hour and weekly limits", false),
+        WidgetChoice::new("environment", "Sandbox or host, clients, and fnox", true),
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             SessionWidget::Work { .. } => "work",
@@ -326,6 +337,24 @@ impl SessionWidget {
             SessionWidget::Context { .. } => "context",
             SessionWidget::Limits => "limits",
             SessionWidget::Environment { .. } => "environment",
+        }
+    }
+}
+
+/// A widget as Settings offers it: what it shows, and whether it may start extended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WidgetChoice {
+    #[serde(flatten)]
+    pub choice: Choice,
+    /// Whether it takes `extended`.
+    pub extends: bool,
+}
+
+impl WidgetChoice {
+    const fn new(name: &'static str, description: &'static str, extends: bool) -> Self {
+        Self {
+            choice: Choice::described(name, description),
+            extends,
         }
     }
 }
@@ -468,7 +497,7 @@ impl Serialize for SessionWidget {
 ///
 /// ```toml
 /// [layout]
-/// column_max_width = 860          # points; unset: the apps' default
+/// column_max_width = 860          # points; unset: 860
 /// session_cards = "compact"       # normal, compact; unset: normal
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -483,17 +512,22 @@ pub struct LayoutGroup {
 }
 
 /// How the session list draws a session: its full card, or one line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionCards {
     /// Where it runs and its state, the title, then its item, draft, mode, clients, and last activity.
+    #[default]
     Normal,
     /// One line: its state's dot, the title, and the draft mark.
     Compact,
 }
 
 impl SessionCards {
-    pub const NAMES: [&'static str; 2] = ["normal", "compact"];
+    /// Each as Settings offers it.
+    pub const CHOICES: [Choice; 2] = [
+        Choice::described("normal", "Where it runs, its state, its title, and its details"),
+        Choice::described("compact", "One line: its state and title"),
+    ];
 }
 
 /// The conversation column's maximum width in points, within [`ColumnWidth::RANGE`].
@@ -504,6 +538,8 @@ pub struct ColumnWidth(u32);
 impl ColumnWidth {
     /// Narrower would leave no room for the cards; wider than any screen is a typo.
     pub const RANGE: std::ops::RangeInclusive<u32> = 480..=2400;
+    /// The width when no file sets one: the apps', which they also use before a host has answered.
+    pub const DEFAULT: ColumnWidth = ColumnWidth(860);
 
     #[cfg(test)]
     pub fn points(self) -> u32 {
@@ -1010,6 +1046,25 @@ mod tests {
             "[session]\npanels = [\"work\"]\n",
         ] {
             assert!(parse(old).is_err(), "{old}");
+        }
+    }
+
+    /// What Settings offers is what the file takes: every widget by its name, and `extended` only where it says so.
+    #[test]
+    fn the_offered_widgets_are_the_files() {
+        assert_eq!(
+            SessionWidget::CHOICES.map(|widget| widget.choice.name),
+            SessionWidget::NAMES
+        );
+        for widget in SessionWidget::CHOICES {
+            let name = widget.choice.name;
+            assert!(widgets(&format!("[\"{name}\"]")).is_ok(), "{name}");
+            let extended = widgets(&format!("[{{ name = \"{name}\", extended = true }}]"));
+            assert_eq!(extended.is_ok(), widget.extends, "{name}");
+        }
+        for cards in SessionCards::CHOICES {
+            let file = parse(&format!("[layout]\nsession_cards = \"{}\"\n", cards.name));
+            assert!(file.is_ok(), "{}", cards.name);
         }
     }
 
