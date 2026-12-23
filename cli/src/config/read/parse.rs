@@ -542,6 +542,28 @@ mod tests {
         assert!(d.part::<TrackerTable>(Table::Tracker).is_err());
     }
 
+    /// The tables that moved inside `[workflows]` and `[tools]` are unknown at the top, on every level, with no alias.
+    #[test]
+    fn earlier_keys_are_unknown() {
+        for (text, key) in [
+            ("[branches]\nformat = \"tracker\"\n", "branches"),
+            ("[tracker]\nprovider = \"github\"\n", "tracker"),
+            ("[tracker.labels.groups.kind]\n", "tracker"),
+            ("[forge]\nprovider = \"github\"\n", "forge"),
+            ("[web_search]\napi_key = \"k\"\n", "web_search"),
+        ] {
+            for (level, sharing) in [
+                (LevelKind::Global, Sharing::Shared),
+                (LevelKind::Global, Sharing::Local),
+                (LevelKind::Repository, Sharing::Shared),
+                (LevelKind::Repository, Sharing::Local),
+            ] {
+                let err = doc(text, level, sharing).unwrap_err().to_string();
+                assert!(err.contains(&format!("unknown key `{key}`")), "{text:?}: {err}");
+            }
+        }
+    }
+
     /// A table's error names its key and the line that sets it; a syntax error keeps toml's own message.
     #[test]
     fn errors_name_the_key_and_line() {

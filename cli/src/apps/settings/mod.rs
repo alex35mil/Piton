@@ -286,7 +286,7 @@ pub struct SectionInfo {
 pub struct SubsectionInfo {
     pub title: &'static str,
     /// The file and the table its keys share: `config.host.toml › [integrations.tailscale]`; the keys themselves when
-    /// they share none (`config.host.toml › roots, favorites`).
+    /// they share none.
     pub caption: String,
 }
 

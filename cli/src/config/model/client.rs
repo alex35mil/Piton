@@ -1055,8 +1055,7 @@ mod tests {
         );
     }
 
-    /// An unknown or repeated name, an option a widget doesn't take, or an entry of another shape fails the file; so
-    /// does the old `[context]`.
+    /// An unknown or repeated name, an option a widget doesn't take, or an entry of another shape fails the file.
     #[test]
     fn widgets_are_checked() {
         for (bad, says) in [
@@ -1076,12 +1075,22 @@ mod tests {
             let err = widgets(bad).unwrap_err().to_string();
             assert!(err.contains(says), "{bad}: {err}");
         }
-        for old in [
-            "[context]\npanels = [\"work\"]\n",
-            "[context]\nextended = [\"diff\"]\n",
+    }
+
+    /// Every key an earlier file had elsewhere is unknown, with no alias.
+    #[test]
+    fn earlier_keys_are_unknown() {
+        for text in [
+            "[layout]\nsession_cards = \"normal\"\n",
+            "[layout]\ncolumn_max_width = 800\n",
+            "[session]\nwidgets = [\"work\"]\n",
             "[session]\npanels = [\"work\"]\n",
+            "[context]\npanels = [\"work\"]\n",
+            "[workspace.conversation]\ncolumn_max_width = 800\n",
+            "[workspace.session_list]\nsession_cards = \"normal\"\n",
         ] {
-            assert!(parse(old).is_err(), "{old}");
+            let err = parse(text).unwrap_err().to_string();
+            assert!(err.contains("unknown"), "{text:?}: {err}");
         }
     }
 

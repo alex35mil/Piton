@@ -4195,7 +4195,7 @@ mod tests {
                         path: "/Users/me/old".into(),
                         name: "old".into(),
                         state: crate::daemon::ProjectState::Unavailable {
-                            reason: "/Users/me/old isn't under a configured root".into(),
+                            reason: "/Users/me/old isn't in a configured project folder".into(),
                         },
                     }],
                 })

@@ -960,7 +960,7 @@ private let decoder = JSONDecoder()
     let projects = try decoder.decode(Projects.self, from: fixture("projects.json"))
     #expect(projects.favorites.map(\.name) == ["app"])
     #expect(projects.favorites[0].unavailable == nil)
-    #expect(projects.recent[0].unavailable?.contains("configured root") == true)
+    #expect(projects.recent[0].unavailable?.contains("configured project folder") == true)
     let history = try decoder.decode(ProjectHistory.self, from: fixture("project-sessions.json"))
     #expect(history.hasMore)
     #expect(

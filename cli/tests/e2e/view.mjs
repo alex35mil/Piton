@@ -1853,7 +1853,7 @@ const tests = {
         for (let i = 0; i < 100 && (await sessions()).find((s) => s.key === cli.key).state !== "stopped"; i++) await sleep(50);
         const byKey = await c.reqRaw("session.resume", { session: cli.key });
         assert.equal(byKey.ok, false);
-        assert.match(byKey.error, /no workspace roots configured/);
+        assert.match(byKey.error, /no project folders configured/);
         const byFile = await c.reqRaw("session.resume", { project: ctx.ws, file });
         assert.equal(byFile.ok, false);
         c.close();
@@ -2029,10 +2029,10 @@ const tests = {
             const c = viewClient(ctx, "phone");
             const tree = await c.reqRaw("workspaces.tree");
             assert.equal(tree.ok, false);
-            assert.match(tree.error, /no workspace roots configured/);
+            assert.match(tree.error, /no project folders configured/);
             const start = await c.reqRaw("session.create", { target: newSession(ctx.ws), text: "hi" });
             assert.equal(start.ok, false);
-            assert.match(start.error, /no workspace roots configured/);
+            assert.match(start.error, /no project folders configured/);
             c.close();
         },
     },

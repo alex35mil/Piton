@@ -508,7 +508,7 @@ versions that shaped Piton:
 
 Piton's config lists workspace roots (`projects.folders`; `cli/src/apps/workspaces.rs`). There are none by default: until the owner
 lists some, `workspaces.tree` and every project request from a `view` client (`session.create`, `project.sessions`,
-`project.workers`, `tracker.*`) refuse with "no workspace roots configured",
+`project.workers`, `tracker.*`) refuse with "no project folders configured",
 and the apps say so. A root is a tree of grouping folders with repositories at varying depth, e.g. `~/Projects/personal/apps/app` and its worker `~/Projects/personal/apps/app.workers/fix-login`
 beside it. A **workspace** is a folder under a root that
 contains `.git`; Piton doesn't descend into a workspace, so subfolders of a repository aren't shown. Hidden folders are
@@ -856,7 +856,7 @@ A chat session's agent asks over its channel (`agent/chats.rs`, `{type: "chat", 
 - `{kind: "state"}` → `{chat, scope, settings, previous?: {file, ended_at}}`: `previous` is the latest closed link
   with a message, from the saved chain, so the extension learns it after a restart too.
 - `{kind: "history_search", query, after?, before?}` → `{hits: [{file, turn, at, snippet}]}`: ranked by `bm25`, each
-  word of the query a term (its own syntax never applies), capped by `history_search`'s `hits` and `max_chars`.
+  word of the query a term (its own syntax never applies), capped by `history_search`'s `results` and `result_length`.
 - `{kind: "history_read", file, turn, around?}` → `{turns}`: at most 9 turns around `turn` of one of the chat's earlier
   files (`not_in_chain` otherwise), each side capped at five hits' worth.
 - `{kind: "memory_read"}`, `{kind: "memory_write", change}`: the entry cites the session's current file and turn.
@@ -2851,7 +2851,7 @@ file or placement rules involved.
 
 #### Config and state together
 
-- **Config or state.** Config is what you decide, preferences included: roots, favorites, appearance, keep-awake,
+- **Config or state.** Config is what you decide, preferences included: project folders, favorites, appearance, keep-awake,
   the logging default, sandbox grants, permissions. State is facts and history on this host: its identity, trust
   decisions, sessions and their drafts, recent projects. The database holds no preferences.
 - **Shared unless Local, or by device.** Each host preference has one Local checkbox where its file has a local one. Unchecked, a host
