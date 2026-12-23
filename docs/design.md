@@ -1032,7 +1032,7 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   empty state says what memory is for. Docked at the bottom: the size against the budget (the bar in the warning's
   color past it, the daemon's warning above the list), the add field (↩ adds), and one read-only sentence on the write
   mode. Every change is the user's (`chat.memory_change`), saved as it's made.
-- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_assistant`, ⇧⌘J, for the app's): a
+- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_assistant`, ⇧⌘A, for the app's): a
   panel centered over the window, which dims, the sidebar too. It opens on the chat one level up from what's on screen:
   for a session, the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the
   chat above it (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none
@@ -2474,7 +2474,7 @@ decision about one is an exhaustive switch, so a new action needs all of them be
 an action: the keymap binds them. The model follows Zed's (and Kiddo's planned keymap).
 
 - **Contexts follow focus.** `app` is the window; views inside it add theirs while keyboard focus is inside them:
-  `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘A open its
+  `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
   control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
   Change Runtime ⇧⌘R). Other contexts are `inspector` (the Inspector, active while it shows whatever focus says: Close Inspector on Esc, Toggle
@@ -2509,7 +2509,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
   one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
-  Assistant ⇧⌘J, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Workstream Chat have no key:
+  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Workstream Chat have no key:
   the chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
   `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
