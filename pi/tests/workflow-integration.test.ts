@@ -449,7 +449,7 @@ describe("workflow-source queue context", () => {
         writeProjectConfig(f.source, { tracker: config(), forge: forgeConfig() })
         await assert.rejects(
             () => buildIntegrationContext(f.ctx, { operation: "inspect", target: "workflow" }, mcpTools),
-            /missing branches\.format/,
+            /missing workflows\.branches\.format/,
         )
     })
 

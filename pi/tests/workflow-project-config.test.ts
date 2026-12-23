@@ -626,7 +626,7 @@ describe("workflow project configuration", () => {
     it("requires strict explicit configuration", () => {
         const root = repository()
         try {
-            assert.throws(() => loadProjectConfig(root), /missing branches\.format/)
+            assert.throws(() => loadProjectConfig(root), /missing workflows\.branches\.format/)
             const file = path.join(root, ".piton", "config.toml")
             const raw = (text: string) => {
                 fs.mkdirSync(path.dirname(file), { recursive: true })

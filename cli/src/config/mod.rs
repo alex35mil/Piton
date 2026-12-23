@@ -132,7 +132,7 @@ impl ConfigError {
     }
 }
 
-/// `line 4, tracker.provider: ` before a message, or nothing.
+/// `line 4, workflows.tracker.provider: ` before a message, or nothing.
 fn located(at: &Option<Location>) -> String {
     match at {
         Some(at) => format!("{at}: "),
