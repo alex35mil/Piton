@@ -160,9 +160,9 @@ pub enum Section {
     Keyboard,
     Sessions,
     Chats,
+    Workers,
     Workflows,
     Sandbox,
-    Workers,
     Pi,
     Integrations,
     Logging,
@@ -174,7 +174,7 @@ pub enum Section {
 pub enum Group {
     /// The apps themselves: this host's state, the connection, how they look and behave.
     App,
-    /// How agents run: sessions, chats, the sandbox, workers.
+    /// How agents run: sessions, chats, workers, workflows, the sandbox.
     Agents,
     /// How the daemon runs on this host.
     System,
@@ -189,9 +189,9 @@ impl Section {
         Section::Keyboard,
         Section::Sessions,
         Section::Chats,
+        Section::Workers,
         Section::Workflows,
         Section::Sandbox,
-        Section::Workers,
         Section::Pi,
         Section::Integrations,
         Section::Logging,
@@ -1128,6 +1128,23 @@ pub static CATALOG: &[CatalogEntry] = &[
         memory_budget,
     )
     .described(MEMORY_BUDGET),
+    // Workers
+    project(
+        "workers.permissions.update_protected_files",
+        at(Workers, "Permissions"),
+        "Update Protected Files",
+        PERMISSION_MODE,
+        ask,
+    )
+    .described("Piton changes .piton/ or .pi/ in a new worker clone or your checkout, whoever started it"),
+    project(
+        "workers.clone.skipped_paths",
+        at(Workers, "Worker Clone"),
+        "Skipped Paths",
+        ValueType::TextList { merge: Merge::PerEntry },
+        empty,
+    )
+    .described("Files and folders not copied into a new worker clone; each path is relative to the project"),
     // Workflows
     // Not the tracker and the forge: a project's own, never in the global files Settings edits.
     project(
@@ -1249,23 +1266,6 @@ pub static CATALOG: &[CatalogEntry] = &[
         "Each rule allows or blocks one macOS service, or a prefix (com.example.*); a service can drive its app",
     ),
     // Not `sandbox.silence`: its entries are tables (`{ target, process }`), edited in the file; a notice names each.
-    // Workers
-    project(
-        "workers.permissions.update_protected_files",
-        at(Workers, "Permissions"),
-        "Update Protected Files",
-        PERMISSION_MODE,
-        ask,
-    )
-    .described("Piton changes .piton/ or .pi/ in a new worker clone or your checkout, whoever started it"),
-    project(
-        "workers.clone.skipped_paths",
-        at(Workers, "Worker Clone"),
-        "Skipped Paths",
-        ValueType::TextList { merge: Merge::PerEntry },
-        empty,
-    )
-    .described("Files and folders not copied into a new worker clone; each path is relative to the project"),
     // Pi
     host("pi.command", at(Pi, "Command"), "Command", ValueType::CommandLine, Live, |c| {
         json!(c.pi.command)

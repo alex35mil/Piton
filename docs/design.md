@@ -2208,8 +2208,8 @@ capitalizing its name doesn't make one (`save-explicit`); `daemon.state` sends t
 with each setting, and the ordered section list with each section's group and its subsections, each captioned with
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
-and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Sessions, Chats, Workflows, Sandbox,
-Workers; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
+and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Sessions, Chats, Workers, Workflows,
+Sandbox; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
 leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
 bundles each device's list for before a host answers), and any client can change the
 host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a

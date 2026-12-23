@@ -364,9 +364,9 @@ public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, 
     case keyboard
     case sessions
     case chats
+    case workers
     case workflows
     case sandbox
-    case workers
     case pi
     case integrations
     case logging

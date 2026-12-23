@@ -1136,6 +1136,22 @@
         ]
       },
       {
+        "section": "workers",
+        "group": "agents",
+        "group_title": "Agents",
+        "title": "Workers",
+        "subsections": [
+          {
+            "title": "Permissions",
+            "caption": "config.toml › [workers.permissions]"
+          },
+          {
+            "title": "Worker Clone",
+            "caption": "config.toml › [workers.clone]"
+          }
+        ]
+      },
+      {
         "section": "workflows",
         "group": "agents",
         "group_title": "Agents",
@@ -1172,22 +1188,6 @@
           {
             "title": "macOS Services",
             "caption": "config.toml › [sandbox.macos.services]"
-          }
-        ]
-      },
-      {
-        "section": "workers",
-        "group": "agents",
-        "group_title": "Agents",
-        "title": "Workers",
-        "subsections": [
-          {
-            "title": "Permissions",
-            "caption": "config.toml › [workers.permissions]"
-          },
-          {
-            "title": "Worker Clone",
-            "caption": "config.toml › [workers.clone]"
           }
         ]
       },
