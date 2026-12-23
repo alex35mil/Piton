@@ -13,6 +13,8 @@ public struct SettingEntries: Equatable, Sendable {
         case text
         /// A list of `choices`' rows: each a choice, with its options.
         case choices([SettingListChoice])
+        /// The model profiles' rows: a name, and its models.
+        case profiles
     }
 
     /// One entry of one file.
@@ -31,6 +33,9 @@ public struct SettingEntries: Equatable, Sendable {
 
         /// The map value this row sets.
         public var mapValue: String? { value.string }
+
+        /// The models a profile's row sets.
+        public var models: ModelChoice { (try? value.decode(ModelChoice.self)) ?? .defaults }
 
         /// Not in effect at all: a nearer file sets the same entry.
         public var isOverridden: Bool {
@@ -55,7 +60,9 @@ public struct SettingEntries: Equatable, Sendable {
         case .map(let values, let placeholder): kind = .map(values: values, placeholder: placeholder)
         case .textList: kind = .text
         case .choiceList(let choices): kind = .choices(choices)
-        case .bool, .text, .integer, .integerOrWord, .duration, .choice, .textPairs, .sessionWidgets, .token:
+        case .modelProfiles: kind = .profiles
+        case .bool, .text, .integer, .integerOrWord, .duration, .choice, .models, .textPairs, .sessionWidgets,
+            .token:
             return nil
         }
         scope = setting.scope
@@ -64,7 +71,7 @@ public struct SettingEntries: Equatable, Sendable {
         let choices: [SettingListChoice] =
             switch kind {
             case .choices(let choices): choices
-            case .map, .text: []
+            case .map, .text, .profiles: []
             }
         rows = entries.map { entry in
             Row(
@@ -77,7 +84,7 @@ public struct SettingEntries: Equatable, Sendable {
     public var available: [SettingListChoice] {
         switch kind {
         case .choices(let choices): choices.filter { choice in !rows.contains { $0.entry == choice.name } }
-        case .map, .text: []
+        case .map, .text, .profiles: []
         }
     }
 
@@ -95,7 +102,8 @@ public struct SettingEntries: Equatable, Sendable {
         public let change: SettingEntryChange
     }
 
-    /// A new entry, in the shared file: a map key with its value, a text item, or a choice by its name.
+    /// A new entry, in the shared file: a map key with its value, a text item, a choice by its name, or a profile that
+    /// sets nothing yet (pi's defaults).
     public func add(_ entry: String, value: String? = nil) -> Change? {
         let entry = entry.trimmingCharacters(in: .whitespaces)
         guard !entry.isEmpty, !contains(entry, in: .shared) else { return nil }
@@ -105,6 +113,7 @@ public struct SettingEntries: Equatable, Sendable {
             guard let value = value ?? values.first?.name else { return nil }
             json = .string(value)
         case .text, .choices: json = .string(entry)
+        case .profiles: json = ModelChoice.defaults.json
         }
         return Change(entry: entry, file: .shared, change: .set(json))
     }
@@ -115,12 +124,19 @@ public struct SettingEntries: Equatable, Sendable {
         return Change(entry: row.entry, file: row.placement, change: .set(.string(value)))
     }
 
-    /// A map key's or a text item's new name; nil when it's unchanged, empty, or taken in the row's file.
+    /// A profile row's new models. Sent whatever the row has: the model dialog stays open over several picks, holding the
+    /// row it opened on, so the one that puts the first models back differs from the file, not from that row.
+    public func setModels(_ row: Row, to models: ModelChoice) -> Change? {
+        guard case .profiles = kind else { return nil }
+        return Change(entry: row.entry, file: row.placement, change: .set(models.json))
+    }
+
+    /// A map key's, a text item's, or a profile's new name; nil when it's unchanged, empty, or taken in the row's file.
     public func rename(_ row: Row, to name: String) -> Change? {
         let name = name.trimmingCharacters(in: .whitespaces)
         switch kind {
         case .choices: return nil
-        case .map, .text: break
+        case .map, .text, .profiles: break
         }
         guard !name.isEmpty, name != row.entry, !contains(name, in: row.placement) else { return nil }
         return Change(entry: row.entry, file: row.placement, change: .rename(name))

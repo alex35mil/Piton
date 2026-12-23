@@ -13,6 +13,8 @@ every new file.
   requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events).
+- **A setting whose file form isn't what the apps show** (the default models and the profiles) keeps the conversion in
+  one file of `apps/settings/` (`models.rs`), over the config type that owns the text (`config/model/tables/models.rs`).
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running

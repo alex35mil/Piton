@@ -3,13 +3,18 @@
 //! entry touches only the file that holds it, so the other file's entries stay where they are; moving one writes it
 //! into the other file, then removes it here, as [`FilePair::set`] moves a key.
 //!
+//! A map's entry may be a table of its own (`[models.profiles.openai]`): it's written as one, and keeps its place in the
+//! file and the comment above it. One a person wrote inline stays inline.
+//!
 //! A list item is named by [`item_name`]: the string, or a table's `name` (a preset with options).
 
 use std::path::Path;
 
 use toml_edit::{Array, DocumentMut, Item, Value};
 
-use super::edit::{EditError, document, get, insert, link_target, read, remove, replace, write_document};
+use super::edit::{
+    EditError, document, get, insert, item_from_json, link_target, read, remove, replace, unplaced, write_document,
+};
 use crate::config::{
     ConfigError,
     model::paths::{FilePair, Sharing},
@@ -66,7 +71,7 @@ pub fn entries(doc: &DocumentMut, key: &[&str], shape: EntryShape) -> Vec<(Strin
         EntryShape::Map => match item.as_table_like() {
             Some(table) => table
                 .iter()
-                .filter_map(|(k, v)| v.as_value().map(|v| (k.to_string(), json(v))))
+                .filter_map(|(k, v)| v.clone().into_value().ok().map(|v| (k.to_string(), json(&v))))
                 .collect(),
             None => Vec::new(),
         },
@@ -90,8 +95,16 @@ fn json(value: &Value) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
-/// A JSON value as the TOML value written for one entry: inline (a preset's table is `{ name = …, login = … }`).
-fn toml_value(value: &serde_json::Value, path: &Path) -> Result<Value, EditError> {
+/// A JSON value as the TOML item written for one entry: a map's table on its own (`[models.profiles.openai]`), a list's
+/// inline (a preset's is `{ name = …, login = … }`).
+fn toml_item(value: &serde_json::Value, shape: EntryShape, entry: &str, path: &Path) -> Result<Item, EditError> {
+    match shape {
+        EntryShape::Map => item_from_json(&[entry], value, path),
+        EntryShape::List => inline(value, path).map(Item::Value),
+    }
+}
+
+fn inline(value: &serde_json::Value, path: &Path) -> Result<Value, EditError> {
     let invalid = |reason: String| EditError::Value {
         path: path.to_path_buf(),
         reason,
@@ -123,7 +136,7 @@ pub fn change_entry(
     let name = |sharing: Sharing| files.path(sharing).map(display).unwrap_or_default();
     match change {
         EntryChange::Set(value) => {
-            let value = toml_value(value, path)?;
+            let value = toml_item(value, shape, entry, path)?;
             edit(path, sharing, validate, &mut |doc| {
                 set(doc, key, shape, entry, value.clone(), path)
             })?;
@@ -149,6 +162,7 @@ pub fn change_entry(
             let value = here
                 .as_ref()
                 .and_then(|doc| find(doc, key, shape, entry))
+                .map(unplaced)
                 .ok_or_else(|| EntryError::Missing {
                     key: key.join("."),
                     entry: entry.to_string(),
@@ -226,13 +240,26 @@ fn get_mut<'a>(doc: &'a mut DocumentMut, key: &[&str]) -> Option<&'a mut Item> {
     (!item.is_none()).then_some(item)
 }
 
-/// The entry's value, if the document has it.
-fn find(doc: &DocumentMut, key: &[&str], shape: EntryShape, entry: &str) -> Option<Value> {
+/// The entry as the document has it, if it does.
+fn find(doc: &DocumentMut, key: &[&str], shape: EntryShape, entry: &str) -> Option<Item> {
     let item = get(doc, key)?;
     match shape {
-        EntryShape::Map => item.as_table_like()?.get(entry)?.as_value().cloned(),
-        EntryShape::List => item.as_array()?.iter().find(|v| item_name(v) == Some(entry)).cloned(),
+        EntryShape::Map => item.as_table_like()?.get(entry).cloned(),
+        EntryShape::List => item
+            .as_array()?
+            .iter()
+            .find(|v| item_name(v) == Some(entry))
+            .cloned()
+            .map(Item::Value),
     }
+}
+
+/// An entry as a value: a table inline.
+fn as_value(item: Item, path: &Path) -> Result<Value, EditError> {
+    item.into_value().map_err(|_| EditError::Value {
+        path: path.to_path_buf(),
+        reason: "an entry is a value or a table".into(),
+    })
 }
 
 /// Sets the entry, in place when it's there, else at the end.
@@ -241,16 +268,26 @@ fn set(
     key: &[&str],
     shape: EntryShape,
     entry: &str,
-    value: Value,
+    value: Item,
     path: &Path,
 ) -> Result<bool, EntryError> {
     match shape {
         EntryShape::Map => {
             let mut full: Vec<&str> = key.to_vec();
             full.push(entry);
-            insert(doc, &full, Item::Value(value), path)?;
+            let value = match (find(doc, key, shape, entry), value) {
+                // Written inline by hand: it stays inline.
+                (Some(Item::Value(_)), value @ Item::Table(_)) => {
+                    let mut value = as_value(value, path)?;
+                    value.decor_mut().clear();
+                    Item::Value(value)
+                }
+                (_, value) => value,
+            };
+            insert(doc, &full, value, path)?;
         }
         EntryShape::List => {
+            let value = as_value(value, path)?;
             let mut array = get(doc, key)
                 .and_then(Item::as_array)
                 .cloned()
@@ -279,7 +316,7 @@ fn take(
     shape: EntryShape,
     entry: &str,
     path: &Path,
-) -> Result<Option<Value>, EntryError> {
+) -> Result<Option<Item>, EntryError> {
     let Some(value) = find(doc, key, shape, entry) else {
         return Ok(None);
     };
@@ -337,21 +374,34 @@ fn rename(
     match shape {
         EntryShape::Map => {
             // A map's keys keep their order in the file: the table is rebuilt in place, with the new key where the old
-            // one was, so the table itself keeps its place and comments.
+            // one was, so the table itself keeps its place and comments. The comment above a `key = value` is the
+            // key's, so each new key takes the old one's.
             let table = get_mut(doc, key)
                 .and_then(Item::as_table_like_mut)
                 .ok_or_else(missing)?;
             if table.get(entry).is_none() {
                 return Err(missing());
             }
-            let pairs: Vec<(String, Item)> = table.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+            let pairs: Vec<_> = table
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.to_string(),
+                        v.clone(),
+                        table.key(k).map(|key| key.leaf_decor().clone()),
+                    )
+                })
+                .collect();
             table.clear();
-            for (k, v) in pairs {
+            for (k, v, decor) in pairs {
                 let k = match k == entry {
                     true => to.to_string(),
                     false => k,
                 };
                 table.insert(&k, v);
+                if let (Some(decor), Some(mut key)) = (decor, table.key_mut(&k)) {
+                    *key.leaf_decor_mut() = decor;
+                }
             }
         }
         EntryShape::List => {
@@ -497,6 +547,144 @@ mod tests {
         change("pi-claude-code", EntryChange::Remove);
         change("swift", EntryChange::Remove);
         assert!(!text(&files.shared).contains("presets"), "{}", text(&files.shared));
+    }
+
+    /// An entry that's a table of its own is changed in place, keeping the comment above it and everything around it.
+    #[test]
+    fn table_entries_keep_their_place() {
+        const PROFILES: &[&str] = &["models", "profiles"];
+        let dir = tempfile::tempdir().unwrap();
+        let files = pair(dir.path());
+        let local = files.local.clone().unwrap();
+        let models = "# work\n[models.profiles.work]\nmain = \"p/a\" # best\nreviewer = \"@main\"\n";
+        let rest = "\n[models.profiles.home]\nmain = \"p/b\"\n\n[workers]\nskip = [\"x\"]\n";
+        std::fs::write(&files.shared, format!("{models}{rest}")).unwrap();
+        let change = |entry: &str, sharing, change: EntryChange| {
+            change_entry(&files, PROFILES, EntryShape::Map, entry, sharing, &change, &ok).unwrap()
+        };
+        let listed = |path: &Path| entries(&document(&text(path), path).unwrap(), PROFILES, EntryShape::Map);
+        assert_eq!(
+            listed(&files.shared),
+            [
+                (
+                    "work".to_string(),
+                    serde_json::json!({ "main": "p/a", "reviewer": "@main" })
+                ),
+                ("home".to_string(), serde_json::json!({ "main": "p/b" })),
+            ]
+        );
+
+        change(
+            "work",
+            Sharing::Shared,
+            EntryChange::Set(serde_json::json!({ "main": "p/c:high" })),
+        );
+        assert_eq!(
+            text(&files.shared),
+            format!("# work\n[models.profiles.work]\nmain = \"p/c:high\"\n{rest}")
+        );
+        change("work", Sharing::Shared, EntryChange::Rename("job".into()));
+        assert_eq!(
+            text(&files.shared),
+            format!("# work\n[models.profiles.job]\nmain = \"p/c:high\"\n{rest}")
+        );
+
+        // An empty one keeps its header; a move takes the table as it is.
+        change("new", Sharing::Local, EntryChange::Set(serde_json::json!({})));
+        assert_eq!(text(&local), "[models.profiles.new]\n");
+        change("home", Sharing::Shared, EntryChange::Move);
+        assert_eq!(
+            text(&local),
+            "[models.profiles.new]\n\n[models.profiles.home]\nmain = \"p/b\"\n"
+        );
+        change("job", Sharing::Shared, EntryChange::Remove);
+        assert!(!text(&files.shared).contains("models"), "{}", text(&files.shared));
+        assert!(text(&files.shared).contains("[workers]\nskip = [\"x\"]\n"));
+    }
+
+    /// A table entry a person wrote inline stays inline.
+    #[test]
+    fn inline_table_entries_stay_inline() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = pair(dir.path());
+        std::fs::write(&files.shared, "[models.profiles]\nwork = { main = \"p/a\" } # mine\n").unwrap();
+        change_entry(
+            &files,
+            &["models", "profiles"],
+            EntryShape::Map,
+            "work",
+            Sharing::Shared,
+            &EntryChange::Set(serde_json::json!({ "main": "p/b" })),
+            &ok,
+        )
+        .unwrap();
+        assert_eq!(
+            text(&files.shared),
+            "[models.profiles]\nwork = { main = \"p/b\" } # mine\n"
+        );
+    }
+
+    /// Renaming an entry keeps the comments above it and above the others.
+    #[test]
+    fn a_rename_keeps_every_comment() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = pair(dir.path());
+        let before = "[sandbox.filesystem]\n# mine\n\"~/a\" = \"read\" # a\n\n# theirs\n\"~/b\" = \"write\"\n";
+        std::fs::write(&files.shared, before).unwrap();
+        let rename = EntryChange::Rename("~/z".into());
+        change_entry(&files, FS, EntryShape::Map, "~/a", Sharing::Shared, &rename, &ok).unwrap();
+        assert_eq!(text(&files.shared), before.replace("~/a", "~/z"));
+    }
+
+    /// Entries of a map that is itself written inline, at any depth, change in it.
+    #[test]
+    fn entries_of_an_inline_map_change_in_it() {
+        const PROFILES: &[&str] = &["models", "profiles"];
+        for (open, close) in [
+            ("[models]\nprofiles = { ", " }\n"),
+            ("models = { profiles = { ", " } }\n"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let files = pair(dir.path());
+            let local = files.local.clone().unwrap();
+            let shared = |entries: &str| format!("{open}{entries}{close}");
+            std::fs::write(
+                &files.shared,
+                shared("work = { main = \"p/a\" }, home = { main = \"p/b\" }"),
+            )
+            .unwrap();
+            let change = |entry: &str, change: EntryChange| {
+                change_entry(&files, PROFILES, EntryShape::Map, entry, Sharing::Shared, &change, &ok).unwrap();
+                entries(
+                    &document(&text(&files.shared), &files.shared).unwrap(),
+                    PROFILES,
+                    EntryShape::Map,
+                )
+            };
+            let entry = |name: &str, main: &str| (name.to_string(), serde_json::json!({ "main": main }));
+            assert_eq!(
+                change("work", EntryChange::Set(serde_json::json!({ "main": "p/c" }))),
+                [entry("work", "p/c"), entry("home", "p/b")]
+            );
+            assert_eq!(
+                change("new", EntryChange::Set(serde_json::json!({ "main": "p/n" }))),
+                [entry("work", "p/c"), entry("home", "p/b"), entry("new", "p/n")]
+            );
+            assert_eq!(
+                change("work", EntryChange::Rename("job".into())),
+                [entry("job", "p/c"), entry("home", "p/b"), entry("new", "p/n")]
+            );
+            assert_eq!(
+                change("home", EntryChange::Move),
+                [entry("job", "p/c"), entry("new", "p/n")]
+            );
+            let moved = document(&text(&local), &local).unwrap();
+            assert_eq!(entries(&moved, PROFILES, EntryShape::Map), [entry("home", "p/b")]);
+            assert_eq!(change("job", EntryChange::Remove), [entry("new", "p/n")]);
+            assert!(text(&files.shared).starts_with(open), "{}", text(&files.shared));
+            assert_eq!(change("new", EntryChange::Remove), []);
+            assert!(!text(&files.shared).contains("profiles"), "{}", text(&files.shared));
+        }
     }
 
     /// A move onto an entry the other file has is refused: it would overwrite that file's value.

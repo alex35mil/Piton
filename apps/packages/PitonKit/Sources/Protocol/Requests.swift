@@ -316,6 +316,7 @@ public enum Request: Sendable, Hashable {
             case .session(let key): session(key)
             case .chat(let chat): fields["chat"] = .integer(Int64(chat))
             case .target(let target): fields["target"] = target.json
+            case .settings: fields["settings"] = .string("models")
             }
         case .sessionChoose(let key, let choice):
             fields["type"] = .string("session.choose")

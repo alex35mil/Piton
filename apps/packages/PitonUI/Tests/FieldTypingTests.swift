@@ -99,6 +99,9 @@
                 return values
             }
 
+            /// Whether there's a view named `label`.
+            func has(_ label: String) async -> Bool { await !elements(label).isEmpty }
+
             /// The views named `label`, from the top.
             private func elements(_ label: String) async -> [AnyObject] {
                 // SwiftUI describes its views only once an assistive app asks.

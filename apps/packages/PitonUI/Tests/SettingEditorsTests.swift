@@ -225,6 +225,32 @@
                 #expect(await host.changes.count == 3)
             }
 
+            /// A list whose order means something is reordered, one item twice in it too: trading its two copies changes
+            /// nothing, so nothing is sent and the rows can be moved again.
+            @Test func argumentsAreReordered() async throws {
+                let (store, host) = try await connected()
+                defer { store.stop() }
+                // -v, x, -v.
+                let window = await show(store, .host, "pi.args")
+                #expect(try await window.perform("Move Down", on: "Reorder x"))
+                #expect(await host.changes.map { $0["value"] } == [.array(["-v", "-v", "x"].map(JSON.string))])
+                #expect(try await window.perform("Move Down", on: "Reorder -v"), "onto its other copy")
+                #expect(await host.changes.count == 1)
+                #expect(try await window.perform("Move Up", on: "Reorder x"))
+                #expect(await host.changes.last?["value"] == .array(["-v", "x", "-v"].map(JSON.string)))
+                #expect(await host.changes.count == 2)
+            }
+
+            /// Folders are shown by name: they have no order to change.
+            @Test func foldersHaveNoHandles() async throws {
+                let (store, host) = try await connected()
+                defer { store.stop() }
+                let window = await show(store, .host, "roots")
+                #expect(await !window.has("Reorder ~/Projects"))
+                #expect(try await window.press("Remove ~/Projects"))
+                #expect(await host.changes.map { $0["value"] } == [.null])
+            }
+
             private struct Item: Identifiable { let id: String }
 
             /// Dragging a row makes the ones it passes step aside; dropped, the rows keep the new order while it's saved

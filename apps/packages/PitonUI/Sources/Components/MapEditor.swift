@@ -40,10 +40,11 @@ struct PitonMapEditor<Scope: View>: View {
             title, description: description,
             rows: rows.map { row in
                 EditorRow(
-                    id: row.id, text: row.key, value: title(row.value), notes: row.notes, muted: row.muted,
+                    id: row.id, text: row.key, notes: row.notes, muted: row.muted,
                     name: .field(rename: row.rename),
-                    selects: [select(Binding(get: { row.value }, set: { row.setValue($0) }))], scope: row.scope,
-                    remove: row.remove)
+                    trailing: .selects(
+                        [select(Binding(get: { row.value }, set: { row.setValue($0) }))], value: title(row.value)),
+                    scope: row.scope, remove: row.remove)
             },
             add: .draft(
                 placeholder: placeholder,

@@ -456,7 +456,8 @@ private struct LiveBox: View {
                 chat: store.chat(running: session).map { chat in
                     (.init(chat), { change { try await store.chooseChatModels(chat.chat, .default) } })
                 }
-            ) { choice in
+            ) { pick in
+                let choice = pick.choice
                 let chat = store.chat(running: session)?.chat
                 change {
                     if let chat {

@@ -1339,16 +1339,18 @@ public final class Store {
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
     public func models(for target: ModelsFor) async throws -> ModelList {
         let list = try await read { try await $0.models(for: target) }
-        if let project = project(of: target) { modelNames.remember(list, project: project) }
+        modelNames.remember(list, project: project(of: target))
         return list
     }
 
-    /// The project a model list is for: a new session's, the session's, or the chat's (none for the app's).
+    /// The project a model list is for: a new session's, the session's, or the chat's (none for the app's, or for
+    /// settings).
     private func project(of target: ModelsFor) -> String? {
         switch target {
         case .target(.newSession(let session)): session.project
         case .target(.session(let key)), .session(let key): entry(key)?.project
         case .chat(let id): chat(id)?.scope.project
+        case .settings: nil
         }
     }
 

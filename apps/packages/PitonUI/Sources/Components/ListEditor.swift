@@ -1,26 +1,45 @@
 import SwiftUI
 
-/// One row of a list editor: its text (a path, a name), an optional description and notes under it, selects after it
-/// (a map's value, an item's options), a remove button, and an optional scope. `muted` dims it: a row that isn't in
+/// One row of a list editor: its text (a path, a name), an optional description and notes under it, what's set on it
+/// after it (`EditorRowTrailing`), a remove button, and an optional scope. `muted` dims it: a row that isn't in
 /// effect.
 struct EditorRow<Scope: View>: Identifiable {
     let id: String
     let text: String
-    /// What a compact row shows after the text, for a select that's on the entry's page there (a map's value).
-    var value: String?
     var description: String?
     var notes: [SettingNote] = []
     var muted = false
     var name: EditorRowName = .fixed
-    var selects: [SettingSelect] = []
+    var trailing: EditorRowTrailing = .none
     var scope: SettingRowScope<Scope>?
     let remove: () -> Void
 
-    /// What a compact row shows after the text: the pair's other half, or `value`.
+    /// What a compact row shows after the text: the pair's other half, or what's set on it.
     var shownValue: String? {
         switch name {
         case .pair(let second, _): second
-        case .fixed, .badge, .field: value
+        case .fixed, .badge, .field: trailing.value
+        }
+    }
+}
+
+/// What an editor row sets besides its text: on the row, or on the entry's page at a compact width, where the row shows
+/// `value`. (`SettingTrailing` is one setting's: it has no row of several selects, and most of it, a row that navigates or
+/// a choice, isn't an entry's.)
+enum EditorRowTrailing {
+    /// Nothing: the entry is its text.
+    case none
+    /// Selects: a map's value, an item's options.
+    case selects([SettingSelect], value: String? = nil)
+    /// One control of another kind (a profile's models), which takes the page's width there.
+    case control(AnyView, value: String)
+
+    /// What a compact row shows after the text.
+    var value: String? {
+        switch self {
+        case .none: nil
+        case .selects(_, let value): value
+        case .control(_, let value): value
         }
     }
 }
@@ -281,7 +300,12 @@ private struct EditorRowView<Scope: View>: View {
                 ForEach(row.notes, id: \.self) { SettingNoteView(note: $0) }
             }
             Spacer(minLength: theme.space.s)
-            ForEach(Array(row.selects.enumerated()), id: \.offset) { SettingSelectMenu(select: $1) }
+            switch row.trailing {
+            case .none: EmptyView()
+            case .selects(let selects, _):
+                ForEach(Array(selects.enumerated()), id: \.offset) { SettingSelectMenu(select: $1) }
+            case .control(let control, _): control
+            }
             // Remove and the scope together, as a draft's Cancel and Confirm are, so their columns line up.
             HStack(spacing: theme.space.xs) {
                 PitonRowAction(

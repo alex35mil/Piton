@@ -80,9 +80,9 @@ struct NewSessionView: View {
             ) {
                 ModelControls(
                     store: store, source: .draft(listTarget), project: project, choice: prompt.session.choice
-                ) { choice in
+                ) { pick in
                     var session = prompt.session
-                    session.choice = choice
+                    session.choice = pick.choice
                     apply(session)
                 }
                 placement

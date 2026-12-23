@@ -1,7 +1,7 @@
 import Foundation
-import PitonKit
 import Testing
 
+@testable import PitonKit
 @testable import PitonUI
 
 private let profilesList = """
@@ -261,7 +261,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     var choice = ModelChoice.defaults
     var closed = 0
     let dialog = ModelDialog(
-        place: .overview, menu: menu(list, choice), choose: { choice = $0 }, close: { closed += 1 })
+        place: .overview, menu: menu(list, choice), choose: { choice = $0.choice }, close: { closed += 1 })
     #expect(dialog.isFocused(.cell(spot(.main, .model))))
     #expect(dialog.press(KeyChord(.right)) && dialog.isFocused(.cell(spot(.main, .thinking))))
     #expect(dialog.press(KeyChord(.down)) && dialog.isFocused(.cell(spot(.reviewer, .thinking))))
@@ -302,6 +302,97 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     #expect(dialog.place == .list(spot(.main, .thinking)))
     dialog.menu = menu(list, .defaults)
     #expect(dialog.press(KeyChord(.left)) && dialog.isFocused(.cell(spot(.main, .thinking))))
+}
+
+/// Settings edits every agent, and each part of Main can be left to pi. A level needs a model in the file, so choosing one
+/// saves the model it's shown for, and leaving the model to pi leaves the level too.
+@Test func settingsLeaveMainToPiAndSaveLevelsWithTheirModel() throws {
+    let list = try decodeList(profilesList)
+    let plain = menu(list, .defaults, source: .settings(.profile))
+    #expect(plain.agents == [.main, .reviewer, .titles])
+    #expect(plain.profiles.isEmpty, "a profile can't name another")
+    #expect(plain.value(spot(.main, .model)) == .init(text: "Pi Default", inherited: true))
+    #expect(plain.value(spot(.main, .thinking)) == .init(text: "Pi Default", inherited: true))
+    #expect(plain.options(spot(.main, .model)).filter(\.chosen).map(\.title) == ["Pi Default"])
+    #expect(plain.options(spot(.main, .thinking)).filter(\.chosen).map(\.title) == ["Pi Default"])
+    let level = try option(plain, .main, .thinking, "High").choice
+    #expect(level.model == .exact(list.models[0].ref) && level.thinking == .high)
+
+    let picked = try option(plain, .main, .model, "B").choice
+    #expect(picked.model == .exact(list.models[1].ref) && picked.thinking == nil)
+    let set = menu(list, level, source: .settings(.profile))
+    #expect(try option(set, .main, .model, "B").choice.thinking == .high, "another model keeps the level")
+    #expect(try option(set, .main, .model, "Pi Default").choice == .defaults)
+    #expect(try option(set, .main, .thinking, "Pi Default").choice.model == level.model)
+}
+
+/// A file reads what follows a name's last colon as a level, so such a model is saved with one, as Main and as Reviewer.
+@Test func settingsSaveAColonModelWithALevel() throws {
+    let free = ModelOption(provider: "openrouter", id: "x:free", name: "Free", thinking: [.off, .low])
+    let list = ModelList(
+        providers: ["openrouter"], models: [free], defaults: .init(model: nil, thinking: .high))
+    let plain = menu(list, .defaults, source: .settings(.profile))
+    let main = try option(plain, .main, .model, "Free").choice
+    #expect(main.model == .exact(free.ref) && main.thinking == .low, "pi's level, within the model's")
+    let reviewer = try option(plain, .reviewer, .model, "Free").choice
+    #expect(reviewer.reviewer == .fixed(.exact(free.ref), .low))
+    #expect(
+        menu(list, main, source: .settings(.profile)).options(spot(.main, .thinking)).map(\.title) == ["Off", "Low"])
+    #expect(
+        menu(list, reviewer, source: .settings(.profile)).options(spot(.reviewer, .thinking)).map(\.title)
+            == ["Off", "Low"])
+    // A prompt box's choice isn't written to a file: it names no level it wasn't given.
+    #expect(
+        try option(menu(list, .defaults), .reviewer, .model, "Free").choice.reviewer == .fixed(.exact(free.ref), nil))
+}
+
+/// Settings' defaults name a profile: it's the checked one whatever others set, and picking one says its name.
+@MainActor
+@Test func settingsDefaultsPickAProfileByName() throws {
+    let list = try decodeList(profilesList)
+    let mixed = try #require(list.profiles["mixed"])
+    func defaults(_ profile: String?) -> ModelMenu {
+        ModelMenu(
+            source: .settings(.defaults), choice: mixed, list: list, model: list.models[0], thinking: .high,
+            profile: profile)
+    }
+    #expect(defaults("mixed").profiles.map(\.chosen) == [true, false])
+    #expect(defaults(nil).profiles.allSatisfy { !$0.chosen }, "the same models, but its own")
+    var picks: [ModelPick] = []
+    let dialog = ModelDialog(place: .overview, menu: defaults(nil), choose: { picks.append($0) }, close: {})
+    dialog.activate(.profile("profile:mixed"))
+    let edited = try option(defaults("mixed"), .main, .thinking, "Off")
+    dialog.pick(edited, closing: false)
+    #expect(picks == [.profile(name: "mixed", choice: mixed), .models(edited.choice)])
+
+    var names = ModelNames()
+    #expect(ModelMenu.settingLabel(mixed, profile: "mixed", names: names) == "mixed")
+    #expect(ModelMenu.settingLabel(mixed, profile: nil, names: names) == "p/a / High")
+    names.remember(list, project: nil)
+    #expect(ModelMenu.settingLabel(mixed, profile: nil, names: names) == "A / High")
+    #expect(ModelMenu.settingLabel(.defaults, profile: nil, names: names) == "Pi Default")
+}
+
+/// A profile's dialog stays open over several picks, each sent: the last one puts back what the row had when it opened.
+@MainActor
+@Test func aProfilesDialogSendsAPickThatUndoesTheLast() throws {
+    let list = try decodeList(profilesList)
+    let setting = Setting(
+        key: "models.profiles", scope: .project, value: .null,
+        location: .entries([SettingEntry(entry: "new", value: ModelChoice.defaults.json, placement: .shared)]),
+        valueType: .modelProfiles, applies: .live, editable: true,
+        place: SettingPlace(section: .sessions, subsection: "Model Profiles", advanced: false), title: "Profiles",
+        description: nil, warning: nil)
+    let entries = try #require(SettingEntries(setting))
+    var sent: [SettingEntryChange?] = []
+    let dialog = ModelDialog(
+        place: .overview, menu: menu(list, .defaults, source: .settings(.profile)),
+        choose: { sent.append(entries.setModels(entries.rows[0], to: $0.choice)?.change) }, close: {})
+    let picked = try option(menu(list, .defaults, source: .settings(.profile)), .main, .model, "B")
+    dialog.pick(picked, closing: false)
+    let undone = try option(menu(list, picked.choice, source: .settings(.profile)), .main, .model, "Pi Default")
+    dialog.pick(undone, closing: false)
+    #expect(sent == [.set(picked.choice.json), .set(ModelChoice.defaults.json)])
 }
 
 /// The label never shows a configured name before a list says which model it is: it names what an earlier list named,

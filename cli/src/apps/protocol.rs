@@ -391,13 +391,23 @@ pub struct ResumePoint {
 }
 
 /// What `models.list` lists for: a session (live: its pi; a first run not launched: its project), a chat (its live
-/// session's pi, else where it runs), or a new session's target.
+/// session's pi, else where it runs), a new session's target, or the settings of no project (`{settings: "models"}`: the
+/// defaults and the profiles).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ModelsFor {
     Session { session: u64 },
     Chat { chat: crate::chat::ChatId },
     Target { target: crate::daemon::DraftTargetRequest },
+    Settings { settings: ModelsSettings },
+}
+
+/// The settings that hold models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelsSettings {
+    /// `[sessions.defaults] models` and `[models.profiles]`, in the global files.
+    Models,
 }
 
 /// What `session.resume` resumes and `session.delete` deletes: a session by key, or a project's pi session file that
@@ -549,6 +559,16 @@ mod tests {
         let request = parse(serde_json::json!({"id": "r3", "type": "models.list", "session": 3}));
         assert!(
             matches!(request, ViewRequest::ModelsList(ModelsFor::Session { session: 3 })),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": "r3s", "type": "models.list", "settings": "models"}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Settings {
+                    settings: ModelsSettings::Models
+                })
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({"id": "r3c", "type": "models.list", "chat": 4}));

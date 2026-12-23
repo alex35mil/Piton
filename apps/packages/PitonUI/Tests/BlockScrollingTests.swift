@@ -139,26 +139,31 @@
         #expect(message.holder.scrolls == 1)
     }
 
-    /// A sideways scroll over a wide table is the table's: it never reaches the conversation.
+    /// Counts the sideways scrolls a block's scroll view gets, in place of AppKit's scrolling. No stored state of its own:
+    /// it takes the class of a scroll view already made.
+    private final class CountingSideways: SidewaysScroll.Sideways {
+        static var scrolls = 0
+        override func scrollSideways(with event: NSEvent) { Self.scrolls += 1 }
+    }
+
+    /// A sideways scroll over a wide table is the table's, which has room to move: it never reaches the conversation. The
+    /// move itself is AppKit's, and it makes none while the display sleeps, so it isn't waited for.
     @MainActor
     @Test func aSidewaysScrollMovesAWideTable() throws {
         let message = Message()
         try message.show(table(wide))
         let under = try message.under()
-        let scroll = try #require(under.enclosingScrollView)
-        #expect(scroll.contentView.bounds.minX == 0)
+        let scroll = try #require(under.enclosingScrollView as? SidewaysScroll.Sideways)
+        object_setClass(scroll, CountingSideways.self)
+        CountingSideways.scrolls = 0
         let wheel = try #require(
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -40, wheel3: 0))
         under.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        #expect(CountingSideways.scrolls == 1)
         #expect(message.holder.scrolls == 0)
-        // AppKit moves it on a later turn of the run loop, and never does when the main thread is busy for a moment right
-        // after the event (any `NSScrollView`, 0.3 s is enough). So the run loop turns here: an `await` would let another
-        // test run in between.
-        let deadline = Date.now + 5
-        while scroll.contentView.bounds.minX == 0, Date.now < deadline {
-            RunLoop.main.run(mode: .default, before: .now + 0.01)
-        }
-        #expect(scroll.contentView.bounds.minX > 0)
+        #expect(scroll.contentView.bounds.minX == 0)
+        scroll.contentView.scroll(to: CGPoint(x: 40, y: 0))
+        #expect(scroll.contentView.bounds.minX == 40)
     }
 
     /// A wide table given more rows (a streaming message) or another theme's look keeps its view, which shows them.

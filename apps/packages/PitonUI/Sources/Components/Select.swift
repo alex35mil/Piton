@@ -210,8 +210,9 @@ struct PitonSelect<Value: Hashable>: View {
     }
 }
 
-/// A select's control on a field's surface, a stepper's height; ringed as a focused field while its menu is open.
-private struct SelectField: ButtonStyle {
+/// A select's control on a field's surface, a stepper's height; ringed as a focused field while its menu is open. The
+/// model control's too, in Settings.
+struct SelectField: ButtonStyle {
     let open: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -249,6 +250,8 @@ extension Theme {
 struct SelectTriggerLabel: View {
     let label: SelectLabel
     var icon: PitonSymbol?
+    /// Takes the width it's given, the chevron at the end.
+    var fills = false
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
 
@@ -260,6 +263,7 @@ struct SelectTriggerLabel: View {
             case .text(let text): Text(text)
             case .loading: PitonSpinner(.inline, tone: .muted, label: "Loading")
             }
+            if fills { Spacer(minLength: 0) }
             if isEnabled {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))

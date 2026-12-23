@@ -35,13 +35,13 @@ final class ModelDialog: MenuKeys {
     }
     /// The window menu showing it: the control compares it with the window's to know it's still open.
     @ObservationIgnored var menuID: UUID?
-    @ObservationIgnored private let choose: (ModelChoice) -> Void
+    @ObservationIgnored private let choose: (ModelPick) -> Void
     /// Has the chat follow the configured default.
     @ObservationIgnored private let follow: () -> Void
     @ObservationIgnored private let close: () -> Void
 
     init(
-        place: Place, menu: ModelMenu?, choose: @escaping (ModelChoice) -> Void, follow: @escaping () -> Void = {},
+        place: Place, menu: ModelMenu?, choose: @escaping (ModelPick) -> Void, follow: @escaping () -> Void = {},
         close: @escaping () -> Void
     ) {
         self.place = place
@@ -97,7 +97,7 @@ final class ModelDialog: MenuKeys {
             close()
         case .profile(let id):
             guard let profile = menu?.profiles.first(where: { $0.id == id }), profile.unavailable == nil else { return }
-            choose(profile.choice)
+            choose(.profile(name: profile.title, choice: profile.choice))
             close()
         }
     }
@@ -112,7 +112,7 @@ final class ModelDialog: MenuKeys {
 
     /// Picks an option: back to the overview, or (`closing`, ⌘↩) closed.
     func pick(_ option: ModelMenu.Option, closing: Bool) {
-        choose(option.choice)
+        choose(.models(option.choice))
         if closing { close() } else { back() }
     }
 

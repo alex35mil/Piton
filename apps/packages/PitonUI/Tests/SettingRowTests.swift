@@ -307,7 +307,8 @@
                 "Paths", description: "Each rule gives one folder an access level.",
                 rows: ["~/Library/Caches/tool", "~/Projects/a-rather-long-folder-name/with/more", "/opt"].map {
                     EditorRow(
-                        id: $0, text: $0, value: "Read", muted: $0 == "/opt", remove: {})
+                        id: $0, text: $0, muted: $0 == "/opt", trailing: .selects([Self.profile], value: "Read"),
+                        remove: {})
                 },
                 add: .draft(placeholder: "Path", commit: { _ in }, cancel: {}), scoped: false
             )
@@ -360,7 +361,7 @@
                         EditorEntryPage(
                             row: EditorRow<Image>(
                                 id: "a", text: "~/Library/Caches/tool", name: .field(rename: { _ in true }),
-                                selects: [Self.profile], scope: scope, remove: {}))), .compact
+                                trailing: .selects([Self.profile]), scope: scope, remove: {}))), .compact
                 ),
                 ("list", AnyView(ListEditorPage(editor: editor)), .compact),
                 (

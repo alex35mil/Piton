@@ -70,13 +70,17 @@ fn within(roots: &[PathBuf], path: &Path) -> bool {
 /// Every project under the roots, in their folders: groups that hold none are left out, as are hidden folders, workers,
 /// and the folders that hold a project's workers (`<repo>.workers`): sessions start in a project, and a worker is
 /// chosen there. A checkout isn't descended into; symlinked folders aren't followed. In each folder, groups come first,
-/// then projects, by name.
+/// then projects, by name; the roots themselves are by name ([`by_name`]). A walk cut short spends its budget on the
+/// roots as configured, so the first ones listed are the ones read.
 pub fn tree(roots: &[PathBuf]) -> Result<Tree, WorkspaceError> {
     if roots.is_empty() {
         return Err(WorkspaceError::NoRoots);
     }
     let mut budget = MAX_FOLDERS;
-    let nodes = roots.iter().filter_map(|root| node(root, &mut budget)).collect();
+    let mut nodes: Vec<Node> = roots.iter().filter_map(|root| node(root, &mut budget)).collect();
+    nodes.sort_by_key(|node| match node {
+        Node::Group { path, .. } | Node::Workspace { path, .. } => by_name(path),
+    });
     Ok(Tree {
         roots: nodes,
         truncated: budget == 0,
@@ -132,6 +136,12 @@ pub fn check_start(roots: &[PathBuf], path: &Path) -> Result<PathBuf, WorkspaceE
         return Err(WorkspaceError::NotACheckout(canonical));
     }
     Ok(path.to_path_buf())
+}
+
+/// Folders by name, whatever its case; the same name by path. The roots and the favorites go by it, in the project
+/// picker and in Settings.
+pub fn by_name(path: &Path) -> (String, PathBuf) {
+    (name(path).to_lowercase(), path.to_path_buf())
 }
 
 fn name(path: &Path) -> String {
@@ -229,6 +239,26 @@ mod tests {
             panic!("personal is a group")
         };
         assert_eq!(path, &root.join("personal"));
+    }
+
+    /// Several roots are listed by name, not as configured; folders of one name by path.
+    #[test]
+    fn roots_are_listed_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let roots: Vec<PathBuf> = ["z/apps", "Work", "a/apps", "play"].map(|p| root.join(p)).into();
+        for path in &roots {
+            std::fs::create_dir_all(path.join("x/.git")).unwrap();
+        }
+        let paths: Vec<PathBuf> = tree(&roots)
+            .unwrap()
+            .roots
+            .iter()
+            .map(|node| match node {
+                Node::Group { path, .. } | Node::Workspace { path, .. } => path.clone(),
+            })
+            .collect();
+        assert_eq!(paths, ["a/apps", "z/apps", "play", "Work"].map(|p| root.join(p)));
     }
 
     #[test]

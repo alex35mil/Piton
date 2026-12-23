@@ -206,6 +206,7 @@ pub fn list(appearance: &AppearanceGroup, theme: &ResolvedTheme, device: Device)
                     title: token.title,
                     description: Some(token.summary),
                     warning: None,
+                    sorted: None,
                 },
                 target,
             })
