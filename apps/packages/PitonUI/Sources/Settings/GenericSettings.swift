@@ -8,17 +8,11 @@ struct GenericSettings<Content: View>: View {
     let store: Store
     let section: SettingsSection
     @ViewBuilder var content: () -> Content
-    @Environment(\.theme) private var theme
 
     var body: some View {
         let places = SettingsPlaces(store.daemon?.settings ?? [], section: section, drawn: Self.drawn(section))
         PitonPage(settingsTitle(section, store), lead: section.lead) {
-            if let error = store.daemon?.settingsError {
-                PitonBanner(error, role: .danger, systemImage: "exclamationmark.triangle")
-                Text("The host keeps its last good values until the file is fixed.")
-                    .font(theme.typography.content(.settings(.detail)))
-                    .foregroundStyle(theme.dim)
-            }
+            SettingsFileError(store: store)
             content()
             GenericSubsections(store: store, section: section, places: places)
             // A section whose settings the host doesn't list yet (Chats' are set in the files for now): say where they

@@ -39,7 +39,7 @@ struct PitonRow<Trailing: View>: View {
     var subtitle: String?
     /// What it does, in words, under the title (and subtitle): the content font, wrapping.
     var description: String?
-    var systemImage: String?
+    var symbol: PitonSymbol?
     var accessories: [RowAccessory]
     var selected: Bool
     var highlight: [String.Index]
@@ -58,10 +58,21 @@ struct PitonRow<Trailing: View>: View {
         accessories: [RowAccessory] = [], selected: Bool = false, highlight: [String.Index] = [],
         subtitleHighlight: [String.Index] = [], @ViewBuilder trailing: @escaping () -> Trailing
     ) {
+        self.init(
+            title, subtitle: subtitle, description: description, symbol: systemImage.map(PitonSymbol.system),
+            accessories: accessories, selected: selected, highlight: highlight, subtitleHighlight: subtitleHighlight,
+            trailing: trailing)
+    }
+
+    init(
+        _ title: String, subtitle: String? = nil, description: String? = nil, symbol: PitonSymbol?,
+        accessories: [RowAccessory] = [], selected: Bool = false, highlight: [String.Index] = [],
+        subtitleHighlight: [String.Index] = [], @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.description = description
-        self.systemImage = systemImage
+        self.symbol = symbol
         self.accessories = accessories
         self.selected = selected
         self.highlight = highlight
@@ -93,9 +104,8 @@ struct PitonRow<Trailing: View>: View {
                 }
                 .padding(.trailing, -theme.space.s)
             }
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .modifier(RowSymbolSize(text: text))
+            if let symbol {
+                symbolView(symbol)
                     .foregroundStyle(selected ? theme.accent.fg : theme.secondary)
                     .frame(width: theme.rowSymbolWidth(text))
             }
@@ -139,6 +149,13 @@ struct PitonRow<Trailing: View>: View {
             }
         #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func symbolView(_ symbol: PitonSymbol) -> some View {
+        switch symbol {
+        case .system(let name): Image(systemName: name).modifier(RowSymbolSize(text: text))
+        case .robot, .pi, .work: symbol.view(size: theme.typography.points(text.title))
+        }
     }
 
     private var layers: StateLayers {
@@ -205,7 +222,7 @@ private struct RowSymbolSize: ViewModifier {
 }
 
 extension Theme {
-    /// A row's symbol column (`PitonRow`'s `systemImage`), at its text's size.
+    /// A row's symbol column (`PitonRow`'s `symbol`), at its text's size.
     func rowSymbolWidth(_ text: RowText) -> CGFloat { typography.points(text.title) * 1.25 }
 }
 
@@ -227,6 +244,10 @@ extension PitonRow {
 }
 
 extension PitonRow where Trailing == EmptyView {
+    init(_ title: String, symbol: PitonSymbol, selected: Bool = false) {
+        self.init(title, symbol: symbol, selected: selected) { EmptyView() }
+    }
+
     init(
         _ title: String, subtitle: String? = nil, systemImage: String? = nil, accessories: [RowAccessory] = [],
         selected: Bool = false, highlight: [String.Index] = []

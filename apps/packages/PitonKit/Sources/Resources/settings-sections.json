@@ -155,22 +155,6 @@
       ]
     },
     {
-      "section": "integrations",
-      "group": "system",
-      "group_title": "System",
-      "title": "Integrations",
-      "subsections": [
-        {
-          "title": "mise",
-          "caption": "config.host.toml › [integrations.mise]"
-        },
-        {
-          "title": "fnox",
-          "caption": "config.host.toml › [integrations.fnox]"
-        }
-      ]
-    },
-    {
       "section": "pi",
       "group": "system",
       "group_title": "System",
@@ -187,6 +171,26 @@
         {
           "title": "Stopping",
           "caption": "config.host.toml › [stop]"
+        }
+      ]
+    },
+    {
+      "section": "integrations",
+      "group": "system",
+      "group_title": "System",
+      "title": "Integrations",
+      "subsections": [
+        {
+          "title": "mise",
+          "caption": "config.host.toml › [integrations.mise]"
+        },
+        {
+          "title": "fnox",
+          "caption": "config.host.toml › [integrations.fnox]"
+        },
+        {
+          "title": "MCP Server",
+          "caption": "config.host.toml › [mcp]"
         }
       ]
     },
@@ -352,22 +356,6 @@
       ]
     },
     {
-      "section": "integrations",
-      "group": "system",
-      "group_title": "System",
-      "title": "Integrations",
-      "subsections": [
-        {
-          "title": "mise",
-          "caption": "config.host.toml › [integrations.mise]"
-        },
-        {
-          "title": "fnox",
-          "caption": "config.host.toml › [integrations.fnox]"
-        }
-      ]
-    },
-    {
       "section": "pi",
       "group": "system",
       "group_title": "System",
@@ -384,6 +372,26 @@
         {
           "title": "Stopping",
           "caption": "config.host.toml › [stop]"
+        }
+      ]
+    },
+    {
+      "section": "integrations",
+      "group": "system",
+      "group_title": "System",
+      "title": "Integrations",
+      "subsections": [
+        {
+          "title": "mise",
+          "caption": "config.host.toml › [integrations.mise]"
+        },
+        {
+          "title": "fnox",
+          "caption": "config.host.toml › [integrations.fnox]"
+        },
+        {
+          "title": "MCP Server",
+          "caption": "config.host.toml › [mcp]"
         }
       ]
     },
@@ -556,22 +564,6 @@
       ]
     },
     {
-      "section": "integrations",
-      "group": "system",
-      "group_title": "System",
-      "title": "Integrations",
-      "subsections": [
-        {
-          "title": "mise",
-          "caption": "config.host.toml › [integrations.mise]"
-        },
-        {
-          "title": "fnox",
-          "caption": "config.host.toml › [integrations.fnox]"
-        }
-      ]
-    },
-    {
       "section": "pi",
       "group": "system",
       "group_title": "System",
@@ -588,6 +580,26 @@
         {
           "title": "Stopping",
           "caption": "config.host.toml › [stop]"
+        }
+      ]
+    },
+    {
+      "section": "integrations",
+      "group": "system",
+      "group_title": "System",
+      "title": "Integrations",
+      "subsections": [
+        {
+          "title": "mise",
+          "caption": "config.host.toml › [integrations.mise]"
+        },
+        {
+          "title": "fnox",
+          "caption": "config.host.toml › [integrations.fnox]"
+        },
+        {
+          "title": "MCP Server",
+          "caption": "config.host.toml › [mcp]"
         }
       ]
     },

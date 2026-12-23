@@ -13,9 +13,7 @@ struct ThemeSettings: View {
     var body: some View {
         if let daemon = store.daemon {
             PitonPage(settingsTitle(.theme, store), lead: SettingsSection.theme.lead) {
-                if let error = daemon.settingsError {
-                    PitonBanner(error, role: .danger, systemImage: "exclamationmark.triangle")
-                }
+                SettingsFileError(store: store)
                 ColorSettings(store: store, daemon: daemon)
                 FontSettings(store: store, daemon: daemon)
                 #if os(iOS)

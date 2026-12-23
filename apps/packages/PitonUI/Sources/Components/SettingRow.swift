@@ -72,6 +72,18 @@ struct SettingRowScope<Icon: View> {
     var sections: (() -> AnyView)?
 }
 
+/// The scope's column left empty.
+struct BlankScopeIcon: View {
+    var body: some View {
+        Color.clear.frame(height: 1)
+    }
+}
+
+extension SettingRowScope where Icon == BlankScopeIcon {
+    /// For a row that has no scope among rows that do (Logging's live level): its control lines up with theirs.
+    static var blank: SettingRowScope { SettingRowScope(icon: { BlankScopeIcon() }) }
+}
+
 /// Puts a setting back to what applies without the value in effect. The setting's page offers it; a regular row does
 /// only with `onRow`.
 struct SettingReset {

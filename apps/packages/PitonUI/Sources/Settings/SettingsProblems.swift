@@ -9,6 +9,25 @@ extension View {
     }
 }
 
+/// Why a configuration file can't be used, first on every page with the host's settings while it can't.
+struct SettingsFileError: View {
+    let store: Store?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let error = store?.daemon?.settingsError {
+            VStack(alignment: .leading, spacing: theme.space.s) {
+                PitonBanner(error, role: .danger, systemImage: "exclamationmark.triangle")
+                Text("The host keeps its last good values until the file is fixed.")
+                    .font(theme.typography.content(.settings(.detail)))
+                    .foregroundStyle(theme.dim)
+                    // Lined up with the subsections' titles.
+                    .padding(.horizontal, theme.space.m)
+            }
+        }
+    }
+}
+
 private struct SettingsProblems: ViewModifier {
     let store: Store
 

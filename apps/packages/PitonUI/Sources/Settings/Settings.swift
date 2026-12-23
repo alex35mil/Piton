@@ -7,20 +7,20 @@ import SwiftUI
 /// pushes sections in the phone's Settings tab. Each section is one page (`SettingsPage`), shared by every platform.
 extension SettingsSection {
     /// Its symbol in the section list.
-    var systemImage: String {
+    var symbol: PitonSymbol {
         switch self {
-        case .general: "gearshape"
-        case .connection: "network"
-        case .theme: "paintpalette"
-        case .workspace: "rectangle.split.3x1"
-        case .keyboard: "keyboard"
-        case .sessions: "bubble.left.and.text.bubble.right"
-        case .chats: "ellipsis.bubble"
-        case .sandbox: "shield.lefthalf.filled"
-        case .workers: "square.on.square.dashed"
-        case .integrations: "puzzlepiece.extension"
-        case .pi: "terminal"
-        case .logging: "waveform.path.ecg"
+        case .general: .system("gearshape")
+        case .connection: .system("network")
+        case .theme: .system("paintpalette")
+        case .workspace: .system("rectangle.split.3x1")
+        case .keyboard: .system("keyboard")
+        case .sessions: .system("bubble.left.and.text.bubble.right")
+        case .chats: .system("ellipsis.bubble")
+        case .sandbox: .system("shield.lefthalf.filled")
+        case .workers: .system("square.on.square.dashed")
+        case .pi: .pi
+        case .integrations: .system("puzzlepiece.extension")
+        case .logging: .system("waveform.path.ecg")
         }
     }
 
@@ -36,7 +36,7 @@ extension SettingsSection {
         case .chats: "Standing conversations: the app's, each project's, and each Epic's."
         case .sandbox: "What sandboxed sessions may do. Projects can override any of it."
         case .workers: "Copies of a project an agent works in."
-        case .integrations: "Tools the host runs every session through."
+        case .integrations: "Tools the host runs every session through, and Piton's MCP server."
         case .pi: "How the host starts and stops Pi."
         case .logging: "What Piton records for troubleshooting."
         }
@@ -141,7 +141,7 @@ struct SettingsSidebar: View {
                         Button {
                             selection.choose(info.section)
                         } label: {
-                            PitonRow(info.title, systemImage: info.section.systemImage, selected: selected)
+                            PitonRow(info.title, symbol: info.section.symbol, selected: selected)
                                 .text(.settings)
                         }
                         .buttonStyle(.plain)
@@ -326,6 +326,7 @@ public struct GeneralSettings: View {
     public var body: some View {
         let places = SettingsPlaces(store.daemon?.settings ?? [], section: .general, drawn: ["keep_awake"])
         PitonPage("General", lead: SettingsSection.general.lead) {
+            SettingsFileError(store: store)
             if let keepAwake = store.daemon?.setting(.host, "keep_awake") {
                 PitonSection(placing: keepAwake, store: store) {
                     KeepAwakeToggle(store: store, setting: keepAwake)
@@ -374,6 +375,7 @@ public struct ConnectionSettings: View {
     public var body: some View {
         let places = SettingsPlaces(store?.daemon?.settings ?? [], section: .connection)
         PitonPage("Connection", lead: SettingsSection.connection.lead) {
+            SettingsFileError(store: store)
             PitonSection("Status") {
                 PitonSettingRow("Connected To", value: status)
             }
@@ -612,7 +614,7 @@ private struct HostAddressField: View {
                         ForEach(sections) { info in
                             // The row's own tap pushes the page: a navigation link around it took no taps once the
                             // row stopped taking them for itself.
-                            PitonSettingRow(info.title, symbol: .system(info.section.systemImage), navigation: nil) {
+                            PitonSettingRow(info.title, symbol: info.section.symbol, navigation: nil) {
                                 path.append(info.section)
                             }
                         }

@@ -6,7 +6,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::nearer;
-use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
+use crate::config::model::{
+    choice::Choice,
+    grants::{GrantEntry, GrantFilter, Grants},
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +66,15 @@ pub enum PermissionMode {
     Allow,
     Ask,
     Deny,
+}
+
+impl PermissionMode {
+    /// The modes for an agent's request, the default first.
+    pub const CHOICES: [Choice; 3] = [
+        Choice::described("ask", "You decide each time"),
+        Choice::described("allow", "Without asking you"),
+        Choice::described("deny", "Refused without asking you"),
+    ];
 }
 
 impl PermissionRules {
