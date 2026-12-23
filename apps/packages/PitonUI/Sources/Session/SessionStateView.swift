@@ -143,7 +143,7 @@ struct ProtectedFilesQuestion: View {
     var body: some View {
         PitonDialog(
             title: "Approve the protected files?",
-            message: "Retrying writes these protected files in the new worker, which the sandbox can't write.",
+            message: "Retrying writes these protected files in the new worker clone, which the sandbox can't write.",
             actions: [DialogAction(title: "Approve and Retry", primary: true) { answer(true) }],
             content: list
         ) { answer(false) }

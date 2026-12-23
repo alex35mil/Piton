@@ -142,7 +142,7 @@ for tests). Inside a session, `piton` uses the session's (it asks the daemon). E
 
 Unknown keys are refused. The daemon watches the files: a change applies to the next session at once, and the apps
 show `logging.file`, `daemon.login_shell`, and `[integrations]` changes as waiting for a restart (`piton service install`). An invalid edit keeps
-that file's last good values and the apps say why. The apps change the keys below (`development.socket` shown read-only), keeping
+that file's last good values and the apps say why. The apps change the keys below (not `[development]` or `pi.package`), keeping
 your comments and order, writing through a symlink into a dotfiles repository, and moving a key to the `.local` file
 when you check Local. A list they write goes one item per line once it has two items, and its items keep their
 comments. The whole layout, including repository and parent-folder levels and where each key may be set,
@@ -256,7 +256,7 @@ dark_palette = { default = "night", ipad = "midnight" }  # unset: the theme's de
 "font.body.size" = 15
 [appearance.overrides.neon.palettes.night]    # one theme's palette: colors
 "color.accent.fg" = "#7AE7FF"
-# Settings > Theme lists every token of the theme in use by readable name, and a change writes these overrides.
+# Settings > Appearance lists every token of the theme in use by readable name, and a change writes these overrides.
 
 [workspace.session_list]
 cards = { default = "normal", iphone = "compact" }  # normal, compact: how much a session list card shows; unset: normal
@@ -331,9 +331,9 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (an app's or project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_app_chat` (⇧⌘J: the app's chat, floating),
-  `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_parent_chat` (no key: the chat of
+  `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘J: the Assistant, floating),
+  `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
   `switch_session` (⌘T), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
@@ -397,9 +397,9 @@ A client setting is one value for every device, or a table of device sections: `
 `mobile` (iPhone and iPad), `iphone`, `ipad`. The most specific section that applies wins: a Mac reads `mac`, then
 `default`; an iPhone `iphone`, then `mobile`, then `default`; an iPad likewise with `ipad`. With no section for a
 device, the app's default applies. Unset, the fonts are the theme's. A font override may also be a list of families
-in order of preference, as in a theme; Settings > Theme shows its first and writes one family when you pick. The file
+in order of preference, as in a theme; Settings > Appearance shows its first and writes one family when you pick. The file
 keeps only the family's name: each device has its own copy of the font (installed on the Mac, imported on iPhone and
-iPad), and Settings > Theme says when this device lacks it. Settings > Theme also sets the text size
+iPad), and Settings > Appearance says when this device lacks it. Settings > Appearance also sets the text size
 (`"font.body.size"`, 10 to 24 pt), which most sizes and spacing follow. Each row's scope icon moves its value to
 another device section; choosing a section also removes the narrower sections that would hide it on that device.
 
@@ -471,7 +471,7 @@ is reported in Settings and the apps keep the last good theme.
 The daemon also checks the resolved palettes' contrast (`theme/contrast.rs`): text 4.5:1 on every surface (WCAG), the
 accent 3:1, status colors 3:1 (their color is shared by text, icons, and borders), text on a fill 4.5:1, a field's
 resting outline 1.75:1 and its focus ring 3:1. The built-in palettes keep every pair (a test); a theme of yours that
-doesn't gets a warning in Settings > Theme, naming each pair, and is used anyway.
+doesn't gets a warning in Settings > Appearance, naming each pair, and is used anyway.
 
 A pi gets `PITON_AGENT_SOCKET`, `PITON_AGENT_TOKEN`, and `PITON_BIN` after the workspace's mise environment. What
 else a session needs to know (its runtime, kept grants, protected files, global tier, workspace) `piton` and the pi
@@ -522,7 +522,7 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
   `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
-  the workflow tools until it restarts. The app's chat never loads them.
+  the workflow tools until it restarts. The Assistant never loads them.
 - **Project Policies:** `POLICIES.md` in any `.piton/` level, and `POLICIES.local.md` beside it for your own, never
   committed; every one is combined, farthest first.
 
@@ -690,15 +690,15 @@ settings, `models.json`, packages, or extensions change: a first title takes abo
 ### Chats
 
 Chats are standing conversations the daemon keeps: one for the app, one per project, and one per Epic or parent
-Task (see "Chats" in [design.md](design.md)). The app's chat runs sandboxed in Piton's own folder,
+Task (see "Chats" in [design.md](design.md)). The Assistant runs sandboxed in Piton's own folder,
 `$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
-conversation. The apps' sidebar lists the app's chat first, every favorite project with its chat (even with nothing
+conversation. The apps' sidebar lists the Assistant first, every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
 for New Session that Piton has never worked in opens its chat first.
 
-`[chats]` sets how each kind runs, per key, nearest file first; the app's chat reads the global `config.toml`, the
+`[chats]` sets how each kind runs, per key, nearest file first; the Assistant reads the global `config.toml`, the
 others their project's chain. Settings › Chats edits the global files. The values below are the defaults:
 
 ```toml
@@ -716,7 +716,7 @@ timestamps = true
 memory = { budget = 1500, write_mode = "save-explicit" }
 ```
 
-An app or project chat starts a new pi session after the idle gap, past a context budget in tokens, or when you clear
+The Assistant's or a project's chat starts a new pi session after the idle gap, past a context budget in tokens, or when you clear
 its context; with `"window"`, a long discussion keeps its conversation, and pi compacts it near the model's window; the sessions before stay searchable for the chat's agent. Each chat's essential memory is a small file in
 the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
 budget it still loads, with a warning, and the agent can only shrink it. Carry-over, timestamps, and the write mode are
@@ -724,7 +724,7 @@ the chat extension's to apply.
 
 #### What each chat's agent does
 
-- **The app's chat** helps with Piton: how it works and how to configure it, from Piton's MCP server (below) and its
+- **The Assistant** helps with Piton: how it works and how to configure it, from Piton's MCP server (below) and its
   docs. It loads no workflows and touches no repository; it explains the workflows when you ask.
 - **A project's chat** is the project's agent: it discusses what to build and whether it's worth it, files the work,
   and starts sessions for it, fire and forget: it doesn't follow or manage them. The sessions implement, not the
@@ -760,7 +760,7 @@ start sessions you ask them for: "file this bug and start a worker for it", "sta
 tracker item, or a prompt) and the settings you mentioned (a model profile or model, thinking, gates); the rest is
 the project's default, and Piton decides the worker (the item's own when it has one), the first prompt, and the base
 branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
-under their Epic, in the project's default runtime: the agent can't choose the host. The app's chat has no project
+under their Epic, in the project's default runtime: the agent can't choose the host. The Assistant has no project
 and starts nothing. Only an Epic's or parent Task's chat follows what it starts; the project's chat and sessions
 start work and forget it: what they start has no parent to report to (it can still write to them, below).
 
@@ -1159,7 +1159,7 @@ gets a gate: a proxy on 127.0.0.1 that the sandbox's processes reach through the
 5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Allow in
    this project** or **everywhere** (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
    project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Not now** (refused this
-   time). There's no Deny: a host you never want is a `"deny"` you write. No answer within `approval_timeout`
+   time). There's no Deny: a host you never want is a `"deny"` you write. No answer within `approvals.timeout`
    refuses it.
 
 A refused connection gets `403` with the reason, which curl and most clients print, and a failed bash call lists it
@@ -1388,7 +1388,7 @@ Once** (**Run Once on Host**), **For This Session**, and **Deny**, and the patte
 first option, **Choose an answer below**, decides nothing and shows the question again, so Enter alone never answers;
 its last option switches to the other runtime and asks again.
 
-No answer within `approval_timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
+No answer within `approvals.timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
 `osascript` is never offered, and neither is `open` of a file or app the sandbox could have written, as a path or a
 `file:` URL. `open` of a web link says it opens in the browser; another URL scheme names the app macOS hands it to,
 and is refused when no app handles it or the app is one the sandbox could have written. A blocked Mach service of a
@@ -1641,7 +1641,7 @@ them on demand: nothing goes into a system prompt.
 - **Inside a Piton session:** `set` asks the daemon over the session's channel (`config_set`). The daemon makes the
   file's new text itself and shows it in the usual protected-file review, so you approve or reject the diff in any
   client. `repository` is the session's own project; naming another is refused. While you decide, the server sends progress notifications, so the client doesn't time out. An approval
-  waits as long as `approval_timeout` allows. If the call ends first, the review closes and nothing is written.
+  waits as long as `approvals.timeout` allows. If the call ends first, the review closes and nothing is written.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
   client file. It refuses `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,

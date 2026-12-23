@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings › Theme's token sections: every token the user can set, as the theme in use draws it, in sections by area
+/// Settings › Appearance's token sections: every token the user can set, as the theme in use draws it, in sections by area
 /// (the catalog's groups, in the daemon's order), each with its common tokens shown and the rest under Advanced. The
 /// sizes and names come first (`sections`), then the colors (`colorSections`), which follow the palette picked. A row's value
 /// is the user's override where there is one, else the resolved theme's. A non-color token's override is for every

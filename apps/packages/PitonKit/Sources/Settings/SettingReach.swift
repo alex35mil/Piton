@@ -63,7 +63,7 @@ public struct SettingReach: Equatable, Sendable {
     public let reset: SettingTarget?
 
     public init(_ setting: Setting, on device: ClientDevice) {
-        reset = setting.editable ? Self.reset(setting.location) : nil
+        reset = Self.reset(setting.location)
         switch setting.location {
         // Each entry has its own file (`SettingEntries`): the setting as a whole has nothing to move.
         case .entries:

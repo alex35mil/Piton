@@ -4,11 +4,10 @@ import Testing
 @testable import PitonKit
 
 private func setting(
-    _ scope: SettingScope, _ location: SettingLocation, value: JSON = .string("x"), key: String = "k",
-    editable: Bool = true
+    _ scope: SettingScope, _ location: SettingLocation, value: JSON = .string("x"), key: String = "k"
 ) -> Setting {
     Setting(
-        key: key, scope: scope, value: value, location: location, valueType: .text, applies: .live, editable: editable,
+        key: key, scope: scope, value: value, location: location, valueType: .text, applies: .live,
         place: SettingPlace(section: .general, subsection: "S", advanced: false), title: "K", description: nil,
         warning: nil)
 }
@@ -72,12 +71,11 @@ private func setting(
     #expect(SettingReach(setting(.client, sections), on: .iphone).reset == .section(.iphone))
 }
 
-/// Nothing to reset while the default applies, for a per-entry setting, or for one the apps can't change.
+/// Nothing to reset while the default applies or for a per-entry setting.
 @Test func resetIsOnlyForAValueTheAppsCanRemove() {
     #expect(SettingReach(setting(.host, .file(placement: nil)), on: .mac).reset == nil)
     #expect(SettingReach(setting(.client, .devices(sections: [:], section: nil)), on: .iphone).reset == nil)
     #expect(SettingReach(setting(.project, .entries([])), on: .mac).reset == nil)
-    #expect(SettingReach(setting(.host, .file(placement: .shared), editable: false), on: .mac).reset == nil)
 }
 
 private func removals(

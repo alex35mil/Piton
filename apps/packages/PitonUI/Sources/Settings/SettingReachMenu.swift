@@ -42,7 +42,7 @@ struct SettingReachMenu: View {
         .buttonStyle(.plain)
         .pitonTooltip(Self.name(reach.current))
         .accessibilityLabel("Applies to: \(Self.name(reach.current))")
-        .disabled(saving || !setting.editable)
+        .disabled(saving)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)
         } action: {
@@ -193,7 +193,7 @@ struct SettingReachSections: View {
             elsewhere("Also Set, Overridden Here", reach.elsewhere.filter { $0.relation == .broader })
             elsewhere("Set for Other Devices", reach.elsewhere.filter { $0.relation == .otherDevices })
         }
-        .disabled(saving || !setting.editable)
+        .disabled(saving)
     }
 
     @ViewBuilder private func elsewhere(_ title: String, _ others: [SettingReach.Elsewhere]) -> some View {

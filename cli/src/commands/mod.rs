@@ -85,7 +85,7 @@ enum Cmd {
         #[usage(subcommand)]
         action: ServiceAction,
     },
-    /// Create, list, and delete workers: copy-on-write clones of a checkout for agents.
+    /// Create, list, and delete workers: agents, each with its own copy-on-write clone of a checkout.
     Worker {
         #[usage(subcommand)]
         action: WorkerAction,

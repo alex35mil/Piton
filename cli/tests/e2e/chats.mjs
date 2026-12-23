@@ -22,7 +22,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio:
 requireHost(piton, "chats.mjs", "app and project chats run pi in the real sandbox, and sandboxes don't nest");
 
 /// A scratch folder: a project under a root (with an origin, so a parent chat's worker can be made), pi's agent
-/// directory, the daemon's state folder, Piton's data folder (the app chat's), and `[chats]` from `chats`.
+/// directory, the daemon's state folder, Piton's data folder (the Assistant's), and `[chats]` from `chats`.
 function setup(chats = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-chats-")));
     const projects = join(dir, "Projects");
@@ -208,12 +208,12 @@ const list = (c) => c.req("sessions.list");
 const tests = {
     async "the list carries the chats: the app's, every favorite's, and a parent's heading its group"(ctx, d) {
         const c = viewClient(ctx);
-        // At start: the app's chat, and the favorite project's (saved so the sidebar lists it), named by the daemon.
+        // At start: the Assistant, and the favorite project's (saved so the sidebar lists it), named by the daemon.
         const first = await list(c);
         assert.deepEqual(
             first.chats.map((chat) => [chat.scope.kind, chat.name, chat.favorite]),
             [
-                ["app", "Piton", false],
+                ["app", "Assistant", false],
                 ["project", "repo's agent", true],
             ],
         );
@@ -636,7 +636,7 @@ const tests = {
         const scope = { kind: "app" };
         const { chat } = await c.req("chat.open", { scope });
         await say(c, chat, scope, "remember solarized", "a");
-        assert.ok(existsSync(join(ctx.data, "piton/chat/.git")), "the app chat runs in Piton's data folder");
+        assert.ok(existsSync(join(ctx.data, "piton/chat/.git")), "the Assistant runs in Piton's data folder");
         // Settings' model list belongs to no project: what this chat can use, with the global profiles.
         const profile = { scope: "project", key: "models.profiles", entry: "e2e", file: "shared" };
         const models = { model: { provider: "faux", id: "faux-2" }, thinking: "low" };
@@ -666,7 +666,7 @@ const tests = {
         // The session's facts name its chat, which turns the chat extension on.
         const facts = await agentRequest(pi.relay, pi.token, { type: "facts" });
         assert.deepEqual(facts.owner, { kind: "chat", chat, scope: { kind: "app" } });
-        // The app's chat has no gates to change: its session keeps the defaults.
+        // The Assistant has no gates to change: its session keeps the defaults.
         assert.deepEqual(facts.gates, { plan: false, submit: true, ship: true });
         const gates = { plan: true, submit: false, ship: false };
         await assert.rejects(again.req("chat.set_gates", { chat, gates }), /only an Epic's or a parent Task's chat has gates/);

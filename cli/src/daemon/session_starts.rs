@@ -230,8 +230,8 @@ impl PlannedStart {
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StartRefusal {
-    /// The app's chat, which has no project, starts no sessions; nor does a session that's gone.
-    #[error("only a session or a project's or parent's chat starts sessions; the app's chat has no project")]
+    /// The Assistant, which has no project, starts no sessions; nor does a session that's gone.
+    #[error("only a session or a project's or parent's chat starts sessions; the Assistant has no project")]
     NotAStarter,
     #[error("{} sessions are working in {pool} (max {max_working}); start more when some finish", working.len())]
     LimitReached {

@@ -232,7 +232,7 @@ impl PerCornerStyle {
     }
 }
 
-/// The Settings section a token is listed in: an area of the look, named for people. Settings › Theme lists the
+/// The Settings section a token is listed in: an area of the look, named for people. Settings › Appearance lists the
 /// sections in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

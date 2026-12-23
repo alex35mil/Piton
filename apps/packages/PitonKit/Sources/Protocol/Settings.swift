@@ -359,11 +359,12 @@ public struct SettingWidgetChoice: Codable, Sendable, Hashable {
 public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
     case general
     case connection
-    case theme
+    case appearance
     case workspace
     case keyboard
     case sessions
     case chats
+    case workflows
     case sandbox
     case workers
     case pi
@@ -464,8 +465,6 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     public let location: SettingLocation
     public let valueType: SettingValueType
     public let applies: SettingApplies
-    /// Whether the apps may change it.
-    public let editable: Bool
     /// Where Settings shows it.
     public let place: SettingPlace
     /// Its name in Settings, in words.
@@ -481,7 +480,7 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     public var id: String { "\(scope.rawValue).\(key)" }
 
     enum CodingKeys: String, CodingKey {
-        case key, scope, value, location, applies, editable, place, title, description, warning, sorted
+        case key, scope, value, location, applies, place, title, description, warning, sorted
         case valueType = "value_type"
     }
 

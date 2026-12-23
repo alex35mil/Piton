@@ -22,7 +22,7 @@ safety net. Starting sessions is the [starts](../starts/) extension's. Its setti
 - **History** (`history.ts`, rotating chats with search on): `history_search` finds earlier exchanges (ranked, capped,
   dated; exact words, so it says to retry with other words); `history_read` returns the turns around a hit word for
   word.
-- **Role** (`role.ts`, every chat and thread): a `<piton>` note on what the agent is for: the app's chat helps with
+- **Role** (`role.ts`, every chat and thread): a `<piton>` note on what the agent is for: the Assistant helps with
   Piton through its MCP server; a project's is the project's agent (discusses, files work, starts sessions, never
   implements, by default writes nothing outside `.piton/.local/`); a thread takes the same text under its own heading;
   a parent's manages its Epic or parent Task (headed "manager of Epic #427 ‹title›") and drives it as the workflows

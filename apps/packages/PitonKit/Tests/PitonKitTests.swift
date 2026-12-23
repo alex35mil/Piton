@@ -272,7 +272,7 @@ private let decoder = JSONDecoder()
 /// never itself. The others after.
 @Test func theFloatingChatsTargetsStartNearestWhatsOnScreen() {
     let item = SessionItem(id: "github:o/r#10", reference: "#10", title: "Epic")
-    let app = ChatEntry(chat: 1, scope: .app, name: "Piton")
+    let app = ChatEntry(chat: 1, scope: .app, name: "Assistant")
     let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
     let epic = ChatEntry(chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
     let task = ChatEntry(
@@ -299,7 +299,7 @@ private let decoder = JSONDecoder()
     #expect(targets(.chat(4)).around.map(\.chat) == [3, 2, 1], "a parent Task's chat: its Epic's, the project's")
     #expect(targets(.chat(3)).around.map(\.chat) == [2, 1], "an Epic's chat: its project's")
     #expect(targets(.chat(5)).around.map(\.chat) == [1], "a project's chat: the app's, never itself")
-    #expect(targets(.chat(1)).around.isEmpty, "the app's chat: nothing above it")
+    #expect(targets(.chat(1)).around.isEmpty, "the Assistant: nothing above it")
     #expect(!targets(.chat(5)).others.map(\.chat).contains(5))
     #expect(targets(.project("/p/app")).around.map(\.chat) == [2, 1])
     #expect(targets(.nothing).around.map(\.chat) == [1])
@@ -313,7 +313,7 @@ private let decoder = JSONDecoder()
     #expect(source(.chat(2)) == nil && source(.chat(1)) == nil)
     #expect(source(.project("/p/site")) == "/p/site")
     #expect(source(.nothing) == nil)
-    // Parent's Chat: the nearest Epic or parent Task holding it.
+    // Workstream Chat: the nearest Epic or parent Task holding it.
     let parent = { (focus: Store.FloatingFocus) in Store.parentChat(for: focus, groups: groups) }
     #expect(parent(.session(8)) == 4)
     #expect(parent(.session(7)) == 3)
@@ -467,7 +467,6 @@ private let decoder = JSONDecoder()
     let port = try #require(state.setting(.host, "integrations.tailscale.port"))
     #expect(port.applies == .restart(pending: true))
     #expect(roots.applies == .live)
-    #expect(state.setting(.host, "development.socket")?.editable == false)
     // Settings > Workspace as the daemon lists it: pairs of text, and the widgets with what each shows.
     let verbs = try #require(state.setting(.host, "workspace.runs.verbs.custom"))
     #expect(verbs.valueType == .textPairs(first: "Brewing coffee", second: "Brewed coffee"))
@@ -548,7 +547,7 @@ private let decoder = JSONDecoder()
     #expect(state.setting(.host, "daemon.keep_awake")?.warning == nil)
     // Where Settings shows each setting, and its sections in order: the daemon's, and the bundled copy the same.
     let tailscale = try #require(state.setting(.host, "integrations.tailscale.enabled"))
-    #expect(tailscale.place == SettingPlace(section: .connection, subsection: "Remote Access", advanced: false))
+    #expect(tailscale.place == SettingPlace(section: .connection, subsection: "Tailscale", advanced: false))
     #expect(tailscale.title == "Tailscale" && tailscale.description != nil)
     #expect(port.place.advanced && port.description == nil)
     #expect(state.settingsSections.map(\.section) == SettingsSection.allCases)
@@ -561,7 +560,7 @@ private let decoder = JSONDecoder()
             == SettingsSection.allCases.filter { $0 != .keyboard })
     // Each subsection's caption says where its settings live; whole numbers carry their range.
     let connection = try #require(state.settingsSections.first { $0.section == .connection })
-    #expect(connection.caption("Remote Access") == "config.host.toml › [integrations.tailscale]")
+    #expect(connection.caption("Tailscale") == "config.host.toml › [integrations.tailscale]")
     #expect(port.valueType == .integer(min: 1, max: 65535, step: 1, unit: nil))
     #expect(SettingScope.host.fileName(.local) == "config.host.local.toml")
     #expect(state.keepAwake && state.awake && state.sessions == 2)
@@ -922,7 +921,7 @@ private let decoder = JSONDecoder()
     #expect(nested.chat == nil)
     // The chats: the app's (never used), the favorite project's (running in session 13, which isn't in `sessions`),
     // and the Epic's.
-    #expect(list.chats.map(\.name) == ["Piton", "app's agent", "Login rework"])
+    #expect(list.chats.map(\.name) == ["Assistant", "app's agent", "Login rework"])
     #expect(list.chats[0].scope == .app)
     #expect(list.chats[0].session == nil && list.chats[0].messageAt == nil)
     // Only a parent's chat has gates (Epic #10's, driven unattended); the app's and a project's have none.

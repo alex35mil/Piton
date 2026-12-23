@@ -53,7 +53,7 @@ impl ChatScope {
         }
     }
 
-    /// The project's source checkout; none for the app's chat.
+    /// The project's source checkout; none for the Assistant.
     pub fn source(&self) -> Option<&Path> {
         match self {
             ChatScope::App => None,
@@ -398,7 +398,7 @@ pub enum ChatError {
     /// A parent chat keeps one session: it doesn't clear.
     #[error("a parent's chat keeps one session, with pi's own compaction: it doesn't clear")]
     NoRotation,
-    /// Gates are a parent's chat's: the app's and a project's chat drive no work of their own.
+    /// Gates are a parent's chat's: the Assistant's and a project's chat drive no work of their own.
     #[error("only an Epic's or a parent Task's chat has gates")]
     NoGates,
     /// The chat's session is running: it rotates only between runs.
@@ -554,7 +554,7 @@ mod tests {
                 assert_eq!(s.history_search, HistorySearch::Off);
                 assert_eq!(s.context_budget, Budget::Window, "unset: the model's window");
             }
-            Settings::Parent(_) | Settings::Thread(_) => panic!("the app chat rotates"),
+            Settings::Parent(_) | Settings::Thread(_) => panic!("the Assistant rotates"),
         }
         assert!(matches!(parent("x").settings(&table), Settings::Parent(_)));
         // A thread takes its project chat's memory settings, and nothing of its rotation.

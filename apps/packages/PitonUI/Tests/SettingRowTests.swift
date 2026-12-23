@@ -107,8 +107,8 @@
             func row(_ location: SettingLocation) -> PitonSettingRow<EmptyView, SettingReachMenu> {
                 let setting = Setting(
                     key: "appearance.theme", scope: .client, value: .string("x"), location: location, valueType: .text,
-                    applies: .live, editable: true,
-                    place: SettingPlace(section: .theme, subsection: "Colors", advanced: false), title: "Theme",
+                    applies: .live,
+                    place: SettingPlace(section: .appearance, subsection: "Theme", advanced: false), title: "Theme",
                     description: nil, warning: nil)
                 return PitonSettingRow(setting, store: actions.store, trailing: .control(EmptyView()))
             }
@@ -294,9 +294,9 @@
             let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PITON_SETTING_SHOTS"]!)
             let long = "How wide the conversation gets before it stops growing with the window, in points."
             let column = PitonSettingRow(
-                "Column Width", description: long, notes: [.restartPending],
+                "Max Width", description: long, notes: [.restartPending],
                 trailing: .wide(
-                    PitonStepper("Column Width", value: .constant(760), in: 400...1200, unit: "pt"),
+                    PitonStepper("Max Width", value: .constant(760), in: 400...1200, unit: "pt"),
                     value: .text("760 pt")), reset: SettingReset {}, scope: scope)
             let color = PitonSettingRow(
                 "Accent", description: long,

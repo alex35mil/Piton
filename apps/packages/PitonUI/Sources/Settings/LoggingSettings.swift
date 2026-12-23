@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// The Logging section's page: on the Mac, the host's level and files, then the host's logging settings (its default
-/// level, the daemon's log, the socket); on an iPhone or iPad, this device's own logging first, then the host's
+/// level and its log file); on an iPhone or iPad, this device's own logging first, then the host's
 /// settings once the host has reported them.
 struct LoggingPage: View {
     let store: Store

@@ -228,9 +228,6 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
         scope: request.scope,
         key: request.key.clone(),
     })?;
-    if !entry.editable {
-        return Err(SetError::NotEditable { key: entry.key.into() });
-    }
     let shape = entry
         .value_type
         .shape()

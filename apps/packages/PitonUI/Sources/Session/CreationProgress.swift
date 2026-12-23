@@ -85,7 +85,7 @@ struct CreationProgress: View {
 
     private func hint(_ error: StepError) -> String {
         switch error {
-        case .worker(.some): "Send again to approve the new worker's protected files and retry."
+        case .worker(.some): "Send again to approve the new worker clone's protected files and retry."
         case .trustNeeded: "Send again to decide whether to trust the project and retry."
         case .title, .worker(nil), .launch, .prompt, .timedOut, .interrupted, .fileInUse: "Send again to retry."
         }

@@ -9,11 +9,11 @@
     /// Choosing a section leads to its first page, the section shown now included: the container starts its stack over.
     @Test func choosingASectionIsANewVisit() {
         var selection = SettingsSelection()
-        selection.choose(.theme)
+        selection.choose(.appearance)
         let first = selection
-        #expect(selection.section == .theme)
-        selection.choose(.theme)
-        #expect(selection.section == .theme && selection != first)
+        #expect(selection.section == .appearance)
+        selection.choose(.appearance)
+        #expect(selection.section == .appearance && selection != first)
     }
 
     /// The live level says when a timed Debug ends and the level after it; one that stays says nothing.
@@ -117,6 +117,15 @@
             #expect(!opened.page)
         }
 
+        /// General draws Keep Mac Awake itself, once, and the rest of its panel after it; nothing is left for a second one.
+        @Test func generalsDaemonPanelHoldsItsOtherRows() throws {
+            let settings = try #require(try store().daemon?.settings)
+            let places = SettingsPlaces(settings, section: .general, drawn: [Store.keepAwakeKey])
+            let title = try #require(settings.first { $0.key == Store.keepAwakeKey }).place.subsection
+            #expect(places.subsection(title)?.basic.map(\.key) == ["daemon.login_shell"])
+            #expect(places.without(title).subsections.isEmpty)
+        }
+
         /// Pictures of the real pages, for a look by eye: written only when asked for.
         @Test(.enabled(if: ProcessInfo.processInfo.environment["PITON_SETTING_SHOTS"] != nil))
         func pictures() async throws {
@@ -130,10 +139,10 @@
             let window = SettingsSplit(sections: settingsSections(store), sidebarWidth: 215) { _ in
                 ThemeSettings(store: store)
             }
-            func workspace() -> some View {
+            func page(_ section: SettingsSection) -> some View {
                 NavigationStack {
                     SettingsPage(
-                        section: .workspace, store: store,
+                        section: section, store: store,
                         connection: .mac(role: .host, hostAddress: "", change: {}))
                 }
             }
@@ -176,8 +185,11 @@
                 (
                     "dragged-phone", AnyView(NavigationStack { dragged }), .compact, CGSize(width: 390, height: 300)
                 ),
-                ("workspace-phone", AnyView(workspace()), .compact, CGSize(width: 390, height: 900)),
-                ("workspace-mac", AnyView(workspace()), .regular, CGSize(width: 645, height: 1000)),
+                ("workspace-phone", AnyView(page(.workspace)), .compact, CGSize(width: 390, height: 900)),
+                ("workspace-mac", AnyView(page(.workspace)), .regular, CGSize(width: 645, height: 1000)),
+                ("general-mac", AnyView(page(.general)), .regular, CGSize(width: 645, height: 520)),
+                ("workflows-mac", AnyView(page(.workflows)), .regular, CGSize(width: 645, height: 520)),
+                ("workflows-phone", AnyView(page(.workflows)), .compact, CGSize(width: 390, height: 600)),
                 ("verbs-mac", AnyView(NavigationStack { pairs }), .regular, CGSize(width: 645, height: 300)),
                 (
                     "widget-phone", AnyView(NavigationStack { EditorEntryPage(row: widget) }), .compact,

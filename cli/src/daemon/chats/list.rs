@@ -1,9 +1,9 @@
-//! The chats the apps list: the app's chat, every project's and parent's chat the state database has, a chat for every
+//! The chats the apps list: the Assistant, every project's and parent's chat the state database has, a chat for every
 //! favorite project (saved when the configuration names it, so a favorite is always listed) and for every project with
 //! a session of the user's (saved with the session), and a chat for every Epic
 //! and parent Task the relations record (saved when one is recorded, so an Epic in progress is listed before its chat's
 //! first message). Each entry carries
-//! the name the apps show, decided here ("Piton", "kiddo's agent", a parent's title), its session's entry while it has
+//! the name the apps show, decided here ("Assistant", "kiddo's agent", a parent's title), its session's entry while it has
 //! one, and when its conversation last moved. Sent with the session list on every change.
 
 use std::path::{Path, PathBuf};
@@ -46,19 +46,19 @@ pub struct ChatEntry {
     /// A project chat whose project is a favorite: the sidebar lists that project even with nothing running.
     pub favorite: bool,
     /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
-    /// configured defaults). None for the app's and a project's chat.
+    /// configured defaults). None for the Assistant's and a project's chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gates: Option<crate::session::gates::Gates>,
     /// The models its sessions run with: its own or the configured default, and what that default is now.
     pub models: crate::chat::models::ChatModelsView,
 }
 
-/// The name the apps show for a chat of `scope`: "Piton" for the app's; "‹project›'s agent" for a project's (a bare
+/// The name the apps show for a chat of `scope`: "Assistant" for the app's; "‹project›'s agent" for a project's (a bare
 /// apostrophe after a name ending in "s"; "agent" lowercase, so it reads with a lowercase project name); a parent's own
 /// title.
 pub fn chat_name(scope: &ChatScope) -> String {
     match scope {
-        ChatScope::App => "Piton".into(),
+        ChatScope::App => "Assistant".into(),
         ChatScope::Project { source } => {
             let project = project_name(source);
             match project.ends_with('s') || project.ends_with('S') {
@@ -162,7 +162,7 @@ impl Daemon {
             .collect()
     }
 
-    /// Saves the app's chat, a chat for every favorite project and every project with a session of the user's that isn't
+    /// Saves the Assistant, a chat for every favorite project and every project with a session of the user's that isn't
     /// archived, and a chat for every recorded Epic and parent Task, each that has none, so the list always has them;
     /// saving one starts no pi. Run at start, after the configuration changes, and after the relations change (each
     /// sends the list after). A failure is logged; the list shows what's saved.
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(chat_name(&ChatScope::App), "Piton");
+        assert_eq!(chat_name(&ChatScope::App), "Assistant");
         assert_eq!(
             chat_name(&ChatScope::Project {
                 source: "/p/kiddo".into()

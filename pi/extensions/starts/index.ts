@@ -6,7 +6,7 @@
  * decides its worker, first prompt, and base branch, and an Epic's item starts the Epic's own chat) or a prompt, with
  * the settings the user named. `request_start_permission` asks the user for this agent's permission up front, so a chat
  * the user tells to drive an Epic doesn't wait on them for each start. The daemon decides and asks
- * (`cli/src/agent/session_starts.rs`). The app's chat has no project and gets neither, and outside a session piton's
+ * (`cli/src/agent/session_starts.rs`). The Assistant has no project and gets neither, and outside a session piton's
  * daemon launched nothing is registered. Only a parent's chat follows what it starts; every other agent starts work and
  * forgets it.
  */
@@ -92,7 +92,7 @@ const SETTINGS = Type.Object({
     ),
 })
 
-/** Registers both tools when the session's owner starts sessions: every one but the app's chat, which has no project. */
+/** Registers both tools when the session's owner starts sessions: every one but the Assistant, which has no project. */
 export function registerStartTools(
     pi: ExtensionAPI,
     session: SessionChannel,

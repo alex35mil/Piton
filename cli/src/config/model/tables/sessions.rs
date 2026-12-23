@@ -32,8 +32,8 @@ pub enum Checkout {
 impl Checkout {
     /// Each checkout as Settings offers it.
     pub const CHOICES: [Choice; 2] = [
-        Choice::titled("new_worker", "New Worker", "A copy of the project of its own"),
-        Choice::described("source", "The project's own checkout"),
+        Choice::titled("new_worker", "New Worker", "In a worker clone of its own"),
+        Choice::described("source", "In the project's own checkout"),
     ];
 }
 

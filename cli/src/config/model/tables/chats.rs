@@ -1,4 +1,4 @@
-//! `[chats]`: how each kind of chat runs: `[chats.assistant]` (the app's chat), `[chats.project]`, and
+//! `[chats]`: how each kind of chat runs: `[chats.assistant]` (the Assistant), `[chats.project]`, and
 //! `[chats.workstream]` (an Epic's or a parent Task's). Every key is optional and the nearest level that sets it wins; the
 //! defaults are the chat's (`crate::chat::Settings`). A workstream's chat never rotates, so it takes no rotation,
 //! carry-over, or history keys.

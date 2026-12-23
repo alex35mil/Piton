@@ -1,4 +1,4 @@
-//! The user's theme token overrides as Settings › Theme shows them: every token in sections by area, with its value as
+//! The user's theme token overrides as Settings › Appearance shows them: every token in sections by area, with its value as
 //! the theme in use draws it, and the user's override of it. Each override (a customization) is a client setting of
 //! its own, keyed by where it applies (every theme, one theme, one of a theme's palettes) and its token, with the
 //! token's name, type, section, and Advanced flag from the theme's token catalog. Only the overrides in effect on the
@@ -33,7 +33,7 @@ impl Customization {
     pub fn of_key(key: &str) -> Option<Result<Self, CustomizationError>> {
         let path = KeyPath::parse(key).ok()?;
         let (target, token) = CustomizationTarget::parse(&path)?;
-        // Fonts and shape are catalog entries of their own (Settings › Theme's Fonts and Shape): their keys are the
+        // Fonts and shape are catalog entries of their own (Settings › Appearance's Fonts and Shape): their keys are the
         // catalog's.
         if super::catalog_entry(Scope::Client, key).is_some() {
             return None;
@@ -149,7 +149,7 @@ pub fn tokens() -> Vec<TokenInfo> {
         .collect()
 }
 
-/// Whether Settings › Theme shows `token` in a row of its own (Fonts, Shape) for every theme.
+/// Whether Settings › Appearance shows `token` in a row of its own (Fonts, Shape) for every theme.
 fn shown_elsewhere(token: &str) -> bool {
     super::catalog_entry(Scope::Client, &CustomizationTarget::EveryTheme.key(token).to_string()).is_some()
 }
@@ -197,9 +197,8 @@ pub fn list(appearance: &AppearanceGroup, theme: &ResolvedTheme, device: Device)
                         token: TokenValueType::of(token),
                     },
                     applies: AppliesInfo::Live,
-                    editable: true,
                     place: Place {
-                        section: Section::Theme,
+                        section: Section::Appearance,
                         subsection: token.group.title(),
                         advanced: token.advanced,
                     },

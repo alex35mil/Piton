@@ -13,7 +13,6 @@ private func setting(_ key: String, _ value: JSON, type: JSON) -> JSON {
         ]),
         "value_type": type,
         "applies": .object(["kind": .string("live")]),
-        "editable": .bool(true),
         "place": .object(["section": .string("workspace"), "subsection": .string("Layout"), "advanced": .bool(false)]),
         "title": .string(key),
     ])

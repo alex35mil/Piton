@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Merge, Rule, TableValue, nearer, present};
+use crate::config::Choice;
 
 /// How the Epic and Task workflows name branches. Each key merges on its own, the nearest level winning.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -29,6 +30,18 @@ pub enum BranchFormat {
     UsernameIdentifierTitle,
     #[serde(rename = "tracker")]
     Tracker,
+}
+
+impl BranchFormat {
+    pub const CHOICES: [Choice; 3] = [
+        Choice::titled("identifier-title", "Identifier and Title", "12-fix-login"),
+        Choice::titled(
+            "username/identifier-title",
+            "Username, Identifier, and Title",
+            "alex/12-fix-login",
+        ),
+        Choice::titled("tracker", "Tracker's Name", "Linear's own branch name for the issue"),
+    ];
 }
 
 impl TableValue for BranchesTable {

@@ -1,4 +1,4 @@
-//! `piton mcp`: an MCP server on stdin and stdout for any MCP client (the app's chat, an editor, the user's own tools).
+//! `piton mcp`: an MCP server on stdin and stdout for any MCP client (the Assistant, an editor, the user's own tools).
 //! It exposes Piton's configuration (its schema, where each value comes from, the resolved values, a check, and
 //! changes) and Piton's user documentation. An entry point like `commands`: every answer comes from `crate::config`
 //! and the embedded docs; it holds no model of its own.

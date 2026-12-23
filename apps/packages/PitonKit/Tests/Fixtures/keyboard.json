@@ -33,9 +33,9 @@
     "app.clear_context",
     "app.edit_chat_memory",
     "app.open_floating_chat",
-    "app.open_app_chat",
+    "app.open_assistant",
     "app.open_project_chat",
-    "app.open_parent_chat",
+    "app.open_workstream_chat",
     "app.refresh_credentials",
     "app.open_command_palette",
     "app.switch_session",
@@ -125,7 +125,7 @@
     },
     "app.clear_context": {
       "context": "app",
-      "description": "Starts the selected app or project chat on a new session, the last exchanges carried over."
+      "description": "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over."
     },
     "app.edit_chat_memory": {
       "context": "app",
@@ -135,15 +135,15 @@
       "context": "app",
       "description": "Opens a chat over the window without leaving what's open."
     },
-    "app.open_app_chat": {
+    "app.open_assistant": {
       "context": "app",
-      "description": "Opens the app's chat (Piton's helper) over the window, from anywhere."
+      "description": "Opens the Assistant (help with Piton itself) over the window, from anywhere."
     },
     "app.open_project_chat": {
       "context": "app",
       "description": "Opens the chat of the project on screen over the window, from anywhere in it."
     },
-    "app.open_parent_chat": {
+    "app.open_workstream_chat": {
       "context": "app",
       "description": "Opens the chat of the Epic or parent Task holding what's on screen over the window. No default key."
     },

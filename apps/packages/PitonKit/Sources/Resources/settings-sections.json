@@ -7,7 +7,7 @@
       "title": "General",
       "subsections": [
         {
-          "title": "Power",
+          "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
         }
       ]
@@ -19,19 +19,19 @@
       "title": "Connection",
       "subsections": [
         {
-          "title": "Remote Access",
+          "title": "Tailscale",
           "caption": "config.host.toml › [integrations.tailscale]"
         }
       ]
     },
     {
-      "section": "theme",
+      "section": "appearance",
       "group": "app",
       "group_title": "App",
-      "title": "Theme",
+      "title": "Appearance",
       "subsections": [
         {
-          "title": "Appearance",
+          "title": "Theme",
           "caption": "config.client.toml › [appearance]"
         },
         {
@@ -63,7 +63,7 @@
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
         {
-          "title": "Session Widgets",
+          "title": "Widgets",
           "caption": "config.client.toml › [workspace.widgets]"
         },
         {
@@ -106,7 +106,7 @@
           "caption": "config.host.toml › [approvals]"
         },
         {
-          "title": "Agent Requests",
+          "title": "Permissions",
           "caption": "config.toml › [sessions]"
         },
         {
@@ -122,7 +122,7 @@
       "title": "Chats",
       "subsections": [
         {
-          "title": "App Chat",
+          "title": "Assistant",
           "caption": "config.toml › [chats.assistant]"
         },
         {
@@ -130,8 +130,24 @@
           "caption": "config.toml › [chats.project]"
         },
         {
-          "title": "Epic Chats",
+          "title": "Workstream Chats",
           "caption": "config.toml › [chats.workstream]"
+        }
+      ]
+    },
+    {
+      "section": "workflows",
+      "group": "agents",
+      "group_title": "Agents",
+      "title": "Workflows",
+      "subsections": [
+        {
+          "title": "Workflows",
+          "caption": "config.toml › [workflows]"
+        },
+        {
+          "title": "Branches",
+          "caption": "config.toml › [workflows.branches]"
         }
       ]
     },
@@ -166,11 +182,11 @@
       "title": "Workers",
       "subsections": [
         {
-          "title": "Agent Requests",
+          "title": "Permissions",
           "caption": "config.toml › [workers.permissions]"
         },
         {
-          "title": "Copying",
+          "title": "Worker Clone",
           "caption": "config.toml › [workers.clone]"
         }
       ]
@@ -186,11 +202,7 @@
           "caption": "config.host.toml › [pi]"
         },
         {
-          "title": "Environment",
-          "caption": "config.host.toml › [daemon]"
-        },
-        {
-          "title": "Stopping",
+          "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
         }
       ]
@@ -223,7 +235,7 @@
       "subsections": [
         {
           "title": "Host",
-          "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
+          "caption": "config.host.toml › [logging]"
         }
       ]
     }
@@ -236,7 +248,7 @@
       "title": "General",
       "subsections": [
         {
-          "title": "Power",
+          "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
         }
       ]
@@ -248,19 +260,19 @@
       "title": "Connection",
       "subsections": [
         {
-          "title": "Remote Access",
+          "title": "Tailscale",
           "caption": "config.host.toml › [integrations.tailscale]"
         }
       ]
     },
     {
-      "section": "theme",
+      "section": "appearance",
       "group": "app",
       "group_title": "App",
-      "title": "Theme",
+      "title": "Appearance",
       "subsections": [
         {
-          "title": "Appearance",
+          "title": "Theme",
           "caption": "config.client.toml › [appearance]"
         },
         {
@@ -292,7 +304,7 @@
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
         {
-          "title": "Session Widgets",
+          "title": "Widgets",
           "caption": "config.client.toml › [workspace.widgets]"
         },
         {
@@ -328,7 +340,7 @@
           "caption": "config.host.toml › [approvals]"
         },
         {
-          "title": "Agent Requests",
+          "title": "Permissions",
           "caption": "config.toml › [sessions]"
         },
         {
@@ -344,7 +356,7 @@
       "title": "Chats",
       "subsections": [
         {
-          "title": "App Chat",
+          "title": "Assistant",
           "caption": "config.toml › [chats.assistant]"
         },
         {
@@ -352,8 +364,24 @@
           "caption": "config.toml › [chats.project]"
         },
         {
-          "title": "Epic Chats",
+          "title": "Workstream Chats",
           "caption": "config.toml › [chats.workstream]"
+        }
+      ]
+    },
+    {
+      "section": "workflows",
+      "group": "agents",
+      "group_title": "Agents",
+      "title": "Workflows",
+      "subsections": [
+        {
+          "title": "Workflows",
+          "caption": "config.toml › [workflows]"
+        },
+        {
+          "title": "Branches",
+          "caption": "config.toml › [workflows.branches]"
         }
       ]
     },
@@ -388,11 +416,11 @@
       "title": "Workers",
       "subsections": [
         {
-          "title": "Agent Requests",
+          "title": "Permissions",
           "caption": "config.toml › [workers.permissions]"
         },
         {
-          "title": "Copying",
+          "title": "Worker Clone",
           "caption": "config.toml › [workers.clone]"
         }
       ]
@@ -408,11 +436,7 @@
           "caption": "config.host.toml › [pi]"
         },
         {
-          "title": "Environment",
-          "caption": "config.host.toml › [daemon]"
-        },
-        {
-          "title": "Stopping",
+          "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
         }
       ]
@@ -445,7 +469,7 @@
       "subsections": [
         {
           "title": "Host",
-          "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
+          "caption": "config.host.toml › [logging]"
         }
       ]
     }
@@ -458,7 +482,7 @@
       "title": "General",
       "subsections": [
         {
-          "title": "Power",
+          "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
         }
       ]
@@ -470,19 +494,19 @@
       "title": "Connection",
       "subsections": [
         {
-          "title": "Remote Access",
+          "title": "Tailscale",
           "caption": "config.host.toml › [integrations.tailscale]"
         }
       ]
     },
     {
-      "section": "theme",
+      "section": "appearance",
       "group": "app",
       "group_title": "App",
-      "title": "Theme",
+      "title": "Appearance",
       "subsections": [
         {
-          "title": "Appearance",
+          "title": "Theme",
           "caption": "config.client.toml › [appearance]"
         },
         {
@@ -514,7 +538,7 @@
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
         {
-          "title": "Session Widgets",
+          "title": "Widgets",
           "caption": "config.client.toml › [workspace.widgets]"
         },
         {
@@ -557,7 +581,7 @@
           "caption": "config.host.toml › [approvals]"
         },
         {
-          "title": "Agent Requests",
+          "title": "Permissions",
           "caption": "config.toml › [sessions]"
         },
         {
@@ -573,7 +597,7 @@
       "title": "Chats",
       "subsections": [
         {
-          "title": "App Chat",
+          "title": "Assistant",
           "caption": "config.toml › [chats.assistant]"
         },
         {
@@ -581,8 +605,24 @@
           "caption": "config.toml › [chats.project]"
         },
         {
-          "title": "Epic Chats",
+          "title": "Workstream Chats",
           "caption": "config.toml › [chats.workstream]"
+        }
+      ]
+    },
+    {
+      "section": "workflows",
+      "group": "agents",
+      "group_title": "Agents",
+      "title": "Workflows",
+      "subsections": [
+        {
+          "title": "Workflows",
+          "caption": "config.toml › [workflows]"
+        },
+        {
+          "title": "Branches",
+          "caption": "config.toml › [workflows.branches]"
         }
       ]
     },
@@ -617,11 +657,11 @@
       "title": "Workers",
       "subsections": [
         {
-          "title": "Agent Requests",
+          "title": "Permissions",
           "caption": "config.toml › [workers.permissions]"
         },
         {
-          "title": "Copying",
+          "title": "Worker Clone",
           "caption": "config.toml › [workers.clone]"
         }
       ]
@@ -637,11 +677,7 @@
           "caption": "config.host.toml › [pi]"
         },
         {
-          "title": "Environment",
-          "caption": "config.host.toml › [daemon]"
-        },
-        {
-          "title": "Stopping",
+          "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
         }
       ]
@@ -674,7 +710,7 @@
       "subsections": [
         {
           "title": "Host",
-          "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
+          "caption": "config.host.toml › [logging]"
         }
       ]
     }

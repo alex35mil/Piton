@@ -3,10 +3,10 @@
  *
  * A chat's side in pi (#727): active in a chat's internal session and in a thread (the user's session at the project's
  * source), whose facts name them. It stamps each chat's user message with the date, time, and gap; tells the agent its
- * role (Piton's helper, the project's agent, a thread of it, or a parent's manager); brings a rotated session the
+ * role (the Assistant, the project's agent, a thread of it, or a parent's manager); brings a rotated session the
  * previous one's last exchanges; loads the essential memory (a thread shares its project chat's) with `remember` and
  * `forget`; gives rotating chats `history_search` and `history_read`; and cuts a long tool run at `turn_end`. Starting
- * sessions is the starts extension's, in every session but the app's chat. Settings come from the daemon
+ * sessions is the starts extension's, in every session but the Assistant. Settings come from the daemon
  * (`chat_state`, `[chats]`); in a session in a worker nothing is registered. See the README and "Chats" and "Threads" in
  * docs/design.md.
  */

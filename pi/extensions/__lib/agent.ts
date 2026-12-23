@@ -1321,7 +1321,7 @@ export interface ChatMemorySettings {
 export type ChatContextBudget = { kind: "tokens"; tokens: number } | { kind: "window" }
 
 /**
- * A chat's settings, by its kind: a rotating chat (the app's, a project's), a parent's, which keeps one session, or a
+ * A chat's settings, by its kind: a rotating chat (the Assistant's, a project's), a parent's, which keeps one session, or a
  * thread's: its project chat's memory settings, and nothing else of a chat.
  */
 export type ChatSettings =

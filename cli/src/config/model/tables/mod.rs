@@ -23,7 +23,7 @@ pub mod workflows;
 use toml::{Spanned, de::DeValue};
 
 pub use self::{
-    branches::BranchesTable,
+    branches::{BranchFormat, BranchesTable},
     chats::ChatsTable,
     forge::ForgeTable,
     integration::RoleTable,

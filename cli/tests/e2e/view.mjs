@@ -1190,16 +1190,15 @@ const tests = {
             scope: "host",
             title: "Keep Mac Awake",
             description: "Hold the Mac awake while sessions are live, so the phone can reach them",
-            place: { section: "general", subsection: "Power", advanced: false },
+            place: { section: "general", subsection: "Daemon", advanced: false },
             value: true,
             location: { kind: "file", placement: "shared" },
             value_type: { kind: "bool" },
             applies: { kind: "live" },
-            editable: true,
         });
         // Settings draws the entry under its place: the sections name it.
         const general = settings_sections.find((s) => s.section === "general");
-        assert.ok(general?.subsections.some((s) => s.title === "Power"), JSON.stringify(settings_sections));
+        assert.ok(general?.subsections.some((s) => s.title === "Daemon"), JSON.stringify(settings_sections));
         assert.deepEqual(rest, {
             settings_error: null,
             credential_refresh: { state: "none" },

@@ -1,4 +1,4 @@
-//! Workers: disposable APFS copy-on-write clones of a source checkout's working tree as it is, created next to it as
+//! Workers' clones: disposable APFS copy-on-write copies of a source checkout's working tree as it is, created next to it as
 //! `<parent>/<repo>.workers/<name>`, where agents work in isolation, then brought to their base branch inside the clone
 //! (`update::reset_worker`); the source isn't touched. The base is the branch the worker's work starts from, found in
 //! the work relations (`State::work_base`, looked up by the caller), else the remote's default branch. The worker's

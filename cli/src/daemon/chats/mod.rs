@@ -48,7 +48,7 @@ pub struct ChatView {
     pub settings: Settings,
     pub memory: MemorySize,
     /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
-    /// configured defaults). None for the app's and a project's chat.
+    /// configured defaults). None for the Assistant's and a project's chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gates: Option<Gates>,
     /// The models its sessions run with: its own or the configured default, and what that default is now.
@@ -110,7 +110,7 @@ impl From<crate::state::StateError> for ChatRequestError {
     }
 }
 
-/// The folder the app's chat runs in: Piton's own, outside the state folder the sandbox closes (`$XDG_DATA_HOME/piton/chat`,
+/// The folder the Assistant runs in: Piton's own, outside the state folder the sandbox closes (`$XDG_DATA_HOME/piton/chat`,
 /// else `~/.local/share/piton/chat`). A Git checkout of its own, as every session's workspace is.
 pub fn app_chat_folder(home: &Path, env: &crate::launch::Env) -> PathBuf {
     let data = env
@@ -234,7 +234,7 @@ impl Daemon {
     }
 
     /// The gates a parent's chat drives its work with: the ones the user chose, else the defaults its scope's
-    /// configuration gives. None for the app's and a project's chat: they drive no work of their own, so they have no
+    /// configuration gives. None for the Assistant's and a project's chat: they drive no work of their own, so they have no
     /// gates to choose (their session follows the configured defaults, `chat_session_gates`).
     pub(super) fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
         match chat.scope {
@@ -258,7 +258,7 @@ impl Daemon {
     }
 
     /// The user's choice of a parent's chat's gates, kept until they change it again. Its session reads them at its
-    /// next gate decision. The app's and a project's chat have none: refused.
+    /// next gate decision. The Assistant's and a project's chat have none: refused.
     pub fn chat_set_gates(&self, id: ChatId, gates: Gates) -> Result<ChatView> {
         let chat = self.chat(id)?;
         match chat.scope {
@@ -395,7 +395,7 @@ impl Daemon {
         self.scope_model_list(&chat.scope).await
     }
 
-    /// The models for the defaults and the profiles Settings edits, which belong to no project: what the app's chat can
+    /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
     /// use where it runs, with the global profiles.
     pub async fn default_model_list(
         self: &Arc<Self>,
@@ -428,7 +428,7 @@ impl Daemon {
         Ok(list)
     }
 
-    /// The configuration a chat reads: the global file for the app's chat, the project's chain for the others.
+    /// The configuration a chat reads: the global file for the Assistant, the project's chain for the others.
     fn chat_config(
         &self,
         scope: &ChatScope,
@@ -1053,7 +1053,7 @@ impl Daemon {
         }
     }
 
-    /// The pi package's parts session `key` loads: the app's chat is about Piton, so it never loads the workflows (it
+    /// The pi package's parts session `key` loads: the Assistant is about Piton, so it never loads the workflows (it
     /// explains them from Piton's docs when asked); every other session loads what its workspace decided.
     pub(super) fn package_for(
         &self,
@@ -1191,7 +1191,7 @@ impl Daemon {
     }
 }
 
-/// Makes the app chat's folder a checkout of its own, once: sessions run in checkouts. The folder is Piton's, not an
+/// Makes the Assistant's folder a checkout of its own, once: sessions run in checkouts. The folder is Piton's, not an
 /// agent's checkout, so the daemon runs Git there itself.
 fn ensure_app_folder(folder: &Path) -> std::result::Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| format!("can't create {}: {e}", folder.display()))?;

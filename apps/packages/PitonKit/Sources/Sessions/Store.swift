@@ -896,9 +896,12 @@ public final class Store {
         try await require().decide(session, question: question, decision)
     }
 
+    /// The host setting's key: whether the Mac is held awake while sessions are live.
+    public static let keepAwakeKey = "daemon.keep_awake"
+
     /// Turns keep-awake on or off: `daemon.keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
     public func setKeepAwake(_ on: Bool) async -> Bool {
-        await setSetting(.host, "daemon.keep_awake", to: .bool(on), target: .file(local: nil))
+        await setSetting(.host, Self.keepAwakeKey, to: .bool(on), target: .file(local: nil))
     }
 
     /// Changes `setting` where its value comes from now (`Setting.changeTarget`), whatever its scope; whether the host
@@ -1205,7 +1208,7 @@ public final class Store {
     }
 
     /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
-    /// project), or a new session's. None over the app's chat or the project's own chat, or with nothing on screen.
+    /// project), or a new session's. None over the Assistant or the project's own chat, or with nothing on screen.
     public func projectChatSource(for focus: FloatingFocus) -> String? {
         Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
     }
@@ -1718,7 +1721,7 @@ public final class Store {
         }
     }
 
-    /// The app's chat, which the sidebar puts above every project.
+    /// The Assistant, which the sidebar puts above every project.
     public var appChat: ChatEntry? {
         chats.first { $0.scope == .app }
     }
@@ -1810,7 +1813,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Its project's source checkout; nil for the app's chat.
+    /// Its project's source checkout; nil for the Assistant.
     public var project: String? {
         switch self {
         case .session(let session, _): session.project

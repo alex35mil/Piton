@@ -55,9 +55,10 @@ pub use self::{
         paths::{AGENTS_DIR, LOCAL_DIR, PITON_DIR, Paths, Scope, Sharing, expand_home, home},
         schema::{Family, at as schema_at, family as schema, is_table as schema_is_table, outline as schema_outline},
         tables::{
-            AllGrant, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime, Effect, FileAccess,
-            Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, PermissionMode, Preset, Profile, Reconfirm,
-            ServiceKey, ServiceName, SessionPermission, Silence, SilenceTarget, WorkerPermissions, Workflows,
+            AllGrant, BranchFormat, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime,
+            Effect, FileAccess, Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, PermissionMode, Preset,
+            Profile, Reconfirm, ServiceKey, ServiceName, SessionPermission, Silence, SilenceTarget, WorkerPermissions,
+            Workflows,
         },
         theme::{
             Amount, Catalog as ThemeCatalog, CornerStyle, FontWeight, Place as TokenPlace, ResolvedTheme, TOKENS,

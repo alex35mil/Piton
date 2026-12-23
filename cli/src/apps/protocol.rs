@@ -346,7 +346,7 @@ pub enum ViewRequest {
     /// Stops the chat's session; it resumes on the next message.
     #[serde(rename = "chat.stop")]
     ChatStop { chat: crate::chat::ChatId },
-    /// Clear Context: an app or project chat starts a new session now (refused for a parent's chat, and while it works).
+    /// Clear Context: the Assistant's or a project's chat starts a new session now (refused for a parent's chat, and while it works).
     #[serde(rename = "chat.clear")]
     ChatClear { chat: crate::chat::ChatId },
     /// Which workflow gates wait for the user in the chat, kept until changed: answers the chat's view.

@@ -380,7 +380,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     let setting = Setting(
         key: "models.profiles", scope: .project, value: .null,
         location: .entries([SettingEntry(entry: "new", value: ModelChoice.defaults.json, placement: .shared)]),
-        valueType: .modelProfiles, applies: .live, editable: true,
+        valueType: .modelProfiles, applies: .live,
         place: SettingPlace(section: .sessions, subsection: "Model Profiles", advanced: false), title: "Profiles",
         description: nil, warning: nil)
     let entries = try #require(SettingEntries(setting))

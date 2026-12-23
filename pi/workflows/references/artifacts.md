@@ -71,5 +71,5 @@ Each `reviews/<phase>-NNN/` holds `candidate.md` (plan and final rounds: the doc
 - **In Git:** only `.piton/config.toml`, `mcp.json`, and `POLICIES.md`; nothing in a private setup.
 - **Kept out by:** the `/.piton/.local` rule in `.gitignore`, which setup writes, and `/.piton/*.local.*` in `.git/info/exclude`. A private setup puts `/.piton` in `.git/info/exclude` instead.
 - **Preparation stops when** no repository rule ignores `.piton/.local`, or anything under it or any `.piton/*.local.*` file is in Git or staged. Removing a path from Git needs separate user approval.
-- **In a worker** (a clone Piton made), `.piton/.local` must be a symlink to its source checkout's folder, or its artifacts would be lost with the worker. Starting or resuming an entity stops without it: run setup in the source checkout and recreate the worker.
+- **In a worker's clone**, `.piton/.local` must be a symlink to its source checkout's folder, or its artifacts would be lost with the worker. Starting or resuming an entity stops without it: run setup in the source checkout and recreate the worker.
 - Artifacts, tracker identity, relationships, branch contracts, and review rounds are authoritative. Lifecycle, Priority, and Phase are tracker values, read fresh. Never store credentials in `.piton/config.toml`.

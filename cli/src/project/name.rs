@@ -1,4 +1,4 @@
-//! Worker names: the one rule that turns text into a worker's folder name in `<repo>.workers`. Every name the daemon
+//! Worker names: the one rule that turns text into a clone's folder name in `<repo>.workers`. Every name the daemon
 //! receives (a client's or an agent's) and every name it derives (from a session's title, or a tracker item's
 //! reference and title) goes through [`slug`]. See "Workers" in docs/design.md.
 
@@ -7,7 +7,7 @@ use std::path::Path;
 /// The longest slug, in bytes (ASCII): longer text is cut at the last `-` that keeps it within this.
 pub const MAX: usize = 48;
 
-/// A worker's folder name: lowercase ASCII letters and digits in words joined by single `-`, at most [`MAX`] long,
+/// A clone's folder name: lowercase ASCII letters and digits in words joined by single `-`, at most [`MAX`] long,
 /// never empty.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Slug(String);

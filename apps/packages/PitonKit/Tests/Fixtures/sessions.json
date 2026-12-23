@@ -307,7 +307,7 @@
       "scope": {
         "kind": "app"
       },
-      "name": "Piton",
+      "name": "Assistant",
       "favorite": false,
       "models": {
         "chosen": {

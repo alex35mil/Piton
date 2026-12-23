@@ -629,7 +629,7 @@ struct IntegrationTests {
             "chats=\(store.chats.map { "\($0.chat):\($0.name)" })"
         }
         try await eventually(state: describe) { store.appChat != nil }
-        #expect(store.appChat?.name == "Piton")
+        #expect(store.appChat?.name == "Assistant")
         #expect(store.appChat?.session == nil, "no pi until the first message")
         #expect(store.switchable.contains { $0.id == "chat:\(store.appChat!.chat)" }, "⌘T lists it")
         // A project never worked in: its opening says so, and its chat opens with no pi.

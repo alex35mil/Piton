@@ -224,7 +224,7 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     (
         "app.clear_context",
-        "Starts the selected app or project chat on a new session, the last exchanges carried over.",
+        "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over.",
     ),
     ("app.edit_chat_memory", "Opens the selected chat's memory editor."),
     (
@@ -232,15 +232,15 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Opens a chat over the window without leaving what's open.",
     ),
     (
-        "app.open_app_chat",
-        "Opens the app's chat (Piton's helper) over the window, from anywhere.",
+        "app.open_assistant",
+        "Opens the Assistant (help with Piton itself) over the window, from anywhere.",
     ),
     (
         "app.open_project_chat",
         "Opens the chat of the project on screen over the window, from anywhere in it.",
     ),
     (
-        "app.open_parent_chat",
+        "app.open_workstream_chat",
         "Opens the chat of the Epic or parent Task holding what's on screen over the window. No default key.",
     ),
     (

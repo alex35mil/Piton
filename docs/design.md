@@ -318,7 +318,7 @@ A worker is an agent together with the clone it works in. The clone is an APFS c
 word for exactly the folder (the apps say "worker clone"); "worker" is the whole, so what starts, lists, or deletes one
 says "worker".
 
-- **Layout:** each source's workers share one folder beside it, `<repo>.workers`, so a folder of repositories gains
+- **Layout:** each source's workers keep their clones in one folder beside it, `<repo>.workers`, so a folder of repositories gains
   one entry per repository that has workers, and none for one without. The name is fixed, not configurable. The
   daemon creates the folder with the first worker and removes it with the last (a folder holding only Finder's
   `.DS_Store` counts as empty; anything else keeps it).
@@ -340,9 +340,9 @@ says "worker".
   editing its clone. An agent running in the source checkout itself is held back by the protected-file rules (see
   "Configuration and state"). A workspace inside a checkout (pi started in a subfolder) belongs to that checkout: its
   settings come from the checkout's source, and deleting a worker stops the sessions in its subfolders too.
-- **`[workers.clone] skipped_paths`** in `.piton/config.toml` lists paths not copied into new workers, such as editor indexes that
+- **`[workers.clone] skipped_paths`** in `.piton/config.toml` lists paths not copied into new workers' clones, such as editor indexes that
   break tooling in a clone (`apps/.build/index-build` here). It only removes things from the copy.
-- **Names** (`project/name.rs`): one rule for every worker's folder, whatever names it (a client, an agent, the
+- **Names** (`project/name.rs`): one rule for every clone's folder, whatever names it (a client, an agent, the
   creation route): `deunicode` transliteration, ASCII letters lowercased, digits kept, every other run one `-`, cut at
   a word boundary to 48 characters; nothing left refuses (`invalid_name`). The creation route derives a name from a
   session's title, or from a tracker item's reference and title (`#208 Sessions: one creation route` →
@@ -406,7 +406,7 @@ says "worker".
     worktree, or a fetch that fails: left as it is, with a warning;
   - a base the remote no longer has (it shipped and was deleted): nothing to update, logged.
 - **Updating a checkout.** Two checkouts are updated: a new worker, checked out at the remote's commit of its base,
-  and the source's base branch after a deletion. A sandboxed agent may have worked in either (the worker is a clone of
+  and the source's base branch after a deletion. A sandboxed agent may have worked in either (the worker's clone is a copy of
   the source's working tree, hooks and all), so what Git runs there (hooks, `core.fsmonitor`, and the files they read,
   including ones Git ignores, like husky's `.husky/_/`) may be the agent's. The daemon fetches, checks out, cleans,
   and fast-forwards inside the sandbox a launch in that checkout gets (`CheckoutGit`), with every hook on: the user's
@@ -737,7 +737,7 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   project's relations record (anything else is refused, `not_a_parent`). One chat per scope (the state database's
   `chats`, unique by the scope's key: the app; the source; the source and the item's id).
 - **Where it runs:**
-  - the app's chat: Piton's own folder, `$XDG_DATA_HOME/piton/chat` (else `~/.local/share/piton/chat`), outside the
+  - the Assistant: Piton's own folder, `$XDG_DATA_HOME/piton/chat` (else `~/.local/share/piton/chat`), outside the
     state folder the sandbox closes, made a Git checkout of its own once (every session runs in a checkout);
     sandboxed;
   - a project's chat: the source checkout, sandboxed;
@@ -785,11 +785,11 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   chat, the project's chain for the others.
 
 **The list** (`daemon/chats/list.rs`): the `sessions` broadcast carries `chats`, the app's first, then by name: `{chat,
-scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Piton" for the app's, "‹project›'s
+scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Assistant" for the app's, "‹project›'s
 agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' agent"), a parent's own title.
 `parent` is a parent's kind (`epic` or `task`) from the relations. `session` is its session's list entry while it has
 one (a chat's session is listed nowhere else). `message_at` is its newest message across its chain. `favorite` marks a
-project chat whose project is in `projects.favorites`. The list has the app's chat, every chat the state database keeps, a chat
+project chat whose project is in `projects.favorites`. The list has the Assistant, every chat the state database keeps, a chat
 for every favorite project and every project with a session of the user's that isn't archived, and a chat for every
 Epic and parent Task the relations record that isn't Done or Canceled (a Status nothing has said counts as going),
 saved (no pi starts) at start, after each configuration change, and after the relations change, so a favorite, a
@@ -810,12 +810,12 @@ The `view` protocol's requests:
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
 - `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
   changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
-  configured defaults). The app's and a project's chat drive no work of their own, so they have none: no `gates` in
+  configured defaults). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
 - `chat.choose {chat, models}` → the chat's view. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
   `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its scope's configuration (the global file for
-  the app's chat), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,
+  the Assistant), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,
   default}`, `default` being what the configuration says now.
   - **A choice applies at once:** a live session takes it from its next turn (through `session.choose`), a failed first
     run at its retry, a stopped session when it resumes, and the next session the chat starts launches with it. A
@@ -881,8 +881,8 @@ with the settings `state` answers:
   `remember` and `forget` follow the write mode (`always-ask` asks in a dialog; `manual` has no tools).
 - **History** (rotating chats with search on): `history_search` and `history_read` over the ops above. The search
   matches words, not meaning (meaning-based search is #740).
-- **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by scope. The app's chat is Piton's
-  helper: it answers from Piton's MCP server (built into every session, "MCP server" in `docs/daemon.md`) and changes
+- **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by scope. The Assistant helps with
+  Piton itself: it answers from Piton's MCP server (built into every session, "MCP server" in `docs/daemon.md`) and changes
   configuration only through its `set`; its session loads no workflows (below). A project's chat is the project's
   agent: it discusses what to build, files work, and starts sessions the user asks for; it never implements, and by
   default it writes nothing in the repository outside `.piton/.local/` (an instruction, not a sandbox rule), unless
@@ -943,7 +943,7 @@ project's or a parent's chat, or any standalone session (a thread, or a session 
 instructions?, settings?}` sends `session_start` on the agent session's channel: `work` is `{kind: "item", item}` (a
 reference or link) or `{kind: "prompt", text, title?}`; `instructions` follow an item's first prompt; `settings` is
 `{profile?, model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default:
-no agent request chooses it. The app's chat has no project and gets no tool (`not_a_starter`).
+no agent request chooses it. The Assistant has no project and gets no tool (`not_a_starter`).
 
 - **Resolved and checked first:** the item, with its first prompt and what it starts (a session or its chat), by the
   relations' record, else by one tracker search (`item_not_found` otherwise), which creating it doesn't repeat; the profile or model (`settings`); where it runs (the item's
@@ -1002,11 +1002,11 @@ chat extension registers there:
   (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
   title, the draft and host marks, its status dot, and when it last moved (`SessionCard`). ⌘T tags it `Thread`.
 
-**In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the app's chat; each project's first
+**In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
 its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
 reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu: Edit
-Memory, Open Floating, Clear Context for an app's or project's chat that has a session, and Stop through `chat.stop`
+Memory, Open Floating, Clear Context for the Assistant's or a project's chat that has a session, and Stop through `chat.stop`
 while it runs; none of a session's actions: rename, delete, or the worker's) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, its progress, Resume); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
@@ -1031,14 +1031,14 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   empty state says what memory is for. Docked at the bottom: the size against the budget (the bar in the warning's
   color past it, the daemon's warning above the list), the add field (↩ adds), and one read-only sentence on the write
   mode. Every change is the user's (`chat.memory_change`), saved as it's made.
-- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_app_chat`, ⇧⌘J, for the app's): a
+- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_assistant`, ⇧⌘J, for the app's): a
   panel centered over the window, which dims, the sidebar too. It opens on the chat one level up from what's on screen:
   for a session, the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the
   chat above it (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none
-  over the app's chat (`Store.floatingTargets`). Its header's menu lists those first, then every other chat but the one
+  over the Assistant (`Store.floatingTargets`). Its header's menu lists those first, then every other chat but the one
   on screen, and a chat's menu has no Open Floating for the chat on screen; Switch Chat (⌘T inside it) opens the same
   list as a picker (`FloatingChatPicker`). Project's Chat (`app.open_project_chat`, ⇧⌘P) opens it on the project chat
-  of what's on screen (an Epic's worker included; saved first when new), and Parent's Chat (`app.open_parent_chat`, no
+  of what's on screen (an Epic's worker included; saved first when new), and Workstream Chat (`app.open_workstream_chat`, no
   key) on the chat of the Epic or parent Task holding it (`Store.projectChatSource`, `Store.parentChat`). Open in
   Window (`floating_chat.open_in_window`, ⇧⌘↩) shows its chat in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
   session beside the selection's. It shows `ChatContent`, the chat's screen without the window's heading. On the
@@ -1144,7 +1144,7 @@ user there) or `false` (goes on without asking), as the plan gate label marks an
   project's defaults.
 - **Changed only by the user.** `session.set_gates` from the apps. A parent's chat keeps its own (`Chat.gates`, saved
   apart from its chain so no chain save undoes a change); none follows the configured defaults until `chat.set_gates`.
-  A chat's internal session reads its chat's (the app's and a project's, the configured defaults). Nothing on the agent channel changes them: a session's agent can't raise its own.
+  A chat's internal session reads its chat's (the Assistant's and a project's, the configured defaults). Nothing on the agent channel changes them: a session's agent can't raise its own.
   What a chat gives the sessions it starts is the starter's choice, not bounded by the chat's own (#731).
 - **Read by the workflow** through `facts.gates`, live. The pi package's gate decision (`integrations/gate.ts`) takes
   them with the item's label: a plan whose issue carries the plan gate label waits whatever the session says, otherwise
@@ -1469,7 +1469,7 @@ arrive out of request order.
 | --- | --- |
 | `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
-| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.skip`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `editable`, `place` (`section`, `subsection`, `advanced`), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`roots`, `favorites`), each shown item's place in `value`, which keeps the file's order; absent when the order means something (`pi.args`)), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
+| `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.clone.skipped_paths`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `place` (`section`, `subsection`, `advanced`), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`roots`, `favorites`), each shown item's place in `value`, which keeps the file's order; absent when the order means something (`pi.args`)), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
 | `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, a profile's model choice, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "rename", to}` (a map key, a profile, or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). Renaming or removing a profile is refused while a global file's defaults name it and no other global file has it. `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
@@ -1487,7 +1487,7 @@ arrive out of request order.
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
 | `session.rename {session, title}` | `{}`; any state |
-| `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the app's chat can use, with the global profiles. The first list in a project takes seconds |
+| `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
@@ -1549,7 +1549,7 @@ device; Settings > Workspace > Session List):
 There are no separate worker headers. The conversation's own cards (errors, dialogs, questions, tool calls) keep their
 role outlines (`PitonCard`).
 
-**Chats in the list.** The app's chat is the list's first row, above every project. Each project's first row is its
+**Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat.
 
 **Nesting.** An Epic's or parent Task's sessions sit under that parent: its own sessions (an Epic's `/epic` session
@@ -1807,7 +1807,7 @@ conversation's area starts under the toolbar:
 What's around a live session, in widgets (`SessionWidgetsView`, `Widgets.swift`; `PitonWidget` tiles in the session
 cards' style): the ones `[workspace.widgets] shown` lists for the device, in that order (unset: all five), each Default or
 Extended as its entry says (`{ name = "diff", extended = true }`; a name alone: Default). The list is one setting per
-device section (`SessionWidgetList` in PitonKit); Settings > Workspace > Session Widgets lists the shown ones in
+device section (`SessionWidgetList` in PitonKit); Settings > Workspace > Widgets lists the shown ones in
 order and shows, hides, moves, and extends widgets by writing the whole list of the section in effect, a widget with no option set by its
 name, so switching one back leaves the file as it was. A widget's header button switches its mode in that session
 alone, kept in the app's memory until it quits (`SessionWidgetModes`); the setting is never written from there. A
@@ -1967,7 +1967,7 @@ edge; on iOS the navigation bar's) and the list's context menu offer what applie
 the session: Rename…; Stop Session…, Resume, Discard, or Cancel Resume; Delete Session…; and for a session in a
 worker, under a "Worker ‹name›" title, New Session Here and Delete Worker…. A parent's chat whose session runs in a
 worker offers Delete Worker… in its own menu (its session has no row of its own). A chat has the same heading on the Mac,
-with its project only for a parent's chat (a project's and the app's chat name theirs already). The Mac's window has no
+with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
 title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row at one height (`WindowHeader`), which
 drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
@@ -2207,12 +2207,12 @@ capitalizing its name doesn't make one (`save-explicit`); `daemon.state` sends t
 with each setting, and the ordered section list with each section's group and its subsections, each captioned with
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
-and sections are **App:** General, Connection, Theme, Workspace, Keyboard; **Agents:** Sessions, Chats, Sandbox,
+and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Sessions, Chats, Workflows, Sandbox,
 Workers; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
 leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
 bundles each device's list for before a host answers), and any client can change the
 host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a
-device's host address; Logging's live level and log files), and a section with no view of its own (Workspace, Sandbox,
+device's host address; Logging's live level and log files), and a section with no view of its own (Workspace, Workflows, Sandbox,
 Workers, Pi, Integrations) is the shared rows and editors by subsection. While a configuration file can't be used, a
 page with the host's settings says why first. A client setting no file sets has its default and no section, so there's
 nothing to move or reset.
@@ -2258,7 +2258,7 @@ effect; Add `plus.square.fill`, Remove `xmark.square.fill`, Reset `arrow.counter
 Confirm `checkmark.square.fill`). A map row edits its key in place and chooses its value from a select whose
 options say what each does; a new rule is drafted whole (its key and its value) and saved only when committed, so
 nothing is written with a value the user didn't choose. A select opens on the side of its control with more room. A value the global `config.toml` and `config.local.toml` merge entry by entry (the
-`[sandbox]` maps, `presets`, `workers.skip`, the model profiles) has a row per entry and file, each with its own Shared or Local scope, and
+`[sandbox]` maps, `presets`, `workers.clone.skipped_paths`, the model profiles) has a row per entry and file, each with its own Shared or Local scope, and
 every change writes only that entry, in the file that holds it (`settings.entry`), so one file's entries are never
 copied into the other and a removed entry doesn't stay in effect from the other file. A key in both files is two rows,
 together: the local one in effect, the shared one muted as overridden. A preset in both files is one preset whose
@@ -2272,13 +2272,14 @@ and Pi Default for each part; the apps send model choices and the daemon writes 
 project and loads when the control opens. An unset sandbox switch shows
 what sessions get from the global profile and presets (the same decision a launch makes), not off; an unset integration
 shows whether the daemon uses it, as decided at start. Settings edits the
-global files only; a project's own files aren't edited from it.
+global files only; a project's own files aren't edited from it, so Workflows leaves out the tracker and the forge, which
+only a project may set.
 
 Only the container differs. The Mac has a Settings window (⌘,, also in the menu bar item) that follows System
 Settings' sidebar (215 pt) in a wider fixed width (860 pt, for rows with controls beside their labels) and a resizable height from 800 pt, and Esc closes it, after anything
 inside that uses Esc first (a search field, an open select). Its sidebar lists the sections under their groups, and
 ↑ ↓ move between them; it never unfolds, so rows keep their places. A section is one page that scrolls, with no jumping
-within it; one with more than that holds (Theme's tokens) has rows that push pages of their own, and choosing a section
+within it; one with more than that holds (Appearance's tokens) has rows that push pages of their own, and choosing a section
 always leads to its first page. A pushed page draws its own back button beside its title, since the window has no title
 bar for the system's. The phone has a Settings tab next to Sessions: the sections as rows under their groups, each
 pushing its page. Before an address is set, the phone opens on
@@ -2417,10 +2418,10 @@ and controls `control.<part or state>.<property>`
   them for both, so a dark-only theme stays dark.
 - **Overrides** in the same file: `[appearance.tokens]` for every theme (no colors), `[appearance.overrides.<theme>]`
   `tokens` and `palettes.<palette>` for one theme. The text and code fonts are the every-theme overrides of the two
-  font family tokens, and Settings > Theme's Shape section (corners chamfered or rounded, and each size: controls,
+  font family tokens, and Settings > Appearance's Shape section (corners chamfered or rounded, and each size: controls,
   overlays, panels) the every-theme overrides of `shape.corner` and the sizes of the style in effect
   (`corner.chamfer.*` or `corner.round.*`); switching style shows that style's sizes. Unset, the theme's apply.
-  Every other token shows in Settings > Theme as the theme in use draws it: a row per area (the token catalog's
+  Every other token shows in Settings > Appearance as the theme in use draws it: a row per area (the token catalog's
   `group`), under Sizes and Layout or Colors, opens the area's page, each token by its `title`, the common ones shown and the rest under Advanced (the catalog's
   `advanced`). A row shows its value (the
   user's override, else the theme's) with the control its type takes: a hex field and a swatch that opens the
@@ -2439,7 +2440,7 @@ and controls `control.<part or state>.<property>`
 - **Contrast:** every built-in palette keeps WCAG's ratios (a test over `theme/contrast.rs`'s pairs: text 4.5:1 on
   every surface; the accent 3:1; status colors 3:1, accepted below 4.5 since one color serves text, icons, and borders;
   text on fills 4.5:1; a field's resting outline 1.75:1 and focus ring 3:1; each code color 4.5:1 on the base, raised,
-  and overlay surfaces). A user's theme that falls short is used, with a warning in Settings > Theme.
+  and overlay surfaces). A user's theme that falls short is used, with a warning in Settings > Appearance.
 - **Code colors:** one `color.syntax.<meaning>` token per meaning code is tagged with (see "Code highlighting"), in
   every palette. The colors are Draftist's code theme: the dark palettes share its dark set, Light uses its light
   set; variables are a warm beige and modules a teal, deepened in Light. Plain code is the primary text color.
@@ -2455,7 +2456,7 @@ Liquid Glass stays on system chrome (bars, menus). A bar's item can drop the gla
 glass behind them. The apps draw no system alerts: every question is a `PitonDialog` (see "Modals close with Esc and
 ⌘W").
 
-Fonts (Settings > Theme): a text font and a code font, each the system font or any family available to the app,
+Fonts (Settings > Appearance): a text font and a code font, each the system font or any family available to the app,
 scaled with Dynamic Type; they apply over any theme, with the text size they derive from. Each is set through the host
 (`config.client.toml`, for every device or per device section, cached in the resolved theme for offline start). The
 host keeps only the family's name; the font itself is each device's own, and Settings says when this device lacks the
@@ -2507,8 +2508,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
   one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
-  Piton's Chat ⇧⌘J, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Parent's Chat have no key:
-  the chat's menu and the palette run them, and the app's chat binds Parent's Chat when the user asks); in
+  Assistant ⇧⌘J, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Workstream Chat have no key:
+  the chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
   `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
@@ -2864,8 +2865,8 @@ file or placement rules involved.
   whether it applies live or after a restart, and whether the apps may change it. `settings.set {scope, key, value,
   local?, section?}` writes it (`section` for a client setting). The daemon edits with `toml_edit`, keeping
   comments and order, writes through a dotfiles symlink, and rereads before writing so a hand edit isn't lost. The
-  apps edit the host file's keys (`development.socket` shown read-only), the client file, and the global `[chats]`, `[sandbox]`, and
-  `[workers]`; `[development] session_analysis`, `[tools.permissions]`, `[workflows.branches]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
+  apps edit the host file's keys (not `development.socket`, a test override), the client file, and the global `[chats]`, `[sandbox]`, and
+  `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
   in the file. The apps never write repository or parent-folder files. A change is checked against the schema before
   it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `logging.file`,
   `daemon.login_shell`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good

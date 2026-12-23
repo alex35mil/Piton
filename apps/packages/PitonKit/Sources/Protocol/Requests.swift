@@ -111,7 +111,7 @@ public enum Request: Sendable, Hashable {
     case chatSend(ChatID, messageID: String, text: String, mode: SendMode, draft: String?)
     /// Stops a chat's session; the next message resumes it.
     case chatStop(ChatID)
-    /// Clear Context: an app's or project's chat starts a new session now.
+    /// Clear Context: the Assistant's or a project's chat starts a new session now.
     case chatClear(ChatID)
     /// Which workflow gates wait for the user in a chat, kept until changed.
     case chatSetGates(ChatID, Gates)

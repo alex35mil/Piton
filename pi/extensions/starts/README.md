@@ -1,7 +1,7 @@
 # Starts Extension
 
 Lets an agent start sessions for work the user asked for, through piton's daemon. Registered in every session piton's
-daemon launched except the app's chat, which has no project: a project's or a parent's chat, a thread, and a session in
+daemon launched except the Assistant, which has no project: a project's or a parent's chat, a thread, and a session in
 a worker (a Task's, say), from the owner the session's facts name.
 
 | Tool | Input | Asks the user |

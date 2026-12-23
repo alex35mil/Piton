@@ -11,11 +11,12 @@ extension SettingsSection {
         switch self {
         case .general: .system("gearshape")
         case .connection: .system("network")
-        case .theme: .system("paintpalette")
+        case .appearance: .system("paintpalette")
         case .workspace: .system("rectangle.split.3x1")
         case .keyboard: .system("keyboard")
         case .sessions: .system("bubble.left.and.text.bubble.right")
         case .chats: .system("ellipsis.bubble")
+        case .workflows: .system("arrow.triangle.branch")
         case .sandbox: .system("shield.lefthalf.filled")
         case .workers: .system("square.on.square.dashed")
         case .pi: .pi
@@ -29,13 +30,14 @@ extension SettingsSection {
         switch self {
         case .general: "This host's state."
         case .connection: "How this device reaches Piton, and how others reach the host."
-        case .theme: "How the apps look. Any setting can differ per device."
+        case .appearance: "How the apps look. Any setting can differ per device."
         case .workspace: "What the session list and a session show."
         case .keyboard: "Shortcuts for the app's actions."
         case .sessions: "Where sessions start, what they start with, and when they wait for you."
-        case .chats: "Standing conversations: the app's, each project's, and each Epic's."
+        case .chats: "Standing conversations: the Assistant's, each project's, and each workstream's."
+        case .workflows: "How Epics and Tasks run. A project's files set its tracker and forge."
         case .sandbox: "What sandboxed sessions may do. Projects can override any of it."
-        case .workers: "Copies of a project an agent works in."
+        case .workers: "Agents that each work in a clone of the project."
         case .integrations: "Tools the host runs every session through, and Piton's MCP server."
         case .pi: "How the host starts and stops Pi."
         case .logging: "What Piton records for troubleshooting."
@@ -239,23 +241,25 @@ struct SettingsPage: View {
     var body: some View {
         // A section of the host's settings waits for the host's state: until the daemon has reported it (connecting, or
         // the host lost), it says so instead of showing an empty page. General, Connection, Keyboard, and Logging have
-        // rows of their own without it; Theme says so itself.
+        // rows of their own without it; Appearance says so itself.
         switch (section, store.daemon) {
         case (.general, _):
             GeneralSettings(store: store)
         case (.connection, _):
             ConnectionSettings(store: store, place: connection)
-        case (.theme, _):
+        case (.appearance, _):
             ThemeSettings(store: store)
         case (.keyboard, _):
             KeyboardSettings(store: store)
         case (.logging, _):
             LoggingPage(store: store)
-        case (.workspace, .some), (.sessions, .some), (.chats, .some), (.sandbox, .some), (.workers, .some),
+        case (.workspace, .some), (.sessions, .some), (.chats, .some), (.workflows, .some), (.sandbox, .some),
+            (.workers, .some),
             (.integrations, .some),
             (.pi, .some):
             GenericSettings(store: store, section: section) { EmptyView() }
-        case (.workspace, nil), (.sessions, nil), (.chats, nil), (.sandbox, nil), (.workers, nil), (.integrations, nil),
+        case (.workspace, nil), (.sessions, nil), (.chats, nil), (.workflows, nil), (.sandbox, nil), (.workers, nil),
+            (.integrations, nil),
             (.pi, nil):
             NotConnectedPage(section: section, store: store)
         }
@@ -292,8 +296,17 @@ struct SettingsPlaces {
         }
     }
 
+    private init(subsections: [Subsection]) {
+        self.subsections = subsections
+    }
+
     func subsection(_ title: String) -> Subsection? {
         subsections.first { $0.title == title }
+    }
+
+    /// The other subsections, for a page that draws the one titled `title` itself.
+    func without(_ title: String) -> SettingsPlaces {
+        SettingsPlaces(subsections: subsections.filter { $0.title != title })
     }
 }
 
@@ -324,15 +337,21 @@ public struct GeneralSettings: View {
     }
 
     public var body: some View {
-        let places = SettingsPlaces(store.daemon?.settings ?? [], section: .general, drawn: ["keep_awake"])
+        let places = SettingsPlaces(store.daemon?.settings ?? [], section: .general, drawn: [Store.keepAwakeKey])
         PitonPage("General", lead: SettingsSection.general.lead) {
             SettingsFileError(store: store)
-            if let keepAwake = store.daemon?.setting(.host, "daemon.keep_awake") {
+            if let keepAwake = store.daemon?.setting(.host, Store.keepAwakeKey) {
+                // The rest of its subsection's rows follow it, in the same panel.
+                let title = keepAwake.place.subsection
+                let beside = places.subsection(title)
                 PitonSection(placing: keepAwake, store: store) {
                     KeepAwakeToggle(store: store, setting: keepAwake)
+                    ForEach(beside?.basic ?? []) { GenericSettingRow(store: store, setting: $0) }
+                } advanced: {
+                    ForEach(beside?.advanced ?? []) { GenericSettingRow(store: store, setting: $0) }
                 }
+                GenericSubsections(store: store, section: .general, places: places.without(title))
             }
-            GenericSubsections(store: store, section: .general, places: places)
             PitonSection("About") {
                 if let daemon = store.daemon {
                     PitonSettingRow("Version", value: daemon.version)

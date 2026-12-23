@@ -21,7 +21,8 @@ struct GenericSettings<Content: View>: View {
     /// The keys a section's own views draw, left out of its generic rows.
     static func drawn(_ section: SettingsSection) -> Set<String> {
         switch section {
-        case .general, .connection, .theme, .workspace, .keyboard, .sessions, .chats, .sandbox, .workers, .integrations,
+        case .general, .connection, .appearance, .workspace, .keyboard, .sessions, .chats, .workflows, .sandbox,
+            .workers, .integrations,
             .pi,
             .logging:
             []
@@ -47,7 +48,7 @@ struct GenericSubsections: View {
 }
 
 /// One setting as its type shows it: a toggle, a select, a text field saved on Return, a list's or map's editor
-/// (`SettingEditor`), or its value read only. Its title, description, warning, pending restart, and scope come from the
+/// (`SettingEditor`). Its title, description, warning, pending restart, and scope come from the
 /// daemon.
 struct GenericSettingRow: View {
     let store: Store
@@ -55,19 +56,19 @@ struct GenericSettingRow: View {
     @State private var saving = false
 
     var body: some View {
-        switch (setting.editable, setting.valueType) {
-        case (true, .bool):
+        switch setting.valueType {
+        case .bool:
             PitonSettingRow(setting, store: store, trailing: .control(toggle))
-        case (true, .choice(let options)):
+        case .choice(let options):
             PitonSettingRow<EmptyView, SettingReachMenu>(setting, store: store, trailing: .select(select(options)))
-        case (true, .integer(let min, _, _, _)):
+        case .integer(let min, _, _, _):
             if let amount = setting.valueType.amount {
                 PitonSettingRow(
                     setting, store: store,
                     trailing: .number(setting.title, value: number(unset: min), amount: amount),
                     resetTitle: "Reset to Default")
             }
-        case (true, .integerOrWord(let amount, let start, let numberTitle, let word)):
+        case .integerOrWord(let amount, let start, let numberTitle, let word):
             // Read when asked, not as drawn: the control checks the value now before writing a number typed earlier.
             let value = {
                 SettingNumberOrWord((store.daemon?.setting(setting.scope, setting.key) ?? setting).value)
@@ -78,23 +79,30 @@ struct GenericSettingRow: View {
                     setting.title, value: Binding(get: value, set: { save($0.json(word: word)) }),
                     amount: amount, start: start, numberTitle: numberTitle, wordTitle: word.title),
                 resetTitle: "Reset to Default")
-        case (true, .text), (true, .duration):
+        case .text, .duration:
             let text = setting.valueType.text(setting.value)
             PitonSettingRow(
                 setting, store: store,
                 trailing: .wide(
-                    TextSettingField(text: text, parse: setting.valueType.parse(_:), save: save(_:)),
-                    value: .text(text.isEmpty ? "Default" : text)))
-        case (true, .models):
+                    TextSettingField(text: text, unset: unset, parse: setting.valueType.parse(_:), save: save(_:)),
+                    value: .text(text.isEmpty ? unset : text)))
+        case .models:
             let control = SettingModelControl(setting, store: store, save: save(_:))
             PitonSettingRow(setting, store: store, trailing: .wide(control, value: .text(control.summary)))
-        case (true, .textList), (true, .choiceList), (true, .map), (true, .modelProfiles),
-            (true, .textPairs), (true, .sessionWidgets):
+        case .textList, .choiceList, .map, .modelProfiles, .textPairs, .sessionWidgets:
             SettingEditor(store: store, setting: setting)
-        // A setting with a control of its own elsewhere (a theme customization), or read only: its value.
-        case (false, _), (true, .token):
+        // A theme customization has a control of its own elsewhere: its value.
+        case .token:
             PitonSettingRow<EmptyView, SettingReachMenu>(
                 setting, store: store, trailing: .value(setting.valueType.text(setting.value)))
+        }
+    }
+
+    /// What an empty value reads as: a setting without a value has no default to name.
+    private var unset: String {
+        switch setting.value {
+        case .null: "Not Set"
+        case .bool, .integer, .number, .string, .array, .object: "Default"
         }
     }
 
@@ -125,7 +133,7 @@ struct GenericSettingRow: View {
             options: options.map {
                 SelectOption(value: $0.name, title: $0.title, description: $0.description)
             },
-            label: options.title(value), isEnabled: !saving)
+            label: value.isEmpty ? unset : options.title(value), isEnabled: !saving)
     }
 
     private func save(_ value: JSON) {
@@ -140,6 +148,8 @@ struct GenericSettingRow: View {
 /// A text value edited in place and saved on Return (or Save), so a half-typed value never reaches the host.
 struct TextSettingField: View {
     let text: String
+    /// The placeholder while there's no value.
+    let unset: String
     let parse: (String) -> JSON?
     let save: (JSON) -> Void
     @State private var draft = ""
@@ -156,7 +166,7 @@ struct TextSettingField: View {
 
     var body: some View {
         HStack(spacing: theme.space.s) {
-            PitonTextField("Default", text: $draft, axis: .vertical, lines: 1...8, mono: true)
+            PitonTextField(unset, text: $draft, axis: .vertical, lines: 1...8, mono: true)
                 .onSubmit(commit)
             Button("Save", action: commit)
                 .buttonStyle(PitonButton(.outline, size: .s))
