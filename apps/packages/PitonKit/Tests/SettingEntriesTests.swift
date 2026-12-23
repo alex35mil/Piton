@@ -105,7 +105,7 @@ private let presets = SettingValueType.choiceList(choices: [
 
 @Test func onlyPerEntrySettingsHaveRows() {
     let whole = Setting(
-        key: "roots", scope: .host, value: .array([]), location: .file(placement: nil), valueType: .textList,
+        key: "projects.folders", scope: .host, value: .array([]), location: .file(placement: nil), valueType: .textList,
         applies: .live, editable: true, place: SettingPlace(section: .sessions, subsection: "S", advanced: false),
         title: "K", description: nil, warning: nil)
     #expect(SettingEntries(whole) == nil)

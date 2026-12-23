@@ -72,19 +72,17 @@ function setup(options = {}) {
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
     const socket = join(state, "piton.sock");
     const config = writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            projects: options.roots === false ? {} : { folders: [root] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
             pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             // fnox off: no test resolves the user's secrets (the tracker test's credential lookup stops at the environment).
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
-        host: { ...(options.roots === false ? {} : { roots: [root] }) },
     });
     return { dir, root, ws, state, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
 }
@@ -1165,7 +1163,7 @@ const tests = {
         const daemonLine = (pred) => c.wait((m) => m.type === "daemon" && pred(m.state));
         // The test's host file has keep-awake off.
         await daemonLine((s) => s.keep_awake === false && s.awake === false && s.sessions === 0);
-        const keepAwake = (on) => c.req("settings.set", { scope: "host", key: "keep_awake", value: on });
+        const keepAwake = (on) => c.req("settings.set", { scope: "host", key: "daemon.keep_awake", value: on });
         await keepAwake(true);
         await daemonLine((s) => s.keep_awake === true && s.awake === false);
         const session = await live(c, ctx.ws);
@@ -1187,8 +1185,8 @@ const tests = {
         assert.equal(theme.resolved.dark.colors["color.surface.base"], "#272B30");
         assert.deepEqual(theme.themes.map((t) => t.id), ["piton"]);
         assert.match(version, /^\d+\.\d+\.\d+ \([0-9a-f]{10}(-dirty)?\)$/, "version with the git commit");
-        assert.deepEqual(settings.find((s) => s.key === "keep_awake"), {
-            key: "keep_awake",
+        assert.deepEqual(settings.find((s) => s.key === "daemon.keep_awake"), {
+            key: "daemon.keep_awake",
             scope: "host",
             title: "Keep Mac Awake",
             description: "Hold the Mac awake while sessions are live, so the phone can reach them",
@@ -1231,40 +1229,40 @@ const tests = {
         // A preference moves to this host's local file and the shared one keeps its comments and order.
         writeFileSync(hostFile, "# mine\n" + readFileSync(hostFile, "utf8"));
         const roots = [ctx.root];
-        const moved = await set("host", "favorites", [ctx.ws], true);
-        assert.deepEqual(setting(moved.state, "host", "favorites").location, { kind: "file", placement: "local" });
-        assert.equal(readFileSync(localFile, "utf8"), `favorites = ${JSON.stringify([ctx.ws])}\n`);
+        const moved = await set("host", "projects.favorites", [ctx.ws], true);
+        assert.deepEqual(setting(moved.state, "host", "projects.favorites").location, { kind: "file", placement: "local" });
+        assert.equal(readFileSync(localFile, "utf8"), `[projects]\nfavorites = ${JSON.stringify([ctx.ws])}\n`);
         assert.match(readFileSync(hostFile, "utf8"), /^# mine\n/);
-        assert.deepEqual(setting(moved.state, "host", "roots").value, roots);
+        assert.deepEqual(setting(moved.state, "host", "projects.folders").value, roots);
 
         // A key that needs a restart is written, and waits.
         const port = await set("host", "integrations.tailscale.port", 9123);
         assert.deepEqual(setting(port.state, "host", "integrations.tailscale.port").applies, { kind: "restart", pending: true });
 
         // Refused before anything is written.
-        assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "socket", value: "/elsewhere" })).ok, false);
-        assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "roots", value: "not a list" })).ok, false);
-        assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "stop.kill_after", value: 61000 })).ok, false);
+        assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "development.socket", value: "/elsewhere" })).ok, false);
+        assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "projects.folders", value: "not a list" })).ok, false);
+        assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "pi.stop.kill_after", value: 61000 })).ok, false);
         assert.equal((await c.reqRaw("settings.set", { scope: "host", key: "stop_empty_session_after", value: "61s" })).ok, false, "removed");
-        assert.equal((await c.reqRaw("settings.set", { scope: "client", key: "roots", value: [], section: "default" })).ok, false);
+        assert.equal((await c.reqRaw("settings.set", { scope: "client", key: "projects.folders", value: [], section: "default" })).ok, false);
         // A client setting is set per device section: no Local, and a section is required.
         assert.equal((await c.reqRaw("settings.set", { scope: "client", key: "appearance.theme", value: "x", local: true })).ok, false);
         assert.equal((await c.reqRaw("settings.set", { scope: "client", key: "appearance.theme", value: "x" })).ok, false);
 
         // A hand edit applies without a restart; a broken one keeps that file's last good values and says why.
-        writeFileSync(localFile, `favorites = []\n`);
-        await daemonLine((s) => setting(s, "host", "favorites").value.length === 0);
-        writeFileSync(localFile, "favorites = [\n");
-        await daemonLine((s) => s.settings_error !== null && setting(s, "host", "roots").value.length === 1);
+        writeFileSync(localFile, `[projects]\nfavorites = []\n`);
+        await daemonLine((s) => setting(s, "host", "projects.favorites").value.length === 0);
+        writeFileSync(localFile, "[projects]\nfavorites = [\n");
+        await daemonLine((s) => s.settings_error !== null && setting(s, "host", "projects.folders").value.length === 1);
         writeFileSync(localFile, "");
         await daemonLine((s) => s.settings_error === null);
 
         // Changes to two files at once: both kept, each in its own file.
         await Promise.all([
-            set("host", "approval_timeout", "61s"),
+            set("host", "approvals.timeout", "61s"),
             c.req("settings.set", { scope: "client", key: TEXT_FONT, value: "Iosevka", section: "default" }),
         ]);
-        assert.match(readFileSync(hostFile, "utf8"), /approval_timeout = "61s"/);
+        assert.match(readFileSync(hostFile, "utf8"), /\[approvals\]\ntimeout = "61s"/);
         assert.match(readFileSync(clientFile, "utf8"), /\[appearance\.tokens\]\n"font\.body\.family" = "Iosevka"/);
 
         // A theme file dropped into themes/ applies live: choosing it changes what the device draws with.
@@ -1294,9 +1292,9 @@ const tests = {
         rmSync(localFile);
         symlinkSync(linked, localFile);
         await sleep(500);
-        writeFileSync(linked, `favorites = ["/from/dotfiles"]\n`);
-        await daemonLine((s) => setting(s, "host", "favorites").value[0] === "/from/dotfiles");
-        await set("host", "favorites", ["/from/app"]);
+        writeFileSync(linked, `[projects]\nfavorites = ["/from/dotfiles"]\n`);
+        await daemonLine((s) => setting(s, "host", "projects.favorites").value[0] === "/from/dotfiles");
+        await set("host", "projects.favorites", ["/from/app"]);
         assert.ok(lstatSync(localFile).isSymbolicLink());
         assert.match(readFileSync(linked, "utf8"), /\/from\/app/);
         c.close();

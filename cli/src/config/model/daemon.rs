@@ -16,7 +16,7 @@ pub struct DaemonConfig {
     /// development, in debug builds only ([`Build`]): the Mac app always connects to the default
     /// (`Endpoint.defaultLocal` in PitonKit), so a daemon on another socket runs without it.
     pub socket: PathBuf,
-    /// A `socket` the host file sets that this build ignores: release builds always use the default.
+    /// A `development.socket` the host file sets that this build ignores: release builds always use the default.
     pub ignored_socket: Option<PathBuf>,
     /// Daemon log file (appended). Lines also go to stderr.
     pub log: Option<PathBuf>,
@@ -39,38 +39,38 @@ pub struct DaemonConfig {
     pub favorites: Vec<String>,
     /// Where the widgets' bars turn yellow and red.
     pub zones: ZonesConfig,
-    /// The pairs runs' verbs are picked from (`[verbs]`).
+    /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     pub verbs: crate::session::runs::Verbs,
     /// Where configuration lives: home and the global tier.
     pub paths: Paths,
 }
 
-/// `[zones]` with its defaults: each bar's thresholds.
+/// The widgets' `zones` with their defaults: each bar's thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ZonesConfig {
     /// The context window. Tuned for 1M-token windows, where pi compacts at about 98% (its 16k reserve): 80% is 800k
     /// tokens, time to wrap up; 90% leaves about 84k before compaction.
-    pub window: Zones,
+    pub context: Zones,
     /// The account's 5-hour and weekly limits.
     pub limits: Zones,
 }
 
 impl Default for ZonesConfig {
     fn default() -> Self {
-        Self::new(&super::host::ZonesTable::default())
+        Self::new(&super::host::WidgetsTable::default())
     }
 }
 
 impl ZonesConfig {
-    pub fn new(table: &super::host::ZonesTable) -> Self {
+    pub fn new(table: &super::host::WidgetsTable) -> Self {
         Self {
-            window: Zones {
-                warning: table.window.warning.unwrap_or(80),
-                danger: table.window.danger.unwrap_or(90),
+            context: Zones {
+                warning: table.context.zones.warning.unwrap_or(80),
+                danger: table.context.zones.danger.unwrap_or(90),
             },
             limits: Zones {
-                warning: table.limits.warning.unwrap_or(70),
-                danger: table.limits.danger.unwrap_or(90),
+                warning: table.limits.zones.warning.unwrap_or(70),
+                danger: table.limits.zones.danger.unwrap_or(90),
             },
         }
     }
@@ -197,7 +197,7 @@ impl DaemonConfig {
     pub fn for_build(host: &HostFile, paths: Paths, build: Build) -> Self {
         let home = paths.home.clone();
         let host = host.clone();
-        let configured = host.socket.map(|s| expand_home(&s, &home));
+        let configured = host.development.socket.map(|s| expand_home(&s, &home));
         let (socket, ignored_socket) = match (build, configured) {
             (Build::Debug, Some(socket)) => (socket, None),
             (Build::Release, Some(socket)) => (default_socket(&home), Some(socket)),
@@ -207,25 +207,31 @@ impl DaemonConfig {
             socket,
             ignored_socket,
             log: Some(
-                host.log
+                host.logging
+                    .file
                     .map(|l| expand_home(&l, &home))
                     .unwrap_or_else(|| crate::logging::root().join("daemon/current.log")),
             ),
-            keep_awake: host.keep_awake.unwrap_or(true),
+            keep_awake: host.daemon.keep_awake.unwrap_or(true),
             pi: PiConfig {
                 command: host.pi.command.unwrap_or_else(|| vec!["pi".into()]),
                 args: host.pi.args.unwrap_or_default(),
                 package: host.pi.package.map(|p| expand_home(&p, &home)),
             },
             env: EnvConfig {
-                login_shell: host.env.login_shell.unwrap_or(true),
+                login_shell: host.daemon.login_shell.unwrap_or(true),
             },
             stop: StopConfig {
-                terminate_after: host.stop.terminate_after.unwrap_or(ConfigDuration::from_millis(15_000)),
-                kill_after: host.stop.kill_after.unwrap_or(ConfigDuration::from_millis(3_000)),
+                terminate_after: host
+                    .pi
+                    .stop
+                    .terminate_after
+                    .unwrap_or(ConfigDuration::from_millis(15_000)),
+                kill_after: host.pi.stop.kill_after.unwrap_or(ConfigDuration::from_millis(3_000)),
             },
             approval_timeout: host
-                .approval_timeout
+                .approvals
+                .timeout
                 .unwrap_or(Timeout::After(ConfigDuration::from_millis(600_000))),
             integrations: IntegrationsConfig {
                 tailscale: IntegrationConfig::new(host.integrations.tailscale.integration(), "tailscale"),
@@ -246,14 +252,14 @@ impl DaemonConfig {
                 fnox: IntegrationConfig::new(host.integrations.fnox, "fnox"),
             },
             logging: LoggingConfig {
-                mode: host.debugging.log_level.unwrap_or_default(),
+                mode: host.logging.default_level.unwrap_or_default(),
             },
-            roots: host.roots.unwrap_or_default(),
-            favorites: host.favorites.unwrap_or_default(),
-            zones: ZonesConfig::new(&host.zones),
+            roots: host.projects.folders.unwrap_or_default(),
+            favorites: host.projects.favorites.unwrap_or_default(),
+            zones: ZonesConfig::new(&host.workspace.widgets),
             verbs: crate::session::runs::Verbs::new(
-                host.verbs.use_defaults.unwrap_or(true),
-                host.verbs.pairs.as_deref().unwrap_or_default(),
+                host.workspace.runs.verbs.built_in.unwrap_or(true),
+                host.workspace.runs.verbs.custom.as_deref().unwrap_or_default(),
             ),
             paths,
         }
@@ -310,7 +316,7 @@ impl DaemonConfig {
     pub fn ignored_socket_note(&self) -> Option<String> {
         self.ignored_socket.as_ref().map(|ignored| {
             format!(
-                "`socket` = {} in config.host.toml is for tests and development: this release build uses {}",
+                "`development.socket` = {} in config.host.toml is for tests and development: this release build uses {}",
                 ignored.display(),
                 self.socket.display()
             )
@@ -325,7 +331,7 @@ mod tests {
     /// A moved socket moves the state folder the sandbox closes: only a debug build (the tests') may do it.
     #[test]
     fn only_debug_builds_move_the_socket() {
-        let host: HostFile = toml::from_str("socket = \"/tmp/x.sock\"\n").unwrap();
+        let host: HostFile = toml::from_str("[development]\nsocket = \"/tmp/x.sock\"\n").unwrap();
         let paths = || Paths {
             home: "/h".into(),
             global: "/h/.config/piton".into(),

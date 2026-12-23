@@ -245,7 +245,7 @@ impl Daemon {
         Ok(Projects { favorites, recent })
     }
 
-    /// Adds `project` to the host file's `favorites` (last) or removes it, then rereads the files. The path is checked
+    /// Adds `project` to the host file's `projects.favorites` (last) or removes it, then rereads the files. The path is checked
     /// against the roots like every project the apps name, and written from the home folder (`~/…`) when it's under
     /// it. An entry is the project when it expands to it, so a hand-written spelling (`$HOME/…`, a symlink) is
     /// removed too. Adding a favorite twice, or removing one that isn't, changes nothing.
@@ -265,6 +265,7 @@ impl Daemon {
         let mut snapshot = lock(&self.app_settings);
         let current = crate::config::host(&config.paths)
             .map_err(|e| project_error(&e))?
+            .projects
             .favorites
             .unwrap_or_default();
         let listed = current.iter().any(|entry| canonical(entry) == target);
@@ -274,7 +275,7 @@ impl Daemon {
             (false, true) => current.into_iter().filter(|entry| canonical(entry) != target).collect(),
         };
         let change = crate::config::KeyChange {
-            key: crate::config::KeyPath::parse("favorites").map_err(|e| project_error(&e))?,
+            key: crate::config::KeyPath::parse("projects.favorites").map_err(|e| project_error(&e))?,
             value: Some(serde_json::json!(next)),
         };
         crate::config::set_global(

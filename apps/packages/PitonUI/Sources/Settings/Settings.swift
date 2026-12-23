@@ -327,7 +327,7 @@ public struct GeneralSettings: View {
         let places = SettingsPlaces(store.daemon?.settings ?? [], section: .general, drawn: ["keep_awake"])
         PitonPage("General", lead: SettingsSection.general.lead) {
             SettingsFileError(store: store)
-            if let keepAwake = store.daemon?.setting(.host, "keep_awake") {
+            if let keepAwake = store.daemon?.setting(.host, "daemon.keep_awake") {
                 PitonSection(placing: keepAwake, store: store) {
                     KeepAwakeToggle(store: store, setting: keepAwake)
                 }

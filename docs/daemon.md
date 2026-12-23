@@ -135,14 +135,14 @@ for tests). Inside a session, `piton` uses the session's (it asks the daemon). E
 
 - **`config.host.toml`** (and `config.host.local.toml`, not committed): how the daemon runs on this host and this
   host's preferences. Only this file can stop the daemon from starting; a typo in it does.
-- **`config.client.toml`:** the apps' preferences, grouped (`[appearance]`, `[layout]`, `[session]`, and `[keyboard]` for the keymap), each for every device or per
+- **`config.client.toml`:** the apps' preferences, grouped (`[appearance]`, `[workspace]`, and `[keyboard]` for the keymap), each for every device or per
   device (below); the host serves each client the values for its device.
 - **`config.toml`** (and `config.local.toml`): the defaults every project inherits, the chain's farthest level. The
   daemon reads `[sessions.defaults]` and `[models.profiles]` when starting a session, and `[sandbox]` and `[workers]` for launches.
 
 Unknown keys are refused. The daemon watches the files: a change applies to the next session at once, and the apps
-show `log`, `[env]`, and `[integrations]` changes as waiting for a restart (`piton service install`). An invalid edit keeps
-that file's last good values and the apps say why. The apps change the keys below (`socket` shown read-only), keeping
+show `logging.file`, `daemon.login_shell`, and `[integrations]` changes as waiting for a restart (`piton service install`). An invalid edit keeps
+that file's last good values and the apps say why. The apps change the keys below (`development.socket` shown read-only), keeping
 your comments and order, writing through a symlink into a dotfiles repository, and moving a key to the `.local` file
 when you check Local. A list they write goes one item per line once it has two items, and its items keep their
 comments. The whole layout, including repository and parent-folder levels and where each key may be set,
@@ -159,42 +159,47 @@ and repository MCP files, including their `.local` variants.
 `config.host.toml`:
 
 ```toml
-socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
-                                            # closes the socket's folder, and the Mac app uses this default)
-log = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
-roots = []                # where the apps may browse and start sessions; none until you list some,
+[projects]
+folders = []              # where the apps may browse and start sessions; none until you list some,
                           # e.g. ["~/Projects"]; piton attach and the CLI aren't limited
 favorites = []            # projects the apps' new-session picker offers first, e.g. ["~/Projects/app"];
                           # the picker's ⌘K adds and removes them here. The apps list both by name, not in this order
-approval_timeout = "10m"  # an approval (a blocked command, a held connection, a protected write, delete, or
-                          # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
-                          # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
+
+[daemon]
 keep_awake = true         # hold the Mac awake while sessions are live; toggled from the apps
                           # (put it in config.host.local.toml to keep toggles out of a dotfiles diff)
+login_shell = true        # base environment from `$SHELL -l`; the integrations' commands are found through its PATH
+
+[logging]
+default_level = "info"    # host logging level ("info" or "debug"); `piton logging` and the Mac app switch it
+                          # until it expires or the daemon restarts
+file = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
+
+[approvals]
+timeout = "10m"           # an approval (a blocked command, a held connection, a protected write, delete, or
+                          # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
+                          # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
 [pi]
 command = ["pi"]
 args = []                 # added after `--mode rpc`
 # package = "~/Projects/piton/pi"  # the pi package; unset: the copy bundled with Piton (below)
 
-[env]
-login_shell = true        # base environment from `$SHELL -l`
-
-[stop]
+[pi.stop]
 terminate_after = "15s"   # after closing stdin, before SIGTERM
 kill_after = "3s"         # after SIGTERM, before SIGKILL
 
-[zones.window]            # the Context widget's window bar, in percent: yellow from warning, red from danger
+[workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
+built_in = true           # pick from Piton's own too; false: only from yours
+custom = []               # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]
+
+[workspace.widgets.context.zones]  # the Context widget's bar, in percent: yellow from warning, red from danger
 warning = 80              # defaults tuned for 1M-token windows (pi compacts at about 98%)
 danger = 90
 
-[zones.limits]            # the 5-hour and weekly limits bars
+[workspace.widgets.limits.zones]   # the 5-hour and weekly limits bars
 warning = 70
 danger = 90
-
-[verbs]                   # a run's verbs, picked at random per run (below)
-use_defaults = true       # your pairs are added to the defaults; false: they replace them
-pairs = []                # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]
 
 [integrations.mise]       # `mise env -C <workspace>` for every launch, trust for workers
 enabled = true            # unset: used when installed, off otherwise
@@ -211,16 +216,16 @@ port = 7357
 heartbeat = "10s"         # ping each app this often; drop it after three unanswered pings
 retry = "10s"             # while Tailscale isn't up, try again this often
 
-[debugging]
-log_level = "info"        # host logging level ("info" or "debug"); `piton logging` and the Mac app switch it
-                          # until it expires or the daemon restarts
-session_analysis = true   # development installs only (development.md)
+[mcp_server]              # Piton's MCP server outside a Piton session (below)
+allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
 
-[mcp]                     # Piton's MCP server outside a Piton session (below)
-writes = "deny"           # "allow": it may change settings that don't decide what an agent may do
+[development]
+socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
+                                            # closes the socket's folder, and the Mac app uses this default)
+session_analysis = true   # development installs only (development.md)
 ```
 
-**Run verbs** (`[verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
+**Run verbs** (`[workspace.runs.verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
 While the run works, the conversation shows the active verb with a spinner ("Cooking spaghetti…"); when it ends, a line
 with the done verb and how long it took ("Cooked in 1m 3s"; "8h 27m", never "507m 8s"), or "Aborted" or "Failed". Every
 run gets its line: one under a second reads in milliseconds ("Cooked in 450ms"), and one with no time to measure "in no
@@ -228,12 +233,12 @@ time". The defaults are pi.nvim's (at `17684b4`) without "Opening
 kournikova.jpg" and "Agently replacing you": rm -rf'ing /, Cooking spaghetti, Burning tokens, Shaving yaks, Racking up debt, Mining bitcoins,
 Stacking overflow, Deploying on Friday (picked only on Fridays, this Mac's time), Jiggling wiggling, Rewriting in Rust,
 Git blaming, Tail-recursing, Making no mistakes, Making your codebase great again, Dangerously skipping permissions.
-With no pairs at all (`use_defaults = false` and none of your own), a run is "Working" and
+With no pairs at all (`built_in = false` and none of your own), a run is "Working" and
 "Completed". A change applies to the next run. The lines exist only for runs the daemon saw: pi doesn't record runs, so a
 conversation opened after pi or the daemon restarted has none for its earlier runs.
 
 Durations are a whole number and one unit: `ms`, `s`, `m`, or `h` (`"500ms"`, `"10s"`, `"10m"`, `"1h"`). Only
-`approval_timeout` also takes `"never"`; zero isn't a duration.
+`approvals.timeout` also takes `"never"`; zero isn't a duration.
 
 `config.client.toml`:
 
@@ -253,13 +258,13 @@ dark_palette = { default = "night", ipad = "midnight" }  # unset: the theme's de
 "color.accent.fg" = "#7AE7FF"
 # Settings > Theme lists every token of the theme in use by readable name, and a change writes these overrides.
 
-[layout]
-column_max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get;
-                                                 # unset: 860
-session_cards = { default = "normal", iphone = "compact" }  # normal, compact: how much a session list card shows;
-                                                         # unset: normal
+[workspace.session_list]
+cards = { default = "normal", iphone = "compact" }  # normal, compact: how much a session list card shows; unset: normal
 
-[session.widgets]         # the session's widgets, in order: a name, or a table with its name and options;
+[workspace.conversation]
+max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get; unset: 860
+
+[workspace.widgets.shown] # the session's widgets, in order: a name, or a table with its name and options;
                           # unset: all five, none extended
 default = [{ name = "work", extended = true }, "diff", "context", "limits", "environment"]
 mac     = [{ name = "work", extended = true }, { name = "diff", extended = true }, "context", "limits", "environment"]
@@ -293,7 +298,7 @@ bindings = {
 }
 ```
 
-`[session] widgets` lists the session's widgets (`work`, `diff`, `context`, `limits`, `environment`) in display order.
+`[workspace.widgets] shown` lists the session's widgets (`work`, `diff`, `context`, `limits`, `environment`) in display order.
 Each entry is a widget's name, or a table with its `name` and options: `extended = true` starts it extended (every
 widget but `limits`, which has one form). Per device only at the setting level: a device's list says which widgets it
 shows, in what order, and each one's options. An unknown or repeated name, or an option the widget doesn't take, fails
@@ -1635,8 +1640,8 @@ them on demand: nothing goes into a system prompt.
   file's new text itself and shows it in the usual protected-file review, so you approve or reject the diff in any
   client. `repository` is the session's own project; naming another is refused. While you decide, the server sends progress notifications, so the client doesn't time out. An approval
   waits as long as `approval_timeout` allows. If the call ends first, the review closes and nothing is written.
-- **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets `[mcp] writes =
-  "allow"`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
+- **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
+  `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
   client file. It refuses `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
   `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
@@ -1647,7 +1652,7 @@ contacts the daemon.
 ## Logging
 
 `piton logging status`, `piton logging debug [--until-disabled]`, and `piton logging info` switch host logging through
-the daemon without restarting sessions, until the switch expires or the daemon restarts. `[debugging] log_level` in
+the daemon without restarting sessions, until the switch expires or the daemon restarts. `[logging] default_level` in
 `config.host.toml` is the default; debug expires after one hour unless kept on. The independent phone collector is installed with
 `mise run logs:install` (host only) and removed with `piton logging uninstall`. App settings, collection, paths, and limits: [logging.md](logging.md).
 

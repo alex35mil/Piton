@@ -18,7 +18,7 @@
     },
     "settings": [
       {
-        "key": "keep_awake",
+        "key": "daemon.keep_awake",
         "scope": "host",
         "value": true,
         "location": {
@@ -40,7 +40,7 @@
         "title": "Folders"
       },
       {
-        "key": "roots",
+        "key": "projects.folders",
         "scope": "host",
         "value": [
           "~/Projects"
@@ -93,7 +93,7 @@
         "title": "Folders"
       },
       {
-        "key": "debugging.log_level",
+        "key": "logging.default_level",
         "scope": "host",
         "value": "info",
         "location": {
@@ -124,7 +124,7 @@
         "title": "Folders"
       },
       {
-        "key": "approval_timeout",
+        "key": "approvals.timeout",
         "scope": "host",
         "value": "never",
         "location": {
@@ -147,7 +147,7 @@
         "title": "Folders"
       },
       {
-        "key": "stop.kill_after",
+        "key": "pi.stop.kill_after",
         "scope": "host",
         "value": "3s",
         "location": {
@@ -202,7 +202,7 @@
         "title": "Folders"
       },
       {
-        "key": "socket",
+        "key": "development.socket",
         "scope": "host",
         "value": "/Users/me/.local/state/piton/piton.sock",
         "location": {
@@ -624,7 +624,7 @@
         "title": "Port"
       },
       {
-        "key": "layout.session_cards",
+        "key": "workspace.session_list.cards",
         "scope": "client",
         "value": "normal",
         "location": {
@@ -658,7 +658,7 @@
         "description": "How much a session list card shows"
       },
       {
-        "key": "layout.column_max_width",
+        "key": "workspace.conversation.max_width",
         "scope": "client",
         "value": 860,
         "location": {
@@ -686,7 +686,7 @@
         "description": "The widest the conversation and prompt box get"
       },
       {
-        "key": "verbs.use_defaults",
+        "key": "workspace.runs.verbs.built_in",
         "scope": "host",
         "value": true,
         "location": {
@@ -709,7 +709,7 @@
         "description": "Pick from Piton's own verbs too; off, only from yours"
       },
       {
-        "key": "verbs.pairs",
+        "key": "workspace.runs.verbs.custom",
         "scope": "host",
         "value": [
           [
@@ -745,7 +745,7 @@
         "description": "Each pair is what a run shows while it works, then once it's done"
       },
       {
-        "key": "session.widgets",
+        "key": "workspace.widgets.shown",
         "scope": "client",
         "value": [
           "limits",
@@ -812,7 +812,7 @@
         "description": "What a session's view shows, in this order"
       },
       {
-        "key": "zones.window.warning",
+        "key": "workspace.widgets.context.zones.warning",
         "scope": "host",
         "value": 75,
         "location": {
@@ -839,7 +839,7 @@
         "description": "The Context widget's bar turns yellow from this percent"
       },
       {
-        "key": "zones.window.danger",
+        "key": "workspace.widgets.context.zones.danger",
         "scope": "host",
         "value": 90,
         "location": {
@@ -866,7 +866,7 @@
         "description": "The Context widget's bar turns red from this percent"
       },
       {
-        "key": "zones.limits.warning",
+        "key": "workspace.widgets.limits.zones.warning",
         "scope": "host",
         "value": 70,
         "location": {
@@ -893,7 +893,7 @@
         "description": "The 5-hour and weekly limits bars turn yellow from this percent"
       },
       {
-        "key": "zones.limits.danger",
+        "key": "workspace.widgets.limits.zones.danger",
         "scope": "host",
         "value": 90,
         "location": {
@@ -929,7 +929,7 @@
         "subsections": [
           {
             "title": "Power",
-            "caption": "config.host.toml › keep_awake"
+            "caption": "config.host.toml › [daemon]"
           }
         ]
       },
@@ -973,27 +973,27 @@
         "subsections": [
           {
             "title": "Session List",
-            "caption": "config.client.toml › [layout]"
+            "caption": "config.client.toml › [workspace.session_list]"
           },
           {
             "title": "Conversation",
-            "caption": "config.client.toml › [layout]"
+            "caption": "config.client.toml › [workspace.conversation]"
           },
           {
             "title": "Run Verbs",
-            "caption": "config.host.toml › [verbs]"
+            "caption": "config.host.toml › [workspace.runs.verbs]"
           },
           {
             "title": "Session Widgets",
-            "caption": "config.client.toml › [session]"
+            "caption": "config.client.toml › [workspace.widgets]"
           },
           {
             "title": "Context Zones",
-            "caption": "config.host.toml › [zones.window]"
+            "caption": "config.host.toml › [workspace.widgets.context.zones]"
           },
           {
             "title": "Limits Zones",
-            "caption": "config.host.toml › [zones.limits]"
+            "caption": "config.host.toml › [workspace.widgets.limits.zones]"
           }
         ]
       },
@@ -1020,11 +1020,11 @@
           },
           {
             "title": "Projects",
-            "caption": "config.host.toml › roots, favorites"
+            "caption": "config.host.toml › [projects]"
           },
           {
             "title": "Approvals",
-            "caption": "config.host.toml › approval_timeout"
+            "caption": "config.host.toml › [approvals]"
           },
           {
             "title": "Agent Requests",
@@ -1108,11 +1108,11 @@
           },
           {
             "title": "Environment",
-            "caption": "config.host.toml › [env]"
+            "caption": "config.host.toml › [daemon]"
           },
           {
             "title": "Stopping",
-            "caption": "config.host.toml › [stop]"
+            "caption": "config.host.toml › [pi.stop]"
           }
         ]
       },
@@ -1132,7 +1132,7 @@
           },
           {
             "title": "MCP Server",
-            "caption": "config.host.toml › [mcp]"
+            "caption": "config.host.toml › [mcp_server]"
           }
         ]
       },
@@ -1144,7 +1144,7 @@
         "subsections": [
           {
             "title": "Host",
-            "caption": "config.host.toml › debugging.log_level, log, socket"
+            "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
           }
         ]
       }

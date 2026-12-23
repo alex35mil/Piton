@@ -8,7 +8,7 @@
       "subsections": [
         {
           "title": "Power",
-          "caption": "config.host.toml › keep_awake"
+          "caption": "config.host.toml › [daemon]"
         }
       ]
     },
@@ -52,27 +52,27 @@
       "subsections": [
         {
           "title": "Session List",
-          "caption": "config.client.toml › [layout]"
+          "caption": "config.client.toml › [workspace.session_list]"
         },
         {
           "title": "Conversation",
-          "caption": "config.client.toml › [layout]"
+          "caption": "config.client.toml › [workspace.conversation]"
         },
         {
           "title": "Run Verbs",
-          "caption": "config.host.toml › [verbs]"
+          "caption": "config.host.toml › [workspace.runs.verbs]"
         },
         {
           "title": "Session Widgets",
-          "caption": "config.client.toml › [session]"
+          "caption": "config.client.toml › [workspace.widgets]"
         },
         {
           "title": "Context Zones",
-          "caption": "config.host.toml › [zones.window]"
+          "caption": "config.host.toml › [workspace.widgets.context.zones]"
         },
         {
           "title": "Limits Zones",
-          "caption": "config.host.toml › [zones.limits]"
+          "caption": "config.host.toml › [workspace.widgets.limits.zones]"
         }
       ]
     },
@@ -99,11 +99,11 @@
         },
         {
           "title": "Projects",
-          "caption": "config.host.toml › roots, favorites"
+          "caption": "config.host.toml › [projects]"
         },
         {
           "title": "Approvals",
-          "caption": "config.host.toml › approval_timeout"
+          "caption": "config.host.toml › [approvals]"
         },
         {
           "title": "Agent Requests",
@@ -187,11 +187,11 @@
         },
         {
           "title": "Environment",
-          "caption": "config.host.toml › [env]"
+          "caption": "config.host.toml › [daemon]"
         },
         {
           "title": "Stopping",
-          "caption": "config.host.toml › [stop]"
+          "caption": "config.host.toml › [pi.stop]"
         }
       ]
     },
@@ -211,7 +211,7 @@
         },
         {
           "title": "MCP Server",
-          "caption": "config.host.toml › [mcp]"
+          "caption": "config.host.toml › [mcp_server]"
         }
       ]
     },
@@ -223,7 +223,7 @@
       "subsections": [
         {
           "title": "Host",
-          "caption": "config.host.toml › debugging.log_level, log, socket"
+          "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
         }
       ]
     }
@@ -237,7 +237,7 @@
       "subsections": [
         {
           "title": "Power",
-          "caption": "config.host.toml › keep_awake"
+          "caption": "config.host.toml › [daemon]"
         }
       ]
     },
@@ -281,27 +281,27 @@
       "subsections": [
         {
           "title": "Session List",
-          "caption": "config.client.toml › [layout]"
+          "caption": "config.client.toml › [workspace.session_list]"
         },
         {
           "title": "Conversation",
-          "caption": "config.client.toml › [layout]"
+          "caption": "config.client.toml › [workspace.conversation]"
         },
         {
           "title": "Run Verbs",
-          "caption": "config.host.toml › [verbs]"
+          "caption": "config.host.toml › [workspace.runs.verbs]"
         },
         {
           "title": "Session Widgets",
-          "caption": "config.client.toml › [session]"
+          "caption": "config.client.toml › [workspace.widgets]"
         },
         {
           "title": "Context Zones",
-          "caption": "config.host.toml › [zones.window]"
+          "caption": "config.host.toml › [workspace.widgets.context.zones]"
         },
         {
           "title": "Limits Zones",
-          "caption": "config.host.toml › [zones.limits]"
+          "caption": "config.host.toml › [workspace.widgets.limits.zones]"
         }
       ]
     },
@@ -321,11 +321,11 @@
         },
         {
           "title": "Projects",
-          "caption": "config.host.toml › roots, favorites"
+          "caption": "config.host.toml › [projects]"
         },
         {
           "title": "Approvals",
-          "caption": "config.host.toml › approval_timeout"
+          "caption": "config.host.toml › [approvals]"
         },
         {
           "title": "Agent Requests",
@@ -409,11 +409,11 @@
         },
         {
           "title": "Environment",
-          "caption": "config.host.toml › [env]"
+          "caption": "config.host.toml › [daemon]"
         },
         {
           "title": "Stopping",
-          "caption": "config.host.toml › [stop]"
+          "caption": "config.host.toml › [pi.stop]"
         }
       ]
     },
@@ -433,7 +433,7 @@
         },
         {
           "title": "MCP Server",
-          "caption": "config.host.toml › [mcp]"
+          "caption": "config.host.toml › [mcp_server]"
         }
       ]
     },
@@ -445,7 +445,7 @@
       "subsections": [
         {
           "title": "Host",
-          "caption": "config.host.toml › debugging.log_level, log, socket"
+          "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
         }
       ]
     }
@@ -459,7 +459,7 @@
       "subsections": [
         {
           "title": "Power",
-          "caption": "config.host.toml › keep_awake"
+          "caption": "config.host.toml › [daemon]"
         }
       ]
     },
@@ -503,27 +503,27 @@
       "subsections": [
         {
           "title": "Session List",
-          "caption": "config.client.toml › [layout]"
+          "caption": "config.client.toml › [workspace.session_list]"
         },
         {
           "title": "Conversation",
-          "caption": "config.client.toml › [layout]"
+          "caption": "config.client.toml › [workspace.conversation]"
         },
         {
           "title": "Run Verbs",
-          "caption": "config.host.toml › [verbs]"
+          "caption": "config.host.toml › [workspace.runs.verbs]"
         },
         {
           "title": "Session Widgets",
-          "caption": "config.client.toml › [session]"
+          "caption": "config.client.toml › [workspace.widgets]"
         },
         {
           "title": "Context Zones",
-          "caption": "config.host.toml › [zones.window]"
+          "caption": "config.host.toml › [workspace.widgets.context.zones]"
         },
         {
           "title": "Limits Zones",
-          "caption": "config.host.toml › [zones.limits]"
+          "caption": "config.host.toml › [workspace.widgets.limits.zones]"
         }
       ]
     },
@@ -550,11 +550,11 @@
         },
         {
           "title": "Projects",
-          "caption": "config.host.toml › roots, favorites"
+          "caption": "config.host.toml › [projects]"
         },
         {
           "title": "Approvals",
-          "caption": "config.host.toml › approval_timeout"
+          "caption": "config.host.toml › [approvals]"
         },
         {
           "title": "Agent Requests",
@@ -638,11 +638,11 @@
         },
         {
           "title": "Environment",
-          "caption": "config.host.toml › [env]"
+          "caption": "config.host.toml › [daemon]"
         },
         {
           "title": "Stopping",
-          "caption": "config.host.toml › [stop]"
+          "caption": "config.host.toml › [pi.stop]"
         }
       ]
     },
@@ -662,7 +662,7 @@
         },
         {
           "title": "MCP Server",
-          "caption": "config.host.toml › [mcp]"
+          "caption": "config.host.toml › [mcp_server]"
         }
       ]
     },
@@ -674,7 +674,7 @@
       "subsections": [
         {
           "title": "Host",
-          "caption": "config.host.toml › debugging.log_level, log, socket"
+          "caption": "config.host.toml › logging.default_level, logging.file, development.socket"
         }
       ]
     }

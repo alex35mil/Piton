@@ -138,7 +138,7 @@
                 }
             }
             // Behind the Advanced fold.
-            let verbs = try #require(store.daemon?.setting(.host, "verbs.pairs"))
+            let verbs = try #require(store.daemon?.setting(.host, "workspace.runs.verbs.custom"))
             let pairs = PitonPage("Run Verbs") { PitonSection { SettingEditor(store: store, setting: verbs) } }
             let widget = EditorRow<EmptyView>(
                 id: "work", text: "Work", description: "The tracker item, its plan, and its pull requests",

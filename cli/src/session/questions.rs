@@ -128,7 +128,7 @@ pub struct PendingLift {
 /// Whether a kind's question times out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timeout {
-    /// It pauses an action: `approval_timeout` after it's shown, the action doesn't happen.
+    /// It pauses an action: `approvals.timeout` after it's shown, the action doesn't happen.
     Approval,
     /// Nothing waits on it: it shows until it's answered.
     Never,

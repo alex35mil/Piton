@@ -155,7 +155,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         levels: spec.levels.clone(),
         session_grants: HashMap::new(),
     });
-    let window_zones = config.zones.window;
+    let window_zones = config.zones.context;
     let mut view = match spec.numbering {
         super::Numbering::Session => View::new(spec.key),
         super::Numbering::Chat { base, earlier } => {
@@ -341,7 +341,7 @@ struct SessionTask {
     /// What the session's widgets show, and the context last sent to watchers (sent again only when it changed).
     context: crate::session::context::Parts,
     context_sent: Option<Arc<str>>,
-    /// `[zones.window]` as last handed (`WindowZones`): the task's `config` is the one it started with.
+    /// `[workspace.widgets.context.zones]` as last handed (`WindowZones`): the task's `config` is the one it started with.
     window_zones: crate::config::Zones,
     /// The queue as attached clients last got it (pi's `queue_update`, made from the daemon's queue).
     queue_sent: Option<Value>,

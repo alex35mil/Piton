@@ -1,4 +1,4 @@
-// Host logging lives in the daemon: `[debugging] log_level` in config.host.toml is the default, `piton logging` and the apps switch
+// Host logging lives in the daemon: `[logging] default_level` in config.host.toml is the default, `piton logging` and the apps switch
 // it until it expires or the daemon restarts, and nothing is persisted elsewhere. All state is temporary.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -21,13 +21,11 @@ const env = testEnv({ PI_CODING_AGENT_DIR: join(dir, "agent"), PITON_LOGS_DIR: l
 
 function writeConfig(mode) {
     writeConfigFiles(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
-            env: { login_shell: false },
+        host: {
+            development: { socket },
+            logging: { file: join(dir, "piton.log"), ...(mode ? { default_level: mode } : {}) },
             integrations: { mise: { enabled: false }, tailscale: { enabled: false } },
         },
-        host: mode ? { debugging: { log_level: mode } } : {},
     });
 }
 

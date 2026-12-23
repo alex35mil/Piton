@@ -69,16 +69,19 @@ private final class Daemon: @unchecked Sendable {
                 at: package.appendingPathComponent(part), withIntermediateDirectories: true)
         }
         try """
+        [development]
         socket = "\(socket)"
-        log = "\(log.path)"
-        roots = ["\(root.path)"]
+        [logging]
+        file = "\(log.path)"
+        [projects]
+        folders = ["\(root.path)"]
+        [daemon]
         keep_awake = false
+        login_shell = false
         [pi]
         args = ["-e", "\(ext)", "--model", "faux/faux-1"]
         package = "\(package.path)"
-        [env]
-        login_shell = false
-        [stop]
+        [pi.stop]
         terminate_after = "3s"
         kill_after = "1s"
         [integrations.mise]
@@ -659,7 +662,7 @@ struct IntegrationTests {
             mac.stop()
             phone.stop()
         }
-        // The test daemon's config.host.toml sets keep_awake = false.
+        // The test daemon's config.host.toml sets daemon.keep_awake = false.
         try await eventually { mac.daemon?.keepAwake == false && phone.daemon?.keepAwake == false }
         #expect(await mac.setKeepAwake(true))
         try await eventually { phone.daemon?.keepAwake == true && phone.daemon?.awake == false }

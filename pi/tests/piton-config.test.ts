@@ -49,7 +49,7 @@ function resolved(watch: string[]) {
         "workflows.branches": { error: { message: "invalid /w/.piton/config.toml" } },
         "workflows.tracker": { ok: null },
         "workflows.forge": { ok: null },
-        debugging: { ok: {} },
+        development: { ok: {} },
         policies: { ok: [] },
         instructions: { ok: { rules: [], skills: [] } },
         files: [],

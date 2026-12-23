@@ -45,16 +45,14 @@ function setup(chats = {}) {
     mkdirSync(join(dir, "state"));
     const socket = join(dir, "state/piton.sock");
     writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            projects: { folders: [projects], favorites: [source] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
         // The project is a favorite: the list always carries its chat.
-        host: { roots: [projects], favorites: [source] },
         project: { tools: { permissions: { default_mode: "allow" } }, ...(Object.keys(chats).length ? { chats } : {}) },
     });
     const data = join(dir, "data");

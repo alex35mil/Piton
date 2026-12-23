@@ -43,7 +43,7 @@ enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkspaceError {
     /// The config lists no roots (or none of them exists), so the apps can't browse or start sessions anywhere.
-    #[error("no workspace roots configured: set `roots` in Piton's config.toml")]
+    #[error("no workspace roots configured: set `projects.folders` in Piton's config.host.toml")]
     NoRoots,
     #[error("{0} isn't under a configured root")]
     OutsideRoots(PathBuf),

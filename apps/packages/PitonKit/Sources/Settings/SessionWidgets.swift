@@ -1,6 +1,6 @@
 import Foundation
 
-/// A widget of the session's view: an entry's `name` in `[session] widgets`.
+/// A widget of the session's view: an entry's `name` in `[workspace.widgets] shown`.
 public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
     case work, diff, context, limits, environment
 
@@ -34,7 +34,7 @@ extension SessionContext.Diff {
     }
 }
 
-/// A device's widgets (`[session] widgets` in `config.client.toml`): which the session's view shows, in order, and
+/// A device's widgets (`[workspace.widgets] shown` in `config.client.toml`): which the session's view shows, in order, and
 /// which start extended. Each entry is a widget's name, or a table with its `name` and options.
 public struct SessionWidgetList: Equatable, Sendable {
     public struct Entry: Equatable, Sendable {
@@ -108,13 +108,13 @@ public struct SessionWidgetList: Equatable, Sendable {
     }
 }
 
-/// The host's `[session] widgets` for this device, and this device's copy of it for starting offline. Unset is every
+/// The host's `[workspace.widgets] shown` for this device, and this device's copy of it for starting offline. Unset is every
 /// widget (`SessionWidgetList.all`). A widget switched in one session is that session's alone (`SessionWidgetModes`),
 /// never saved here.
 public struct SessionWidgetPreferences {
     let defaults: UserDefaults
 
-    public static let key = "session.widgets"
+    public static let key = "workspace.widgets.shown"
     static let cacheKey = "session.shared.widgets"
 
     public init(defaults: UserDefaults = .standard) {

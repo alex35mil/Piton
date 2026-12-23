@@ -31,15 +31,13 @@ function setup({ fnox = { enabled: true, command: [fakeFnox] }, files = {}, proj
     mkdirSync(join(dir, "state"));
     const socket = join(dir, "state", "piton.sock");
     writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            projects: { folders: [projects] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: mise }, tailscale: { enabled: false }, fnox },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
-        host: { roots: [projects] },
         project,
     });
     // The daemon's own FNOX_PROFILE reaches pi; a workspace's would not (mise is off here, so only the base sets it).

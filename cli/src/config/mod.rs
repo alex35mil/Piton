@@ -50,7 +50,6 @@ pub use self::{
         },
         duration::{ConfigDuration, Timeout},
         grants::{GrantEntry, GrantFilter, Grants},
-        host::McpWrites,
         key::Location,
         keyboard::{Binding, BlockDevice, ContextName, KeySequence, KeymapBlock},
         paths::{AGENTS_DIR, LOCAL_DIR, PITON_DIR, Paths, Scope, Sharing, expand_home, home},

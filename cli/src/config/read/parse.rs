@@ -513,11 +513,11 @@ mod tests {
         assert!(err.to_string().contains("allw"), "{err}");
         // The host's and the apps' keys have their own files; pi's TUI keybindings are gone.
         for text in [
-            "[host]\nroots = []\n",
+            "[host]\nfolders = []\n",
             "[client]\ntheme = \"x\"\n",
             "[integrations.tailscale]\nport = 1\n",
-            "socket = \"/s\"\n",
-            "[debugging]\nsession_analysis = true\n",
+            "[development]\nsocket = \"/s\"\n",
+            "[development]\nsession_analysis = true\n",
             // Tool rules moved to `[tools.permissions]`; the old table is just an unknown key.
             "[permissions]\nallow = [\"read\"]\n",
         ] {
@@ -751,11 +751,12 @@ mod tests {
     #[test]
     fn global_files_are_parsed_whole() {
         let path = Path::new("config.host.toml");
-        let host: HostFile = parse_global("roots = [\"~/p\"]\nkeep_awake = false\n", path).unwrap();
-        assert_eq!(host.keep_awake, Some(false));
+        let host: HostFile =
+            parse_global("[projects]\nfolders = [\"~/p\"]\n[daemon]\nkeep_awake = false\n", path).unwrap();
+        assert_eq!(host.daemon.keep_awake, Some(false));
         assert!(parse_global::<HostFile>("[sandbox]\ncommand = [\"nono\"]\n", path).is_err());
         assert!(parse_global::<HostFile>("[pi]\ncommand = []\n", path).is_err());
-        assert!(parse_global::<HostFile>("[host]\nroots = []\n", path).is_err());
+        assert!(parse_global::<HostFile>("[host]\nfolders = []\n", path).is_err());
         let client_path = Path::new("config.client.toml");
         let client: ClientFile = parse_global("[appearance]\ntheme = \"neon\"\n", client_path).unwrap();
         assert_eq!(

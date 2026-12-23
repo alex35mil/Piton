@@ -56,7 +56,7 @@ enum LoggingCapture {
     /// This device's own (the phone's), which works while disconnected.
     case device
     /// The Mac's host level (Mac app, daemon, phone-log collector), through the daemon, until it expires or the daemon
-    /// restarts; the level it returns to is the Default Level setting (`[debugging] log_level`).
+    /// restarts; the level it returns to is the Default Level setting (`[logging] default_level`).
     case host(Store)
 
     /// The live rows have no scope; the Host panel's settings below them do.

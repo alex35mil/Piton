@@ -111,7 +111,12 @@ async fn reads() {
     let node = &structured(&schema)["schema"];
     assert!(node["description"].as_str().unwrap().contains("prefix"), "{node}");
     assert_eq!(node["x-piton-files"], "users-own");
-    let host = call(&server, "schema", json!({ "family": "host", "key": "mcp.writes" })).await;
+    let host = call(
+        &server,
+        "schema",
+        json!({ "family": "host", "key": "mcp_server.allow_configuration_changes" }),
+    )
+    .await;
     assert!(
         structured(&host)["schema"]["description"]
             .as_str()
@@ -217,7 +222,7 @@ async fn writes_outside_a_session() {
         structured(&refused)["reason"]
             .as_str()
             .unwrap()
-            .contains("[mcp] writes")
+            .contains("[mcp_server] allow_configuration_changes")
     );
     assert_eq!(
         std::fs::read_to_string(f.repo.join(".piton/config.toml")).unwrap(),
@@ -226,7 +231,7 @@ async fn writes_outside_a_session() {
 
     std::fs::write(
         f.home.join(".config/piton/config.host.toml"),
-        "[mcp]\nwrites = \"allow\"\n",
+        "[mcp_server]\nallow_configuration_changes = true\n",
     )
     .unwrap();
     let applied = call(
@@ -264,8 +269,8 @@ async fn writes_outside_a_session() {
             json!({ "chats.app.stamps": false, "models.profiles.a.main": "x/y" }),
             "global",
         ),
-        (json!({ "keep_awake": false }), "host"),
-        (json!({ "mcp.writes": "deny" }), "host"),
+        (json!({ "daemon.keep_awake": false }), "host"),
+        (json!({ "mcp_server.allow_configuration_changes": false }), "host"),
     ] {
         let refused = call(&server, "set", set(changes.clone(), level)).await;
         assert_eq!(structured(&refused)["outcome"], "refused", "{changes}: {refused}");
@@ -281,7 +286,7 @@ async fn writes_outside_a_session() {
     let client = call(
         &server,
         "set",
-        set(json!({ "layout.session_cards": "compact" }), "client"),
+        set(json!({ "workspace.session_list.cards": "compact" }), "client"),
     )
     .await;
     assert_eq!(structured(&client)["outcome"], "applied", "{client}");

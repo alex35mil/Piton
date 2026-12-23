@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// The detail beside the session list: the conversation column (the conversation's items and the prompt box), at most the host's
-/// `layout.column_max_width` wide (`LayoutPreferences`), centered on the window rather than on the detail, so the
+/// `workspace.conversation.max_width` wide (`LayoutPreferences`), centered on the window rather than on the detail, so the
 /// sidebar doesn't push it off center (`ConversationLayout` places it); and the side panel of the selected session's widgets.
 ///
 /// - **Mac:** the panel is docked to the column's right edge. When the window can't hold both, the column moves left

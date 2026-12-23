@@ -3,7 +3,7 @@ import Testing
 
 @testable import PitonKit
 
-/// A daemon state whose `session.widgets` is `value`, as the host pushes it.
+/// A daemon state whose `workspace.widgets.shown` is `value`, as the host pushes it.
 private func state(_ value: JSON) throws -> DaemonState {
     let setting: JSON = .object([
         "key": .string(SessionWidgetPreferences.key), "scope": .string("client"), "value": value,

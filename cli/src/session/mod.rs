@@ -270,9 +270,9 @@ pub enum SessionCmd {
     ContextFacts(Box<context::Facts>),
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
-    /// `[zones.window]` changed: the context window's use is zoned by these from now on.
+    /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.
     WindowZones(crate::config::Zones),
-    /// `[verbs]` changed: the next runs' verbs are picked from these.
+    /// `[workspace.runs.verbs]` changed: the next runs' verbs are picked from these.
     Verbs(runs::Verbs),
     Unwatch {
         watcher: ClientId,

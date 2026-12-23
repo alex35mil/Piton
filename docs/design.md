@@ -505,7 +505,7 @@ versions that shaped Piton:
 
 ### Workspace roots
 
-Piton's config lists workspace roots (`roots`; `cli/src/apps/workspaces.rs`). There are none by default: until the owner
+Piton's config lists workspace roots (`projects.folders`; `cli/src/apps/workspaces.rs`). There are none by default: until the owner
 lists some, `workspaces.tree` and every project request from a `view` client (`session.create`, `project.sessions`,
 `project.workers`, `tracker.*`) refuse with "no workspace roots configured",
 and the apps say so. A root is a tree of grouping folders with repositories at varying depth, e.g. `~/Projects/personal/apps/app` and its worker `~/Projects/personal/apps/app.workers/fix-login`
@@ -549,11 +549,11 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
   added to it) carries `board_url`, its pane on the board, read in the same request (the board item's `databaseId`),
   so the apps show it without another request.
 
-- `projects.list` → `{favorites, recent}`: the host file's `favorites`, by folder name (whatever its case, then by path; the file keeps its own order), and the 10 projects sessions were
+- `projects.list` → `{favorites, recent}`: the host file's `projects.favorites`, by folder name (whatever its case, then by path; the file keeps its own order), and the 10 projects sessions were
   most recently created in (the state database's `projects`, updated by `session.create`). Each is `{path, name,
   state}`, `state` `available` or `unavailable` with its `reason` (missing, not a checkout, outside the roots).
 - `project.favorite {project, favorite}` → `{favorites, recent}` after the change: adds the project to the host file's
-  `favorites` (last, written from the home folder as `~/…`) or removes every entry that expands to it. The project is
+  `projects.favorites` (last, written from the home folder as `~/…`) or removes every entry that expands to it. The project is
   checked against the roots; adding it twice or removing one that isn't listed changes nothing. The apps offer it as
   Add to Favorites and Remove from Favorites in a project row's ⌘K.
 - `project.workers {project}` → `{workers}`: the project's workers (`name`, `path`, `label`, `item_id?`, `base`), the
@@ -788,7 +788,7 @@ scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's:
 agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' agent"), a parent's own title.
 `parent` is a parent's kind (`epic` or `task`) from the relations. `session` is its session's list entry while it has
 one (a chat's session is listed nowhere else). `message_at` is its newest message across its chain. `favorite` marks a
-project chat whose project is in `favorites`. The list has the app's chat, every chat the state database keeps, a chat
+project chat whose project is in `projects.favorites`. The list has the app's chat, every chat the state database keeps, a chat
 for every favorite project and every project with a session of the user's that isn't archived, and a chat for every
 Epic and parent Task the relations record that isn't Done or Canceled (a Status nothing has said counts as going),
 saved (no pi starts) at start, after each configuration change, and after the relations change, so a favorite, a
@@ -998,7 +998,7 @@ chat extension registers there:
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
   creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
-  (it's in the project's History). Each is one line, as a chat's row, whatever `[layout] session_cards` says: its
+  (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
   title, the draft and host marks, its status dot, and when it last moved (`SessionCard`). ⌘T tags it `Thread`.
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the app's chat; each project's first
@@ -1340,7 +1340,7 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
     and a switch, new session, fork, or clone forgets it. A failed or aborted compaction is a `notice`.
   - `run {outcome: done|aborted|failed, text}`: a run's end (`cli/src/session/runs.rs`), from its first `agent_start`
     to its `agent_settled` (a retry's second `agent_start` is the same run): "Cooked in 1m 3s" with the done verb of the
-    pair picked at its start (`[verbs]`, docs/daemon.md) and the duration in at most two units, or "Aborted" or
+    pair picked at its start (`[workspace.runs.verbs]`, docs/daemon.md) and the duration in at most two units, or "Aborted" or
     "Failed" (the last agent message's error). Every run has one: under a second it reads in milliseconds ("Cooked in
     450ms"), and with no time to measure (a rebuilt turn whose messages share a timestamp) "in no time". pi doesn't
     record runs: a
@@ -1534,7 +1534,7 @@ project header's marker (`tile.selected.indicator.width` defaults to `{marker.wi
 continues the header's line. The list leaves room after its last row and shows no scroll bar, as the conversation
 doesn't (below). A card's symbols (draft,
 host, clients) take no height of their own and each line keeps its text's height, so a mark appearing never changes a
-card's height (some symbols are taller than the text in some fonts). Their density is `[layout] session_cards` (per
+card's height (some symbols are taller than the text in some fonts). Their density is `[workspace.session_list] cards` (per
 device; Settings > Workspace > Session List):
 
 - **Normal:** `SOURCE` or the worker's name, uppercase, at top left and the state at top right; the title; then the
@@ -1773,7 +1773,7 @@ longer than the box's line limit scrolls with the trackpad and the mouse wheel w
 scroll over a prompt that fits goes on to the conversation.
 
 Window layout (`SessionLayout`): the session list is the split view's sidebar at the window's left edge. Beside it,
-the conversation and the prompt box keep to one conversation column, at most `[layout] column_max_width` wide (the host's
+the conversation and the prompt box keep to one conversation column, at most `[workspace.conversation] max_width` wide (the host's
 `config.client.toml`, per device; unset 860 pt; Settings > Workspace > Conversation), so a wide window leaves room around
 it instead of stretching lines. The column is centered on the window, not on the area beside the sidebar, so the
 sidebar never pushes it off center (`ConversationLayout` in PitonKit places it from the window's width and the
@@ -1804,7 +1804,7 @@ conversation's area starts under the toolbar:
 #### Session widgets
 
 What's around a live session, in widgets (`SessionWidgetsView`, `Widgets.swift`; `PitonWidget` tiles in the session
-cards' style): the ones `[session] widgets` lists for the device, in that order (unset: all five), each Default or
+cards' style): the ones `[workspace.widgets] shown` lists for the device, in that order (unset: all five), each Default or
 Extended as its entry says (`{ name = "diff", extended = true }`; a name alone: Default). The list is one setting per
 device section (`SessionWidgetList` in PitonKit); Settings > Workspace > Session Widgets lists the shown ones in
 order and shows, hides, moves, and extends widgets by writing the whole list of the section in effect, a widget with no option set by its
@@ -1842,10 +1842,10 @@ widget with nothing to show is left out.
   calls.
 - **Limits:** the account's 5-hour and weekly use (below), with when the report came.
 - **Zones:** a meter's bar is neutral (`meter.normal.color`) in its normal zone, yellow in warning, red in danger. The
-  daemon decides each bar's zone from the host's `[zones]` (in percent, `warning` below `danger`) and sends it with
+  daemon decides each bar's zone from the host's the widgets' `zones` (in percent, `warning` below `danger`) and sends it with
   the value; the apps only color it. The window defaults to 80 and 90, tuned for 1M-token windows where pi compacts
   at about 98% (16k reserve): yellow at 800k, red with about 84k left. The limits default to 70 and 90. A changed
-  `[zones]` applies at once: live sessions re-zone their window, watched ones get their limits again. Zones by model
+  the widgets' `zones` applies at once: live sessions re-zone their window, watched ones get their limits again. Zones by model
   or by tokens are for later.
 - **Environment:** three tags, Sandbox (profile and presets on hover) or Host, the clients (each by the name its app
   sends, and attached RPC clients), and fnox (the secrets this session's proxy uses). Extended shows a named row per fact
@@ -2180,8 +2180,8 @@ Attention is derived from the event stream:
   assertion (`caffeinate -i`), so the phone can reach sessions it might want to steer; released when the last
   session ends. Idle sessions count: a Mac that slept with only idle sessions made the phone lose access
   (2026-11-08). The display may still sleep and the screen lock; the daemon and Tailscale keep running.
-- On/off: `keep_awake` in `config.host.toml` (default on), or `config.host.local.toml` to keep frequent toggles out
-  of a dotfiles diff; the apps toggle it (`settings.set` on `host` `keep_awake`, the macOS menu bar item and Settings >
+- On/off: `daemon.keep_awake` in `config.host.toml` (default on), or `config.host.local.toml` to keep frequent toggles out
+  of a dotfiles diff; the apps toggle it (`settings.set` on `host` `daemon.keep_awake`, the macOS menu bar item and Settings >
   General on both platforms), and a hand edit applies at once.
 - Lid closed on battery without an external display sleeps regardless. For that, `piton-sleepd` toggles
   `pmset disablesleep` while agents work: it accepts XPC only from the signed daemon, restores normal sleep when the
@@ -2192,7 +2192,7 @@ Attention is derived from the event stream:
 
 The Info level records essential events; opt-in Debug adds detailed traces and expires after an hour by default unless
 explicitly kept on. The apps retain bounded files alongside Apple's unified logger. Host logging (the
-Mac app, the daemon, and a separate paired-iPhone collector) follows the daemon: `[debugging] log_level` in `config.host.toml`
+Mac app, the daemon, and a separate paired-iPhone collector) follows the daemon: `[logging] default_level` in `config.host.toml`
 is the default, and `daemon.logging` (the Mac app) or `piton logging` switches it until it expires or the daemon restarts.
 The policy is part of the pushed daemon state. The phone's capture setting is a device setting, local
 to the phone, and works offline. No logging control changes pi's settings, uses its RPC channel, or restarts sessions.
@@ -2264,7 +2264,7 @@ together: the local one in effect, the shared one muted as overridden. A preset 
 options come from the nearer file that sets each, so a row's option select shows what it sets or the value in effect
 ("Not Set: Keychain from Shared"), and only the options the local row sets mark the shared row's as overridden. Add
 Preset opens a searchable menu of the presets in neither file, each described by the daemon with its options. A list
-the files replace whole (`roots`, `pi.args`, `verbs.pairs`) keeps its one scope and saves the whole list. Folders and Favorites are
+the files replace whole (`projects.folders`, `pi.args`, `workspace.runs.verbs.custom`) keeps its one scope and saves the whole list. Folders and Favorites are
 shown by name, as the project picker lists them, and a change keeps the file's own order. Models, for the defaults and
 for each profile, are edited with the prompt box's model control (`SettingModelControl` over `ModelControls`), with Titles
 and Pi Default for each part; the apps send model choices and the daemon writes the files' text. Its list belongs to no
@@ -2673,7 +2673,7 @@ that the user approved as a diff ("Protected files").
 ```
 $XDG_CONFIG_HOME/piton/          # global tier (default ~/.config/piton/)
   config[.local].toml            # the chain's farthest level: defaults every project inherits
-  config.host[.local].toml       # how the daemon runs on this host, this host's preferences, [debugging]
+  config.host[.local].toml       # how the daemon runs on this host, this host's preferences
   config.client.toml             # the apps' preferences, per device section (no local file)
   mcp[.local].json               # MCP servers, in the format other harnesses read
   POLICIES[.local].md            # workflow policies every project gets
@@ -2691,18 +2691,27 @@ $XDG_CONFIG_HOME/piton/          # global tier (default ~/.config/piton/)
   AGENTS.md
 ```
 
+**How a setting is named,** in every file:
+
+1. No loose keys at the top level: every setting sits in a table.
+2. A table is named for what it configures, in the words the apps use.
+3. One subject, one table.
+4. The files and the apps use the same terms: a key, its table, and its section, group, and title in Settings.
+5. An ask/allow/deny setting is in a `permissions` table under whoever acts. An on/off switch that opens something is
+   `allow_…`.
+
 Three families of files, each read by its own consumer:
 
 - **`config.toml` / `config.local.toml`, every level:** a project's settings, read along the chain by launches, pi,
   and workflows. The global pair is the chain's farthest level, appended from its fixed location. `.local` means "not
   committed": this machine's values, secrets, or anything you don't want in a diff (`/.piton/*.local.*` keeps it out
   of Git).
-- **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Top-level keys: `socket`, `log`,
-  `roots`, `favorites`, `approval_timeout`, `keep_awake`; tables
-  `[pi]`, `[env]`, `[stop]`, `[integrations]` (above, with Tailscale's tailnet settings), and `[debugging]` (the host
-  log level, and switches for a development install in [development.md](development.md), which the pi package reads
-  through `piton config resolve --global` on whichever machine pi runs). Durations are strings: a whole number and
-  one unit (`"500ms"`, `"10s"`, `"10m"`, `"1h"`); `approval_timeout` also takes `"never"`.
+- **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Tables: `[projects]`, `[daemon]`,
+  `[logging]`, `[approvals]`, `[pi]`, `[workspace]` (what the daemon decides about a session's view), `[integrations]`
+  (above, with Tailscale's tailnet settings), `[mcp_server]`, and `[development]` (switches for a development install in
+  [development.md](development.md), which the pi package reads through `piton config resolve --global` on whichever
+  machine pi runs). Durations are strings: a whole number and
+  one unit (`"500ms"`, `"10s"`, `"10m"`, `"1h"`); `approvals.timeout` also takes `"never"`.
 - **`config.client.toml`, global only:** the apps' preferences, grouped (`[appearance]`: the theme, light or dark,
   palettes, and token overrides, fonts included; `[[keyboard.shortcuts]]`, the keymap's blocks). Theme files are in
   `themes/` beside it. Each is one value for every device or a table of device sections (`default`, `mac`,
@@ -2822,7 +2831,7 @@ file or placement rules involved.
   running. The daemon passes the binary's path in `PITON_BIN` after the mise environment; the pi package caches the
   result and calls again only when a watched file changed. The result is per part: one per table of `config.toml`,
   named as the table, plus MCP, the global tier's MCP alone, policies, and rule and skill folders. Each is its value or
-  its error, so a broken table fails only the tools that read it. `--global` returns the host file's `[debugging]`.
+  its error, so a broken table fails only the tools that read it. `--global` returns the host file's `[development]`.
 - **Code layout.** `cli/src/config/` is the only code that reads or writes these files. Its `mod.rs` is the API;
   the four layers are private:
   - `model/`: what configuration is, with no I/O: paths and scopes, levels and chains, one file per project table
@@ -2854,11 +2863,11 @@ file or placement rules involved.
   whether it applies live or after a restart, and whether the apps may change it. `settings.set {scope, key, value,
   local?, section?}` writes it (`section` for a client setting). The daemon edits with `toml_edit`, keeping
   comments and order, writes through a dotfiles symlink, and rereads before writing so a hand edit isn't lost. The
-  apps edit the host file's keys (`socket` shown read-only), the client file, and the global `[chats]`, `[sandbox]`, and
-  `[workers]`; `[debugging] session_analysis`, `[tools.permissions]`, `[workflows.branches]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
+  apps edit the host file's keys (`development.socket` shown read-only), the client file, and the global `[chats]`, `[sandbox]`, and
+  `[workers]`; `[development] session_analysis`, `[tools.permissions]`, `[workflows.branches]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
   in the file. The apps never write repository or parent-folder files. A change is checked against the schema before
-  it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `log`,
-  `[env]`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good
+  it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `logging.file`,
+  `daemon.login_shell`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good
   values and `settings_error` says why.
 
 #### State database
@@ -3062,7 +3071,7 @@ denies:
    whoever clones it.
 7. **The daemon:** its state folder (the socket's folder: `~/.local/state/piton/`) is closed (read, write, connect)
    except `logs/` for reading and `agent.sock` for connecting; the control socket (`piton.sock`) is denied to connect
-   wherever it is. Only a debug build moves the socket, and the state folder with it (`socket`, `--socket`,
+   wherever it is. Only a debug build moves the socket, and the state folder with it (`development.socket`, `--socket`,
    `PITON_SOCKET`, for tests): a moved socket closes its whole folder, so a release build ignores the key (the daemon
    log and `piton config check` say so) and refuses the flag.
    Without it, a socket entry covering the folder (yolo's `/`) would let a sandboxed agent connect to it and act as
@@ -3123,7 +3132,7 @@ writable from the sandbox, which runs the real `ssh` with `ProxyCommand=piton ga
   destination joining it. Answers: allow for
   the session; allow and save (`"host:port" = "allow"`, `grant::Lift::Network`), which also joins every live
   sandbox's policy so it applies at once (Seatbelt doesn't change, so no restart); not now. No answer saves a denial,
-  as in Codex. No answer in `approval_timeout`, or no client, refuses it with `403`.
+  as in Codex. No answer in `approvals.timeout`, or no client, refuses it with `403`.
 - **pi's trusted hosts** (`pi/catalog.rs`): the hosts of every provider built into the installed pi and the sign-in hosts
   in its OAuth code, read by running `builtin.mjs` with Node against pi's package folder (found from its launcher,
   npm's link or aube's shim), once per package folder; `baseUrl`s in the agent directory's `models.json`; and
@@ -3199,7 +3208,7 @@ Changes are gated where they're written:
    as a `write` request ("The channel to the daemon"); the daemon checks the path, shows the confirmation with the diff in the apps
    and in pi.nvim (as an extension dialog it inserts), and writes only on approval. The agent can request but never
    approve: answers come only from clients. A request waits its turn in the session's questions ("Questions" under
-   "The channel to the daemon"); it ends when the agent stops waiting, its run ends, or `approval_timeout` passes.
+   "The channel to the daemon"); it ends when the agent stops waiting, its run ends, or `approvals.timeout` passes.
    Every protected write asks, and its diff is against the file as it is when the question shows. The dialog carries the file's current content, so the
    apps show a diff without reading the file. Its `prompt` says what the file controls, since the diff is the user's
    only check: "can loosen the sandbox" (the global `config.toml`, any `config.local.toml`), "runs code in every
@@ -3393,7 +3402,7 @@ with one path to show, answer, show again, settle, and expire; nothing is refuse
 
 - **Per kind**, a question supplies only its dialog, how its answer is read, its timeout, what it does when it ends
   unanswered, and whether its asker stopped waiting (its connection closed). Approvals (writes, block questions,
-  network questions, worker questions, lifts) end after `approval_timeout`, counted from when they're first shown and
+  network questions, worker questions, lifts) end after `approvals.timeout`, counted from when they're first shown and
   kept when they show again (a next stage, "Choose an answer below"); the action doesn't happen and the asker is told.
   Process questions are notices: nothing waits on them, so they never time out.
 - **pi's dialogs take the slot too.** A question waits while a dialog of pi's own is pending (a file review, an
@@ -3451,7 +3460,7 @@ widened with Seatbelt extension tokens, so a block in pi's own process needs no 
 - **`lift {targets, reason}`**: code in pi's process asks to widen its sandbox for one action (`__lib/lift.ts`,
   `lift(targets, reason, action)`). The user answers once, for this session, or deny; the client consumes the tokens,
   runs the action, and releases them in `finally`. A floor target is `not_granted` without asking; otherwise the
-  question waits its turn ("Questions" above), and no answer in `approval_timeout`, or the run ending, is
+  question waits its turn ("Questions" above), and no answer in `approvals.timeout`, or the run ending, is
   `not_granted` too. Off macOS, `unsupported`; outside a session, the action runs directly.
 - **`lifts`**: the permissions extension holds this stream open from `session_start`. The daemon sends
   `{type: "grant", id, token, lift, for_child}` and `{type: "revoke", id}`; pi answers each grant with `consumed` or
@@ -3630,7 +3639,7 @@ question per connection, by the protocol its hello chose, so the view protocol i
 - Both map to the same typed answer, and answering either closes both. This is the first Piton question; protected
   writes and process questions are still pi dialogs (#338 generalizes it).
 
-Only a client answers. It waits its turn in the session's questions ("Questions" above); no answer within `approval_timeout` (host
+Only a client answers. It waits its turn in the session's questions ("Questions" above); no answer within `approvals.timeout` (host
 configuration, 10 minutes by default, or `"never"`), a dismissal, or the run ending means it doesn't run, and the agent is told which. `open` and `osascript` are decided by their target first
 (`agent/open/`): `osascript` is refused; `open` of an `https://` link says it opens in the browser; another URL
 scheme names the app Launch Services hands it to (`LSCopyDefaultApplicationURLForURL`, asked by the daemon) and is

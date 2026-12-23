@@ -104,7 +104,7 @@ const tests = {
         assert.match(refused.reason, /\[mcp\] writes/);
         assert.equal(readFileSync(file, "utf8"), before);
 
-        writeFileSync(join(configHome(ctx.dir), "config.host.toml"), '[mcp]\nwrites = "allow"\n');
+        writeFileSync(join(configHome(ctx.dir), "config.host.toml"), '[mcp_server]\nallow_configuration_changes = true\n');
         const applied = await s.call("set", { changes: { "chats.project.stamps": false }, level: "repository" });
         assert.equal(applied.outcome, "applied", JSON.stringify(applied));
         assert.match(readFileSync(file, "utf8"), /^# mine\n[\s\S]*stamps = false/);

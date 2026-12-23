@@ -382,7 +382,7 @@ impl Daemon {
         lock(&self.sessions).len()
     }
 
-    /// Whether keep-awake is enabled: `keep_awake` in the host file, on by default.
+    /// Whether keep-awake is enabled: `daemon.keep_awake` in the host file, on by default.
     pub fn keep_awake(&self) -> bool {
         self.config().keep_awake
     }

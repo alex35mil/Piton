@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Every session grouped by project (its workers under it), in an order that never follows state (`Store.projects`), with
 /// a button to start one. Each project's header counts its sessions waiting on the user, per reason. Cards are normal or
-/// compact as `[layout] session_cards` says for this device. A project's stopped sessions fold
+/// compact as `[workspace.session_list] cards` says for this device. A project's stopped sessions fold
 /// under one row; its history (every stopped conversation, pi's own files included) is in the project's menu.
 struct SessionListView: View {
     @Bindable var store: Store

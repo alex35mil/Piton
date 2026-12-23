@@ -57,7 +57,7 @@ impl VerbPair {
     }
 }
 
-/// The pairs a run's verbs are picked from: `[verbs]` resolved.
+/// The pairs a run's verbs are picked from: `[workspace.runs.verbs]` resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verbs {
     pairs: Vec<VerbPair>,
@@ -70,9 +70,9 @@ impl Default for Verbs {
 }
 
 impl Verbs {
-    /// The user's `pairs` (`[active, done]`), added to the defaults when `use_defaults`, else on their own.
-    pub fn new(use_defaults: bool, pairs: &[[String; 2]]) -> Self {
-        let defaults = DEFAULT_PAIRS.iter().filter(|_| use_defaults).map(|(active, done)| {
+    /// The user's `custom` pairs (`[active, done]`), added to Piton's own when `built_in`, else on their own.
+    pub fn new(built_in: bool, custom: &[[String; 2]]) -> Self {
+        let defaults = DEFAULT_PAIRS.iter().filter(|_| built_in).map(|(active, done)| {
             let days = if (*active, *done) == FRIDAY_PAIR {
                 Days::Fridays
             } else {
@@ -80,7 +80,7 @@ impl Verbs {
             };
             VerbPair::new(active, done, days)
         });
-        let own = pairs
+        let own = custom
             .iter()
             .map(|[active, done]| VerbPair::new(active, done, Days::Any));
         Self {

@@ -35,17 +35,16 @@ function setup() {
     writeFileSync(whoisFile, OWN_PHONE);
     const log = join(dir, "piton.log");
     writeConfig(dir, {
-        daemon: {
-            socket: join(dir, "piton.sock"),
-            log,
+        host: {
+            projects: { folders: [root] },
+            development: { socket: join(dir, "piton.sock") },
+            logging: { file: log },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: {
                 mise: { enabled: false },
                 tailscale: { enabled: true, command: [fakeTailscale], port: 0, heartbeat: "300ms", retry: "200ms" },
             },
         },
-        host: { roots: [root] },
     });
     const stopped = join(dir, "tailscale-stopped");
     const env = testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", PITON_FAKE_WHOIS: whoisFile, PITON_FAKE_STOPPED: stopped, PITON_LOGS_DIR: join(dir, "logging") });

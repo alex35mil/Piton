@@ -35,7 +35,7 @@ public struct ConversationLayout: Equatable, Sendable {
     ///   - detailMinX: the detail's leading edge in the window (the sidebar's width while it's shown).
     ///   - detailWidth: the detail's width.
     ///   - windowWidth: the window's width.
-    ///   - maxWidth: the widest the column gets (`[layout] column_max_width`).
+    ///   - maxWidth: the widest the column gets (`[workspace.conversation] max_width`).
     public init(detailMinX: Double, detailWidth: Double, windowWidth: Double, maxWidth: Double, panel: PanelRequest) {
         let center = windowWidth / 2 - detailMinX
         // The column in `room` points from the detail's leading edge: its width, centered on the window as far as it

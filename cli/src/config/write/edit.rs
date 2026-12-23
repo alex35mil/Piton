@@ -117,7 +117,7 @@ pub struct Placements {
 }
 
 impl Placements {
-    /// The file that sets a dotted `key` (`stop.kill_after`), if either does; the local file wins.
+    /// The file that sets a dotted `key` (`pi.stop.kill_after`), if either does; the local file wins.
     pub fn of(&self, key: &str) -> Option<Sharing> {
         self.placement(&key.split('.').collect::<Vec<_>>())
     }
@@ -557,7 +557,7 @@ mod tests {
     use super::*;
     use crate::config::model::paths::Scope;
 
-    /// `config.host.toml` and its local file: top-level keys as well as tables.
+    /// A pair of files. The editor takes any TOML, so its samples have top-level keys too, which no schema has.
     fn host_pair(dir: &Path) -> FilePair {
         FilePair::of(dir, Scope::Host)
     }
@@ -646,27 +646,25 @@ mod tests {
         let files = host_pair(dir.path());
         std::fs::write(
             &files.shared,
-            "# my settings\n# where I work\nroots = [\"~/a\"]   # trailing\nkeep_awake = true\n\n[stop]\nkill_after = \"8s\"\n",
+            "# my settings\n# where I work\nitems = [\"~/a\"]   # trailing\nswitch = true\n\n[table]\nkey = \"8s\"\n",
         )
         .unwrap();
         files
-            .set(&["roots"], Some(strings(&["~/b"])), Placement::Current, &ok)
+            .set(&["items"], Some(strings(&["~/b"])), Placement::Current, &ok)
             .unwrap();
         files
-            .set(&["favorites"], Some(strings(&["~/c"])), Placement::Current, &ok)
+            .set(&["others"], Some(strings(&["~/c"])), Placement::Current, &ok)
             .unwrap();
         assert_eq!(
             std::fs::read_to_string(&files.shared).unwrap(),
-            "# my settings\n# where I work\nroots = [\"~/b\"]   # trailing\nkeep_awake = true\nfavorites = [\"~/c\"]\n\n[stop]\nkill_after = \"8s\"\n"
+            "# my settings\n# where I work\nitems = [\"~/b\"]   # trailing\nswitch = true\nothers = [\"~/c\"]\n\n[table]\nkey = \"8s\"\n"
         );
         // Back to the default: the key goes, the rest stays.
-        files.set(&["favorites"], None, Placement::Current, &ok).unwrap();
-        files
-            .set(&["stop", "kill_after"], None, Placement::Current, &ok)
-            .unwrap();
+        files.set(&["others"], None, Placement::Current, &ok).unwrap();
+        files.set(&["table", "key"], None, Placement::Current, &ok).unwrap();
         assert_eq!(
             std::fs::read_to_string(&files.shared).unwrap(),
-            "# my settings\n# where I work\nroots = [\"~/b\"]   # trailing\nkeep_awake = true\n"
+            "# my settings\n# where I work\nitems = [\"~/b\"]   # trailing\nswitch = true\n"
         );
     }
 
@@ -677,11 +675,11 @@ mod tests {
         let global = dir.path().join("global");
         std::fs::create_dir_all(&dotfiles).unwrap();
         std::fs::create_dir_all(&global).unwrap();
-        std::fs::write(dotfiles.join("config.host.toml"), "roots = []\n").unwrap();
+        std::fs::write(dotfiles.join("config.host.toml"), "items = []\n").unwrap();
         std::os::unix::fs::symlink(dotfiles.join("config.host.toml"), global.join("config.host.toml")).unwrap();
         let files = host_pair(&global);
         files
-            .set(&["roots"], Some(strings(&["~/p"])), Placement::Current, &ok)
+            .set(&["items"], Some(strings(&["~/p"])), Placement::Current, &ok)
             .unwrap();
         assert!(
             global
@@ -693,7 +691,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(dotfiles.join("config.host.toml")).unwrap(),
-            "roots = [\"~/p\"]\n"
+            "items = [\"~/p\"]\n"
         );
     }
 
@@ -701,28 +699,28 @@ mod tests {
     fn a_hand_edit_during_a_write_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let files = host_pair(dir.path());
-        std::fs::write(&files.shared, "roots = []\n").unwrap();
+        std::fs::write(&files.shared, "items = []\n").unwrap();
         let mut edited = false;
         let shared = files.shared.clone();
         let off = Item::Value(Value::from(false));
         write_key_with(
             &files.shared,
             &[Change {
-                key: &["keep_awake"],
+                key: &["switch"],
                 value: Some(&off),
             }],
             &|_, _| Ok(()),
             &mut || {
                 if !edited {
                     edited = true;
-                    std::fs::write(&shared, "roots = [\"~/hand\"]\n").unwrap();
+                    std::fs::write(&shared, "items = [\"~/hand\"]\n").unwrap();
                 }
             },
         )
         .unwrap();
         assert_eq!(
             std::fs::read_to_string(&files.shared).unwrap(),
-            "roots = [\"~/hand\"]\nkeep_awake = false\n"
+            "items = [\"~/hand\"]\nswitch = false\n"
         );
     }
 
@@ -730,17 +728,17 @@ mod tests {
     fn an_invalid_result_or_file_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let files = host_pair(dir.path());
-        std::fs::write(&files.shared, "roots = []\n").unwrap();
+        std::fs::write(&files.shared, "items = []\n").unwrap();
         let refuse = |_: &str, path: &Path, _: Sharing| Err(ConfigError::invalid(path, "no"));
         assert!(matches!(
             files.set(&["x"], Some(Item::Value(Value::from(1))), Placement::Current, &refuse),
             Err(EditError::Invalid(_))
         ));
-        assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "roots = []\n");
+        assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "items = []\n");
 
         std::fs::write(&files.shared, "[host\n").unwrap();
         assert!(matches!(
-            files.set(&["roots"], Some(strings(&[])), Placement::Current, &ok),
+            files.set(&["items"], Some(strings(&[])), Placement::Current, &ok),
             Err(EditError::Parse { .. })
         ));
         assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "[host\n");
@@ -827,21 +825,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let files = host_pair(dir.path());
         let text = |path: &Path| std::fs::read_to_string(path).unwrap();
-        std::fs::write(
-            &files.shared,
-            "stop = { terminate_after = \"5s\", kill_after = \"8s\" }\n",
-        )
-        .unwrap();
-        let key = ["stop", "kill_after"];
+        std::fs::write(&files.shared, "table = { other = \"5s\", key = \"8s\" }\n").unwrap();
+        let key = ["table", "key"];
         let value = || Some(Item::Value(Value::from("8s")));
         files.set(&key, value(), Placement::Move(Sharing::Local), &ok).unwrap();
-        assert_eq!(text(&files.shared), "stop = { terminate_after = \"5s\" }\n");
+        assert_eq!(text(&files.shared), "table = { other = \"5s\" }\n");
         assert_eq!(files.placement(&key).unwrap(), Some(Sharing::Local));
         files.set(&key, value(), Placement::Move(Sharing::Shared), &ok).unwrap();
-        assert_eq!(
-            text(&files.shared),
-            "stop = { terminate_after = \"5s\", kill_after = \"8s\" }\n"
-        );
+        assert_eq!(text(&files.shared), "table = { other = \"5s\", key = \"8s\" }\n");
         assert_eq!(text(local(&files)), "");
         assert_eq!(files.placement(&key).unwrap(), Some(Sharing::Shared));
     }
@@ -851,8 +842,8 @@ mod tests {
     fn a_failed_move_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let files = host_pair(dir.path());
-        std::fs::write(&files.shared, "keep_awake = true\n").unwrap();
-        std::fs::write(local(&files), "roots = [\"~/here\"]\n").unwrap();
+        std::fs::write(&files.shared, "switch = true\n").unwrap();
+        std::fs::write(local(&files), "items = [\"~/here\"]\n").unwrap();
         // Removing the key from the local file is refused (validation of the local file's new text).
         let local_path = local(&files).to_path_buf();
         let refuse_local = move |_: &str, path: &Path, _: Sharing| {
@@ -865,17 +856,17 @@ mod tests {
         assert!(
             files
                 .set(
-                    &["roots"],
+                    &["items"],
                     Some(strings(&["~/all"])),
                     Placement::Move(Sharing::Shared),
                     &refuse_local
                 )
                 .is_err()
         );
-        assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "keep_awake = true\n");
+        assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "switch = true\n");
         assert_eq!(
             std::fs::read_to_string(local(&files)).unwrap(),
-            "roots = [\"~/here\"]\n"
+            "items = [\"~/here\"]\n"
         );
     }
 
@@ -883,35 +874,35 @@ mod tests {
     fn local_moves_a_key_between_the_files() {
         let dir = tempfile::tempdir().unwrap();
         let files = host_pair(dir.path());
-        std::fs::write(&files.shared, "roots = [\"~/a\"]\nkeep_awake = true\n").unwrap();
-        let roots = ["roots"];
-        assert_eq!(files.placement(&roots).unwrap(), Some(Sharing::Shared));
+        std::fs::write(&files.shared, "items = [\"~/a\"]\nswitch = true\n").unwrap();
+        let items = ["items"];
+        assert_eq!(files.placement(&items).unwrap(), Some(Sharing::Shared));
 
         files
-            .set(&roots, Some(strings(&["~/here"])), Placement::Move(Sharing::Local), &ok)
+            .set(&items, Some(strings(&["~/here"])), Placement::Move(Sharing::Local), &ok)
             .unwrap();
         assert_eq!(
             std::fs::read_to_string(local(&files)).unwrap(),
-            "roots = [\"~/here\"]\n"
+            "items = [\"~/here\"]\n"
         );
-        assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "keep_awake = true\n");
-        assert_eq!(files.placement(&roots).unwrap(), Some(Sharing::Local));
+        assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "switch = true\n");
+        assert_eq!(files.placement(&items).unwrap(), Some(Sharing::Local));
         // A later write without a placement stays where the key is.
         files
-            .set(&roots, Some(strings(&["~/there"])), Placement::Current, &ok)
+            .set(&items, Some(strings(&["~/there"])), Placement::Current, &ok)
             .unwrap();
         assert_eq!(
             std::fs::read_to_string(local(&files)).unwrap(),
-            "roots = [\"~/there\"]\n"
+            "items = [\"~/there\"]\n"
         );
 
         files
-            .set(&roots, Some(strings(&["~/all"])), Placement::Move(Sharing::Shared), &ok)
+            .set(&items, Some(strings(&["~/all"])), Placement::Move(Sharing::Shared), &ok)
             .unwrap();
         assert_eq!(std::fs::read_to_string(local(&files)).unwrap(), "");
         assert_eq!(
             std::fs::read_to_string(&files.shared).unwrap(),
-            "keep_awake = true\nroots = [\"~/all\"]\n"
+            "switch = true\nitems = [\"~/all\"]\n"
         );
     }
 }

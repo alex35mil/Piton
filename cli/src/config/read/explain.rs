@@ -432,7 +432,7 @@ mod tests {
         }
         let host = explain(
             Family::Host,
-            &KeyPath::parse("keep_awake").unwrap(),
+            &KeyPath::parse("daemon.keep_awake").unwrap(),
             &tree.paths,
             &chain,
             &resolved,

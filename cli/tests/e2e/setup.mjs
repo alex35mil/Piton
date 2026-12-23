@@ -53,8 +53,8 @@ const tests = {
 
     "a configuration the daemon would refuse is a step's problem, not a failed command"() {
         for (const [file, text, expected] of [
-            ["config.host.toml", "roots = [\n", /config\.host\.toml/],
-            ["config.host.toml", "roots = 1\n", /roots/],
+            ["config.host.toml", "[projects]\nfolders = [\n", /config\.host\.toml/],
+            ["config.host.toml", "[projects]\nfolders = 1\n", /folders/],
             ["config.client.toml", "[appearance]\ntext_font = { ipda = \"x\" }\n", /client/],
             ["config.toml", "[workflows.tracker]\nprovider = \"github\"\n", /project/],
         ]) {

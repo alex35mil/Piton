@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// What's around a session, in widgets: its work item and pull requests, what its checkout changes, how full its
-/// context is, its account's limits, and where it runs. The widgets and their order are `[session] widgets` for this
+/// context is, its account's limits, and where it runs. The widgets and their order are `[workspace.widgets] shown` for this
 /// device, each Default or Extended as its entry says; a widget's header button switches it in this session alone,
 /// until the app quits, without touching the setting. A widget with nothing to show (no item, no changes, no stats, no
 /// limits) is left out. Starts at the very top of the side panel's column, where the conversation's visible area starts

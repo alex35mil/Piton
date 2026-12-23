@@ -9,7 +9,7 @@ public enum Endpoint: Sendable, Hashable, Codable {
     /// The tailnet WebSocket (`ws://<mac>:7357`), for the phone and other devices.
     case remote(url: URL)
 
-    /// The daemon's socket. Fixed: the daemon's `socket` setting is an override for tests and development, and a daemon
+    /// The daemon's socket. Fixed: the daemon's `development.socket` setting is an override for tests and development, and a daemon
     /// using another socket runs without the Mac app (docs/daemon.md).
     public static var defaultLocal: Endpoint {
         .local(socket: NSHomeDirectory() + "/.local/state/piton/piton.sock")
@@ -896,9 +896,9 @@ public final class Store {
         try await require().decide(session, question: question, decision)
     }
 
-    /// Turns keep-awake on or off: `keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
+    /// Turns keep-awake on or off: `daemon.keep_awake` in the host's `config.host.toml`, in whichever file of the pair sets it.
     public func setKeepAwake(_ on: Bool) async -> Bool {
-        await setSetting(.host, "keep_awake", to: .bool(on), target: .file(local: nil))
+        await setSetting(.host, "daemon.keep_awake", to: .bool(on), target: .file(local: nil))
     }
 
     /// Changes `setting` where its value comes from now (`Setting.changeTarget`), whatever its scope; whether the host
@@ -1385,7 +1385,7 @@ public final class Store {
         try await read { try await $0.projects() }
     }
 
-    /// Adds `project` to the host's favorites (`favorites` in its host file) or removes it; the projects after.
+    /// Adds `project` to the host's favorites (`projects.favorites` in its host file) or removes it; the projects after.
     public func setFavorite(_ project: String, _ favorite: Bool) async throws -> Projects {
         try await require().setFavorite(project, favorite)
     }

@@ -50,15 +50,13 @@ function setup() {
     mkdirSync(join(dir, "state"));
     const socket = join(dir, "state/piton.sock");
     writeConfig(dir, {
-        daemon: {
-            socket,
-            log: join(dir, "piton.log"),
+        host: {
+            projects: { folders: [projects] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
             pi: { args: ["-e", ext, "-e", queueExt, "--model", "faux/faux-1"] },
-            env: { login_shell: false },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
-            stop: { terminate_after: "3s", kill_after: "1s" },
         },
-        host: { roots: [projects] },
         // A parent's chat runs in the project's default runtime: the host here.
         project: { sessions: { defaults: { runtime: "host" } } },
     });

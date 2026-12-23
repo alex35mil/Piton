@@ -258,7 +258,7 @@ enum ConfigAction {
         /// host or sandbox (default: the session's inside one, else host).
         #[usage(long)]
         runtime: Option<String>,
-        /// Only the global tier's settings for the pi package that never depend on a project (`[debugging]` from
+        /// Only the global tier's settings for the pi package that never depend on a project (`[development]` from
         /// `config.host.toml`).
         #[usage(long)]
         global: bool,

@@ -2,7 +2,7 @@
 //! iPhone, iPad). Settings are grouped (`[appearance]`), and each takes one value for every device or a table of
 //! device sections (`code_font = { default = "Iosevka", ipad = "Berkeley Mono" }`); the most specific section that
 //! matches a device wins. A device keeps a value of its own in its app, never in a file. `[keyboard]` is in
-//! [`super::keyboard`]; `[layout]` and `[session]` are here.
+//! [`super::keyboard`]; `[workspace]` is here.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -258,27 +258,80 @@ pub struct ClientFile {
     /// Key bindings for the apps' actions.
     #[serde(default)]
     pub keyboard: super::keyboard::KeyboardGroup,
-    /// How the apps arrange a session's window.
+    /// The session list, the conversation, and the session's widgets.
     #[serde(default)]
-    pub layout: LayoutGroup,
-    /// The session's view.
-    #[serde(default)]
-    pub session: SessionGroup,
+    pub workspace: WorkspaceGroup,
 }
 
-/// `[session]`: the session's view. Its widgets are one list, in display order; each entry is a widget's name, or a
-/// table with its `name` and options. A device's list says everything about that device:
+/// `[workspace]`: what the apps' window shows. The host file's `[workspace]` has what the daemon decides, the same on
+/// every device:
 ///
 /// ```toml
-/// [session]
-/// widgets = [{ name = "work", extended = true }, "diff", "limits"]   # unset: all five, none extended
+/// [workspace.session_list]
+/// cards = "compact"               # normal, compact; unset: normal
+/// [workspace.conversation]
+/// max_width = 860                 # points; unset: the apps' default
+/// [workspace.widgets]
+/// shown = [{ name = "work", extended = true }, "diff", "limits"]   # unset: all five, none extended
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SessionGroup {
-    /// The session's widgets, in display order. Unset: all five, none extended.
+pub struct WorkspaceGroup {
+    /// The session list.
+    #[serde(default, skip_serializing_if = "SessionListGroup::is_empty")]
+    pub session_list: SessionListGroup,
+    /// The conversation.
+    #[serde(default, skip_serializing_if = "ConversationGroup::is_empty")]
+    pub conversation: ConversationGroup,
+    /// The session's widgets.
+    #[serde(default, skip_serializing_if = "WidgetsGroup::is_empty")]
+    pub widgets: WidgetsGroup,
+}
+
+/// `[workspace.session_list]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionListGroup {
+    /// How much each session card in the session list shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub widgets: Option<PerDevice<SessionWidgets>>,
+    pub cards: Option<PerDevice<SessionCards>>,
+}
+
+impl SessionListGroup {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[workspace.conversation]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationGroup {
+    /// The widest the conversation column (the conversation and the prompt box) gets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<PerDevice<ColumnWidth>>,
+}
+
+impl ConversationGroup {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[workspace.widgets]`: the session's widgets, one list in display order; each entry is a widget's name, or a table
+/// with its `name` and options. A device's list says everything about that device.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetsGroup {
+    /// The widgets a session shows, in display order. Unset: all five, none extended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<PerDevice<SessionWidgets>>,
+}
+
+impl WidgetsGroup {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A device's widgets, in display order, each at most once.
@@ -493,24 +546,6 @@ impl Serialize for SessionWidget {
     }
 }
 
-/// `[layout]`: how the apps arrange a session's window:
-///
-/// ```toml
-/// [layout]
-/// column_max_width = 860          # points; unset: 860
-/// session_cards = "compact"       # normal, compact; unset: normal
-/// ```
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LayoutGroup {
-    /// The widest the conversation column (the conversation and the prompt box) gets.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub column_max_width: Option<PerDevice<ColumnWidth>>,
-    /// How much each session card in the session list shows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_cards: Option<PerDevice<SessionCards>>,
-}
-
 /// How the session list draws a session: its full card, or one line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -554,7 +589,7 @@ impl TryFrom<u32> for ColumnWidth {
         match Self::RANGE.contains(&points) {
             true => Ok(Self(points)),
             false => Err(format!(
-                "column_max_width must be {} to {} points, not {points}",
+                "max_width must be {} to {} points, not {points}",
                 Self::RANGE.start(),
                 Self::RANGE.end()
             )),
@@ -891,7 +926,8 @@ mod tests {
     #[test]
     fn column_width_is_checked() {
         let width = |text: &str| {
-            parse(&format!("[layout]\ncolumn_max_width = {text}\n")).map(|file| file.layout.column_max_width.unwrap())
+            parse(&format!("[workspace.conversation]\nmax_width = {text}\n"))
+                .map(|file| file.workspace.conversation.max_width.unwrap())
         };
         assert_eq!(
             width("860").unwrap().resolve(Device::Mac).map(|(w, _)| w.points()),
@@ -905,13 +941,14 @@ mod tests {
         }
         let err = width("100").unwrap_err().to_string();
         assert!(err.contains("480 to 2400"), "{err}");
-        assert!(parse("[layout]\nsidebar = 1\n").is_err());
+        assert!(parse("[workspace]\nsidebar = 1\n").is_err());
     }
 
     #[test]
     fn session_cards_take_a_density_per_device() {
         let cards = |text: &str| {
-            parse(&format!("[layout]\nsession_cards = {text}\n")).map(|file| file.layout.session_cards.unwrap())
+            parse(&format!("[workspace.session_list]\ncards = {text}\n"))
+                .map(|file| file.workspace.session_list.cards.unwrap())
         };
         let sections = cards("{ default = \"normal\", iphone = \"compact\" }").unwrap();
         assert_eq!(
@@ -943,8 +980,7 @@ mod tests {
                     "tokens": {"font.mono.family": "Iosevka"},
                 },
                 "keyboard": {},
-                "layout": {},
-                "session": {},
+                "workspace": {},
             })
         );
         // Read back from JSON, as the apps' writes are.
@@ -953,7 +989,7 @@ mod tests {
     }
 
     fn widgets(text: &str) -> Result<PerDevice<SessionWidgets>, toml::de::Error> {
-        parse(&format!("[session]\nwidgets = {text}\n")).map(|file| file.session.widgets.unwrap())
+        parse(&format!("[workspace.widgets]\nshown = {text}\n")).map(|file| file.workspace.widgets.shown.unwrap())
     }
 
     fn on(value: &PerDevice<SessionWidgets>, device: Device) -> Vec<SessionWidget> {
@@ -1063,7 +1099,7 @@ mod tests {
             assert_eq!(extended.is_ok(), widget.extends, "{name}");
         }
         for cards in SessionCards::CHOICES {
-            let file = parse(&format!("[layout]\nsession_cards = \"{}\"\n", cards.name));
+            let file = parse(&format!("[workspace.session_list]\ncards = \"{}\"\n", cards.name));
             assert!(file.is_ok(), "{}", cards.name);
         }
     }

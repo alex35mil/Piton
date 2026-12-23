@@ -392,17 +392,17 @@ impl Place {
 
 #[derive(Debug)]
 pub struct CatalogEntry {
-    /// The key as written in its file (`stop.kill_after` is `[stop] kill_after`).
+    /// The key as written in its file (`pi.stop.kill_after` is `[pi.stop] kill_after`).
     pub key: &'static str,
     /// The file family it lives in.
     pub scope: Scope,
     pub value_type: ValueType,
     pub applies: Applies,
-    /// `socket` is a test and development override the apps don't change.
+    /// `development.socket` is a test and development override the apps don't change.
     pub editable: bool,
     /// Where Settings shows it.
     pub place: Place,
-    /// Its name in Settings, in words: "Keep Mac Awake", not `keep_awake`.
+    /// Its name in Settings, in words: "Keep Mac Awake", not `daemon.keep_awake`.
     pub title: &'static str,
     /// One line under the title, when the title alone doesn't say what it does.
     pub description: Option<&'static str>,
@@ -613,9 +613,14 @@ use Section::{Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Se
 /// first appears, then as listed.
 pub static CATALOG: &[CatalogEntry] = &[
     // General
-    host("keep_awake", at(General, "Power"), "Keep Mac Awake", Bool, Live, |c| {
-        json!(c.keep_awake)
-    })
+    host(
+        "daemon.keep_awake",
+        at(General, "Power"),
+        "Keep Mac Awake",
+        Bool,
+        Live,
+        |c| json!(c.keep_awake),
+    )
     .described("Hold the Mac awake while sessions are live, so the phone can reach them"),
     // Connection
     // Unset: what the daemon does without a file's say, used when installed (`integration_defaults`).
@@ -743,7 +748,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The widest the conversation and prompt box get"),
     host(
-        "verbs.use_defaults",
+        "workspace.runs.verbs.built_in",
         at(Workspace, "Run Verbs"),
         "Built-In Verbs",
         Bool,
@@ -752,7 +757,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Pick from Piton's own verbs too; off, only from yours"),
     host(
-        "verbs.pairs",
+        "workspace.runs.verbs.custom",
         at(Workspace, "Run Verbs").advanced(),
         "Custom Verbs",
         ValueType::TextPairs {
@@ -775,25 +780,25 @@ pub static CATALOG: &[CatalogEntry] = &[
     // The widgets' bars, in percent, each bar a subsection of its own; the file's check keeps each in 1...100 and
     // warning below danger.
     host(
-        "zones.window.warning",
+        "workspace.widgets.context.zones.warning",
         at(Workspace, "Context Zones"),
         "Warning",
         PERCENT,
         Live,
-        |c| json!(c.zones.window.warning),
+        |c| json!(c.zones.context.warning),
     )
     .described("The Context widget's bar turns yellow from this percent"),
     host(
-        "zones.window.danger",
+        "workspace.widgets.context.zones.danger",
         at(Workspace, "Context Zones"),
         "Danger",
         PERCENT,
         Live,
-        |c| json!(c.zones.window.danger),
+        |c| json!(c.zones.context.danger),
     )
     .described("The Context widget's bar turns red from this percent"),
     host(
-        "zones.limits.warning",
+        "workspace.widgets.limits.zones.warning",
         at(Workspace, "Limits Zones"),
         "Warning",
         PERCENT,
@@ -802,7 +807,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The 5-hour and weekly limits bars turn yellow from this percent"),
     host(
-        "zones.limits.danger",
+        "workspace.widgets.limits.zones.danger",
         at(Workspace, "Limits Zones"),
         "Danger",
         PERCENT,
@@ -863,10 +868,17 @@ pub static CATALOG: &[CatalogEntry] = &[
         waits,
     )
     .described("Merge, Done, and cleanup"),
-    host("roots", at(Sessions, "Projects"), "Folders", FOLDER_LIST, Live, empty)
-        .described("Where the apps browse and start sessions"),
     host(
-        "favorites",
+        "projects.folders",
+        at(Sessions, "Projects"),
+        "Folders",
+        FOLDER_LIST,
+        Live,
+        empty,
+    )
+    .described("Where the apps browse and start sessions"),
+    host(
+        "projects.favorites",
         at(Sessions, "Projects"),
         "Favorites",
         FOLDER_LIST,
@@ -875,7 +887,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Projects the new-session picker offers first"),
     host(
-        "approval_timeout",
+        "approvals.timeout",
         at(Sessions, "Approvals"),
         "Wait for Answer",
         ValueType::Duration { never: true },
@@ -1213,7 +1225,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     })
     .described("Added after --mode rpc"),
     host(
-        "env.login_shell",
+        "daemon.login_shell",
         at(Pi, "Environment"),
         "Login Shell",
         Bool,
@@ -1222,7 +1234,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Sessions start with your login shell's environment ($SHELL -l)"),
     host(
-        "stop.terminate_after",
+        "pi.stop.terminate_after",
         at(Pi, "Stopping"),
         "Terminate After",
         DURATION,
@@ -1231,7 +1243,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Time for Pi to finish once its input closes, before SIGTERM"),
     host(
-        "stop.kill_after",
+        "pi.stop.kill_after",
         at(Pi, "Stopping"),
         "Kill After",
         DURATION,
@@ -1280,19 +1292,19 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described(INTEGRATION_COMMAND),
     // Live: `piton mcp` reads the file on each write.
     host(
-        "mcp.writes",
+        "mcp_server.allow_configuration_changes",
         at(Integrations, "MCP Server"),
         "Configuration Changes",
-        ValueType::Choice {
-            options: &crate::config::McpWrites::CHOICES,
-        },
+        Bool,
         Live,
-        |_| json!(crate::config::McpWrites::default()),
+        |_| json!(false),
     )
-    .described("What Piton's MCP server may do outside a session, such as in an editor"),
+    .described(
+        "Let Piton's MCP server change settings outside a session, such as from an editor; never what agents may do",
+    ),
     // Logging
     host(
-        "debugging.log_level",
+        "logging.default_level",
         at(Logging, "Host"),
         "Default Level",
         ValueType::Choice {
@@ -1303,7 +1315,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The level after a temporary one expires or the daemon restarts"),
     host(
-        "log",
+        "logging.file",
         at(Logging, "Host").advanced(),
         "Daemon Log",
         Text,
@@ -1313,9 +1325,14 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Five files at most, 2 MiB each"),
     CatalogEntry {
         editable: false,
-        ..host("socket", at(Logging, "Host").advanced(), "Socket", Text, Restart, |c| {
-            json!(c.socket)
-        })
+        ..host(
+            "development.socket",
+            at(Logging, "Host").advanced(),
+            "Socket",
+            Text,
+            Restart,
+            |c| json!(c.socket),
+        )
         .described("Used by debug builds only")
     },
 ];
@@ -1337,11 +1354,11 @@ pub const CORNER_CHAMFER_M: &str = "appearance.tokens.\"corner.chamfer.m\"";
 pub const CORNER_CHAMFER_L: &str = "appearance.tokens.\"corner.chamfer.l\"";
 
 /// The conversation column's maximum width.
-pub const COLUMN_MAX_WIDTH: &str = "layout.column_max_width";
+pub const COLUMN_MAX_WIDTH: &str = "workspace.conversation.max_width";
 /// The session list's card density.
-pub const SESSION_CARDS: &str = "layout.session_cards";
+pub const SESSION_CARDS: &str = "workspace.session_list.cards";
 /// The session's widgets, in order, with their options.
-pub const SESSION_WIDGETS: &str = "session.widgets";
+pub const SESSION_WIDGETS: &str = "workspace.widgets.shown";
 
 /// What an integration's `command` is.
 const INTEGRATION_COMMAND: &str = "The program and its first arguments, found through your login shell's PATH";
@@ -1479,7 +1496,7 @@ pub struct Snapshot {
     sorted: BTreeMap<Id, Vec<usize>>,
     /// Restart-only values the daemon started with.
     started: BTreeMap<Id, Value>,
-    /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key; a `socket` a release build
+    /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key; a `development.socket` a release build
     /// ignores.
     warnings: BTreeMap<Id, String>,
     /// The client file's keymap blocks at the last good read.
@@ -1531,14 +1548,14 @@ impl Snapshot {
     pub fn reload(&mut self, paths: &Paths) {
         let GlobalConfig { host, client, project } = crate::config::global(paths);
         let defaults = DaemonConfig::defaults(paths.clone());
-        // A release build ignores the host file's `socket`: the row keeps the file's value and says so.
+        // A release build ignores the host file's `development.socket`: the row keeps the file's value and says so.
         let socket_note = host
             .as_ref()
             .ok()
             .and_then(|host| DaemonConfig::new(host, paths.clone()).ignored_socket_note());
         match socket_note {
-            Some(note) => self.warnings.insert((Scope::Host, "socket"), note),
-            None => self.warnings.remove(&(Scope::Host, "socket")),
+            Some(note) => self.warnings.insert((Scope::Host, "development.socket"), note),
+            None => self.warnings.remove(&(Scope::Host, "development.socket")),
         };
         let mut errors = Vec::new();
         if let Ok(client) = &client {
@@ -2400,7 +2417,7 @@ mod tests {
                 );
                 continue;
             }
-            // `check_type` is what `validate` uses; calling it directly covers the non-editable `socket` too.
+            // `check_type` is what `validate` uses; calling it directly covers the non-editable `development.socket` too.
             let written = check_type(entry, &sample).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
             let target = match entry.scope {
                 Scope::Host | Scope::Project => Target::File(Placement::Current),
@@ -2609,7 +2626,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
-        std::fs::write(paths.global.join("config.host.toml"), "roots = [\"~/a\"]\n").unwrap();
+        std::fs::write(
+            paths.global.join("config.host.toml"),
+            "[projects]\nfolders = [\"~/a\"]\n",
+        )
+        .unwrap();
         let mut snapshot = Snapshot::new(&paths, &no_tools());
 
         assert!(matches!(
@@ -2617,28 +2638,28 @@ mod tests {
             Err(SetError::Unknown { .. })
         ));
         assert!(matches!(
-            validate(Scope::Client, "roots", &json!([]), file(None)),
+            validate(Scope::Client, "projects.folders", &json!([]), file(None)),
             Err(SetError::Unknown { .. })
         ));
         assert!(matches!(
-            validate(Scope::Host, "socket", &json!("/s"), file(None)),
+            validate(Scope::Host, "development.socket", &json!("/s"), file(None)),
             Err(SetError::NotEditable { .. })
         ));
         assert!(matches!(
-            validate(Scope::Host, "roots", &json!("~/a"), file(None)),
+            validate(Scope::Host, "projects.folders", &json!("~/a"), file(None)),
             Err(SetError::WrongType { .. })
         ));
         assert!(matches!(
-            validate(Scope::Host, "debugging.log_level", &json!("loud"), file(None)),
+            validate(Scope::Host, "logging.default_level", &json!("loud"), file(None)),
             Err(SetError::WrongType { .. })
         ));
         // Durations are text in their grammar; only the question's timeout may be `never`.
         for (key, value) in [
-            ("stop.kill_after", json!(10000)),
-            ("stop.kill_after", json!("10")),
-            ("stop.kill_after", json!("never")),
-            ("stop.kill_after", json!("0s")),
-            ("approval_timeout", json!("1m30s")),
+            ("pi.stop.kill_after", json!(10000)),
+            ("pi.stop.kill_after", json!("10")),
+            ("pi.stop.kill_after", json!("never")),
+            ("pi.stop.kill_after", json!("0s")),
+            ("approvals.timeout", json!("1m30s")),
         ] {
             assert!(
                 matches!(
@@ -2648,7 +2669,7 @@ mod tests {
                 "{key} = {value}"
             );
         }
-        assert!(validate(Scope::Host, "approval_timeout", &json!("never"), file(None)).is_ok());
+        assert!(validate(Scope::Host, "approvals.timeout", &json!("never"), file(None)).is_ok());
         // A client setting is set per device section: no Local, and a section is required; only it takes one.
         let font = "appearance.theme";
         assert!(matches!(
@@ -2662,7 +2683,7 @@ mod tests {
         assert!(matches!(
             validate(
                 Scope::Host,
-                "roots",
+                "projects.folders",
                 &json!([]),
                 section(DeviceSection::Mac, Device::Mac)
             ),
@@ -2671,7 +2692,7 @@ mod tests {
 
         write(
             &paths,
-            &validate(Scope::Host, "roots", &json!(["~/b"]), file(Some(true))).unwrap(),
+            &validate(Scope::Host, "projects.folders", &json!(["~/b"]), file(Some(true))).unwrap(),
         )
         .unwrap();
         write(
@@ -2681,19 +2702,19 @@ mod tests {
         .unwrap();
         write(
             &paths,
-            &validate(Scope::Host, "keep_awake", &json!(false), file(None)).unwrap(),
+            &validate(Scope::Host, "daemon.keep_awake", &json!(false), file(None)).unwrap(),
         )
         .unwrap();
         write(
             &paths,
-            &validate(Scope::Host, "approval_timeout", &json!("10m"), file(None)).unwrap(),
+            &validate(Scope::Host, "approvals.timeout", &json!("10m"), file(None)).unwrap(),
         )
         .unwrap();
         snapshot.reload(&paths);
         assert_eq!(snapshot.error, None);
 
         let list = snapshot.info(Device::Mac);
-        let roots = info(&list, Scope::Host, "roots");
+        let roots = info(&list, Scope::Host, "projects.folders");
         assert_eq!(roots.value, json!(["~/b"]));
         assert_eq!(placement(roots), Some(Sharing::Local));
         assert_eq!(
@@ -2711,20 +2732,20 @@ mod tests {
             info(&list, Scope::Host, "integrations.tailscale.retry").applies,
             AppliesInfo::Restart { pending: false }
         );
-        assert_eq!(info(&list, Scope::Host, "keep_awake").value, json!(false));
+        assert_eq!(info(&list, Scope::Host, "daemon.keep_awake").value, json!(false));
         assert_eq!(
             info(&list, Scope::Host, "integrations.tailscale.enabled").value,
             json!(null)
         );
-        assert_eq!(info(&list, Scope::Host, "approval_timeout").value, json!("10m"));
-        assert_eq!(info(&list, Scope::Host, "stop.kill_after").value, json!("3s"));
+        assert_eq!(info(&list, Scope::Host, "approvals.timeout").value, json!("10m"));
+        assert_eq!(info(&list, Scope::Host, "pi.stop.kill_after").value, json!("3s"));
 
         // A value the schema refuses never reaches the file.
         let before = std::fs::read_to_string(paths.global.join("config.host.toml")).unwrap();
         assert!(
             before.contains("port = 9000")
                 && before.contains("keep_awake = false")
-                && before.contains("approval_timeout = \"10m\""),
+                && before.contains("timeout = \"10m\""),
             "{before}"
         );
         // A port outside its range is refused before the file is touched.
@@ -2738,7 +2759,7 @@ mod tests {
         );
 
         // A broken hand edit keeps that file's last good values and says why; the other files still update.
-        std::fs::write(paths.global.join("config.host.local.toml"), "roots = [\n").unwrap();
+        std::fs::write(paths.global.join("config.host.local.toml"), "[projects]\nfolders = [\n").unwrap();
         std::fs::write(
             paths.global.join("config.client.toml"),
             "[appearance]\ntheme = \"neon\"\n",
@@ -2747,7 +2768,7 @@ mod tests {
         snapshot.reload(&paths);
         assert!(snapshot.error.is_some());
         let list = snapshot.info(Device::Mac);
-        assert_eq!(info(&list, Scope::Host, "roots").value, json!(["~/b"]));
+        assert_eq!(info(&list, Scope::Host, "projects.folders").value, json!(["~/b"]));
         assert_eq!(info(&list, Scope::Client, font).value, json!("neon"));
     }
 
@@ -3076,16 +3097,16 @@ mod tests {
         std::fs::create_dir_all(&paths.global).unwrap();
         std::fs::write(
             paths.global.join("config.host.toml"),
-            "favorites = [\"~/b/web\", \"~/Zoo\", \"/a/web\", \"~/z/api\"]\n[pi]\nargs = [\"-z\", \"-a\"]\n",
+            "[projects]\nfavorites = [\"~/b/web\", \"~/Zoo\", \"/a/web\", \"~/z/api\"]\n[pi]\nargs = [\"-z\", \"-a\"]\n",
         )
         .unwrap();
         let list = Snapshot::new(&paths, &no_tools()).info(Device::Mac);
-        let favorites = info(&list, Scope::Host, "favorites");
+        let favorites = info(&list, Scope::Host, "projects.favorites");
         assert_eq!(favorites.value, json!(["~/b/web", "~/Zoo", "/a/web", "~/z/api"]));
         let mut webs = [(dir.path().join("b/web"), 0), ("/a/web".into(), 2)];
         webs.sort();
         assert_eq!(favorites.sorted, Some(vec![3, webs[0].1, webs[1].1, 1]));
-        assert_eq!(info(&list, Scope::Host, "roots").sorted, Some(vec![]));
+        assert_eq!(info(&list, Scope::Host, "projects.folders").sorted, Some(vec![]));
         assert_eq!(info(&list, Scope::Host, "pi.args").sorted, None);
         assert_eq!(info(&list, Scope::Project, "workers.skip").sorted, None);
     }
@@ -3207,7 +3228,7 @@ mod tests {
         assert_eq!(Snapshot::new(&paths, &no_tools()).error, None);
     }
 
-    /// The column width is set per device under `[layout]`; a width outside its range never reaches the file.
+    /// The column width is set per device under `[workspace.conversation]`; a width outside its range never reaches the file.
     #[test]
     fn the_column_width_is_a_checked_client_setting() {
         let dir = tempfile::tempdir().unwrap();
@@ -3225,7 +3246,10 @@ mod tests {
         };
         set(json!(960)).unwrap();
         let text = std::fs::read_to_string(paths.global.join("config.client.toml")).unwrap();
-        assert!(text.contains("[layout]\ncolumn_max_width = { mac = 960 }"), "{text}");
+        assert!(
+            text.contains("[workspace.conversation]\nmax_width = { mac = 960 }"),
+            "{text}"
+        );
         let snapshot = Snapshot::new(&paths, &no_tools());
         assert_eq!(snapshot.error, None);
         let width = |device| {
@@ -3269,7 +3293,7 @@ mod tests {
         );
         std::fs::write(
             paths.global.join("config.client.toml"),
-            "[layout]\nsession_cards = { iphone = \"compact\" }\n",
+            "[workspace.session_list]\ncards = { iphone = \"compact\" }\n",
         )
         .unwrap();
         assert_eq!(seen(SESSION_CARDS), (json!("normal"), 1, None));
@@ -3282,13 +3306,16 @@ mod tests {
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
         let set = |value: Value, local: Option<bool>| {
-            write(&paths, &validate(Scope::Host, "verbs.pairs", &value, file(local))?)
+            write(
+                &paths,
+                &validate(Scope::Host, "workspace.runs.verbs.custom", &value, file(local))?,
+            )
         };
         let seen = || {
             let snapshot = Snapshot::new(&paths, &no_tools());
             assert_eq!(snapshot.error, None);
             let list = snapshot.info(Device::Mac);
-            let pairs = info(&list, Scope::Host, "verbs.pairs");
+            let pairs = info(&list, Scope::Host, "workspace.runs.verbs.custom");
             (pairs.value.clone(), placement(pairs))
         };
         assert_eq!(seen(), (json!([]), None));
@@ -3362,7 +3389,7 @@ mod tests {
         std::fs::create_dir_all(&paths.global).unwrap();
         let path = paths.global.join("config.client.toml");
         // As Piton lays out a list it writes: one entry per line.
-        let original = "# mine\n[session]\nwidgets = [\n    \"work\",\n    \"diff\",\n]\n";
+        let original = "# mine\n[workspace.widgets]\nshown = [\n    \"work\",\n    \"diff\",\n]\n";
         std::fs::write(&path, original).unwrap();
         let set = |value: Value, to: DeviceSection, device| {
             write(
@@ -3374,7 +3401,7 @@ mod tests {
         set(json!([{"name": "work", "extended": true}, "diff"]), every, Device::Mac).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("widgets = [\n    { name = \"work\", extended = true },\n    \"diff\",\n]"),
+            text.contains("shown = [\n    { name = \"work\", extended = true },\n    \"diff\",\n]"),
             "{text}"
         );
         // Every entry a table: still the setting's array, not `[[session.widgets]]` blocks.
@@ -3387,7 +3414,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.contains(
-                "widgets = [\n    { name = \"work\", extended = true },\n    { name = \"diff\", extended = true },\n]"
+                "shown = [\n    { name = \"work\", extended = true },\n    { name = \"diff\", extended = true },\n]"
             ),
             "{text}"
         );
@@ -3415,7 +3442,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.contains(
-                "widgets = { default = [\"work\", \"diff\"], iphone = [\"work\", \"limits\"], mac = [{ name = \"diff\", extended = true }] }"
+                "shown = { default = [\"work\", \"diff\"], iphone = [\"work\", \"limits\"], mac = [{ name = \"diff\", extended = true }] }"
             ),
             "{text}"
         );

@@ -137,7 +137,7 @@
             @Test func aNumberOfAHostSettingStaysInItsFile() async throws {
                 let (store, host) = try await connected()
                 defer { store.stop() }
-                let window = await show(store, .host, "zones.window.warning")
+                let window = await show(store, .host, "workspace.widgets.context.zones.warning")
                 let field = try #require(window.fields.first)
                 try await window.type("60", into: field)
                 try await window.submit(field)
@@ -245,7 +245,7 @@
             @Test func foldersHaveNoHandles() async throws {
                 let (store, host) = try await connected()
                 defer { store.stop() }
-                let window = await show(store, .host, "roots")
+                let window = await show(store, .host, "projects.folders")
                 #expect(await !window.has("Reorder ~/Projects"))
                 #expect(try await window.press("Remove ~/Projects"))
                 #expect(await host.changes.map { $0["value"] } == [.null])

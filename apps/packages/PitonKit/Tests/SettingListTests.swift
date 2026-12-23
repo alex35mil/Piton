@@ -6,7 +6,8 @@ import Testing
 private func list(_ items: [String], sorted: [Int]?) -> SettingList {
     SettingList(
         Setting(
-            key: "favorites", scope: .host, value: .array(items.map(JSON.string)), location: .file(placement: .shared),
+            key: "projects.favorites", scope: .host, value: .array(items.map(JSON.string)),
+            location: .file(placement: .shared),
             valueType: .textList, applies: .live, editable: true,
             place: SettingPlace(section: .sessions, subsection: "Projects", advanced: false), title: "Favorites",
             description: nil, warning: nil, sorted: sorted))

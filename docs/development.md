@@ -464,7 +464,7 @@ checkout's `pi/`, next to `cli/`). Then:
   workflow problems. It costs tokens; turn it off in the global `config.host.toml`:
 
   ```toml
-  [debugging]
+  [development]
   session_analysis = false
   ```
 

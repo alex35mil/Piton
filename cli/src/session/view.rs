@@ -601,7 +601,7 @@ pub struct View {
     /// A notice about how this pi started (secrets fnox couldn't read), not part of pi's conversation: it follows the
     /// conversation's items, and comes back after it whenever the list is rebuilt.
     startup_notice: Option<StartupNotice>,
-    /// The pairs runs' verbs are picked from (`[verbs]`).
+    /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     verbs: Verbs,
     run: Run,
     /// What this view saw of the current conversation that pi doesn't persist.
@@ -4346,13 +4346,13 @@ mod tests {
                             std::fs::create_dir_all(&paths.global).unwrap();
                             std::fs::write(
                                 paths.global.join("config.host.toml"),
-                                "[verbs]\npairs = [[\"Brewing coffee\", \"Brewed coffee\"], [\"Herding cats\", \"Herded cats\"]]\n\
-                                 [zones.window]\nwarning = 75\n",
+                                "[workspace.runs.verbs]\ncustom = [[\"Brewing coffee\", \"Brewed coffee\"], [\"Herding cats\", \"Herded cats\"]]\n\
+                                 [workspace.widgets.context.zones]\nwarning = 75\n",
                             )
                             .unwrap();
                             std::fs::write(
                                 paths.global.join("config.client.toml"),
-                                "[session]\nwidgets = [\"limits\", { name = \"work\", extended = true }, \"diff\"]\n",
+                                "[workspace.widgets]\nshown = [\"limits\", { name = \"work\", extended = true }, \"diff\"]\n",
                             )
                             .unwrap();
                             let off = || IntegrationState::Off(OffReason::Disabled);
@@ -4364,15 +4364,15 @@ mod tests {
                                 .collect::<Vec<_>>()
                         };
                         let mut settings = vec![
-                            setting(Scope::Host, "keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
+                            setting(Scope::Host, "daemon.keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
                             SettingInfo {
                                 sorted: Some(vec![0]),
-                                ..setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::ByName) }, AppliesInfo::Live, true)
+                                ..setting(Scope::Host, "projects.folders", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::ByName) }, AppliesInfo::Live, true)
                             },
                             setting(Scope::Host, "pi.args", json!(["-v", "x", "-v"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::AsListed) }, AppliesInfo::Live, true),
                             setting(
                                 Scope::Host,
-                                "debugging.log_level",
+                                "logging.default_level",
                                 json!("info"),
                                 None,
                                 ValueType::Choice {
@@ -4385,8 +4385,8 @@ mod tests {
                                 AppliesInfo::Live,
                                 true,
                             ),
-                            setting(Scope::Host, "approval_timeout", json!("never"), Some(Sharing::Shared), ValueType::Duration { never: true }, AppliesInfo::Live, true),
-                            setting(Scope::Host, "stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live, true),
+                            setting(Scope::Host, "approvals.timeout", json!("never"), Some(Sharing::Shared), ValueType::Duration { never: true }, AppliesInfo::Live, true),
+                            setting(Scope::Host, "pi.stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live, true),
                             setting(
                                 Scope::Project,
                                 "chats.app.token_budget",
@@ -4406,7 +4406,7 @@ mod tests {
                             ),
                             setting(
                                 Scope::Host,
-                                "socket",
+                                "development.socket",
                                 json!("/Users/me/.local/state/piton/piton.sock"),
                                 None,
                                 ValueType::Text,

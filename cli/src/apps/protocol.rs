@@ -50,7 +50,7 @@ pub enum ViewRequest {
     /// sequence to an action, to `false`, or removes it (`null`). Replies with the new daemon state.
     #[serde(rename = "keyboard.edit")]
     KeyboardEdit { edits: Vec<KeyboardBlockEditWire> },
-    /// Switch host logging until the policy expires or the daemon restarts (`[debugging] log_level` in `config.host.toml`
+    /// Switch host logging until the policy expires or the daemon restarts (`[logging] default_level` in `config.host.toml`
     /// is the default).
     #[serde(rename = "daemon.logging")]
     DaemonLogging { policy: crate::logging::Policy },
@@ -506,7 +506,7 @@ pub struct DaemonState {
     pub version: String,
     /// This host's identity, stable across restarts and kept by `piton state export|import`.
     pub host_id: String,
-    /// Keep-awake is enabled (`keep_awake` in the host file): the Mac is held awake while sessions are live.
+    /// Keep-awake is enabled (`daemon.keep_awake` in the host file): the Mac is held awake while sessions are live.
     pub keep_awake: bool,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,
