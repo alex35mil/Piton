@@ -170,7 +170,7 @@
         "title": "Folders"
       },
       {
-        "key": "chats.app.token_budget",
+        "key": "chats.assistant.context_budget",
         "scope": "project",
         "value": "window",
         "location": {
@@ -299,7 +299,7 @@
         "title": "Folders"
       },
       {
-        "key": "workers.skip",
+        "key": "workers.clone.skipped_paths",
         "scope": "project",
         "value": [
           ".build"
@@ -1044,7 +1044,7 @@
         "subsections": [
           {
             "title": "App Chat",
-            "caption": "config.toml › [chats.app]"
+            "caption": "config.toml › [chats.assistant]"
           },
           {
             "title": "Project Chats",
@@ -1052,7 +1052,7 @@
           },
           {
             "title": "Epic Chats",
-            "caption": "config.toml › [chats.parent]"
+            "caption": "config.toml › [chats.workstream]"
           }
         ]
       },
@@ -1092,7 +1092,7 @@
           },
           {
             "title": "Copying",
-            "caption": "config.toml › [workers]"
+            "caption": "config.toml › [workers.clone]"
           }
         ]
       },

@@ -102,10 +102,13 @@ pub(super) fn check_profile(paths: &Paths, name: &str, file: Sharing, change: &E
     let elsewhere = profiles(paths)
         .iter()
         .any(|(sharing, profile)| *sharing != file && profile == name);
-    let defaults = catalog_key("sessions.defaults");
-    let named = global_entries(paths, Scope::Project, &defaults, EntryShape::Map)
-        .iter()
-        .any(|(_, key, value)| key == "models" && value.as_str() == Some(name));
+    let named = crate::config::global_sessions(paths)
+        .into_iter()
+        .filter_map(|sessions| sessions.defaults.models)
+        .any(|models| match models {
+            Selection::Named(profile) => profile == name,
+            Selection::Inline(_) => false,
+        });
     match named && !elsewhere {
         true => Err(SetError::ProfileInUse { name: name.into() }),
         false => Ok(()),

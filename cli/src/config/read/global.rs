@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::{
-    parse::{FileOrigin, GlobalFile, read_global},
+    parse::{FileOrigin, GlobalFile, read_config, read_global},
     resolve::{Resolved, Section, resolve_global_project, section},
 };
 use crate::config::{
@@ -18,6 +18,7 @@ use crate::config::{
         host::{DevelopmentTable, HostFile},
         level::LevelKind,
         paths::{Paths, Scope},
+        tables::{SessionsTable, Table},
         theme::Catalog,
     },
 };
@@ -128,6 +129,19 @@ impl GlobalConfig {
         }
         errors
     }
+}
+
+/// What each file of the global `config.toml` pair sets under `[sessions]`; a file that sets nothing there, or whose
+/// table can't be used, has none.
+pub fn global_sessions(paths: &Paths) -> Vec<SessionsTable> {
+    paths
+        .global_files(Scope::Project)
+        .paths()
+        .filter_map(|(sharing, path)| {
+            let doc = read_config(path, LevelKind::Global, sharing).ok()??;
+            doc.part(Table::Sessions).ok()?
+        })
+        .collect()
 }
 
 /// The global tier's files, each read on its own.
@@ -309,7 +323,11 @@ mod tests {
         let global = dir.path().join("piton");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::write(global.join("config.client.toml"), "theme = 1\n").unwrap();
-        std::fs::write(global.join("config.toml"), "[workers]\nskip = [\"../x\"]\n").unwrap();
+        std::fs::write(
+            global.join("config.toml"),
+            "[workers.clone]\nskipped_paths = [\"../x\"]\n",
+        )
+        .unwrap();
         std::fs::write(global.join("config.host.toml"), "[pi.stop]\nterminate_after = \"5s\"\n").unwrap();
         assert_eq!(
             daemon(Some(&global)).unwrap().stop.terminate_after,

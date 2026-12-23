@@ -13,7 +13,7 @@
 //! needs to ask the user. When the user approves that exact commit, the daemon writes those files itself, from the
 //! commit, by hash and without following a symlink, then the Git step runs in the sandbox with every rule in place, so
 //! hooks can't write any protected file (`.piton/config.local.toml` included). The commit is the one the remote reports,
-//! never a remote-tracking ref an agent could have rewritten. `[workers.permissions] protected_files_update` answers the
+//! never a remote-tracking ref an agent could have rewritten. `[workers.permissions] update_protected_files` answers the
 //! question before anyone is asked. See "Workers" in docs/design.md.
 
 use std::{
@@ -146,9 +146,9 @@ pub enum UpdateError {
     /// Waits for the user, also when an approval names a commit the remote has since moved past.
     #[error(transparent)]
     Blocked(Box<Blocked>),
-    /// The user's `protected_files_update = "deny"` refuses an update that changes protected files.
+    /// The user's `update_protected_files = "deny"` refuses an update that changes protected files.
     #[error(
-        "updating {into} changes protected files ({}), and `protected_files_update = \"deny\"` in \
+        "updating {into} changes protected files ({}), and `update_protected_files = \"deny\"` in \
          [workers.permissions] refuses it",
         files.join(", ")
     )]
@@ -194,7 +194,7 @@ use crate::config::PermissionMode;
 
 /// Decides an update that changes `files` (protected) on the way to `target`, for a request that asks (`approved` is
 /// `None`) or approves a commit: the files the daemon writes first (empty when the update changes none). An approval
-/// covers only the commit the user saw; the user's rule (`[workers.permissions] protected_files_update`) decides before
+/// covers only the commit the user saw; the user's rule (`[workers.permissions] update_protected_files`) decides before
 /// anyone is asked: `Allow` writes them, `Deny` refuses, `Ask` asks the client.
 fn decide(
     approved: Option<&Sha>,
@@ -254,7 +254,7 @@ pub fn plan_source(
     checkout: &Path,
     branch: &str,
     requested: &DeleteUpdate,
-    // `[workers.permissions] protected_files_update`: `Deny` leaves the source as it is when deleting a worker.
+    // `[workers.permissions] update_protected_files`: `Deny` leaves the source as it is when deleting a worker.
     rule: PermissionMode,
 ) -> Result<SourcePlan, UpdateError> {
     let approved = match requested {

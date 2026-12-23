@@ -124,7 +124,7 @@ public enum SettingLocation: Codable, Sendable, Hashable {
     /// A client setting: every section the client file sets, and the one in effect on this device (nil: none applies,
     /// the default does).
     case devices(sections: [DeviceSection: JSON], section: DeviceSection?)
-    /// A value the shared and local files merge entry by entry (a map, the presets, `workers.skip`): each entry of each
+    /// A value the shared and local files merge entry by entry (a map, the presets, `workers.clone.skipped_paths`): each entry of each
     /// file, the local one before the shared one for the same entry.
     case entries([SettingEntry])
 

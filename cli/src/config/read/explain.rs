@@ -275,7 +275,7 @@ fn merge_rule(table: Table) -> &'static str {
             "allow, ask, and deny lists add up across levels (deny and ask beat allow); default_mode and skill_grants \
              from the nearest table that sets them; the runtime's own table after each file's"
         }
-        Table::Workers => "skip adds up; each permission from the nearest level that sets it",
+        Table::Workers => "clone.skipped_paths adds up; each permission from the nearest level that sets it",
         Table::Tracker | Table::Forge => "the nearest level's table replaces farther ones whole",
         Table::Models => "profiles by name: a nearer profile replaces a farther one of the same name whole",
         Table::Sessions => {
@@ -319,16 +319,19 @@ mod tests {
             std::fs::create_dir_all(folder).unwrap();
         }
         let write = |path: PathBuf, text: &str| std::fs::write(path, text).unwrap();
-        write(global.join("config.toml"), "[chats.app]\nidle_gap = \"30m\"\n");
-        write(global.join("config.local.toml"), "[chats.app]\nidle_gap = \"40m\"\n");
-        write(parent.join("config.toml"), "[chats.app]\nidle_gap = \"50m\"\n");
+        write(global.join("config.toml"), "[chats.assistant]\nidle_gap = \"30m\"\n");
+        write(
+            global.join("config.local.toml"),
+            "[chats.assistant]\nidle_gap = \"40m\"\n",
+        );
+        write(parent.join("config.toml"), "[chats.assistant]\nidle_gap = \"50m\"\n");
         write(
             repo.join(".piton/config.toml"),
-            "[chats.app]\nidle_gap = \"1h\"\n[sandbox.filesystem]\n\"~/data\" = \"write\"\n\"~/secret\" = \"deny\"\n",
+            "[chats.assistant]\nidle_gap = \"1h\"\n[sandbox.filesystem]\n\"~/data\" = \"write\"\n\"~/secret\" = \"deny\"\n",
         );
         write(
             repo.join(".piton/config.local.toml"),
-            "[chats.app]\nidle_gap = \"2h\"\n",
+            "[chats.assistant]\nidle_gap = \"2h\"\n",
         );
         Tree {
             paths: Paths {
@@ -362,7 +365,7 @@ mod tests {
     #[test]
     fn every_level_in_merge_order() {
         let tree = tree();
-        let explained = run(&tree, "chats.app.idle_gap", &GrantFilter::All);
+        let explained = run(&tree, "chats.assistant.idle_gap", &GrantFilter::All);
         let order: Vec<_> = explained
             .set_in
             .iter()
@@ -412,7 +415,7 @@ mod tests {
         assert_eq!(value["~/data"], "write");
 
         // A key the left-out grant isn't under applies as written.
-        let other = run(&tree, "chats.app.idle_gap", &GrantFilter::None);
+        let other = run(&tree, "chats.assistant.idle_gap", &GrantFilter::None);
         assert!(other.set_in.iter().all(|s| s.trust == SettingTrust::Applies));
     }
 

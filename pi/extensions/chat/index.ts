@@ -96,7 +96,7 @@ export function registerChat(
         switch (settings.kind) {
             case "rotating":
             case "parent":
-                return settings.stamps
+                return settings.timestamps
             case "thread":
                 return false
         }
@@ -140,7 +140,7 @@ export function registerChat(
     }
 
     // The long-run safety net, for a budget in tokens only: with the model's window as its budget, pi compacts.
-    const budget = rotating.token_budget
+    const budget = rotating.context_budget
     switch (budget.kind) {
         case "tokens":
             break

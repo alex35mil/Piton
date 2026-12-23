@@ -573,8 +573,11 @@ mod tests {
         );
         // A check's issue, inside an array.
         assert_eq!(
-            located("[workers]\nskip = [\n  \"ok\",\n  \"../out\",\n]\n", &workers),
-            ("workers.skip[1]".into(), Some(4))
+            located(
+                "[workers.clone]\nskipped_paths = [\n  \"ok\",\n  \"../out\",\n]\n",
+                &workers
+            ),
+            ("workers.clone.skipped_paths[1]".into(), Some(4))
         );
         // A whole-file error has no location.
         let err = doc("[tracker\n", LevelKind::Repository, Sharing::Shared).unwrap_err();

@@ -38,13 +38,13 @@ impl SessionTask {
                 .next(pi_dialog, Instant::now(), self.config.approval_timeout)
         {
             let question = match question {
-                // The user allowed this operation for the session while it waited: answered without asking.
-                Question::Worker(asked) => match asked.operation() {
-                    Some(op) if self.workers_allowed.contains(&op) => {
+                // The user allowed deletes for the session while it waited: answered without asking.
+                Question::Worker(asked) => match self.worker_deletes_allowed && asked.covered_by_session() {
+                    true => {
                         asked.approve_for_session();
                         continue;
                     }
-                    Some(_) | None => Question::Worker(asked),
+                    false => Question::Worker(asked),
                 },
                 // The stream may have opened or closed since it was queued: decide liftability now.
                 Question::Process(process) => Question::Process(self.refresh_live(process)),
@@ -160,10 +160,10 @@ impl SessionTask {
         self.publish_view_state();
     }
 
-    /// A worker operation's question: answered "for this session" at once when the user allowed the operation earlier
+    /// A worker operation's question: answered "for this session" at once when the user allowed deletes earlier
     /// in this session; otherwise asked in its turn, with a dialog every client shows.
     pub(super) fn worker_question(&mut self, asked: crate::agent::workers::Asked) {
-        if asked.operation().is_some_and(|op| self.workers_allowed.contains(&op)) {
+        if self.worker_deletes_allowed && asked.covered_by_session() {
             asked.approve_for_session();
             return;
         }
@@ -180,11 +180,7 @@ impl SessionTask {
         use crate::agent::workers::Answered;
         match asked.answer(answer) {
             Answered::AskAgain(asked) => self.show(Question::Worker(asked), deadline),
-            Answered::Done { for_session } => {
-                if let Some(op) = for_session {
-                    self.workers_allowed.insert(op);
-                }
-            }
+            Answered::Done { for_session } => self.worker_deletes_allowed |= for_session,
         }
     }
 }

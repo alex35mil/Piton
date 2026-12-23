@@ -32,7 +32,7 @@ pub fn list() -> Value {
                     "type": "object",
                     "properties": {
                         "family": family,
-                        "key": { "type": "string", "description": "A dotted key (`sandbox`, `chats.app.idle_gap`); quote parts with dots: `sandbox.filesystem.\"~/.cache\"`. Default: the whole family." },
+                        "key": { "type": "string", "description": "A dotted key (`sandbox`, `chats.assistant.idle_gap`); quote parts with dots: `sandbox.filesystem.\"~/.cache\"`. Default: the whole family." },
                         "detail": { "type": "string", "enum": ["outline", "full"], "description": "`full`: the whole JSON Schema of a family or table, which can be large (the project family is tens of thousands of tokens). Default: an outline for a family or table, the full schema for a single key." }
                     },
                     "additionalProperties": false
@@ -81,7 +81,7 @@ pub fn list() -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "changes": { "type": "object", "description": "Dotted keys to JSON values; null removes a key: {\"chats.app.idle_gap\": \"1h\"}." },
+                        "changes": { "type": "object", "description": "Dotted keys to JSON values; null removes a key: {\"chats.assistant.idle_gap\": \"1h\"}." },
                         "level": { "type": "string", "enum": ["global", "repository", "host", "client"], "description": "global: the global tier's config.toml. repository: the project's .piton/config.toml. host: config.host.toml. client: config.client.toml." },
                         "local": { "type": "boolean", "description": "The level's config.local.toml (this machine's, never committed) instead. Default: false." },
                         "workspace": workspace

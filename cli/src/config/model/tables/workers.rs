@@ -1,9 +1,10 @@
-//! `[workers]`: how `piton worker create` clones a source, and `[workers.permissions]`: what the daemon may do for
-//! workers without asking the user.
+//! `[workers]`: `[workers.clone]`, how a worker's clone is made, and `[workers.permissions]`: what the daemon may do for a
+//! worker without asking the user. A worker is an agent together with its clone; what a session's agent may ask for is
+//! `[sessions.permissions]`.
 
 use serde::{Deserialize, Serialize};
 
-use super::{Merge, TableValue, permissions::PermissionMode, union};
+use super::{Merge, TableValue, nearer, permissions::PermissionMode, union};
 use crate::{
     config::model::{
         grants::{GrantEntry, GrantFilter, Grants},
@@ -12,146 +13,99 @@ use crate::{
     project::validate_relative,
 };
 
-/// How workers (copy-on-write clones of a source checkout) are made, and what the daemon may do for them without asking.
+/// Workers: agents that each work in a clone of their own, a copy-on-write copy of the source checkout.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkersTable {
-    /// Paths relative to the source not copied into a new worker. Union across levels.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub skip: Vec<String>,
+    /// The clone a worker works in.
+    #[serde(default, skip_serializing_if = "CloneTable::is_empty")]
+    pub clone: CloneTable,
+    /// What Piton may do for a worker without asking you: each `ask` (the default), `allow`, or `deny`.
     #[serde(default, skip_serializing_if = "WorkerPermissions::is_empty")]
     pub permissions: WorkerPermissions,
 }
 
-/// `[workers.permissions]`: each key is `"ask"`, `"allow"`, or `"deny"`, and the nearest level that sets it wins.
-/// Unset is `"ask"`.
+/// `[workers.clone]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloneTable {
+    /// Paths relative to the source not copied into a new worker's clone. Union across levels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_paths: Vec<String>,
+}
+
+impl CloneTable {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[workers.permissions]`: `"ask"` (unset), `"allow"`, or `"deny"`; the nearest level that sets it wins.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerPermissions {
-    /// A session's agent creating a worker (`create_worker`).
+    /// Updating protected files the sandbox can't write, whoever started it: a new worker's that differ from the
+    /// source's, and the source's update after a worker is deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub create_by_agent: Option<PermissionMode>,
-    /// A session's agent deleting a worker (`delete_worker`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delete_by_agent: Option<PermissionMode>,
-    /// Protected files the sandbox can't write, whoever asked: a new worker's that differ from the source's, and the
-    /// source's update after a worker is deleted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub protected_files_update: Option<PermissionMode>,
+    pub update_protected_files: Option<PermissionMode>,
 }
 
-/// One key of `[workers.permissions]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkerPermission {
-    CreateByAgent,
-    DeleteByAgent,
-    ProtectedFilesUpdate,
-}
-
-impl WorkerPermission {
-    pub const ALL: [WorkerPermission; 3] = [
-        WorkerPermission::CreateByAgent,
-        WorkerPermission::DeleteByAgent,
-        WorkerPermission::ProtectedFilesUpdate,
-    ];
-
-    /// The key's name in `[workers.permissions]`.
-    pub fn key(self) -> &'static str {
-        match self {
-            WorkerPermission::CreateByAgent => "create_by_agent",
-            WorkerPermission::DeleteByAgent => "delete_by_agent",
-            WorkerPermission::ProtectedFilesUpdate => "protected_files_update",
-        }
-    }
-
-    /// The full dotted key, `workers.permissions.<key>`.
-    pub fn path(self) -> String {
-        format!("workers.permissions.{}", self.key())
-    }
-}
+/// The key `update_protected_files` is granted under.
+const UPDATE_PROTECTED_FILES: &str = "workers.permissions.update_protected_files";
 
 impl WorkerPermissions {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
-    /// The decision for `permission`: unset asks.
-    pub fn get(&self, permission: WorkerPermission) -> PermissionMode {
-        self.slot(permission).unwrap_or(PermissionMode::Ask)
-    }
-
-    fn slot(&self, permission: WorkerPermission) -> Option<PermissionMode> {
-        match permission {
-            WorkerPermission::CreateByAgent => self.create_by_agent,
-            WorkerPermission::DeleteByAgent => self.delete_by_agent,
-            WorkerPermission::ProtectedFilesUpdate => self.protected_files_update,
-        }
-    }
-
-    fn slot_mut(&mut self, permission: WorkerPermission) -> &mut Option<PermissionMode> {
-        match permission {
-            WorkerPermission::CreateByAgent => &mut self.create_by_agent,
-            WorkerPermission::DeleteByAgent => &mut self.delete_by_agent,
-            WorkerPermission::ProtectedFilesUpdate => &mut self.protected_files_update,
-        }
-    }
-
-    fn grants(&self) -> Grants {
-        WorkerPermission::ALL
-            .into_iter()
-            .filter_map(|permission| self.slot(permission).and_then(|mode| grant(permission, mode)))
-            .collect()
-    }
-
-    fn filtered(mut self, filter: &GrantFilter, out: &mut Vec<GrantEntry>) -> Self {
-        for permission in WorkerPermission::ALL {
-            filter.retain_option(self.slot_mut(permission), |mode| grant(permission, *mode), out);
-        }
-        self
+    /// Whether protected files are updated: unset asks.
+    pub fn update_protected_files(&self) -> PermissionMode {
+        self.update_protected_files.unwrap_or(PermissionMode::Ask)
     }
 }
 
-/// `"allow"` loosens what a session may do, so it's a grant in a repository's committed file; `"ask"` and `"deny"`
-/// only restrict.
-fn grant(permission: WorkerPermission, mode: PermissionMode) -> Option<GrantEntry> {
+/// `"allow"` loosens what Piton does without asking, so it's a grant in a repository's committed file; `"ask"` and
+/// `"deny"` only restrict.
+fn grant(mode: &PermissionMode) -> Option<GrantEntry> {
     match mode {
-        PermissionMode::Allow => Some(GrantEntry::set(&permission.path(), "allow")),
+        PermissionMode::Allow => Some(GrantEntry::set(UPDATE_PROTECTED_FILES, "allow")),
         PermissionMode::Ask | PermissionMode::Deny => None,
     }
 }
 
 impl TableValue for WorkersTable {
     fn check(&self) -> Result<(), Issue> {
-        for (i, skip) in self.skip.iter().enumerate() {
-            validate_relative(skip)
-                .map_err(|reason| Issue::new(Key::of(&["workers", "skip"]).index(i), format!("{skip:?}: {reason}")))?;
+        for (i, path) in self.clone.skipped_paths.iter().enumerate() {
+            validate_relative(path).map_err(|reason| {
+                Issue::new(
+                    Key::of(&["workers", "clone", "skipped_paths"]).index(i),
+                    format!("{path:?}: {reason}"),
+                )
+            })?;
         }
         Ok(())
     }
     fn grants(&self) -> Grants {
-        self.permissions.grants()
+        self.permissions
+            .update_protected_files
+            .iter()
+            .filter_map(grant)
+            .collect()
     }
-    fn gated(self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
+    fn gated(mut self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
         let mut out = Vec::new();
-        let permissions = self.permissions.filtered(filter, &mut out);
-        (
-            Self {
-                skip: self.skip,
-                permissions,
-            },
-            out,
-        )
+        filter.retain_option(&mut self.permissions.update_protected_files, grant, &mut out);
+        (self, out)
     }
 }
 
 impl Merge for WorkersTable {
     fn merge(&mut self, n: Self) {
-        union(&mut self.skip, n.skip);
-        for permission in WorkerPermission::ALL {
-            if let Some(mode) = n.permissions.slot(permission) {
-                *self.permissions.slot_mut(permission) = Some(mode);
-            }
-        }
+        union(&mut self.clone.skipped_paths, n.clone.skipped_paths);
+        nearer(
+            &mut self.permissions.update_protected_files,
+            n.permissions.update_protected_files,
+        );
     }
 }
 
@@ -159,66 +113,52 @@ impl Merge for WorkersTable {
 mod tests {
     use super::*;
 
-    #[test]
-    fn skips_stay_inside_the_source() {
-        let workers = WorkersTable {
-            skip: vec!["../x".into()],
-            permissions: WorkerPermissions::default(),
-        };
-        assert!(workers.check().is_err());
-    }
-
     fn parse(text: &str) -> Result<WorkersTable, toml::de::Error> {
         toml::from_str(text)
     }
 
     #[test]
-    fn permissions_are_ask_allow_or_deny_and_default_to_ask() {
-        let workers = parse("[permissions]\ncreate_by_agent = \"allow\"\nprotected_files_update = \"deny\"\n").unwrap();
-        let p = workers.permissions;
-        assert_eq!(p.get(WorkerPermission::CreateByAgent), PermissionMode::Allow);
-        assert_eq!(p.get(WorkerPermission::DeleteByAgent), PermissionMode::Ask);
-        assert_eq!(p.get(WorkerPermission::ProtectedFilesUpdate), PermissionMode::Deny);
-        assert!(parse("[permissions]\ncreate = \"allow\"\n").is_err(), "strict keys");
-        assert!(parse("[permissions]\ncreate_by_agent = \"yes\"\n").is_err());
+    fn skipped_paths_stay_inside_the_source() {
+        assert!(parse("[clone]\nskipped_paths = [\"../x\"]\n").unwrap().check().is_err());
+        assert!(parse("[clone]\nskipped_paths = [\"build\"]\n").unwrap().check().is_ok());
     }
 
-    /// The nearest level that sets a key wins; one that doesn't leaves it.
+    /// Unset asks, the nearest level that sets it wins, and only a committed `"allow"` is a grant trust decides.
     #[test]
-    fn the_nearest_setting_wins() {
-        let mut merged = parse("[permissions]\ncreate_by_agent = \"allow\"\ndelete_by_agent = \"deny\"\n").unwrap();
-        merged.merge(parse("[permissions]\ncreate_by_agent = \"ask\"\n").unwrap());
+    fn updating_protected_files_asks_unless_set() {
+        let table = |mode: &str| parse(&format!("[permissions]\nupdate_protected_files = \"{mode}\"\n")).unwrap();
+        let get = |table: &WorkersTable| table.permissions.update_protected_files();
+        assert_eq!(get(&WorkersTable::default()), PermissionMode::Ask);
+        let mut merged = table("allow");
+        merged.merge(WorkersTable::default());
         assert_eq!(
-            merged.permissions.get(WorkerPermission::CreateByAgent),
-            PermissionMode::Ask
+            get(&merged),
+            PermissionMode::Allow,
+            "a level that doesn't set it leaves it"
         );
-        assert_eq!(
-            merged.permissions.get(WorkerPermission::DeleteByAgent),
-            PermissionMode::Deny
-        );
+        merged.merge(table("deny"));
+        assert_eq!(get(&merged), PermissionMode::Deny);
+        assert!(merged.grants().is_empty());
+
+        let grants: Vec<String> = table("allow").grants().iter().map(ToString::to_string).collect();
+        assert_eq!(grants, ["workers.permissions.update_protected_files = \"allow\""]);
+        let (kept, out) = table("allow").gated(&GrantFilter::None);
+        assert_eq!((get(&kept), out.len()), (PermissionMode::Ask, 1));
+        let (kept, out) = table("allow").gated(&GrantFilter::All);
+        assert_eq!((get(&kept), out.len()), (PermissionMode::Allow, 0));
     }
 
-    /// In a repository's committed file only `"allow"` is a grant: trust keeps it or leaves it out; restrictions stay.
+    /// Strict, the keys this table had before included.
     #[test]
-    fn allow_is_a_grant_trust_decides() {
-        let workers = parse("[permissions]\ncreate_by_agent = \"allow\"\ndelete_by_agent = \"deny\"\n").unwrap();
-        let grants: Vec<String> = workers.grants().iter().map(ToString::to_string).collect();
-        assert_eq!(grants, ["workers.permissions.create_by_agent = \"allow\""]);
-        let (kept, out) = workers.clone().gated(&GrantFilter::None);
-        assert_eq!(
-            kept.permissions.get(WorkerPermission::CreateByAgent),
-            PermissionMode::Ask
-        );
-        assert_eq!(
-            kept.permissions.get(WorkerPermission::DeleteByAgent),
-            PermissionMode::Deny
-        );
-        assert_eq!(out.len(), 1);
-        let (kept, out) = workers.gated(&GrantFilter::All);
-        assert_eq!(
-            kept.permissions.get(WorkerPermission::CreateByAgent),
-            PermissionMode::Allow
-        );
-        assert!(out.is_empty());
+    fn unknown_keys_are_refused() {
+        for text in [
+            "skip = [\"x\"]\n",
+            "[permissions]\ncreate_by_agent = \"allow\"\n",
+            "[permissions]\ndelete_by_agent = \"allow\"\n",
+            "[permissions]\nprotected_files_update = \"allow\"\n",
+            "[permissions]\nupdate_protected_files = \"yes\"\n",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! One entry of a value the levels merge entry by entry: a key of a map (`[sandbox.filesystem] "~/x"`) or an item of a
-//! list (`presets`, `workers.skip`), changed in one file of a pair and nowhere else. Setting, renaming, or removing an
+//! list (`presets`, `workers.clone.skipped_paths`), changed in one file of a pair and nowhere else. Setting, renaming, or removing an
 //! entry touches only the file that holds it, so the other file's entries stay where they are; moving one writes it
 //! into the other file, then removes it here, as [`FilePair::set`] moves a key.
 //!
@@ -557,7 +557,7 @@ mod tests {
         let files = pair(dir.path());
         let local = files.local.clone().unwrap();
         let models = "# work\n[models.profiles.work]\nmain = \"p/a\" # best\nreviewer = \"@main\"\n";
-        let rest = "\n[models.profiles.home]\nmain = \"p/b\"\n\n[workers]\nskip = [\"x\"]\n";
+        let rest = "\n[models.profiles.home]\nmain = \"p/b\"\n\n[workers.clone]\nskipped_paths = [\"x\"]\n";
         std::fs::write(&files.shared, format!("{models}{rest}")).unwrap();
         let change = |entry: &str, sharing, change: EntryChange| {
             change_entry(&files, PROFILES, EntryShape::Map, entry, sharing, &change, &ok).unwrap()
@@ -599,7 +599,7 @@ mod tests {
         );
         change("job", Sharing::Shared, EntryChange::Remove);
         assert!(!text(&files.shared).contains("models"), "{}", text(&files.shared));
-        assert!(text(&files.shared).contains("[workers]\nskip = [\"x\"]\n"));
+        assert!(text(&files.shared).contains("[workers.clone]\nskipped_paths = [\"x\"]\n"));
     }
 
     /// A table entry a person wrote inline stays inline.

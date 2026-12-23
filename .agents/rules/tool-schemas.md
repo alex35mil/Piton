@@ -10,7 +10,7 @@ Every tool the pi package registers must work with every model, not only GPT. Cl
 `oneOf`, and `allOf` at the root of a tool's parameters, so a tool whose input is a union reaches Claude as an empty
 object; GLM rejects such tools outright (#81).
 
-- **One tool per operation.** Give each operation its own tool with its own name (`create_worker`, `delete_worker`),
+- **One tool per operation.** Give each operation its own tool with its own name (`list_workers`, `delete_worker`),
   never one tool whose payload picks the operation.
 - **An object at the root.** `parameters` is a `Type.Object`; never a union, intersection, or `Type.Ref` at the top.
 - **String enums for fixed choices.** A fixed choice is `Type.Enum([...], { type: "string" })`, never a `const` or a

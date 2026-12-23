@@ -123,7 +123,7 @@
       "subsections": [
         {
           "title": "App Chat",
-          "caption": "config.toml › [chats.app]"
+          "caption": "config.toml › [chats.assistant]"
         },
         {
           "title": "Project Chats",
@@ -131,7 +131,7 @@
         },
         {
           "title": "Epic Chats",
-          "caption": "config.toml › [chats.parent]"
+          "caption": "config.toml › [chats.workstream]"
         }
       ]
     },
@@ -171,7 +171,7 @@
         },
         {
           "title": "Copying",
-          "caption": "config.toml › [workers]"
+          "caption": "config.toml › [workers.clone]"
         }
       ]
     },
@@ -345,7 +345,7 @@
       "subsections": [
         {
           "title": "App Chat",
-          "caption": "config.toml › [chats.app]"
+          "caption": "config.toml › [chats.assistant]"
         },
         {
           "title": "Project Chats",
@@ -353,7 +353,7 @@
         },
         {
           "title": "Epic Chats",
-          "caption": "config.toml › [chats.parent]"
+          "caption": "config.toml › [chats.workstream]"
         }
       ]
     },
@@ -393,7 +393,7 @@
         },
         {
           "title": "Copying",
-          "caption": "config.toml › [workers]"
+          "caption": "config.toml › [workers.clone]"
         }
       ]
     },
@@ -574,7 +574,7 @@
       "subsections": [
         {
           "title": "App Chat",
-          "caption": "config.toml › [chats.app]"
+          "caption": "config.toml › [chats.assistant]"
         },
         {
           "title": "Project Chats",
@@ -582,7 +582,7 @@
         },
         {
           "title": "Epic Chats",
-          "caption": "config.toml › [chats.parent]"
+          "caption": "config.toml › [chats.workstream]"
         }
       ]
     },
@@ -622,7 +622,7 @@
         },
         {
           "title": "Copying",
-          "caption": "config.toml › [workers]"
+          "caption": "config.toml › [workers.clone]"
         }
       ]
     },

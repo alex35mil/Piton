@@ -39,7 +39,7 @@ pub enum ViewRequest {
         section: Option<crate::config::DeviceSection>,
     },
     /// Change one entry of a setting the global pair merges entry by entry (a `[sandbox]` map, `presets`,
-    /// `workers.skip`), in the file `file` names only: `{kind: "set", value}` (a map key's value, or the list item:
+    /// `workers.clone.skipped_paths`), in the file `file` names only: `{kind: "set", value}` (a map key's value, or the list item:
     /// its name or a table with its name and options), `{kind: "rename", to}`, `{kind: "remove"}`, or `{kind: "move"}`
     /// (to the other file). Replies with the new daemon state.
     #[serde(rename = "settings.entry")]

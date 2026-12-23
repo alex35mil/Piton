@@ -2,7 +2,7 @@
 //! each key, which file it lives in (its scope), its type, whether a change applies to the next launch or needs a
 //! restart, whether the apps may change it, and where Settings shows it: its section, subsection, and title. Reads and
 //! writes go through [`crate::config`]; this module only describes the list. A value the files merge entry by entry (a
-//! map, the presets, `workers.skip`, the model profiles) is listed and changed one entry at a time: [`entries`]. The
+//! map, the presets, `workers.clone.skipped_paths`, the model profiles) is listed and changed one entry at a time: [`entries`]. The
 //! model settings reach the apps as model choices, not as the files' text: [`models`]. The user's theme token
 //! overrides aren't catalog entries: each is a client setting of its own, keyed by where it applies and its token
 //! ([`customization`]).
@@ -896,13 +896,21 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("How long an approval waits for you; then the action doesn't happen"),
     project(
-        crate::config::tables::sessions::START_BY_AGENT,
+        "sessions.permissions.start_session",
         at(Sessions, "Agent Requests"),
         "Start Session",
         PERMISSION_MODE,
         ask,
     )
     .described("An agent asks to start a session you asked it for"),
+    project(
+        "sessions.permissions.delete_worker",
+        at(Sessions, "Agent Requests"),
+        "Delete Worker",
+        PERMISSION_MODE,
+        ask,
+    )
+    .described("An agent asks to delete a worker; even when allowed, one with uncommitted or unpushed work asks you"),
     project(
         "sessions.max_working",
         at(Sessions, "Agent Requests"),
@@ -921,16 +929,23 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Named models to choose together, here and in the model menu"),
     // Chats
     project(
-        "chats.app.memory.write_mode",
+        "chats.assistant.memory.write_mode",
         at(Chats, "App Chat"),
         "Memory Writes",
         WRITE_MODE,
         write_mode,
     )
     .described("How the agent saves to the chat's memory"),
-    project("chats.app.stamps", at(Chats, "App Chat"), "Time Stamps", Bool, on).described(TIME_STAMPS),
     project(
-        "chats.app.idle_gap",
+        "chats.assistant.timestamps",
+        at(Chats, "App Chat"),
+        "Time Stamps",
+        Bool,
+        on,
+    )
+    .described(TIME_STAMPS),
+    project(
+        "chats.assistant.idle_gap",
         at(Chats, "App Chat").advanced(),
         "Idle Gap",
         DURATION,
@@ -938,7 +953,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(IDLE_GAP),
     project(
-        "chats.app.token_budget",
+        "chats.assistant.context_budget",
         at(Chats, "App Chat").advanced(),
         "Context Budget",
         CONTEXT_BUDGET,
@@ -946,7 +961,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(BUDGET),
     project(
-        "chats.app.carry_over.exchanges",
+        "chats.assistant.carry_over.exchanges",
         at(Chats, "App Chat").advanced(),
         "Carried Exchanges",
         EXCHANGES,
@@ -954,7 +969,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(CARRIED),
     project(
-        "chats.app.carry_over.max_chars",
+        "chats.assistant.carry_over.message_length",
         at(Chats, "App Chat").advanced(),
         "Carried Message Length",
         MESSAGE_CHARS,
@@ -962,7 +977,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(CARRIED_LENGTH),
     project(
-        "chats.app.history_search.enabled",
+        "chats.assistant.history_search.enabled",
         at(Chats, "App Chat").advanced(),
         "History Search",
         Bool,
@@ -970,7 +985,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(SEARCH),
     project(
-        "chats.app.history_search.hits",
+        "chats.assistant.history_search.results",
         at(Chats, "App Chat").advanced(),
         "Search Results",
         SEARCH_HITS,
@@ -978,7 +993,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(RESULTS),
     project(
-        "chats.app.history_search.max_chars",
+        "chats.assistant.history_search.result_length",
         at(Chats, "App Chat").advanced(),
         "Search Result Length",
         RESULT_CHARS,
@@ -986,7 +1001,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(RESULT_LENGTH),
     project(
-        "chats.app.memory.budget",
+        "chats.assistant.memory.budget",
         at(Chats, "App Chat").advanced(),
         "Memory Budget",
         MEMORY_TOKENS,
@@ -1002,7 +1017,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("How the agent saves to the chat's memory; the project's threads follow it too"),
     project(
-        "chats.project.stamps",
+        "chats.project.timestamps",
         at(Chats, "Project Chats"),
         "Time Stamps",
         Bool,
@@ -1018,7 +1033,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(IDLE_GAP),
     project(
-        "chats.project.token_budget",
+        "chats.project.context_budget",
         at(Chats, "Project Chats").advanced(),
         "Context Budget",
         CONTEXT_BUDGET,
@@ -1034,7 +1049,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(CARRIED),
     project(
-        "chats.project.carry_over.max_chars",
+        "chats.project.carry_over.message_length",
         at(Chats, "Project Chats").advanced(),
         "Carried Message Length",
         MESSAGE_CHARS,
@@ -1050,7 +1065,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(SEARCH),
     project(
-        "chats.project.history_search.hits",
+        "chats.project.history_search.results",
         at(Chats, "Project Chats").advanced(),
         "Search Results",
         SEARCH_HITS,
@@ -1058,7 +1073,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(RESULTS),
     project(
-        "chats.project.history_search.max_chars",
+        "chats.project.history_search.result_length",
         at(Chats, "Project Chats").advanced(),
         "Search Result Length",
         RESULT_CHARS,
@@ -1074,16 +1089,23 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(MEMORY_BUDGET),
     project(
-        "chats.parent.memory.write_mode",
+        "chats.workstream.memory.write_mode",
         at(Chats, "Epic Chats"),
         "Memory Writes",
         WRITE_MODE,
         write_mode,
     )
     .described("How the agent saves to the chat's memory"),
-    project("chats.parent.stamps", at(Chats, "Epic Chats"), "Time Stamps", Bool, on).described(TIME_STAMPS),
     project(
-        "chats.parent.memory.budget",
+        "chats.workstream.timestamps",
+        at(Chats, "Epic Chats"),
+        "Time Stamps",
+        Bool,
+        on,
+    )
+    .described(TIME_STAMPS),
+    project(
+        "chats.workstream.memory.budget",
         at(Chats, "Epic Chats").advanced(),
         "Memory Budget",
         MEMORY_TOKENS,
@@ -1184,23 +1206,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     // Not `sandbox.silence`: its entries are tables (`{ target, process }`), edited in the file; a notice names each.
     // Workers
     project(
-        "workers.permissions.create_by_agent",
-        at(Workers, "Agent Requests"),
-        "Create Worker",
-        PERMISSION_MODE,
-        ask,
-    )
-    .described("An agent asks for a new worker"),
-    project(
-        "workers.permissions.delete_by_agent",
-        at(Workers, "Agent Requests"),
-        "Delete Worker",
-        PERMISSION_MODE,
-        ask,
-    )
-    .described("An agent asks to delete a worker; even when allowed, one with uncommitted or unpushed work asks you"),
-    project(
-        "workers.permissions.protected_files_update",
+        "workers.permissions.update_protected_files",
         at(Workers, "Agent Requests"),
         "Protected Files",
         PERMISSION_MODE,
@@ -1208,7 +1214,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("An update would change .piton/ or .pi/ in a new worker or your checkout, whoever started it"),
     project(
-        "workers.skip",
+        "workers.clone.skipped_paths",
         at(Workers, "Copying"),
         "Skipped Paths",
         ValueType::TextList { merge: Merge::PerEntry },
@@ -2289,7 +2295,7 @@ mod tests {
             let pair = paths.global_files(entry.scope);
             let local = pair.local.clone().unwrap();
             let item = |name: &str| match entry.key {
-                "workers.skip" => name.to_string(),
+                "workers.clone.skipped_paths" => name.to_string(),
                 _ => format!("~/{name}"),
             };
             // `a.b.c = ["x"]` as a dotted key at the top of the file.
@@ -2350,8 +2356,8 @@ mod tests {
                     json!(unset != json!(true))
                 }
                 Text => json!("/x"),
-                // `workers.skip` takes relative paths.
-                ValueType::TextList { .. } if entry.key == "workers.skip" => json!(["x"]),
+                // `workers.clone.skipped_paths` takes relative paths.
+                ValueType::TextList { .. } if entry.key == "workers.clone.skipped_paths" => json!(["x"]),
                 ValueType::TextList { .. } => json!(["~/x"]),
                 // Keys by table: a host, a Mach service, or a path.
                 ValueType::Map { values, .. } if entry.key == "sandbox.network.connections" => {
@@ -2454,7 +2460,7 @@ mod tests {
         let table = ChatsTable::default();
         let source = dir.path().to_path_buf();
         for (scope, name) in [
-            (chat::ChatScope::App, "app"),
+            (chat::ChatScope::App, "assistant"),
             (chat::ChatScope::Project { source }, "project"),
         ] {
             let chat::Settings::Rotating(runs) = scope.settings(&table) else {
@@ -2467,32 +2473,35 @@ mod tests {
                     runs.idle_gap.as_millis().try_into().unwrap()
                 ))
             );
-            assert_eq!(runs.token_budget, chat::Budget::Window);
-            assert_eq!(value("token_budget"), json!("window"));
+            assert_eq!(runs.context_budget, chat::Budget::Window);
+            assert_eq!(value("context_budget"), json!("window"));
             assert_eq!(value("carry_over.exchanges"), json!(runs.carry_over.exchanges));
-            assert_eq!(value("carry_over.max_chars"), json!(runs.carry_over.max_chars));
-            assert_eq!(value("stamps"), json!(runs.stamps));
-            let chat::HistorySearch::On { hits, max_chars } = runs.history_search else {
+            assert_eq!(
+                value("carry_over.message_length"),
+                json!(runs.carry_over.message_length)
+            );
+            assert_eq!(value("timestamps"), json!(runs.timestamps));
+            let chat::HistorySearch::On { results, result_length } = runs.history_search else {
                 panic!("{name} searches")
             };
             assert_eq!(value("history_search.enabled"), json!(true));
-            assert_eq!(value("history_search.hits"), json!(hits));
-            assert_eq!(value("history_search.max_chars"), json!(max_chars));
+            assert_eq!(value("history_search.results"), json!(results));
+            assert_eq!(value("history_search.result_length"), json!(result_length));
             assert_eq!(value("memory.budget"), json!(runs.memory.budget));
             assert_eq!(value("memory.write_mode"), json!(runs.memory.write_mode));
         }
         // Every kind of chat has the same memory defaults.
         let thread = chat::ChatScope::thread_settings(&table);
         let parent = thread.memory();
-        assert_eq!(value("chats.parent.stamps"), json!(true));
-        assert_eq!(value("chats.parent.memory.budget"), json!(parent.budget));
-        assert_eq!(value("chats.parent.memory.write_mode"), json!(parent.write_mode));
+        assert_eq!(value("chats.workstream.timestamps"), json!(true));
+        assert_eq!(value("chats.workstream.memory.budget"), json!(parent.budget));
+        assert_eq!(value("chats.workstream.memory.write_mode"), json!(parent.write_mode));
     }
 
     /// The context budget takes its word or a number in its range, and nothing else.
     #[test]
     fn the_context_budget_is_a_number_or_window() {
-        let set = |value: Value| validate(Scope::Project, "chats.app.token_budget", &value, file(None));
+        let set = |value: Value| validate(Scope::Project, "chats.assistant.context_budget", &value, file(None));
         for value in [json!("window"), json!(10_000), json!(1_000_000)] {
             assert_eq!(set(value.clone()).unwrap().value, Some(value));
         }
@@ -3108,7 +3117,7 @@ mod tests {
         assert_eq!(favorites.sorted, Some(vec![3, webs[0].1, webs[1].1, 1]));
         assert_eq!(info(&list, Scope::Host, "projects.folders").sorted, Some(vec![]));
         assert_eq!(info(&list, Scope::Host, "pi.args").sorted, None);
-        assert_eq!(info(&list, Scope::Project, "workers.skip").sorted, None);
+        assert_eq!(info(&list, Scope::Project, "workers.clone.skipped_paths").sorted, None);
     }
 
     /// The defaults' models are a profile by its name, with the choice the nearest file gives it, or models of their own;

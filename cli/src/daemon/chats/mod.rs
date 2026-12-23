@@ -1124,15 +1124,15 @@ impl Daemon {
         before: Option<u64>,
     ) -> std::result::Result<Vec<crate::state::Hit>, ChatError> {
         let chat = self.chat_of_session(key)?;
-        let (hits, max_chars) = match self.chat_settings(&chat.scope) {
+        let (results, result_length) = match self.chat_settings(&chat.scope) {
             Settings::Rotating(settings) => match settings.history_search {
-                crate::chat::HistorySearch::On { hits, max_chars } => (hits, max_chars),
+                crate::chat::HistorySearch::On { results, result_length } => (results, result_length),
                 crate::chat::HistorySearch::Off => return Err(ChatError::SearchOff),
             },
             Settings::Parent(_) | Settings::Thread(_) => return Err(ChatError::SearchOff),
         };
         lock(&self.state)
-            .search_archive(chat.id, query, after, before, hits, max_chars)
+            .search_archive(chat.id, query, after, before, results, result_length)
             .map_err(|e| ChatError::Failed { message: e.to_string() })
     }
 
@@ -1145,9 +1145,9 @@ impl Daemon {
         around: u32,
     ) -> std::result::Result<Vec<Turn>, ChatError> {
         let chat = self.chat_of_session(key)?;
-        let max_chars = match self.chat_settings(&chat.scope) {
+        let result_length = match self.chat_settings(&chat.scope) {
             Settings::Rotating(settings) => match settings.history_search {
-                crate::chat::HistorySearch::On { max_chars, .. } => max_chars,
+                crate::chat::HistorySearch::On { result_length, .. } => result_length,
                 crate::chat::HistorySearch::Off => return Err(ChatError::SearchOff),
             },
             Settings::Parent(_) | Settings::Thread(_) => return Err(ChatError::SearchOff),
@@ -1165,7 +1165,7 @@ impl Daemon {
             message: format!("can't read {}: {e}", file.display()),
         })?;
         // A read shows more of each turn than a search hit: five hits' worth.
-        let cap = (max_chars as usize).saturating_mul(5);
+        let cap = (result_length as usize).saturating_mul(5);
         Ok(archive::window(&turns, turn, around)
             .iter()
             .map(|t| t.capped(cap))

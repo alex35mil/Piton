@@ -6,8 +6,8 @@ a worker (a Task's, say), from the owner the session's facts name.
 
 | Tool | Input | Asks the user |
 | --- | --- | --- |
-| `start_session` | `work` (`{kind: "item", item}` or `{kind: "prompt", text, title?}`), `instructions?`, `settings?` | as `[sessions.permissions] start_by_agent` says |
-| `request_start_permission` | `reason` | as `[sessions.permissions] start_by_agent` says |
+| `start_session` | `work` (`{kind: "item", item}` or `{kind: "prompt", text, title?}`), `instructions?`, `settings?` | as `[sessions.permissions] start_session` says |
+| `request_start_permission` | `reason` | as `[sessions.permissions] start_session` says |
 
 - **The daemon decides the rest:** the item's worker (its own, else a new one), the first prompt, and the base branch;
   an Epic's or a parent Task's item starts its own chat. `settings` carries only what the user named (a profile or

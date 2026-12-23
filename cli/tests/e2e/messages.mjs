@@ -487,7 +487,7 @@ const tests = {
         const c = viewClient(ctx);
         // The project's chat starts a session for work the user asked for. It's no manager: the session has no parent,
         // and writes to the chat as to any agent of its project.
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_by_agent = "allow"\n');
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_session = "allow"\n');
         const scope = { kind: "project", source: ctx.source };
         const chat = (await c.req("chat.open", { scope })).chat;
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
@@ -517,7 +517,7 @@ const tests = {
         // The gap passes; the child's message wakes the chat, which first starts a new session.
         writeFileSync(
             join(ctx.source, ".piton/config.local.toml"),
-            '[sessions.permissions]\nstart_by_agent = "allow"\n[chats.project]\nidle_gap = "1s"\n',
+            '[sessions.permissions]\nstart_session = "allow"\n[chats.project]\nidle_gap = "1s"\n',
         );
         await sleep(1500);
         const orphan = await agentRequest(child.relay, child.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "done" });

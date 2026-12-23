@@ -39,21 +39,23 @@ file, and can delete a worker with all its sessions. See "Sessions" in [design.m
 
 ## Workers
 
-Copy-on-write clones for agents; see "Workers" in [design.md](design.md).
+A worker is an agent together with its clone: a copy-on-write copy of your checkout that it works in, so many work on one
+project at once without touching your files. See "Workers" in [design.md](design.md). `piton worker create` makes a
+worker's clone, for a session you start there yourself; starting a session in a new worker makes it for you.
 
 ```sh
 piton worker create "Fix login" --item-id KID-5   # from the current checkout: ../<repo>.workers/fix-login
 piton worker create "Fix login" --source ~/p/app  # from another checkout (or any of its workers)
 piton worker ls [--source <checkout>]
-piton worker info [<path>]                         # the worker containing a path; works without the daemon
+piton worker info [<path>]                         # the worker whose clone contains a path; works without the daemon
 piton worker delete ../<repo>.workers/fix-login [--force] [--with-children]  # a parent's: its children's workers too
 ```
 
-Each repository's workers live in one folder beside it, `<repo>.workers/`, created with the first worker and removed
-with the last. Workers stay inside the repository's parent folders, so mise, fnox, and `AGENTS.md` files there apply in
+Each repository's workers have their clones in one folder beside it, `<repo>.workers/`, created with the first worker and
+removed with the last. Clones stay inside the repository's parent folders, so mise, fnox, and `AGENTS.md` files there apply in
 workers as in the repository.
 
-A worker's folder is its name as a slug: letters transliterated to ASCII (`Ünïcödé` → `unicode`, `Привет` →
+A clone's folder is the worker's name as a slug: letters transliterated to ASCII (`Ünïcödé` → `unicode`, `Привет` →
 `privet`), lowercased, every other run of characters one `-`, cut at a word boundary to 48 characters. A name with
 nothing left (only emoji) is refused.
 
@@ -61,28 +63,26 @@ nothing left (only emoji) is refused.
 for, in the worker's row in the state database, with its base branch. `piton worker info` reads that row without the
 daemon. A worker made before the daemon kept rows has no item and the default branch as its base.
 
-An agent in a session can create, list, and delete its own project's workers too, through the `create_worker`,
-`list_workers`, and `delete_worker` tools (the pi package's `workers` extension). Piton asks you in the session first,
-unless `[workers.permissions]` answers (below); listing never asks. Deleting a worker with uncommitted or unpushed
+An agent in a session can list and delete its own project's workers too, through the `list_workers` and `delete_worker`
+tools (the pi package's `workers` extension). Piton asks you in the session first, unless `[sessions.permissions]
+delete_worker` answers ("Agents start sessions" below); listing never asks. It gets a new worker only by starting a
+session in one. Deleting a worker with uncommitted or unpushed
 work asks again every time, showing that work. A session may delete the worker it runs in; it ends with it.
 
 Per-project settings live in `.piton/config.toml` in the source checkout (read only from there, never from a worker):
-`[workers] skip` lists paths not copied into new workers, `[workers.permissions]` decides what Piton does without
+`[workers.clone]` says how clones are made, `[workers.permissions]` decides what Piton does for workers without
 asking, and `[sandbox]` adds grants for sandboxed pis (see "Sandbox" below).
 
 ```toml
-[workers]
-skip = ["apps/.build/index-build"]
+[workers.clone]
+skipped_paths = ["apps/.build/index-build"]  # not copied into a new worker's clone
 
 [workers.permissions]
-# "ask" | "allow" | "deny"; every key defaults to "ask".
-create_by_agent = "ask"          # a session's create_worker; "Always" in the question saves "allow" here
-delete_by_agent = "ask"          # a session's delete_worker
-protected_files_update = "ask"   # a new worker's .pi/ differing from yours, or a source update changing .piton/ or .pi/
+update_protected_files = "ask"   # ask, allow, or deny: a new worker's .pi/ differing from yours, or a source update
+                                 # changing .piton/ or .pi/, whoever started it
 ```
 
-`create_by_agent` and `delete_by_agent` apply only to an agent's requests: `piton worker` and the Neovim plugin are
-you. Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
+Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
 committed `"allow"` counts only once you trust the repository.
 
 Creating a worker copies your checkout as it is, on any branch and with uncommitted work, and never changes it. In the
@@ -107,7 +107,7 @@ the rest, with your hooks, still runs in the sandbox, so a hook can't change any
 nothing is created (when deleting, you can delete without updating the source). The Neovim plugin and a session's
 question ask; `piton worker` refuses (`protected_files_update`) and prints the flag that answers it
 (`--approve-protected-files <sha>`, or `--skip-source-update` when deleting). To answer once for all of them, set
-`protected_files_update` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
+`update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves the source as it is when deleting one.
 
 Operations on one source run one at a time, whoever asks: a second create or delete there waits for the first.
@@ -702,24 +702,24 @@ for New Session that Piton has never worked in opens its chat first.
 others their project's chain. Settings › Chats edits the global files. The values below are the defaults:
 
 ```toml
-[chats.app]       # and [chats.project]: the same keys
+[chats.assistant]       # and [chats.project]: the same keys
 idle_gap = "30m"         # a prompt after this gap starts a new session first
-token_budget = "window"  # or a number of tokens: past it a settled session starts a new one, and a long run's
+context_budget = "window"  # or a number of tokens: past it a settled session starts a new one, and a long run's
                          # earlier steps are summarized; "window" leaves it to pi's compaction near the model's window
-carry_over = { exchanges = 2, max_chars = 2000 }
-stamps = true
-history_search = { enabled = true, hits = 5, max_chars = 400 }
+carry_over = { exchanges = 2, message_length = 2000 }
+timestamps = true
+history_search = { enabled = true, results = 5, result_length = 400 }
 memory = { budget = 1500, write_mode = "save-explicit" }   # autonomous | save-explicit | always-ask | manual
 
-[chats.parent]    # one session with pi's own compaction: no rotation, carry-over, or history keys
-stamps = true
+[chats.workstream]    # one session with pi's own compaction: no rotation, carry-over, or history keys
+timestamps = true
 memory = { budget = 1500, write_mode = "save-explicit" }
 ```
 
-An app or project chat starts a new pi session after the idle gap, past a token budget in tokens, or when you clear
+An app or project chat starts a new pi session after the idle gap, past a context budget in tokens, or when you clear
 its context; with `"window"`, a long discussion keeps its conversation, and pi compacts it near the model's window; the sessions before stay searchable for the chat's agent. Each chat's essential memory is a small file in
 the state folder (`chats/<id>/memory.md`), edited from the apps and by the agent as its write mode allows; past its
-budget it still loads, with a warning, and the agent can only shrink it. Carry-over, stamps, and the write mode are
+budget it still loads, with a warning, and the agent can only shrink it. Carry-over, timestamps, and the write mode are
 the chat extension's to apply.
 
 #### What each chat's agent does
@@ -769,7 +769,9 @@ start work and forget it: what they start has no parent to report to (it can sti
 max_working = 8         # sessions working at once before an agent's start is refused
 
 [sessions.permissions]
-start_by_agent = "ask"   # ask (the default), allow, or deny; the nearest file wins
+# ask (the default), allow, or deny; the nearest file that sets one wins
+start_session = "ask"    # an agent starting a session you asked for
+delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work asks you even when allowed
 ```
 
 On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until

@@ -4,7 +4,7 @@
 //! the work relations (`State::work_base`, looked up by the caller), else the remote's default branch. The worker's
 //! item and base are kept in the daemon's `workers` relation, which the reads here take as [`Recorded`]. The
 //! `<repo>.workers` folder is created with the first worker and removed with the last. Everything is cloned except
-//! `.piton/.local`, which is linked to the source's, the `[workers] skip` paths of the source's configuration, and
+//! `.piton/.local`, which is linked to the source's, the `[workers.clone] skipped_paths` of the source's configuration, and
 //! Git's in-progress operation state. Deleting a worker brings the base branch in the source up to the remote's
 //! (`update::plan_source`). See "Workers" in docs/design.md.
 
@@ -250,9 +250,9 @@ pub enum WorkerRefusal {
     /// changes them: retry with the user's answer. Nothing has changed (a new worker is removed).
     #[error(transparent)]
     ProtectedFilesUpdate(Blocked),
-    /// Such an update, and `protected_files_update = "deny"` refuses it.
+    /// Such an update, and `update_protected_files = "deny"` refuses it.
     #[error(
-        "updating {into} changes protected files ({}), and `protected_files_update = \"deny\"` in \
+        "updating {into} changes protected files ({}), and `update_protected_files = \"deny\"` in \
          [workers.permissions] refuses it",
         files.join(", ")
     )]
@@ -337,7 +337,7 @@ type Result<T> = std::result::Result<T, WorkerRefusal>;
 
 /// The source checkout's `[workers.permissions]`, from its configuration chain, the committed file's `"allow"`s kept as
 /// `filter` says.
-pub fn permissions(
+fn permissions(
     source: &Path,
     paths: &crate::config::Paths,
     filter: &crate::config::GrantFilter,
@@ -355,13 +355,13 @@ pub fn permissions(
     Ok(workers.permissions)
 }
 
-/// What `[workers.permissions] protected_files_update` says about an update that changes protected files.
+/// What `[workers.permissions] update_protected_files` says about an update that changes protected files.
 fn pull_rule(
     source: &Path,
     paths: &crate::config::Paths,
     filter: &crate::config::GrantFilter,
 ) -> Result<crate::config::PermissionMode> {
-    Ok(permissions(source, paths, filter)?.get(crate::config::WorkerPermission::ProtectedFilesUpdate))
+    Ok(permissions(source, paths, filter)?.update_protected_files())
 }
 
 fn failed(message: impl Into<String>) -> WorkerRefusal {
@@ -412,7 +412,7 @@ pub fn clone(
     let workers = crate::config::resolve_launch(&workspace, paths, filter)
         .map_err(|e| WorkerRefusal::InvalidConfiguration { message: e.to_string() })?
         .workers;
-    let skip_list = workers.skip;
+    let skip_list = workers.clone.skipped_paths;
     let base = Base::of(&source, request.item_id.as_deref(), found)?;
     let rule = pull_rule(&source, paths, filter)?;
 
@@ -1110,7 +1110,7 @@ mod tests {
         std::fs::create_dir_all(source.join(".piton")).unwrap();
         std::fs::write(
             source.join(".piton/config.toml"),
-            "[workers]\nskip = [\"apps/.build/index-build\"]\n",
+            "[workers.clone]\nskipped_paths = [\"apps/.build/index-build\"]\n",
         )
         .unwrap();
         git(&source, &["add", "."]);
@@ -1517,17 +1517,17 @@ mod tests {
         assert_eq!(head_of(&source), before, "the source stays where it was");
     }
 
-    /// `[workers.permissions] protected_files_update` in the source's configuration answers the question before anyone
+    /// `[workers.permissions] update_protected_files` in the source's configuration answers the question before anyone
     /// is asked: `allow` applies the protected files; `deny` refuses creation and leaves the source as it is on deletion;
     /// `ask` asks.
     #[test]
-    fn the_protected_files_update_setting_decides_first() {
+    fn the_update_protected_files_setting_decides_first() {
         let (_dir, source) = fixture();
         let p = paths(source.parent().unwrap());
         // As a project's setup keeps it: local configuration outside Git.
         std::fs::write(source.join(".git/info/exclude"), "/.piton/*.local.*\n").unwrap();
         let rule = |mode: &str| {
-            let text = format!("[workers.permissions]\nprotected_files_update = \"{mode}\"\n");
+            let text = format!("[workers.permissions]\nupdate_protected_files = \"{mode}\"\n");
             std::fs::write(source.join(".piton/config.local.toml"), text).unwrap();
         };
         let one = create_with_host(&request(&source, "one", CreateUpdate::Ask), None, &p).unwrap();
@@ -1560,7 +1560,7 @@ mod tests {
         assert_eq!(json["into"]["kind"], "source");
         let warning = remove_with(&one, false, &DeleteUpdate::Ask, None).unwrap();
         assert!(
-            warning.is_some_and(|w| w.contains("protected_files_update")),
+            warning.is_some_and(|w| w.contains("update_protected_files")),
             "deleted, the source left"
         );
         assert_eq!(git_ok(&source, &["rev-parse", "HEAD"]).unwrap(), before);
@@ -1596,20 +1596,20 @@ mod tests {
     /// A repository's committed `"allow"` counts only when trust keeps it; its `"deny"` always does.
     #[test]
     fn a_committed_allow_needs_trust() {
-        use crate::config::{GrantFilter, PermissionMode, WorkerPermission::ProtectedFilesUpdate};
+        use crate::config::{GrantFilter, PermissionMode};
         let (_dir, source) = fixture();
         let p = paths(source.parent().unwrap());
         std::fs::write(
             source.join(".piton/config.toml"),
-            "[workers.permissions]\nprotected_files_update = \"allow\"\n",
+            "[workers.permissions]\nupdate_protected_files = \"allow\"\n",
         )
         .unwrap();
-        let mode = |filter| permissions(&source, &p, &filter).unwrap().get(ProtectedFilesUpdate);
+        let mode = |filter| permissions(&source, &p, &filter).unwrap().update_protected_files();
         assert_eq!(mode(GrantFilter::All), PermissionMode::Allow);
         assert_eq!(mode(GrantFilter::None), PermissionMode::Ask);
         std::fs::write(
             source.join(".piton/config.toml"),
-            "[workers.permissions]\nprotected_files_update = \"deny\"\n",
+            "[workers.permissions]\nupdate_protected_files = \"deny\"\n",
         )
         .unwrap();
         assert_eq!(mode(GrantFilter::None), PermissionMode::Deny);
@@ -1780,7 +1780,7 @@ mod tests {
 
         // A creation refused after the clone was trusted (its protected files wait for the user) drops that trust.
         push_upstream(&source, ".pi/settings.json");
-        let refused = crate::project::worker_path(&source, &crate::project::name::slug("three").unwrap());
+        let refused = path(&source, &crate::project::name::slug("three").unwrap());
         assert!(matches!(
             create_with_host(&request("three"), Some(&mise), &p),
             Err(WorkerRefusal::ProtectedFilesUpdate(_))

@@ -32,7 +32,7 @@ function setup() {
     mkdirSync(join(source, ".piton"));
     writeFileSync(
         join(source, ".piton/config.toml"),
-        '[workers]\nskip = ["apps/.build/index-build"]\n[sandbox.filesystem]\n"/source-grant" = "write"\n',
+        '[workers.clone]\nskipped_paths = ["apps/.build/index-build"]\n[sandbox.filesystem]\n"/source-grant" = "write"\n',
     );
     git(source, "add", ".");
     git(source, "commit", "-q", "-m", "init");

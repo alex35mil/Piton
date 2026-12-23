@@ -81,10 +81,10 @@ function rotating(overrides: Partial<Extract<ChatSettings, { kind: "rotating" }>
     return {
         kind: "rotating",
         idle_gap: 30 * MINUTE,
-        token_budget: { kind: "tokens", tokens: 30_000 },
-        carry_over: { exchanges: 2, max_chars: 2000 },
-        stamps: true,
-        history_search: { state: "on", hits: 5, max_chars: 400 },
+        context_budget: { kind: "tokens", tokens: 30_000 },
+        carry_over: { exchanges: 2, message_length: 2000 },
+        timestamps: true,
+        history_search: { state: "on", results: 5, result_length: 400 },
         memory: { budget: 1500, write_mode: "save-explicit" },
         ...overrides,
     }
@@ -172,14 +172,22 @@ describe("chat extension", () => {
                 assert.ok(conversation)
                 assert.equal(conversation.exchanges.length, 3)
                 assert.equal(conversation.last, 7_000)
-                const block = carryOverText(conversation, { exchanges: 2, max_chars: 20 }, new Date(7_000 + 2 * HOUR))
+                const block = carryOverText(
+                    conversation,
+                    { exchanges: 2, message_length: 20 },
+                    new Date(7_000 + 2 * HOUR),
+                )
                 assert.ok(block)
                 assert.match(block, /^<previous_conversation ended="[^"]+" ago="2 h">/)
                 assert.ok(!block.includes("first") && !block.includes("read"))
                 assert.ok(block.includes("user: second question\nassistant: the answer is xxxxx…\nuser: third"))
                 assert.ok(block.endsWith("assistant: three\n</previous_conversation>"))
                 // The apps get the same exchanges, capped, as data.
-                const carried = carryOver(conversation, { exchanges: 2, max_chars: 20 }, new Date(7_000 + 2 * HOUR))
+                const carried = carryOver(
+                    conversation,
+                    { exchanges: 2, message_length: 20 },
+                    new Date(7_000 + 2 * HOUR),
+                )
                 assert.equal(carried?.text, block)
                 assert.deepEqual(carried?.details, {
                     exchanges: [
@@ -196,9 +204,9 @@ describe("chat extension", () => {
         it("carries nothing from a missing file, or with no exchanges allowed", () => {
             assert.equal(readConversation("/nowhere/file.jsonl"), undefined)
             const conversation = { exchanges: [{ user: "u", assistant: "a" }], last: 1 }
-            assert.equal(carryOverText(conversation, { exchanges: 0, max_chars: 10 }, new Date()), undefined)
-            assert.equal(carryOverText({ exchanges: [] }, { exchanges: 2, max_chars: 10 }, new Date()), undefined)
-            assert.equal(carryOver(conversation, { exchanges: 0, max_chars: 10 }, new Date()), undefined)
+            assert.equal(carryOverText(conversation, { exchanges: 0, message_length: 10 }, new Date()), undefined)
+            assert.equal(carryOverText({ exchanges: [] }, { exchanges: 2, message_length: 10 }, new Date()), undefined)
+            assert.equal(carryOver(conversation, { exchanges: 0, message_length: 10 }, new Date()), undefined)
         })
 
         it("counts the conversation started once it has a reply or the carry-over", () => {
@@ -245,7 +253,7 @@ describe("chat extension", () => {
             const keep = manager.appendMessage(assistant([toolCall("read", { path: "a" })], 6))
             return { manager, keep }
         }
-        const limits = { exchanges: 2, max_chars: 2000 }
+        const limits = { exchanges: 2, message_length: 2000 }
 
         it("cuts past the budget only, keeping the turn's message, with its own summary", () => {
             const { manager, keep } = longRun()
@@ -363,14 +371,18 @@ describe("chat extension", () => {
             const all = registered(rotating())
             assert.deepEqual(all.tools, ["forget", "history_read", "history_search", "remember"])
             assert.ok(all.events.includes("turn_end") && all.events.includes("before_agent_start"))
-            const parent = registered({ kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } })
+            const parent = registered({
+                kind: "parent",
+                timestamps: true,
+                memory: { budget: 1, write_mode: "autonomous" },
+            })
             assert.deepEqual(parent.tools, ["forget", "remember"])
             assert.ok(!parent.events.includes("turn_end") && !parent.events.includes("before_agent_start"))
             assert.ok(parent.events.includes("input"))
         })
 
         it("leaves a chat whose budget is the model's window to pi's compaction: no turn_end cut", () => {
-            const window = registered(rotating({ token_budget: { kind: "window" } }))
+            const window = registered(rotating({ context_budget: { kind: "window" } }))
             assert.ok(!window.events.includes("turn_end"))
             assert.ok(window.events.includes("before_agent_start"), "it still carries the last session over")
         })
@@ -378,7 +390,7 @@ describe("chat extension", () => {
         it("tells every chat its role, one per scope", () => {
             const parentScope: ChatAgent = { kind: "parent", source: "/p", item: { id: "github:o/r#1", title: "E" } }
             const parent = registered(
-                { kind: "parent", stamps: true, memory: { budget: 1, write_mode: "autonomous" } },
+                { kind: "parent", timestamps: true, memory: { budget: 1, write_mode: "autonomous" } },
                 parentScope,
             )
             for (const parts of [

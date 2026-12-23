@@ -35,7 +35,7 @@ export function cut(input: {
     context: readonly SessionEntry[]
     /** The turn's assistant message: it and what follows stay. */
     keep: string
-    limits: { exchanges: number; max_chars: number }
+    limits: { exchanges: number; message_length: number }
     now: Date
 }): CompactionEntryDraft | undefined {
     if (input.contextTokens == null || input.contextTokens <= input.budget) return undefined
@@ -48,7 +48,7 @@ export function cut(input: {
 /** What the entries before the kept message hold: an earlier cut's summary, earlier exchanges, the run so far. */
 export function summarize(
     before: readonly SessionEntry[],
-    limits: { exchanges: number; max_chars: number },
+    limits: { exchanges: number; message_length: number },
     now: Date,
 ): CutDetails {
     const previous = before.find(
@@ -63,7 +63,10 @@ export function summarize(
         return { ...(previous ?? { kind: "piton-chat-cut", request: "" }), steps }
     }
     const run = before.slice(runStart)
-    const request = oneLine(textOf((run[0] as { message: { content: unknown } }).message.content), limits.max_chars)
+    const request = oneLine(
+        textOf((run[0] as { message: { content: unknown } }).message.content),
+        limits.message_length,
+    )
     const earlier = carryOverText(conversationOf(before.slice(0, runStart)), limits, now)
     const steps = run.flatMap(stepsOf).slice(-MAX_STEPS)
     return { kind: "piton-chat-cut", ...(earlier ? { earlier } : {}), request, steps }

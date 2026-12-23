@@ -32,7 +32,7 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 - [**starts**](extensions/starts/) — `start_session` and `request_start_permission`: any session (but the app's chat) starts work the user asked for through piton's daemon, which asks the user
 - [**status**](extensions/status/) — runtime and rate-limit status entries for pi.nvim
 - [**web-search**](extensions/web-search/) — `web_search` tool via Brave Search API
-- [**workers**](extensions/workers/) — `create_worker`, `list_workers`, `delete_worker`: worker operations through piton's daemon, which asks the user
+- [**workers**](extensions/workers/) — `list_workers`, `delete_worker`: worker operations through piton's daemon, which asks the user
 
 ## Skills
 

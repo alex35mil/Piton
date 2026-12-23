@@ -1309,8 +1309,8 @@ default_mode = "ask"
         write(
             &repo.join(".piton/config.toml"),
             r#"
-[workers]
-skip = ["apps/.build"]
+[workers.clone]
+skipped_paths = ["apps/.build"]
 [sandbox]
 presets = ["swift"]
 [sandbox.filesystem]
@@ -1378,7 +1378,7 @@ canceled = "Canceled"
         assert_eq!(entry("~/Projects/work/.pi").origin, Origin::UsersOwn);
         assert_eq!(entry("/local").origin, Origin::UsersOwn);
         assert_eq!(entry("/r").origin, Origin::Committed);
-        assert_eq!(r.workers.as_ref().unwrap().skip, ["apps/.build"]);
+        assert_eq!(r.workers.as_ref().unwrap().clone.skipped_paths, ["apps/.build"]);
 
         // Sandbox runtime: the host table isn't read; the repository's default_mode is nearest.
         let permissions = &r.tools.as_ref().unwrap().permissions;

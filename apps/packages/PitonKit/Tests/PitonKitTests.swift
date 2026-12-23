@@ -451,7 +451,7 @@ private let decoder = JSONDecoder()
     #expect(state.setting(.host, "approvals.timeout")?.valueType == .duration(never: true))
     #expect(state.setting(.host, "approvals.timeout")?.value == .string("never"))
     #expect(state.setting(.host, "pi.stop.kill_after")?.valueType == .duration(never: false))
-    let budget = try #require(state.setting(.project, "chats.app.token_budget"))
+    let budget = try #require(state.setting(.project, "chats.assistant.context_budget"))
     #expect(
         budget.valueType
             == .integerOrWord(
@@ -534,7 +534,7 @@ private let decoder = JSONDecoder()
         state.theme.customizations[1].setting.valueType
             == .token(.fontWeight(names: ["regular", "medium", "semibold", "bold"])))
     #expect(ThemeColor(hex: "#FFFFFF21")?.alpha == 33.0 / 255)
-    #expect(state.setting(.project, "workers.skip")?.value == .array([.string(".build")]))
+    #expect(state.setting(.project, "workers.clone.skipped_paths")?.value == .array([.string(".build")]))
     // Per-entry settings list each file's entries: a key in both files is two, the shared one overridden.
     let filesystem = try #require(state.setting(.project, "sandbox.filesystem").flatMap(SettingEntries.init))
     #expect(filesystem.rows.map(\.placement) == [.local, .shared])

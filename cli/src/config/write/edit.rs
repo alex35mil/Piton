@@ -764,31 +764,36 @@ mod tests {
             toml::from_str::<toml::Table>(&new).unwrap();
             new
         };
-        let mode = ["chats", "app", "memory", "write_mode"];
-        let budget = ["chats", "app", "memory", "budget"];
-        let text = "[chats.app]\nmemory = { budget = 1500, write_mode = \"manual\" }   # mine\nstamps = true\n";
+        let mode = ["chats", "assistant", "memory", "write_mode"];
+        let budget = ["chats", "assistant", "memory", "budget"];
+        let text =
+            "[chats.assistant]\nmemory = { budget = 1500, write_mode = \"manual\" }   # mine\ntimestamps = true\n";
         assert_eq!(
             change(text, &mode, Some(serde_json::json!("always-ask"))),
-            "[chats.app]\nmemory = { budget = 1500, write_mode = \"always-ask\" }   # mine\nstamps = true\n"
+            "[chats.assistant]\nmemory = { budget = 1500, write_mode = \"always-ask\" }   # mine\ntimestamps = true\n"
         );
         let one = change(text, &mode, None);
-        assert_eq!(one, "[chats.app]\nmemory = { budget = 1500 }   # mine\nstamps = true\n");
+        assert_eq!(
+            one,
+            "[chats.assistant]\nmemory = { budget = 1500 }   # mine\ntimestamps = true\n"
+        );
         assert_eq!(
             change(&one, &mode, Some(serde_json::json!("manual"))),
             text,
             "added after its siblings"
         );
-        assert_eq!(change(&one, &budget, None), "[chats.app]\nstamps = true\n");
+        assert_eq!(change(&one, &budget, None), "[chats.assistant]\ntimestamps = true\n");
         // The tables between are inline too.
         assert_eq!(
             change(
-                "chats = { app = { stamps = true } }\n",
+                "chats = { assistant = { timestamps = true } }\n",
                 &mode,
                 Some(serde_json::json!("manual"))
             ),
-            "chats = { app = { stamps = true, memory = { write_mode = \"manual\" } } }\n"
+            "chats = { assistant = { timestamps = true, memory = { write_mode = \"manual\" } } }\n"
         );
-        let lines = "[chats.app]\nmemory = {\n  # how much\n  budget = 1500,\n  write_mode = \"manual\", # why\n}\n";
+        let lines =
+            "[chats.assistant]\nmemory = {\n  # how much\n  budget = 1500,\n  write_mode = \"manual\", # why\n}\n";
         assert_eq!(
             change(lines, &budget, Some(serde_json::json!(2000))),
             lines.replace("1500", "2000")

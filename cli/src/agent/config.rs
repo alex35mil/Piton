@@ -201,7 +201,7 @@ mod tests {
             home.clone(),
             request(
                 ConfigLevel::Repository,
-                serde_json::json!({"chats.project.stamps": false}),
+                serde_json::json!({"chats.project.timestamps": false}),
             ),
         )
         .unwrap();

@@ -57,7 +57,7 @@ pub use self::{
         tables::{
             AllGrant, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime, Effect, FileAccess,
             Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, PermissionMode, Preset, Profile, Reconfirm,
-            ServiceKey, ServiceName, Silence, SilenceTarget, WorkerPermission, WorkerPermissions, Workflows,
+            ServiceKey, ServiceName, SessionPermission, Silence, SilenceTarget, WorkerPermissions, Workflows,
         },
         theme::{
             Amount, Catalog as ThemeCatalog, CornerStyle, FontWeight, Place as TokenPlace, ResolvedTheme, TOKENS,
@@ -68,8 +68,8 @@ pub use self::{
     read::{
         explain::{ExplainError, chain as explain_chain, explain},
         global::{
-            GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, host,
-            resolve_global, themes, themes_dir,
+            GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, global_sessions,
+            host, resolve_global, themes, themes_dir,
         },
         parse::validate_table,
         resolve::{

@@ -165,23 +165,35 @@ await runTests({
         assert.equal(head(), target, "deleting updated the source");
     },
 
-    // A session's agent asks the daemon over its channel; the daemon decides from `[workers.permissions]` and asks the
+    // A session's agent asks the daemon over its channel; the daemon decides from `[sessions.permissions]` and asks the
     // user, and only a client answers.
-    async "a session creates, lists, and deletes workers after the user approves"(ctx) {
+    async "a session lists and deletes workers after the user approves"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
         await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { key, token, relay } = await piSession(c, ctx.source);
         const ask = (request, onSent) => agentRequest(relay, token, request, onSent);
+        const at = (name) => join(ctx.dir, "repo.workers", name);
+        const remove = (name, onSent) => ask({ type: "worker_delete", path: at(name) }, onSent);
 
-        // Listing never asks.
+        // Listing never asks. An agent can't create one: a new worker comes with a session.
         assert.deepEqual(await ask({ type: "worker_list" }), { type: "workers", workers: [] });
+        assert.notEqual((await ask({ type: "worker_create", name: "one" })).type, "worker_created");
+        for (const name of ["one", "two", "three", "four", "five"]) {
+            const made = await cli(ctx, ["worker", "create", name, "--source", ctx.source, "--item-id", "github:7", "--json"]);
+            assert.equal(made.code, 0, made.err);
+        }
+        // The item is the worker's `workers` row, not its Git config: `piton worker info` reads it without the daemon.
+        assert.throws(() => git(at("one"), "config", "--local", "agent.itemId"));
+        const info = await cli(ctx, ["worker", "info", at("one"), "--json"]);
+        assert.equal(info.json.worker.item_id, "github:7", info.err);
 
         // Asked: denied, then allowed once. A second request while the first question is open waits for it, and is
         // asked once it's answered.
-        const denied = ask({ type: "worker_create", name: "one" });
+        const denied = remove("one");
         const first = await c.dialog();
-        const waiting = ask({ type: "worker_create", name: "waited" });
+        assert.match(first.title, /delete a worker/);
+        const waiting = remove("two");
         await sleep(300);
         const shown = c.lines.filter((m) => m.type === "change" && m.change.op === "state").at(-1).change.state.dialogs;
         assert.deepEqual(shown.map((d) => d.id), [first.id], "one question at a time");
@@ -189,57 +201,42 @@ await runTests({
         assert.equal((await denied).type, "not_done");
         const second = await c.dialog();
         assert.notEqual(second.id, first.id);
-        await c.answer(key, second, "Deny");
-        assert.equal((await waiting).type, "not_done");
-        assert.ok(!existsSync(join(ctx.dir, "repo.workers", "one")));
-        const once = ask({ type: "worker_create", name: "one", item_id: "github:7" });
-        const dialog = await c.dialog();
-        assert.match(dialog.title, /create a worker/);
-        assert.match(dialog.title, /Item: github:7/);
-        await c.answer(key, dialog, "Allow once");
-        const created = await once;
-        assert.equal(created.type, "worker_created", JSON.stringify(created));
-        assert.equal(created.worker.item_id, "github:7");
-        // The item is the worker's `workers` row, not its Git config: `piton worker info` reads it without the daemon.
-        assert.throws(() => git(created.worker.path, "config", "--local", "agent.itemId"));
-        const info = await cli(ctx, ["worker", "info", created.worker.path, "--json"]);
-        assert.equal(info.json.worker.item_id, "github:7", info.err);
+        await c.answer(key, second, "Allow once");
+        assert.equal((await waiting).type, "worker_deleted");
+        assert.ok(existsSync(at("one")) && !existsSync(at("two")));
 
-        // A call that stops waiting after the user approved still gets its worker.
-        const abandoned = ask({ type: "worker_create", name: "two" }, (sock) => (c.abandon = sock));
+        // A call that stops waiting after the user approved still gets its worker deleted.
+        const abandoned = remove("four", (sock) => (c.abandon = sock));
         await c.answer(key, await c.dialog(), "Allow for this session");
         c.abandon.destroy();
         await abandoned;
-        for (let i = 0; i < 100 && !existsSync(join(ctx.dir, "repo.workers", "two", ".git")); i++) await sleep(100);
-        await sleep(500);
-        assert.ok(existsSync(join(ctx.dir, "repo.workers", "two")), "created after the call left");
-        // For this session: no more questions for creating.
-        const third = await ask({ type: "worker_create", name: "three" });
-        assert.equal(third.type, "worker_created");
+        for (let i = 0; i < 100 && existsSync(at("four")); i++) await sleep(100);
+        assert.ok(!existsSync(at("four")), "deleted after the call left");
+        // For this session: no more questions for deleting.
+        assert.equal((await remove("five")).type, "worker_deleted");
 
         // Outside the project: refused without asking.
         const outside = await ask({ type: "worker_delete", path: ctx.source });
         assert.equal(outside.type, "worker_refused");
         assert.equal(outside.refusal.kind, "not_a_worker");
 
-        // Leftovers: "Delete anyway" after the delete question.
-        writeFileSync(join(ctx.dir, "repo.workers", "three", "wip"), "x");
-        const deleting = ask({ type: "worker_delete", path: join(ctx.dir, "repo.workers", "three") });
-        await c.answer(key, await c.dialog(), "Allow once");
+        // Leftovers ask every time, "Delete anyway" or not, even when deletes are allowed.
+        writeFileSync(join(at("three"), "wip"), "x");
+        const deleting = remove("three");
         const leftovers = await c.dialog();
         assert.match(leftovers.title, /isn't pushed/);
         await c.answer(key, leftovers, "Delete anyway (this work is lost)");
         assert.equal((await deleting).type, "worker_deleted");
-        assert.ok(!existsSync(join(ctx.dir, "repo.workers", "three")));
+        assert.ok(!existsSync(at("three")));
 
         // A setting decides first: deny refuses, allow runs without asking.
         writeFileSync(join(ctx.source, ".git/info/exclude"), "/.piton/*.local.*\n");
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[workers.permissions]\ndelete_by_agent = "deny"\n');
-        const off = await ask({ type: "worker_delete", path: join(ctx.dir, "repo.workers", "two") });
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\ndelete_worker = "deny"\n');
+        const off = await ask({ type: "worker_delete", path: at("one") });
         assert.equal(off.type, "not_done");
-        assert.match(off.reason, /delete_by_agent/);
-        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[workers.permissions]\ndelete_by_agent = "allow"\n');
-        assert.equal((await ask({ type: "worker_delete", path: join(ctx.dir, "repo.workers", "two") })).type, "worker_deleted");
+        assert.match(off.reason, /delete_worker/);
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\ndelete_worker = "allow"\n');
+        assert.equal((await ask({ type: "worker_delete", path: at("one") })).type, "worker_deleted");
         c.close();
     },
 

@@ -54,10 +54,10 @@ async function registeredTools(): Promise<ToolDefinition[]> {
         {
             kind: "rotating",
             idle_gap: 1,
-            token_budget: { kind: "tokens", tokens: 1 },
-            carry_over: { exchanges: 1, max_chars: 1 },
-            stamps: true,
-            history_search: { state: "on", hits: 1, max_chars: 1 },
+            context_budget: { kind: "tokens", tokens: 1 },
+            carry_over: { exchanges: 1, message_length: 1 },
+            timestamps: true,
+            history_search: { state: "on", results: 1, result_length: 1 },
             memory: { budget: 1, write_mode: "autonomous" },
         },
     )

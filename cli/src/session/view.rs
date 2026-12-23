@@ -4389,7 +4389,7 @@ mod tests {
                             setting(Scope::Host, "pi.stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live, true),
                             setting(
                                 Scope::Project,
-                                "chats.app.token_budget",
+                                "chats.assistant.context_budget",
                                 json!("window"),
                                 None,
                                 ValueType::IntegerOrWord {
@@ -4441,7 +4441,7 @@ mod tests {
                                         options: Vec::new(),
                                     }],
                                 },
-                                ..setting(Scope::Project, "workers.skip", json!([".build"]), None, ValueType::TextList { merge: crate::apps::SettingMerge::PerEntry }, AppliesInfo::Live, true)
+                                ..setting(Scope::Project, "workers.clone.skipped_paths", json!([".build"]), None, ValueType::TextList { merge: crate::apps::SettingMerge::PerEntry }, AppliesInfo::Live, true)
                             },
                             SettingInfo {
                                 location: SettingLocation::Entries {

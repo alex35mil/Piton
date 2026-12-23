@@ -73,7 +73,7 @@ await runTests({
         execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), upstream]);
         git(upstream, "config", "user.email", "t@t");
         git(upstream, "config", "user.name", "t");
-        writeFileSync(join(upstream, ".piton/config.toml"), '[workers]\nskip = ["apps/.build/index-build"]\n');
+        writeFileSync(join(upstream, ".piton/config.toml"), '[workers.clone]\nskipped_paths = ["apps/.build/index-build"]\n');
         git(upstream, "commit", "-q", "-am", "config");
         git(upstream, "push", "-q", "origin", "HEAD:main");
         const target = git(upstream, "rev-parse", "HEAD");

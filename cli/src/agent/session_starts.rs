@@ -1,10 +1,8 @@
 //! Sessions an agent (a chat's, or a standalone session's) starts for the user (`session_start`), and the permission it
 //! asks for up front (`session_start_permission`): the daemon resolves and checks the start (`daemon/session_starts.rs`),
-//! decides from `[sessions.permissions] start_by_agent`, asks the user in the agent's session when it says `"ask"`, then
+//! decides from `[sessions.permissions] start_session`, asks the user in the agent's session when it says `"ask"`, then
 //! creates it. The agent never approves: answers come only from clients. "For this chat" (or "for this session") lasts
 //! until the daemon restarts, so a chat's outlives its rotation to a new session.
-
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,7 +10,7 @@ use tokio::sync::oneshot;
 
 use super::block::{CHOOSE_BELOW, PersistScope};
 use crate::{
-    config::PermissionMode,
+    config::{PermissionMode, SessionPermission},
     daemon::{Daemon, PlannedStart, StartRefusal, StartRequest, Started},
     session::{SessionCmd, SessionKey, Starter},
 };
@@ -40,7 +38,7 @@ pub enum StartAnswer {
     Once,
     /// Every start this starter (the chat, or the session) asks for, until the daemon restarts.
     Starter,
-    /// Saved: `start_by_agent = "allow"` in the project's `.piton/config.local.toml`, or the global `config.toml`.
+    /// Saved: `start_session = "allow"` in the project's `.piton/config.local.toml`, or the global `config.toml`.
     Always(PersistScope),
     Deny,
 }
@@ -165,9 +163,13 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
         Err(refusal) => return StartResponse::StartRefused { refusal },
     };
     let (starter, project) = (agent.starter, agent.project.clone());
-    let mode = match daemon.start_permission(&project) {
+    let mode = match daemon.session_permission(&project, SessionPermission::StartSession) {
         Ok(mode) => mode,
-        Err(refusal) => return StartResponse::StartRefused { refusal },
+        Err(message) => {
+            return StartResponse::StartRefused {
+                refusal: StartRefusal::Settings { message },
+            };
+        }
     };
     match ask {
         StartAsk::Permission { reason } => {
@@ -185,7 +187,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                     StartResponse::StartAllowed
                 }
                 Ok(StartAnswer::Always(scope)) => {
-                    save_allow(&daemon, session, &project, scope);
+                    scope.allow_logged(&daemon, session, &project, SessionPermission::StartSession);
                     StartResponse::StartAllowed
                 }
                 Ok(StartAnswer::Deny) => denied(),
@@ -207,7 +209,9 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                 match ask_user(&daemon, session, starter, Asking::Start(Box::new(planned.clone()))).await {
                     Ok(StartAnswer::Once) => {}
                     Ok(StartAnswer::Starter) => daemon.start_grants().allow(starter),
-                    Ok(StartAnswer::Always(scope)) => save_allow(&daemon, session, &project, scope),
+                    Ok(StartAnswer::Always(scope)) => {
+                        scope.allow_logged(&daemon, session, &project, SessionPermission::StartSession);
+                    }
                     Ok(StartAnswer::Deny) => return denied(),
                     Err(response) => return response,
                 }
@@ -242,7 +246,7 @@ fn denied() -> StartResponse {
 }
 
 fn denied_by_setting() -> StartResponse {
-    not_done("off: `start_by_agent = \"deny\"` in [sessions.permissions]; don't ask again")
+    not_done("off: `start_session = \"deny\"` in [sessions.permissions]; don't ask again")
 }
 
 /// Asks the user in the agent's session: the answer, or what the agent hears when there's none.
@@ -270,45 +274,6 @@ async fn ask_user(
     answer
         .await
         .map_err(|_| not_done("the user didn't answer (dismissed, timed out, or the run ended)"))
-}
-
-fn save_allow(daemon: &Daemon, session: SessionKey, project: &Path, scope: PersistScope) {
-    match persist(&daemon.config().paths, project, scope) {
-        Ok(file) => crate::log!(
-            "session {session}: saved `{} = \"allow\"` in {}",
-            crate::config::tables::sessions::START_BY_AGENT,
-            file.display()
-        ),
-        Err(e) => crate::log!("session {session}: couldn't save `start_by_agent = \"allow\"`: {e}"),
-    }
-}
-
-/// Saves `start_by_agent = "allow"` in `scope`'s file: this project's `.piton/config.local.toml`, or the global
-/// `config.toml`.
-fn persist(paths: &crate::config::Paths, source: &Path, scope: PersistScope) -> Result<PathBuf, String> {
-    use crate::config::{ConfigFile, KeyChange, KeyPath, Sharing, WriteLevel};
-    let file = match scope {
-        PersistScope::Global => ConfigFile {
-            level: WriteLevel::Global,
-            sharing: Sharing::Shared,
-        },
-        PersistScope::Project => ConfigFile {
-            level: WriteLevel::Repository {
-                source: source.to_path_buf(),
-            },
-            sharing: Sharing::Local,
-        },
-    };
-    let path = file.path(paths).map_err(|e| e.to_string())?;
-    file.write(
-        paths,
-        &[KeyChange {
-            key: KeyPath::new(vec!["sessions".into(), "permissions".into(), "start_by_agent".into()]),
-            value: Some(json!("allow")),
-        }],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(path)
 }
 
 #[cfg(test)]
@@ -384,11 +349,13 @@ mod tests {
             home: root.clone(),
             global: root.join(".config/piton"),
         };
-        let file = persist(&paths, &source, PersistScope::Project).unwrap();
+        let file = PersistScope::Project
+            .allow(&paths, &source, SessionPermission::StartSession)
+            .unwrap();
         assert_eq!(file, source.join(".piton/config.local.toml"));
         let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(
-            parsed["sessions"]["permissions"]["start_by_agent"].as_str(),
+            parsed["sessions"]["permissions"]["start_session"].as_str(),
             Some("allow")
         );
     }

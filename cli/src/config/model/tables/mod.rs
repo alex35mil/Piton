@@ -35,12 +35,12 @@ pub use self::{
         Grant, GrantEntries, Listed, NetworkTarget, Origin, PathKey, Preset, Profile, SandboxSettings, SandboxTable,
         ServiceKey, ServiceName, Silence, SilenceTarget,
     },
-    sessions::SessionsTable,
+    sessions::{SessionPermission, SessionsTable},
     tools::ToolsTable,
     tracker::TrackerTable,
     trust::{Reconfirm, TrustTable},
     web_search::WebSearchTable,
-    workers::{WorkerPermission, WorkerPermissions, WorkersTable},
+    workers::{WorkerPermissions, WorkersTable},
     workflows::{Workflows, WorkflowsTable},
 };
 use crate::config::model::key::Issue;

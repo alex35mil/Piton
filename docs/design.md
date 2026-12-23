@@ -313,8 +313,10 @@ The runtime is chosen per session, defaulted by the project's configuration. Sea
 
 ### Workers
 
-A worker is an APFS copy-on-write clone of a source checkout, `<parent>/<repo>.workers/<name>` next to
-`<parent>/<repo>`, with `.piton/.local` linked to the source's.
+A worker is an agent together with the clone it works in. The clone is an APFS copy-on-write copy of a source checkout,
+`<parent>/<repo>.workers/<name>` next to `<parent>/<repo>`, with `.piton/.local` linked to the source's. "Clone" is the
+word for exactly the folder (the apps say "worker clone"); "worker" is the whole, so what starts, lists, or deletes one
+says "worker".
 
 - **Layout:** each source's workers share one folder beside it, `<repo>.workers`, so a folder of repositories gains
   one entry per repository that has workers, and none for one without. The name is fixed, not configurable. The
@@ -338,7 +340,7 @@ A worker is an APFS copy-on-write clone of a source checkout, `<parent>/<repo>.w
   editing its clone. An agent running in the source checkout itself is held back by the protected-file rules (see
   "Configuration and state"). A workspace inside a checkout (pi started in a subfolder) belongs to that checkout: its
   settings come from the checkout's source, and deleting a worker stops the sessions in its subfolders too.
-- **`[workers] skip`** in `.piton/config.toml` lists paths not copied into new workers, such as editor indexes that
+- **`[workers.clone] skipped_paths`** in `.piton/config.toml` lists paths not copied into new workers, such as editor indexes that
   break tooling in a clone (`apps/.build/index-build` here). It only removes things from the copy.
 - **Names** (`project/name.rs`): one rule for every worker's folder, whatever names it (a client, an agent, the
   creation route): `deunicode` transliteration, ASCII letters lowercased, digits kept, every other run one `-`, cut at
@@ -429,7 +431,7 @@ A worker is an APFS copy-on-write clone of a source checkout, `<parent>/<repo>.w
     lifted, so a hook can't write any other protected file (`.piton/config.local.toml`, which no diff shows). A
     symlink or submodule among them refuses (change it by hand); a source merge that fails puts the paths back from
     `HEAD`.
-  - The user's settings can answer before anyone is asked: `protected_files_update` in `[workers.permissions]` of the
+  - The user's settings can answer before anyone is asked: `update_protected_files` in `[workers.permissions]` of the
     source checkout's chain. `"allow"` writes the protected files without asking, through the same approval path;
     `"deny"` refuses creation (`update_denied`) and, on deletion, deletes the worker and leaves the source as it is,
     with a warning; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
@@ -457,25 +459,24 @@ A worker is an APFS copy-on-write clone of a source checkout, `<parent>/<repo>.w
 - **One at a time per source.** A create or delete holds its source checkout's lock (`daemon/workers.rs`) from its
   first check to its last change, whoever asked (the CLI, nvim, a session), so two operations never race on one
   source. Listing doesn't take it. The control socket and a session's channel call the same operations.
-- **From a session.** An agent asks through the pi package's `create_worker`, `list_workers`, and `delete_worker`
-  tools, one per operation, which send `worker_create`, `worker_list`, and `worker_delete` on the channel ("The channel
-  to the daemon"). The daemon decides, never pi: `[workers.permissions] create_by_agent` and `delete_by_agent`
-  (`"ask"`, `"allow"`, or `"deny"`; unset asks; a repository's committed `"allow"` only once trusted) answer first,
-  and on `"ask"` the session asks the user (`agent/workers.rs`): once, for this session, always in this project
+- **From a session.** An agent asks through the pi package's `list_workers` and `delete_worker` tools, which send
+  `worker_list` and `worker_delete` on the channel ("The channel to the daemon"). It can't create one by itself: a new
+  worker comes with a session (`start_session`). The daemon decides a delete, never pi: `[sessions.permissions]
+  delete_worker` (`"ask"`, `"allow"`, or `"deny"`; unset asks; a repository's committed `"allow"` only once trusted)
+  answers first, and on `"ask"` the session asks the user (`agent/workers.rs`): once, for this session, always in this project
   (`.piton/config.local.toml`) or everywhere (the global `config.toml`), which saves `"allow"`, or deny. The
   permissions extension leaves these tools to the daemon, so nothing is configured in two places or asked twice.
   - The source is the session's own (its workspace's source); a delete of a checkout that isn't one of that
     source's workers is refused (`not_a_worker`, `outside_project`).
-  - Follow-up questions come after the first answer and before anything changes: protected files (as the CLI's
-    `protected_files_update`, answered in the question: the new worker's on create, the source's update on delete),
-    and, on delete, uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
-  - The questions wait their turn in the session's questions ("Questions" under "The channel to the daemon"); an
-    operation the user allowed for this session while its question waited is answered without showing it.
+  - Follow-up questions come after the first answer and before anything changes: protected files the source's update
+    changes (as the CLI's `protected_files_update` refusal, answered in the question), and uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
+  - The questions wait their turn in the session's questions ("Questions" under "The channel to the daemon"); a
+    delete the user allowed for this session while its question waited is answered without showing it.
   - Only the wait for the first answer is tied to the agent's connection: closing it withdraws the question. Once
-    approved, the operation runs as its own task to the end, so a session may delete the worker it runs in (the
+    approved, the delete runs as its own task to the end, so a session may delete the worker it runs in (the
     question says so); its pi stops, and the worker is still deleted.
-  - The creation route's worker step ("Sessions") is the same operation; creating a worker keeps one interface for
-    every caller.
+- **Creating one** is one operation for every caller: `piton worker create`, the Neovim plugin, and the creation route's
+  worker step ("Sessions").
 
 The editor keeps its UI (tabs, picker, dialogs) and calls `piton worker` for the rest.
 
@@ -761,7 +762,7 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   NewConversation`, refused while pi works, holds a prompt, or has queued messages) when the current link has a
   message and one of these holds:
   - **Budget:** at `agent_settled` with nothing queued, a chat's session asks pi's stats (`get_session_stats`) and
-    reports its context; past `token_budget` in tokens, it rotates. With `token_budget = "window"` (the default) it
+    reports its context; past `context_budget` in tokens, it rotates. With `context_budget = "window"` (the default) it
     never rotates for size: pi compacts near the model's window (`chat::Budget`).
   - **Idle gap:** before a prompt to an idle (or stopped, resumed first) session, when the gap since the current link's
     last message passed `idle_gap`.
@@ -867,7 +868,7 @@ A refused op answers `{type: "chat_refused", error}` (`error.kind`, and a memory
 (`standalone`, or `chat {chat, scope}`, from the record at launch); the extension registers only in a chat's session,
 with the settings `state` answers:
 
-- **Stamp** (every chat with `stamps`): the user message gets `[date time offset, gap since the last message]` through
+- **Stamp** (every chat with `timestamps`): the user message gets `[date time offset, gap since the last message]` through
   pi's `input` hook, never the system prompt. What the queue extension takes is stamped when it's handed over. pi
   keeps the stamp in the message; the daemon takes it out wherever it shows or matches what the user typed (a chat
   view's user items and carry-over, the queue's hand-off), through `chat/stamp.rs`, its only reader of the format.
@@ -898,7 +899,7 @@ with the settings `state` answers:
   what it delivered. A parent's reply that cites its plan or relays the user's decision settles the child's question
   (the `messages` note); it never passes a gate.
 - **Long-run safety net** (rotating chats with a budget in tokens; none with `"window"`): at `turn_end` of a turn with
-  tool calls past `token_budget`, a `compaction`
+  tool calls past `context_budget`, a `compaction`
   entry keeps that turn and replaces what came before with the extension's own summary. pi reports it only as
   `entry_appended`; the session's view rebuilds from entries on it, as after `compaction_end`.
 
@@ -948,7 +949,7 @@ no agent request chooses it. The app's chat has no project and gets no tool (`no
   relations' record, else by one tracker search (`item_not_found` otherwise), which creating it doesn't repeat; the profile or model (`settings`); where it runs (the item's
   worker, else a new one; a prompt, the project's default checkout); and the limit. Nothing is asked about a start
   that can't be made.
-- **Permission:** `[sessions.permissions] start_by_agent` (`ask` unset, `allow`, `deny`; nearest level wins; a
+- **Permission:** `[sessions.permissions] start_session` (`ask` unset, `allow`, `deny`; nearest level wins; a
   repository's committed `allow` only under trust). On `ask`, the agent's session asks (`Question::SessionStart`):
   once, for this chat or for this session (kept by the daemon per starter until it restarts, so a chat's outlives
   rotation), always in this project or everywhere (saves `allow`), or deny. `session_start_permission {reason}` asks
@@ -3300,7 +3301,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `launched` | launch helper | no | — |
 | `lift` | pi | unless a session approval covers it | once |
 | `lifts` | pi | no (a stream) | — |
-| `worker_create`, `worker_delete` | pi | as `[workers.permissions]` says | once |
+| `worker_delete` | pi | as `[sessions.permissions]` says | once |
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
