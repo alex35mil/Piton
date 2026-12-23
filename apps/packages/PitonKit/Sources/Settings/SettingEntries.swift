@@ -55,7 +55,8 @@ public struct SettingEntries: Equatable, Sendable {
         case .map(let values, let placeholder): kind = .map(values: values, placeholder: placeholder)
         case .textList: kind = .text
         case .choiceList(let choices): kind = .choices(choices)
-        case .bool, .text, .integer, .duration, .choice, .textPairs, .sessionWidgets, .token: return nil
+        case .bool, .text, .integer, .integerOrWord, .duration, .choice, .textPairs, .sessionWidgets, .token:
+            return nil
         }
         scope = setting.scope
         key = setting.key

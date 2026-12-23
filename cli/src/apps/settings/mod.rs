@@ -56,6 +56,19 @@ pub enum ValueType {
         #[serde(skip_serializing_if = "Option::is_none")]
         unit: Option<&'static str>,
     },
+    /// A whole number, as `Integer`'s, or a word that stands for no number of its own (`"window"`: the model's).
+    IntegerOrWord {
+        min: i64,
+        max: i64,
+        step: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unit: Option<&'static str>,
+        /// The number a change from the word starts with.
+        start: i64,
+        /// What the control calls a number, beside the word's title.
+        number_title: &'static str,
+        word: Choice,
+    },
     /// A length of time as text (`"10s"`); `"never"` too when `never`.
     Duration {
         never: bool,
@@ -113,6 +126,7 @@ impl ValueType {
             | Text
             | ValueType::TextList { merge: Merge::Whole }
             | ValueType::Integer { .. }
+            | ValueType::IntegerOrWord { .. }
             | ValueType::Duration { .. }
             | ValueType::Choice { .. }
             | ValueType::TextPairs { .. }
@@ -307,6 +321,7 @@ fn caption(entries: &[&CatalogEntry]) -> String {
                 | Text
                 | ValueType::TextList { .. }
                 | ValueType::Integer { .. }
+                | ValueType::IntegerOrWord { .. }
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
                 | ValueType::ChoiceList { .. }
@@ -483,6 +498,59 @@ const COLUMN_WIDTH: ValueType = ValueType::Integer {
     unit: Some("pt"),
 };
 
+/// A chat's context budget; the file's check only refuses 0.
+const CONTEXT_BUDGET: ValueType = ValueType::IntegerOrWord {
+    min: 10_000,
+    max: 1_000_000,
+    step: 10_000,
+    unit: Some("tokens"),
+    start: 100_000,
+    number_title: "Tokens",
+    word: Choice {
+        title: Some("Model's Window"),
+        ..Choice::plain("window")
+    },
+};
+/// How many exchanges a chat's new session carries over.
+const EXCHANGES: ValueType = ValueType::Integer {
+    min: 0,
+    max: 20,
+    step: 1,
+    unit: None,
+};
+/// A carried message's cap.
+const MESSAGE_CHARS: ValueType = ValueType::Integer {
+    min: 100,
+    max: 20_000,
+    step: 100,
+    unit: Some("chars"),
+};
+/// How many results a chat's history search returns.
+const SEARCH_HITS: ValueType = ValueType::Integer {
+    min: 1,
+    max: 50,
+    step: 1,
+    unit: None,
+};
+/// A search result's cap.
+const RESULT_CHARS: ValueType = ValueType::Integer {
+    min: 50,
+    max: 5_000,
+    step: 50,
+    unit: Some("chars"),
+};
+/// A chat's memory budget.
+const MEMORY_TOKENS: ValueType = ValueType::Integer {
+    min: 100,
+    max: 20_000,
+    step: 100,
+    unit: Some("tokens"),
+};
+/// How a chat's agent saves to its memory.
+const WRITE_MODE: ValueType = ValueType::Choice {
+    options: &crate::config::tables::chats::WriteMode::CHOICES,
+};
+
 const DURATION: ValueType = ValueType::Duration { never: false };
 
 /// A `[sandbox]` map of keys to `allow` or `deny`, with an example key for an empty field.
@@ -499,7 +567,17 @@ fn empty_map(_: &DaemonConfig) -> Value {
 
 const TITLES: &str = "sessions.defaults.models.titles";
 
-use Section::{Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Theme, Workers, Workspace};
+const TIME_STAMPS: &str = "Tell the agent each message's date and time, and the gap since the last one";
+const IDLE_GAP: &str = "A message after a gap this long starts a new session";
+const BUDGET: &str = "Past it, a new session starts; at the model's window, pi compacts instead";
+const CARRIED: &str = "The last exchanges a new session starts with";
+const CARRIED_LENGTH: &str = "Longer carried messages are cut to this";
+const SEARCH: &str = "Let the agent search the chat's earlier sessions";
+const RESULTS: &str = "The most results one search returns";
+const RESULT_LENGTH: &str = "Longer results are cut to this";
+const MEMORY_BUDGET: &str = "Past this size, the agent can only shrink the memory";
+
+use Section::{Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Theme, Workers, Workspace};
 
 /// Every setting the apps show, in the order Settings lists them: by section, then by subsection in the order each
 /// first appears, then as listed.
@@ -751,6 +829,177 @@ pub static CATALOG: &[CatalogEntry] = &[
         editable: false,
         ..project(TITLES, at(Sessions, "Models"), "Title Model", Text, null)
     },
+    // Chats
+    project(
+        "chats.app.memory.write_mode",
+        at(Chats, "App Chat"),
+        "Memory Writes",
+        WRITE_MODE,
+        write_mode,
+    )
+    .described("How the agent saves to the chat's memory"),
+    project("chats.app.stamps", at(Chats, "App Chat"), "Time Stamps", Bool, on).described(TIME_STAMPS),
+    project(
+        "chats.app.idle_gap",
+        at(Chats, "App Chat").advanced(),
+        "Idle Gap",
+        DURATION,
+        idle_gap,
+    )
+    .described(IDLE_GAP),
+    project(
+        "chats.app.token_budget",
+        at(Chats, "App Chat").advanced(),
+        "Context Budget",
+        CONTEXT_BUDGET,
+        window,
+    )
+    .described(BUDGET),
+    project(
+        "chats.app.carry_over.exchanges",
+        at(Chats, "App Chat").advanced(),
+        "Carried Exchanges",
+        EXCHANGES,
+        exchanges,
+    )
+    .described(CARRIED),
+    project(
+        "chats.app.carry_over.max_chars",
+        at(Chats, "App Chat").advanced(),
+        "Carried Message Length",
+        MESSAGE_CHARS,
+        message_chars,
+    )
+    .described(CARRIED_LENGTH),
+    project(
+        "chats.app.history_search.enabled",
+        at(Chats, "App Chat").advanced(),
+        "History Search",
+        Bool,
+        on,
+    )
+    .described(SEARCH),
+    project(
+        "chats.app.history_search.hits",
+        at(Chats, "App Chat").advanced(),
+        "Search Results",
+        SEARCH_HITS,
+        hits,
+    )
+    .described(RESULTS),
+    project(
+        "chats.app.history_search.max_chars",
+        at(Chats, "App Chat").advanced(),
+        "Search Result Length",
+        RESULT_CHARS,
+        result_chars,
+    )
+    .described(RESULT_LENGTH),
+    project(
+        "chats.app.memory.budget",
+        at(Chats, "App Chat").advanced(),
+        "Memory Budget",
+        MEMORY_TOKENS,
+        memory_budget,
+    )
+    .described(MEMORY_BUDGET),
+    project(
+        "chats.project.memory.write_mode",
+        at(Chats, "Project Chats"),
+        "Memory Writes",
+        WRITE_MODE,
+        write_mode,
+    )
+    .described("How the agent saves to the chat's memory; the project's threads follow it too"),
+    project(
+        "chats.project.stamps",
+        at(Chats, "Project Chats"),
+        "Time Stamps",
+        Bool,
+        on,
+    )
+    .described(TIME_STAMPS),
+    project(
+        "chats.project.idle_gap",
+        at(Chats, "Project Chats").advanced(),
+        "Idle Gap",
+        DURATION,
+        idle_gap,
+    )
+    .described(IDLE_GAP),
+    project(
+        "chats.project.token_budget",
+        at(Chats, "Project Chats").advanced(),
+        "Context Budget",
+        CONTEXT_BUDGET,
+        window,
+    )
+    .described(BUDGET),
+    project(
+        "chats.project.carry_over.exchanges",
+        at(Chats, "Project Chats").advanced(),
+        "Carried Exchanges",
+        EXCHANGES,
+        exchanges,
+    )
+    .described(CARRIED),
+    project(
+        "chats.project.carry_over.max_chars",
+        at(Chats, "Project Chats").advanced(),
+        "Carried Message Length",
+        MESSAGE_CHARS,
+        message_chars,
+    )
+    .described(CARRIED_LENGTH),
+    project(
+        "chats.project.history_search.enabled",
+        at(Chats, "Project Chats").advanced(),
+        "History Search",
+        Bool,
+        on,
+    )
+    .described(SEARCH),
+    project(
+        "chats.project.history_search.hits",
+        at(Chats, "Project Chats").advanced(),
+        "Search Results",
+        SEARCH_HITS,
+        hits,
+    )
+    .described(RESULTS),
+    project(
+        "chats.project.history_search.max_chars",
+        at(Chats, "Project Chats").advanced(),
+        "Search Result Length",
+        RESULT_CHARS,
+        result_chars,
+    )
+    .described(RESULT_LENGTH),
+    project(
+        "chats.project.memory.budget",
+        at(Chats, "Project Chats").advanced(),
+        "Memory Budget",
+        MEMORY_TOKENS,
+        memory_budget,
+    )
+    .described(MEMORY_BUDGET),
+    project(
+        "chats.parent.memory.write_mode",
+        at(Chats, "Epic Chats"),
+        "Memory Writes",
+        WRITE_MODE,
+        write_mode,
+    )
+    .described("How the agent saves to the chat's memory"),
+    project("chats.parent.stamps", at(Chats, "Epic Chats"), "Time Stamps", Bool, on).described(TIME_STAMPS),
+    project(
+        "chats.parent.memory.budget",
+        at(Chats, "Epic Chats").advanced(),
+        "Memory Budget",
+        MEMORY_TOKENS,
+        memory_budget,
+    )
+    .described(MEMORY_BUDGET),
     // Sandbox
     project(
         "sandbox.profile",
@@ -1035,6 +1284,43 @@ fn waits(_: &DaemonConfig) -> Value {
 
 fn no_wait(_: &DaemonConfig) -> Value {
     json!(false)
+}
+
+/// The `[chats]` defaults: what a chat runs with when no file sets the key (`crate::chat`).
+fn on(_: &DaemonConfig) -> Value {
+    json!(true)
+}
+
+fn write_mode(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_WRITE_MODE)
+}
+
+fn idle_gap(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_IDLE_GAP)
+}
+
+fn window(_: &DaemonConfig) -> Value {
+    json!(crate::config::tables::chats::WindowWord::Window)
+}
+
+fn exchanges(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_CARRY_OVER_EXCHANGES)
+}
+
+fn message_chars(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_CARRY_OVER_CHARS)
+}
+
+fn hits(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_SEARCH_HITS)
+}
+
+fn result_chars(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_SEARCH_CHARS)
+}
+
+fn memory_budget(_: &DaemonConfig) -> Value {
+    json!(crate::chat::DEFAULT_MEMORY_BUDGET)
 }
 
 /// The entry for `key` in `scope`.
@@ -1437,6 +1723,7 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
     let titles = defaults.choice.titles;
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
+    let chats = project.chats.map_err(|e| e.to_string())?;
     let mut sandbox_value = file_value(&sandbox);
     // An unset switch shows what sessions get: the profile's, or a preset's that opens it.
     let profile = sandbox.profile.unwrap_or_default();
@@ -1470,6 +1757,7 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
     Ok(json!({
         "sandbox": sandbox_value,
         "workers": file_value(&workers),
+        "chats": file_value(&chats),
         "sessions": {"defaults": {"models": {"titles": titles}, "gates": defaults.gates}},
     }))
 }
@@ -1604,6 +1892,10 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
         ValueType::Integer { min, max, .. } => (
             value.as_i64().is_some_and(|n| (min..=max).contains(&n)),
             "a whole number in its range",
+        ),
+        ValueType::IntegerOrWord { min, max, word, .. } => (
+            value.as_str() == Some(word.name) || value.as_i64().is_some_and(|n| (min..=max).contains(&n)),
+            "a whole number in its range, or its word",
         ),
         ValueType::Duration { never: false } => (
             value
@@ -1938,6 +2230,8 @@ mod tests {
                 // In its range, not the default: one past the default (a zone's danger stays above its warning), or
                 // the range's start when there's no default.
                 ValueType::Integer { min, max, .. } => json!(default.as_i64().map_or(min, |d| (d + 1).min(max))),
+                // Its word is the default: a number.
+                ValueType::IntegerOrWord { start, .. } => json!(start),
                 // Not the default of any duration key.
                 ValueType::Duration { .. } => json!("42s"),
                 ValueType::Choice { options } => {
@@ -2013,6 +2307,77 @@ mod tests {
                 entry.key
             );
         }
+    }
+
+    /// An unset `[chats]` key shows what a chat runs with.
+    #[test]
+    fn unset_chat_settings_show_what_a_chat_runs_with() {
+        use crate::{chat, config::tables::chats::ChatsTable};
+        let dir = tempfile::tempdir().unwrap();
+        let list = Snapshot::new(&paths(dir.path()), &no_tools()).info(Device::Mac);
+        let value = |key: &str| info(&list, Scope::Project, key).value.clone();
+        let table = ChatsTable::default();
+        let source = dir.path().to_path_buf();
+        for (scope, name) in [
+            (chat::ChatScope::App, "app"),
+            (chat::ChatScope::Project { source }, "project"),
+        ] {
+            let chat::Settings::Rotating(runs) = scope.settings(&table) else {
+                panic!("{name} rotates")
+            };
+            let value = |key: &str| value(&format!("chats.{name}.{key}"));
+            assert_eq!(
+                value("idle_gap"),
+                json!(crate::config::ConfigDuration::from_millis(
+                    runs.idle_gap.as_millis().try_into().unwrap()
+                ))
+            );
+            assert_eq!(runs.token_budget, chat::Budget::Window);
+            assert_eq!(value("token_budget"), json!("window"));
+            assert_eq!(value("carry_over.exchanges"), json!(runs.carry_over.exchanges));
+            assert_eq!(value("carry_over.max_chars"), json!(runs.carry_over.max_chars));
+            assert_eq!(value("stamps"), json!(runs.stamps));
+            let chat::HistorySearch::On { hits, max_chars } = runs.history_search else {
+                panic!("{name} searches")
+            };
+            assert_eq!(value("history_search.enabled"), json!(true));
+            assert_eq!(value("history_search.hits"), json!(hits));
+            assert_eq!(value("history_search.max_chars"), json!(max_chars));
+            assert_eq!(value("memory.budget"), json!(runs.memory.budget));
+            assert_eq!(value("memory.write_mode"), json!(runs.memory.write_mode));
+        }
+        // Every kind of chat has the same memory defaults.
+        let thread = chat::ChatScope::thread_settings(&table);
+        let parent = thread.memory();
+        assert_eq!(value("chats.parent.stamps"), json!(true));
+        assert_eq!(value("chats.parent.memory.budget"), json!(parent.budget));
+        assert_eq!(value("chats.parent.memory.write_mode"), json!(parent.write_mode));
+    }
+
+    /// The context budget takes its word or a number in its range, and nothing else.
+    #[test]
+    fn the_context_budget_is_a_number_or_window() {
+        let set = |value: Value| validate(Scope::Project, "chats.app.token_budget", &value, file(None));
+        for value in [json!("window"), json!(10_000), json!(1_000_000)] {
+            assert_eq!(set(value.clone()).unwrap().value, Some(value));
+        }
+        for value in [json!("huge"), json!(0), json!(9_999), json!(1_000_001), json!(true)] {
+            assert!(matches!(set(value.clone()), Err(SetError::WrongType { .. })), "{value}");
+        }
+    }
+
+    /// Every write mode the file takes is a choice, by the name the file writes.
+    #[test]
+    fn write_modes_are_choices() {
+        use crate::config::tables::chats::WriteMode;
+        let modes = [
+            WriteMode::Autonomous,
+            WriteMode::SaveExplicit,
+            WriteMode::AlwaysAsk,
+            WriteMode::Manual,
+        ];
+        let names: Vec<_> = WriteMode::CHOICES.iter().map(|choice| json!(choice.name)).collect();
+        assert_eq!(names, modes.map(|mode| json!(mode)));
     }
 
     /// A map's entries are listed per file, local before shared for the same key, which is overridden. Each change

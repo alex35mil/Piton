@@ -71,6 +71,7 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
         | ValueType::Text
         | ValueType::TextList { .. }
         | ValueType::Integer { .. }
+        | ValueType::IntegerOrWord { .. }
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
         | ValueType::Map { .. }
@@ -249,6 +250,7 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
                 | ValueType::Text
                 | ValueType::TextList { .. }
                 | ValueType::Integer { .. }
+                | ValueType::IntegerOrWord { .. }
                 | ValueType::Duration { .. }
                 | ValueType::Choice { .. }
                 | ValueType::Map { .. }
@@ -299,6 +301,7 @@ fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), Se
         ValueType::Bool
         | ValueType::Text
         | ValueType::Integer { .. }
+        | ValueType::IntegerOrWord { .. }
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
         | ValueType::TextPairs { .. }

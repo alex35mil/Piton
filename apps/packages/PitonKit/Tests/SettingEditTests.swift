@@ -23,6 +23,9 @@ private let port = SettingValueType.integer(min: 1, max: 65535, step: 1, unit: n
     #expect(port.parse("0") == nil)
     #expect(port.parse("70000") == nil)
     #expect(SettingValueType.bool.parse("true") == .bool(true))
+    let modes = [SettingChoice("save-explicit", title: "Save Explicit"), SettingChoice("manual")]
+    #expect(modes.map(\.title) == ["Save Explicit", "Manual"], "the host's title, else the name capitalized")
+    #expect(modes.title("save-explicit") == "Save Explicit" && modes.title("other") == "Other")
     let levels = SettingValueType.choice(options: [SettingChoice("info"), SettingChoice("debug")])
     #expect(levels.parse("debug") == .string("debug"))
     #expect(levels.parse("loud") == nil)

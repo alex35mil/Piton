@@ -7,6 +7,9 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Choice {
     pub name: &'static str,
+    /// Its name in Settings, when capitalizing `name` doesn't make one (`save-explicit`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<&'static str>,
 }
@@ -15,6 +18,7 @@ impl Choice {
     pub const fn plain(name: &'static str) -> Self {
         Self {
             name,
+            title: None,
             description: None,
         }
     }
@@ -22,6 +26,15 @@ impl Choice {
     pub const fn described(name: &'static str, description: &'static str) -> Self {
         Self {
             name,
+            title: None,
+            description: Some(description),
+        }
+    }
+
+    pub const fn titled(name: &'static str, title: &'static str, description: &'static str) -> Self {
+        Self {
+            name,
+            title: Some(title),
             description: Some(description),
         }
     }

@@ -28,7 +28,7 @@ extension SettingValueType {
         case .bool: return ["true": JSON.bool(true), "false": .bool(false)][trimmed]
         case .choice(let options): return options.contains { $0.name == trimmed } ? .string(trimmed) : nil
         case .token(let type): return type.parse(trimmed)
-        case .textList, .choiceList, .map, .textPairs, .sessionWidgets: return nil
+        case .textList, .choiceList, .map, .textPairs, .sessionWidgets, .integerOrWord: return nil
         }
     }
 

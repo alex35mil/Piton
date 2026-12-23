@@ -4383,6 +4383,23 @@ mod tests {
                             setting(Scope::Host, "approval_timeout", json!("never"), Some(Sharing::Shared), ValueType::Duration { never: true }, AppliesInfo::Live, true),
                             setting(Scope::Host, "stop.kill_after", json!("3s"), None, ValueType::Duration { never: false }, AppliesInfo::Live, true),
                             setting(
+                                Scope::Project,
+                                "chats.app.token_budget",
+                                json!("window"),
+                                None,
+                                ValueType::IntegerOrWord {
+                                    min: 10_000,
+                                    max: 1_000_000,
+                                    step: 10_000,
+                                    unit: Some("tokens"),
+                                    start: 100_000,
+                                    number_title: "Tokens",
+                                    word: crate::config::Choice { title: Some("Model's Window"), ..crate::config::Choice::plain("window") },
+                                },
+                                AppliesInfo::Live,
+                                true,
+                            ),
+                            setting(
                                 Scope::Host,
                                 "socket",
                                 json!("/Users/me/.local/state/piton/piton.sock"),

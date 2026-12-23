@@ -450,6 +450,14 @@ private let decoder = JSONDecoder()
     #expect(state.setting(.host, "approval_timeout")?.valueType == .duration(never: true))
     #expect(state.setting(.host, "approval_timeout")?.value == .string("never"))
     #expect(state.setting(.host, "stop.kill_after")?.valueType == .duration(never: false))
+    let budget = try #require(state.setting(.project, "chats.app.token_budget"))
+    #expect(
+        budget.valueType
+            == .integerOrWord(
+                amount: SettingAmount(min: 10_000, max: 1_000_000, step: 10_000, unit: "tokens", whole: true),
+                start: 100_000, numberTitle: "Tokens", word: SettingChoice("window", title: "Model's Window")))
+    #expect(budget.value == .string("window"))
+    #expect(try decoder.decode(SettingValueType.self, from: JSONEncoder().encode(budget.valueType)) == budget.valueType)
     let port = try #require(state.setting(.host, "integrations.tailscale.port"))
     #expect(port.applies == .restart(pending: true))
     #expect(roots.applies == .live)

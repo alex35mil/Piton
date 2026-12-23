@@ -691,7 +691,7 @@ running), every project with sessions with its chat, and each Epic's or parent T
 for New Session that Piton has never worked in opens its chat first.
 
 `[chats]` sets how each kind runs, per key, nearest file first; the app's chat reads the global `config.toml`, the
-others their project's chain. The values below are the defaults:
+others their project's chain. Settings › Chats edits the global files. The values below are the defaults:
 
 ```toml
 [chats.app]       # and [chats.project]: the same keys

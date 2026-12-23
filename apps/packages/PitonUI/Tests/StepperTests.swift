@@ -39,6 +39,16 @@
                 return (window, try #require(window.fields.first))
             }
 
+            /// A long title beside it wraps; the number and its unit keep their room between the buttons.
+            @Test func aLongNumberKeepsItsRoomInATightRow() {
+                let stepper = PitonStepper(
+                    "Number", value: .constant(1_000_000),
+                    amount: SettingAmount(min: 0, max: nil, step: 1, unit: "tokens"))
+                let controller = NSHostingController(rootView: stepper)
+                let wanted = controller.sizeThatFits(in: CGSize(width: 1000, height: 100)).width
+                #expect(controller.sizeThatFits(in: CGSize(width: 60, height: 100)).width == wanted)
+            }
+
             @Test func aTypedNumberIsTakenOnLeavingTheField() async throws {
                 let model = Model()
                 let (window, field) = try await show(model, live: false)

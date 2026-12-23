@@ -141,7 +141,7 @@
 
     /// A sideways scroll over a wide table is the table's: it never reaches the conversation.
     @MainActor
-    @Test func aSidewaysScrollMovesAWideTable() async throws {
+    @Test func aSidewaysScrollMovesAWideTable() throws {
         let message = Message()
         try message.show(table(wide))
         let under = try message.under()
@@ -151,10 +151,12 @@
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -40, wheel3: 0))
         under.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
         #expect(message.holder.scrolls == 0)
-        // AppKit moves it on a later turn of the run loop.
-        let deadline = ContinuousClock.now + .seconds(5)
-        while scroll.contentView.bounds.minX == 0, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
+        // AppKit moves it on a later turn of the run loop, and never does when the main thread is busy for a moment right
+        // after the event (any `NSScrollView`, 0.3 s is enough). So the run loop turns here: an `await` would let another
+        // test run in between.
+        let deadline = Date.now + 5
+        while scroll.contentView.bounds.minX == 0, Date.now < deadline {
+            RunLoop.main.run(mode: .default, before: .now + 0.01)
         }
         #expect(scroll.contentView.bounds.minX > 0)
     }

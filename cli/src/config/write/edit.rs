@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use super::layout;
 use crate::config::{
@@ -401,26 +401,85 @@ pub(super) fn get<'a>(doc: &'a DocumentMut, key: &[&str]) -> Option<&'a Item> {
     (!item.is_none()).then_some(item)
 }
 
+/// How a table on the way to a key is written: a `[table]` (the document itself, a dotted key's too), or `{ … }` on its
+/// key's line, where everything below it is written inline too.
+#[derive(Clone, Copy)]
+enum TableForm {
+    Standard,
+    Inline,
+}
+
+/// Why a key can't be set: something on its way isn't a table, or the value has no inline form.
+struct NotATable;
+
+/// Sets `key`, creating the tables on its way: `[tables]`, or inline ones inside an inline table.
 pub(super) fn insert(doc: &mut DocumentMut, key: &[&str], value: Item, path: &Path) -> Result<(), EditError> {
-    let Some((last, tables)) = key.split_last() else {
-        return Ok(());
-    };
-    let mut table: &mut Table = doc.as_table_mut();
-    for part in tables {
-        let entry = table.entry(part).or_insert_with(|| {
-            let mut new = Table::new();
-            new.set_implicit(true);
-            Item::Table(new)
-        });
-        table = entry.as_table_mut().ok_or_else(|| EditError::NotATable {
-            path: path.to_path_buf(),
-            key: key.join("."),
-        })?;
+    insert_in(doc.as_table_mut(), TableForm::Standard, key, value).map_err(|NotATable| EditError::NotATable {
+        path: path.to_path_buf(),
+        key: key.join("."),
+    })
+}
+
+fn insert_in(table: &mut dyn TableLike, form: TableForm, key: &[&str], value: Item) -> Result<(), NotATable> {
+    match key {
+        [] => Ok(()),
+        [last] => insert_value(table, form, last, value),
+        [first, rest @ ..] => {
+            if table.get(first).is_none_or(Item::is_none) {
+                let new = match form {
+                    TableForm::Standard => {
+                        let mut new = Table::new();
+                        new.set_implicit(true);
+                        Item::Table(new)
+                    }
+                    TableForm::Inline => Item::Value(Value::InlineTable(InlineTable::new())),
+                };
+                table.insert(first, new);
+            }
+            match table.get_mut(first) {
+                Some(Item::Table(inner)) => insert_in(inner, TableForm::Standard, rest, value),
+                Some(Item::Value(Value::InlineTable(inner))) => {
+                    let one_line = on_one_line(inner);
+                    let keys = inner.len();
+                    insert_in(inner, TableForm::Inline, rest, value)?;
+                    if one_line && inner.len() != keys {
+                        inner.fmt();
+                    }
+                    Ok(())
+                }
+                Some(Item::None | Item::Value(_) | Item::ArrayOfTables(_)) | None => Err(NotATable),
+            }
+        }
     }
+}
+
+/// Whether an inline table is on one line, so its spacing can be redone when its keys change; one written over several
+/// lines keeps its lines and comments.
+fn on_one_line(table: &InlineTable) -> bool {
+    !table.to_string().contains('\n')
+}
+
+fn insert_value(table: &mut dyn TableLike, form: TableForm, last: &str, value: Item) -> Result<(), NotATable> {
+    let value = match form {
+        TableForm::Standard => value,
+        TableForm::Inline => {
+            let mut value = value.into_value().map_err(|_| NotATable)?;
+            value.decor_mut().clear();
+            Item::Value(value)
+        }
+    };
     match (table.get_mut(last), value) {
         // Keep the comment and spacing around an existing value.
         (Some(Item::Value(existing)), Item::Value(mut value)) => {
-            layout::replacing(&mut value, existing);
+            match form {
+                TableForm::Standard => layout::replacing(&mut value, existing),
+                // On one line, an array stays there with the table it's in; one over several lines keeps its layout.
+                TableForm::Inline => {
+                    if existing.to_string().contains('\n') {
+                        layout::replacing(&mut value, existing);
+                    }
+                }
+            }
             let decor = existing.decor().clone();
             *existing = value;
             *existing.decor_mut() = decor;
@@ -438,25 +497,38 @@ pub(super) fn insert(doc: &mut DocumentMut, key: &[&str], value: Item, path: &Pa
             }
         }
         (_, mut value) => {
-            layout::item(&mut value);
+            match form {
+                TableForm::Standard => layout::item(&mut value),
+                // An array inside an inline table stays inline.
+                TableForm::Inline => {}
+            }
             table.insert(last, value);
         }
     }
     Ok(())
 }
 
-/// Removes `key`, and the tables it leaves empty. Whether anything was removed.
+/// Removes `key`, and the tables it leaves empty, inline ones too. Whether anything was removed.
 pub(super) fn remove(doc: &mut DocumentMut, key: &[&str]) -> bool {
-    fn remove_in(table: &mut Table, key: &[&str]) -> bool {
+    fn remove_in(table: &mut dyn TableLike, key: &[&str]) -> bool {
         match key {
             [] => false,
             [last] => table.remove(last).is_some(),
             [first, rest @ ..] => {
-                let Some(inner) = table.get_mut(first).and_then(Item::as_table_mut) else {
-                    return false;
+                let (removed, empty) = match table.get_mut(first) {
+                    Some(Item::Table(inner)) => (remove_in(inner, rest), inner.is_empty()),
+                    Some(Item::Value(Value::InlineTable(inner))) => {
+                        let one_line = on_one_line(inner);
+                        let keys = inner.len();
+                        let removed = remove_in(inner, rest);
+                        if one_line && inner.len() != keys {
+                            inner.fmt();
+                        }
+                        (removed, inner.is_empty())
+                    }
+                    Some(Item::None | Item::Value(_) | Item::ArrayOfTables(_)) | None => return false,
                 };
-                let removed = remove_in(inner, rest);
-                if removed && inner.is_empty() {
+                if removed && empty {
                     table.remove(first);
                 }
                 removed
@@ -468,8 +540,6 @@ pub(super) fn remove(doc: &mut DocumentMut, key: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use toml_edit::Value;
-
     use super::*;
     use crate::config::model::paths::Scope;
 
@@ -650,6 +720,106 @@ mod tests {
             Err(EditError::Parse { .. })
         ));
         assert_eq!(std::fs::read_to_string(&files.shared).unwrap(), "[host\n");
+    }
+
+    /// A key inside an inline table is set, added, and removed beside its siblings, which stay inline; an emptied one
+    /// goes. One written over several lines keeps its lines and comments.
+    #[test]
+    fn keys_inside_inline_tables() {
+        let path = Path::new("config.toml");
+        let change = |text: &str, key: &[&str], value: Option<serde_json::Value>| {
+            let item = value.map(|value| item_from_json(key, &value, path).unwrap());
+            let new = edited(
+                Some(text),
+                &[Change {
+                    key,
+                    value: item.as_ref(),
+                }],
+                path,
+            )
+            .unwrap()
+            .unwrap();
+            toml::from_str::<toml::Table>(&new).unwrap();
+            new
+        };
+        let mode = ["chats", "app", "memory", "write_mode"];
+        let budget = ["chats", "app", "memory", "budget"];
+        let text = "[chats.app]\nmemory = { budget = 1500, write_mode = \"manual\" }   # mine\nstamps = true\n";
+        assert_eq!(
+            change(text, &mode, Some(serde_json::json!("always-ask"))),
+            "[chats.app]\nmemory = { budget = 1500, write_mode = \"always-ask\" }   # mine\nstamps = true\n"
+        );
+        let one = change(text, &mode, None);
+        assert_eq!(one, "[chats.app]\nmemory = { budget = 1500 }   # mine\nstamps = true\n");
+        assert_eq!(
+            change(&one, &mode, Some(serde_json::json!("manual"))),
+            text,
+            "added after its siblings"
+        );
+        assert_eq!(change(&one, &budget, None), "[chats.app]\nstamps = true\n");
+        // The tables between are inline too.
+        assert_eq!(
+            change(
+                "chats = { app = { stamps = true } }\n",
+                &mode,
+                Some(serde_json::json!("manual"))
+            ),
+            "chats = { app = { stamps = true, memory = { write_mode = \"manual\" } } }\n"
+        );
+        let lines = "[chats.app]\nmemory = {\n  # how much\n  budget = 1500,\n  write_mode = \"manual\", # why\n}\n";
+        assert_eq!(
+            change(lines, &budget, Some(serde_json::json!(2000))),
+            lines.replace("1500", "2000")
+        );
+        let kept = change(lines, &mode, None);
+        assert!(kept.contains("  # how much\n  budget = 1500"), "{kept}");
+        // A list in a one-line table stays on its line.
+        assert_eq!(
+            change(
+                "sandbox = { presets = [\"rust\"], profile = \"strict\" }\n",
+                &["sandbox", "presets"],
+                Some(serde_json::json!(["rust", "swift"]))
+            ),
+            "sandbox = { presets = [\"rust\", \"swift\"], profile = \"strict\" }\n"
+        );
+        // A value on the way that isn't a table is still refused.
+        let item = Item::Value(Value::from(1));
+        assert!(matches!(
+            edited(
+                Some("chats = 1\n"),
+                &[Change {
+                    key: &budget,
+                    value: Some(&item)
+                }],
+                path
+            ),
+            Err(EditError::NotATable { .. })
+        ));
+    }
+
+    /// A key inside an inline table moves between the files, leaving its siblings where they are.
+    #[test]
+    fn moves_a_key_inside_an_inline_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = host_pair(dir.path());
+        let text = |path: &Path| std::fs::read_to_string(path).unwrap();
+        std::fs::write(
+            &files.shared,
+            "stop = { terminate_after = \"5s\", kill_after = \"8s\" }\n",
+        )
+        .unwrap();
+        let key = ["stop", "kill_after"];
+        let value = || Some(Item::Value(Value::from("8s")));
+        files.set(&key, value(), Placement::Move(Sharing::Local), &ok).unwrap();
+        assert_eq!(text(&files.shared), "stop = { terminate_after = \"5s\" }\n");
+        assert_eq!(files.placement(&key).unwrap(), Some(Sharing::Local));
+        files.set(&key, value(), Placement::Move(Sharing::Shared), &ok).unwrap();
+        assert_eq!(
+            text(&files.shared),
+            "stop = { terminate_after = \"5s\", kill_after = \"8s\" }\n"
+        );
+        assert_eq!(text(local(&files)), "");
+        assert_eq!(files.placement(&key).unwrap(), Some(Sharing::Shared));
     }
 
     /// A move whose second write fails leaves both files as they were.

@@ -112,7 +112,20 @@
       "group": "agents",
       "group_title": "Agents",
       "title": "Chats",
-      "subsections": []
+      "subsections": [
+        {
+          "title": "App Chat",
+          "caption": "config.toml › [chats.app]"
+        },
+        {
+          "title": "Project Chats",
+          "caption": "config.toml › [chats.project]"
+        },
+        {
+          "title": "Epic Chats",
+          "caption": "config.toml › [chats.parent]"
+        }
+      ]
     },
     {
       "section": "sandbox",
@@ -313,7 +326,20 @@
       "group": "agents",
       "group_title": "Agents",
       "title": "Chats",
-      "subsections": []
+      "subsections": [
+        {
+          "title": "App Chat",
+          "caption": "config.toml › [chats.app]"
+        },
+        {
+          "title": "Project Chats",
+          "caption": "config.toml › [chats.project]"
+        },
+        {
+          "title": "Epic Chats",
+          "caption": "config.toml › [chats.parent]"
+        }
+      ]
     },
     {
       "section": "sandbox",
@@ -521,7 +547,20 @@
       "group": "agents",
       "group_title": "Agents",
       "title": "Chats",
-      "subsections": []
+      "subsections": [
+        {
+          "title": "App Chat",
+          "caption": "config.toml › [chats.app]"
+        },
+        {
+          "title": "Project Chats",
+          "caption": "config.toml › [chats.project]"
+        },
+        {
+          "title": "Epic Chats",
+          "caption": "config.toml › [chats.parent]"
+        }
+      ]
     },
     {
       "section": "sandbox",

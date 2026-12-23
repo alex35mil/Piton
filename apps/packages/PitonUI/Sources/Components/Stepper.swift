@@ -97,7 +97,8 @@ struct PitonStepper: View {
             button("Increase", "plus", .up)
         }
         switch place {
-        case .row: control.fieldSurface(focused: focused, padded: false)
+        // Never squeezed by the title beside it: a long number would run under the buttons.
+        case .row: control.fixedSize(horizontal: true, vertical: false).fieldSurface(focused: focused, padded: false)
         // The symbols at the panel's margins, where its text is; their hit areas reach past them.
         case .page: control.padding(.horizontal, -(side.width - side.glyph) / 2)
         }
