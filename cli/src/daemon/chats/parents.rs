@@ -8,7 +8,7 @@ use std::{path::Path, sync::Arc};
 use super::super::{Daemon, RouteError};
 use crate::{
     chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
-    relations::{TrackerItem, WorkflowEntityKind},
+    relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
     session::{self, Lifecycle, Owner, SessionKey, SessionStatus, StopReason, lock},
     tracker::{ItemKind, Listing},
 };
@@ -23,8 +23,14 @@ pub enum ItemStart {
 }
 
 impl ItemStart {
+    /// What an item found in the tracker starts: the relations' recorded kind decides (a parent Task only they know),
+    /// else the tracker's.
+    fn of_found(recorded: Option<WorkflowEntityKind>, found: &ItemKind) -> Self {
+        recorded.map_or_else(|| ItemStart::of_tracker(found), ItemStart::of_recorded)
+    }
+
     /// What the relations' recorded kind starts.
-    fn of_recorded(kind: WorkflowEntityKind) -> Self {
+    pub(in crate::daemon) fn of_recorded(kind: WorkflowEntityKind) -> Self {
         match kind {
             WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask => ItemStart::ParentChat,
             WorkflowEntityKind::Task => ItemStart::Session,
@@ -44,6 +50,21 @@ impl ItemStart {
 const MOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 impl Daemon {
+    /// The kind the relations record for `item` in `source`, when they have one and can be read.
+    pub(in crate::daemon) fn recorded_kind(&self, source: &Path, item: &TrackerItemId) -> Option<WorkflowEntityKind> {
+        let recorded = lock(&self.state).workflow_entity_kind(source, item);
+        recorded.unwrap_or_else(|e| {
+            crate::log!("relations: can't read {item}'s kind in {}: {e}", source.display());
+            None
+        })
+    }
+
+    /// What `found`, an item a tracker search just returned, starts in `source`: as [`Daemon::item_start`] decides,
+    /// without searching again.
+    pub(in crate::daemon) fn found_item_start(&self, source: &Path, found: &crate::tracker::Item) -> ItemStart {
+        ItemStart::of_found(self.recorded_kind(source, &found.id), &found.kind)
+    }
+
     /// What `item` starts in `source`: the relations' recorded kind, else the tracker's, read with the item's reference
     /// (or its link, when it has none) as the tracker step's own lookup does. Refused when the tracker can't be read.
     pub(in crate::daemon) async fn item_start(
@@ -51,11 +72,8 @@ impl Daemon {
         source: &Path,
         item: &TrackerItem,
     ) -> Result<ItemStart, RouteError> {
-        let recorded = lock(&self.state).workflow_entity_kind(source, &item.id);
-        match recorded {
-            Ok(Some(kind)) => return Ok(ItemStart::of_recorded(kind)),
-            Ok(None) => {}
-            Err(e) => crate::log!("relations: can't read {}'s kind in {}: {e}", item.id, source.display()),
+        if let Some(kind) = self.recorded_kind(source, &item.id) {
+            return Ok(ItemStart::of_recorded(kind));
         }
         let name = item.reference.clone().unwrap_or_else(|| item.title.clone());
         let unreadable = |message: String| RouteError::ItemUnreadable {
@@ -380,5 +398,22 @@ mod tests {
         );
         assert_eq!(ItemStart::of_tracker(&ItemKind::PullRequest), ItemStart::Session);
         assert_eq!(ItemStart::of_tracker(&ItemKind::Unclassified), ItemStart::Session);
+    }
+
+    /// A Task the relations record as a parent starts its chat, though the tracker calls it a Task; one they don't
+    /// record is the tracker's to say.
+    #[test]
+    fn a_recorded_kind_decides_over_the_tracker_s() {
+        let task = ItemKind::Task { parent: Parent::None };
+        assert_eq!(
+            ItemStart::of_found(Some(WorkflowEntityKind::ParentTask), &task),
+            ItemStart::ParentChat
+        );
+        assert_eq!(
+            ItemStart::of_found(Some(WorkflowEntityKind::Task), &ItemKind::Epic),
+            ItemStart::Session
+        );
+        assert_eq!(ItemStart::of_found(None, &task), ItemStart::Session);
+        assert_eq!(ItemStart::of_found(None, &ItemKind::Epic), ItemStart::ParentChat);
     }
 }

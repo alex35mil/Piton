@@ -26,8 +26,8 @@ tail -f ~/.local/state/piton/logs/daemon/current.log  # bounded daemon log
 The daemon keeps every session the apps or `piton start` create, in its state database: its steps as they run, a
 failed step (retry or discard it), live, and stopped. Starting an Epic's item (or a parent Task's) goes to that
 parent's chat instead of a session of its own: `piton start` prints the chat, and the apps open it. When a Task's
-accepted plan lists subtasks, its session moves into its own chat, and its pi restarts once it's idle. Until a session is created, its prompt is a draft, which every
-client shows; so is each prompt box's unsent text (a live session's composer), kept while it has text. Stopping a session stops its pi; the session
+accepted plan lists subtasks, its session moves into its own chat, and its pi restarts once it's idle. Until a session is created, a prompt written in the apps
+(or saved with `--draft`) is a draft, which every client shows; so is each prompt box's unsent text (a live session's composer), kept while it has text. Stopping a session stops its pi; the session
 stays listed and resumes from the apps. Restarting the daemon ends every pi, and the daemon resumes the sessions that
 were live when it starts again. That includes restarting the Mac or logging out: the sessions that were running come
 back at the next login. A project's history in the apps also lists pi's own session files there that Piton

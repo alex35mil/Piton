@@ -21,7 +21,7 @@ use crate::{
         WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep, workflow_entity::BranchRelation,
     },
     session::{
-        Record, SessionKey,
+        Draft, Record, SessionKey,
         context::{Checks, PullState},
     },
 };
@@ -1505,12 +1505,16 @@ impl State {
         tx.view(&row)
     }
 
-    /// Saves a new session's record and, when it was created for an item, has it take the item up (its first item),
-    /// in one transaction: no read finds the session without the item it was created for.
-    pub fn create_session(&self, record: &Record) -> Result<()> {
+    /// Saves a new session's record with its first prompt's `draft`, when it has one, and, when it was created for an
+    /// item, has it take the item up (its first item), in one transaction: no read finds the session without the item it
+    /// was created for or its prompt.
+    pub fn create_session(&self, record: &Record, draft: Option<&Draft>) -> Result<()> {
         let tx = self.transaction()?;
-        // On the transaction's connection, so it's part of it.
+        // On the transaction's connection, so they're part of it.
         self.put_session(record)?;
+        if let Some(draft) = draft {
+            self.put_draft(draft)?;
+        }
         if let Some(item) = &record.item {
             tx.put_tracker_item(item)?;
             tx.take_up(record.key, &item.id, record.created_at)?;
@@ -2428,9 +2432,10 @@ mod tests {
         assert_eq!(taken(&state, 8).len(), 3);
     }
 
-    /// A new session is saved with the item it was created for as its first: a read finds both together.
+    /// A new session is saved with the item it was created for as its first, and its first prompt: a read finds them
+    /// together. A submitted new-session draft becomes the session's, under its key.
     #[test]
-    fn a_new_session_is_saved_with_its_first_item() {
+    fn a_new_session_is_saved_with_its_first_item_and_prompt() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         let record = |key, item| Record {
@@ -2453,8 +2458,27 @@ mod tests {
             message_at: None,
             model: None,
         };
-        state.create_session(&record(1, Some(item(1)))).unwrap();
-        state.create_session(&record(2, None)).unwrap();
+        let draft = |target| Draft {
+            key: crate::session::DraftKey::parse("d1").unwrap(),
+            text: "/task #1 Task".into(),
+            images: Vec::new(),
+            target,
+            updated_at: 5,
+        };
+        state
+            .put_draft(&draft(crate::session::DraftTarget::NewSession {
+                project: SOURCE.into(),
+                checkout: crate::session::NewCheckout::Source,
+                runtime: crate::launch::SessionRuntime::Host,
+                item: Some(item(1)),
+                choice: Default::default(),
+                gates: Default::default(),
+            }))
+            .unwrap();
+        let prompt = draft(crate::session::DraftTarget::Session { session: 1 });
+        state.create_session(&record(1, Some(item(1))), Some(&prompt)).unwrap();
+        state.create_session(&record(2, None), None).unwrap();
+        assert_eq!(state.drafts().unwrap(), [prompt]);
         assert_eq!(
             state.sessions().unwrap().iter().map(|r| r.key).collect::<Vec<_>>(),
             [1, 2]

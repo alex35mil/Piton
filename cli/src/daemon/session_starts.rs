@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Daemon, RouteError,
+    chats::ItemStart,
     drafts::TargetRequest,
-    route::{Caller, CreateRequest, Created},
+    route::{Caller, CreateRequest, OwnSession},
 };
 use crate::{
     chat::{ChatId, ChatScope, models::ChatModels},
@@ -25,7 +26,7 @@ use crate::{
         tables::sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
     },
     pi::models::{ModelChoice, ThinkingLevel},
-    relations::TrackerItem,
+    relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
     session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, lock},
     tracker::Listing,
 };
@@ -144,6 +145,13 @@ pub struct PlannedStart {
     pub settings: StartSettings,
 }
 
+/// The item a start names, found: its first prompt, and what starting it starts, so nothing asks the tracker again.
+struct FoundItem {
+    item: TrackerItem,
+    prompt: String,
+    start: ItemStart,
+}
+
 /// What a planned start is.
 #[derive(Debug, Clone)]
 pub enum Planned {
@@ -153,6 +161,21 @@ pub enum Planned {
     Parent { item: TrackerItem },
     /// Work with no item.
     Prompt,
+}
+
+impl Planned {
+    /// The start as the relations record its item now: a Task that became a parent since it was planned (the user's answer
+    /// can take minutes) starts its chat. `recorded` reads the item's kind.
+    fn recheck(self, recorded: impl FnOnce(&TrackerItemId) -> Option<WorkflowEntityKind>) -> Self {
+        match self {
+            Planned::Task { item } => match recorded(&item.id).map(ItemStart::of_recorded) {
+                Some(ItemStart::ParentChat) => Planned::Parent { item },
+                Some(ItemStart::Session) | None => Planned::Task { item },
+            },
+            Planned::Parent { item } => Planned::Parent { item },
+            Planned::Prompt => Planned::Prompt,
+        }
+    }
 }
 
 impl PlannedStart {
@@ -387,7 +410,7 @@ impl Daemon {
                 (Planned::Prompt, text, title, defaults.checkout.clone())
             }
             StartWork::Item { item } => {
-                let (item, prompt) = self.find_item(&project, &item).await?;
+                let FoundItem { item, prompt, start } = self.find_item(&project, &item).await?;
                 let text = match request.instructions.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
                     Some(instructions) => format!("{prompt}{instructions}"),
                     None => prompt,
@@ -403,10 +426,9 @@ impl Daemon {
                     Some(name) => NewCheckout::Worker { name },
                     None => NewCheckout::NewWorker,
                 };
-                // The relations' kind first (a parent Task they record), else the tracker's: as the route decides.
-                let what = match self.item_start(&project, &item).await? {
-                    super::chats::ItemStart::ParentChat => Planned::Parent { item },
-                    super::chats::ItemStart::Session => Planned::Task { item },
+                let what = match start {
+                    ItemStart::ParentChat => Planned::Parent { item },
+                    ItemStart::Session => Planned::Task { item },
                 };
                 (what, text, None, checkout)
             }
@@ -454,8 +476,8 @@ impl Daemon {
     }
 
     /// The item `reference` names in `project`: the relations' record first (its first prompt from the recorded kind),
-    /// else the tracker's search, as the apps' tracker step finds it. With its first prompt.
-    async fn find_item(&self, project: &Path, reference: &str) -> Result<(TrackerItem, String), StartRefusal> {
+    /// else the tracker's search, as the apps' tracker step finds it: the only search an agent's start makes.
+    async fn find_item(&self, project: &Path, reference: &str) -> Result<FoundItem, StartRefusal> {
         let not_found = |message: String| StartRefusal::ItemNotFound {
             reference: reference.to_string(),
             message,
@@ -463,6 +485,7 @@ impl Daemon {
         let recorded = lock(&self.state).workflow_entity_item(project, reference.trim());
         match recorded {
             Ok(Some((item, Some(kind)))) => {
+                let start = ItemStart::of_recorded(kind);
                 let kind = match kind {
                     crate::relations::WorkflowEntityKind::Epic => crate::tracker::ItemKind::Epic,
                     crate::relations::WorkflowEntityKind::Task | crate::relations::WorkflowEntityKind::ParentTask => {
@@ -472,7 +495,7 @@ impl Daemon {
                     }
                 };
                 let prompt = crate::tracker::prompt_for(&kind, item.reference.as_deref(), &item.title);
-                return Ok((item, prompt));
+                return Ok(FoundItem { item, prompt, start });
             }
             // A planned Task not started yet has no kind recorded: the tracker says.
             Ok(Some((_, None)) | None) => {}
@@ -485,15 +508,16 @@ impl Daemon {
                     item.reference.as_deref() == Some(wanted) || item.url == wanted || item.id.to_string() == wanted
                 });
                 match found {
-                    Some(found) => Ok((
-                        TrackerItem {
+                    Some(found) => Ok(FoundItem {
+                        start: self.found_item_start(project, &found),
+                        item: TrackerItem {
                             id: found.id,
                             reference: found.reference,
                             title: found.title,
                             url: Some(found.url),
                         },
-                        found.prompt,
-                    )),
+                        prompt: found.prompt,
+                    }),
                     None => Err(not_found("the tracker didn't find it".into())),
                 }
             }
@@ -505,14 +529,16 @@ impl Daemon {
 
     /// Creates a planned start through the creation route, as the starter's. The cap is checked again first, under the
     /// start lock held until the session or chat exists: the user's answer may have taken a while, and parallel starts
-    /// must not all pass one check.
+    /// must not all pass one check. So is what a Task's item starts, by the relations' record alone: the tracker isn't
+    /// asked again.
     pub async fn make_start(self: &Arc<Self>, planned: PlannedStart) -> Result<Started, StartRefusal> {
         let _creating = self.session_starts.creating.lock().await;
         self.check_cap(&planned.project)?;
         let caller = Caller::Agent {
             starter: planned.starter,
         };
-        match planned.what {
+        let what = planned.what.recheck(|item| self.recorded_kind(&planned.project, item));
+        match what {
             Planned::Parent { item } => {
                 let models = planned.settings.chat_models(&planned.choice);
                 let chat = self
@@ -587,8 +613,9 @@ impl Daemon {
             choice: Some(Box::new(choice)),
             gates: Some(gates),
         };
+        // Planned as a session of its own (`Planned::Task`, `Planned::Prompt`): the route doesn't ask again.
         let created = self
-            .create_session(
+            .create_own_session(
                 CreateRequest::Direct {
                     target: Box::new(target),
                     text,
@@ -598,9 +625,8 @@ impl Daemon {
             )
             .await?;
         Ok(match created {
-            Created::Session(entry) => Started::Session { session: entry },
-            Created::Chat(chat) => Started::Chat { chat },
-            Created::TrustNeeded(_) => Started::TrustNeeded,
+            OwnSession::Created(entry) => Started::Session { session: entry },
+            OwnSession::TrustNeeded(_) => Started::TrustNeeded,
         })
     }
 
@@ -961,6 +987,28 @@ mod tests {
         assert!(lines.contains(&"In its worker: 12-fix-login".to_string()));
         assert!(lines.contains(&"Models: profile deep".to_string()));
         assert!(lines.contains(&"Gates: plan asks you, submit asks you, ship on its own".to_string()));
+    }
+
+    /// A Task that became a parent after it was planned starts its chat; anything else starts as planned.
+    #[test]
+    fn a_planned_task_recorded_as_a_parent_since_starts_its_chat() {
+        let item = TrackerItem {
+            id: "github:o/app#12".parse().unwrap(),
+            reference: Some("#12".into()),
+            title: "Fix login".into(),
+            url: None,
+        };
+        let task = || Planned::Task { item: item.clone() };
+        assert!(matches!(
+            task().recheck(|_| Some(WorkflowEntityKind::ParentTask)),
+            Planned::Parent { item: parent } if parent == item
+        ));
+        assert!(matches!(
+            task().recheck(|_| Some(WorkflowEntityKind::Task)),
+            Planned::Task { .. }
+        ));
+        assert!(matches!(task().recheck(|_| None), Planned::Task { .. }));
+        assert!(matches!(Planned::Prompt.recheck(|_| None), Planned::Prompt));
     }
 
     /// A grant is its starter's: a chat's doesn't cover a session with the same number, nor another chat.

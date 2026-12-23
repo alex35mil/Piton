@@ -429,8 +429,41 @@ const tests = {
         assert.match(missing.error, /PITON_E2E_TRACKER_TOKEN isn't set/);
         const outside = await c.reqRaw("tracker.issues", { workspace: ctx.dir, list: "priority" });
         assert.equal(outside.ok, false);
+        // An item whose kind can't be read starts nothing. Its prompt given directly leaves no draft and is never
+        // listed; the user's own draft for it stays, to send again.
+        await c.req("sessions.subscribe");
+        const item = { id: "linear:issue:12", reference: "ENG-12", title: "Fix login" };
+        const target = newSession(ctx.ws, "source", "host", item);
+        const direct = await c.reqRaw("session.create", { target, text: "given directly" });
+        assert.equal(direct.ok, false);
+        assert.match(direct.error, /can't read ENG-12 from the tracker/);
+        const none = await c.req("sessions.list");
+        assert.deepEqual([none.sessions, none.drafts], [[], []], "a refused direct creation leaves nothing");
+        const saved = await c.req("draft.save", { draft: "mine", target, text: "typed by the user", at: 1 });
+        const submitted = await c.reqRaw("session.create", { draft: "mine", expected: saved.draft.target });
+        assert.equal(submitted.ok, false);
+        const kept = await c.req("sessions.list");
+        assert.deepEqual([kept.sessions.length, kept.drafts.map((d) => d.text)], [0, ["typed by the user"]]);
+        await c.wait((m) => m.type === "sessions" && m.drafts.length === 1);
+        const listed = c.lines.filter((m) => m.type === "sessions").flatMap((m) => m.drafts.map((d) => d.text));
+        assert.ok(!listed.includes("given directly"), "the direct prompt was never listed");
         c.close();
         },
+    },
+
+    async "a session created directly is first listed as itself, with its item and prompt, never as a draft"(ctx) {
+        const c = viewClient(ctx, "mac");
+        await c.req("sessions.subscribe");
+        const item = { id: "github:o/r#12", reference: "#12", title: "Fix login" };
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws, "source", "host", item), text: "/task #12 Fix login" });
+        const of = (m) => m.sessions.find((s) => s.key === session.key);
+        await c.wait((m) => m.type === "sessions" && of(m)?.state === "live" && !of(m).draft, 20000);
+        const lists = c.lines.filter((m) => m.type === "sessions");
+        const first = of(lists.find(of));
+        assert.equal(first.item?.id, item.id);
+        assert.equal(first.draft?.text, "/task #12 Fix login", "its prompt is its own draft until it's sent");
+        assert.ok(lists.every((m) => m.drafts.length === 0), "no list had it as a new session's draft");
+        c.close();
     },
 
     async "trust: a project is asked about when it's chosen, before any prompt; the answer is for the grants shown"(ctx) {

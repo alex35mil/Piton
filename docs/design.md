@@ -588,7 +588,7 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   a restart), and the model and thinking level it runs with (`model`, as its pi last reported them: see Models).
   Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
   largest saved one. A project has any number of sessions, in its source checkout and in each of its workers, at once.
-  A session exists from its submit on: until then its prompt is a draft (below).
+  A session exists from its submit on: until then a prompt the user writes is a draft (below).
 - **The kind** (`SessionKind`, `Record::kind`, the list entry's `kind`) is derived, never stored: a chat's session is
   `chat`; a standalone one at the source is a `thread` ("Threads" below); one in a worker is a `session`. A source
   session from before threads is a thread at once.
@@ -630,8 +630,11 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
 - **Creating** (`session.create`) takes a saved new-session draft (`{draft, expected}`: the apps' submit, refused
   if the target changed since the choices were displayed) or a target and the
   first prompt (`{target, text, title?}`: `piton start`, and a chat's agent). It checks the project (roots for
-  the apps, a checkout, trust: `trust_needed` creates nothing), saves the record at its first step, and the draft
-  becomes the session's: its prompt until it's sent. The title is the request's, else the item's. A session in an
+  the apps, a checkout, trust: `trust_needed` creates nothing) and what its item starts ("Parents start in their
+  chat" below) before it saves anything. Then the record at its first step, its item, and the prompt as the session's
+  draft (its prompt until it's sent) are saved together, so no list has the session without them. A saved draft
+  stays the user's until then, and is kept when the creation is refused; a prompt given directly is never a
+  new-session draft, so a refusal leaves nothing. The title is the request's, else the item's. A session in an
   existing worker is for the worker's item, whoever asks (#659): a target with no item takes it (as the relations
   record it, else titled by the worker's label), and one naming another item is refused (`item_mismatch`). The draft's
   `choice` goes with the first run (`Run::First`, or a pending worker until it's created) to its launch.
@@ -908,8 +911,10 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
 
 - **An Epic's or a parent Task's item:** its chat is opened (saved when new) and the first prompt is sent as its
   message, which makes its session where the chat runs (the item's worker, made or reused). The reply is the chat:
-  `{chat}` to the apps, which select it; `piton start` prints it. The draft goes once the chat has the message. A
-  chat's own session (`Caller::Chat`) is never rerouted: it is the parent's chat.
+  `{chat}` to the apps, which select it; `piton start` prints it. A saved draft goes once the chat has the message; a
+  prompt given directly is only the message. A chat's own session is never rerouted, since it is the parent's chat, and
+  neither is an agent's start, which has decided this already: both are created with `create_own_session`, which
+  doesn't ask.
 - **A Task that becomes a parent** keeps the models its session runs with, as its chat's own choice. When a workflow tool records a tracked Task's entity as a parent Task (its accepted
   plan lists subtasks; `workflow_entity_started` or `_changed`), its newest standalone session for that item becomes
   the parent's chat's: the session's owner is the chat, and its pi file the chain's first link. It leaves the session
@@ -939,8 +944,8 @@ reference or link) or `{kind: "prompt", text, title?}`; `instructions` follow an
 `{profile?, model?, thinking?, gates?}`, each unset part the project's default. The runtime is the project's default:
 no agent request chooses it. The app's chat has no project and gets no tool (`not_a_starter`).
 
-- **Resolved and checked first:** the item by the relations' record (the first prompt from its recorded kind), else
-  the tracker's search (`item_not_found` otherwise); the profile or model (`settings`); where it runs (the item's
+- **Resolved and checked first:** the item, with its first prompt and what it starts (a session or its chat), by the
+  relations' record, else by one tracker search (`item_not_found` otherwise), which creating it doesn't repeat; the profile or model (`settings`); where it runs (the item's
   worker, else a new one; a prompt, the project's default checkout); and the limit. Nothing is asked about a start
   that can't be made.
 - **Permission:** `[sessions.permissions] start_by_agent` (`ask` unset, `allow`, `deny`; nearest level wins; a
@@ -965,6 +970,9 @@ no agent request chooses it. The app's chat has no project and gets no tool (`no
   nothing), else the global pool; a project whose configuration can't be read counts in the global pool. Checked in
   `plan_start` (so a refused start never asks) and again in `make_start` under a daemon-wide lock held until the
   session or chat exists. Starts from the apps and the CLI are never checked.
+- **A Task split while the user was asked:** `make_start` reads the kind the relations record for a Task's item again
+  (never the tracker), so one that became a parent since it was planned starts its chat, with the chosen models and
+  gates.
 - **The list:** a started session with no item is grouped under the parent whose chat started it.
 
 ### Threads
