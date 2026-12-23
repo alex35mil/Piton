@@ -2206,12 +2206,14 @@ with each setting, and the ordered section list with each section's group and it
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
 and sections are **App:** General, Connection, Theme, Workspace, Keyboard; **Agents:** Sessions, Chats, Sandbox,
-Workers; **System:** Integrations, Pi, Logging. Every section shows on every device but Keyboard, which the iPhone
+Workers; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
 leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
 bundles each device's list for before a host answers), and any client can change the
 host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a
-device's host address), and a section with no view of its own (Workspace, Sandbox) is the shared rows and editors by
-subsection. A client setting no file sets has its default and no section, so there's nothing to move or reset.
+device's host address; Logging's live level and log files), and a section with no view of its own (Workspace, Sandbox,
+Workers, Pi, Integrations) is the shared rows and editors by subsection. While a configuration file can't be used, a
+page with the host's settings says why first. A client setting no file sets has its default and no section, so there's
+nothing to move or reset.
 
 Each section is one page (`PitonPage`) on the base surface: its title and a line under it, drawn by Piton (no
 `.navigationTitle`), over a column of subsections (`PitonSection`), each a raised panel of rows with its table as a
@@ -2260,7 +2262,8 @@ options come from the nearer file that sets each, so a row's option select shows
 ("Not Set: Keychain from Shared"), and only the options the local row sets mark the shared row's as overridden. Add
 Preset opens a searchable menu of the presets in neither file, each described by the daemon with its options. A list
 the files replace whole (`roots`, `pi.args`, `verbs.pairs`) keeps its one scope and saves the whole list. An unset sandbox switch shows
-what sessions get from the global profile and presets (the same decision a launch makes), not off. Settings edits the
+what sessions get from the global profile and presets (the same decision a launch makes), not off; an unset integration
+shows whether the daemon uses it, as decided at start. Settings edits the
 global files only; a project's own files aren't edited from it.
 
 Only the container differs. The Mac has a Settings window (⌘,, also in the menu bar item) that follows System

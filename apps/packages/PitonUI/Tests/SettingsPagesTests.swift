@@ -16,6 +16,17 @@
         #expect(selection.section == .theme && selection != first)
     }
 
+    /// The live level says when a timed Debug ends and the level after it; one that stays says nothing.
+    @Test @MainActor func aTimedDebugSaysWhenItEnds() throws {
+        let deadline = Date(timeIntervalSince1970: 1_800_000_000)
+        let timed = LoggingPolicy.debug(expiration: .until(unixMS: 1_800_000_000_000))
+        let time = deadline.formatted(date: .omitted, time: .shortened)
+        #expect(LoggingLevelRow.status(timed, returnsTo: .info) == "Back to Info at \(time)")
+        #expect(LoggingLevelRow.status(timed, returnsTo: .debug) == "Back to Debug at \(time)")
+        #expect(LoggingLevelRow.status(.info, returnsTo: .debug) == nil)
+        #expect(LoggingLevelRow.status(.debug(expiration: .manual), returnsTo: .info) == nil)
+    }
+
     /// The settings pages on the host's state from the protocol fixture.
     @MainActor
     @Suite(.serialized)

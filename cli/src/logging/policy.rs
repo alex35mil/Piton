@@ -11,6 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::Choice;
+
 pub const FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const FILES: usize = 5;
 
@@ -43,6 +45,11 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub const CHOICES: [Choice; 2] = [
+        Choice::described("info", "Essential events and failures"),
+        Choice::described("debug", "Adds detailed traces"),
+    ];
+
     pub fn policy(self) -> Policy {
         match self {
             Self::Info => Policy::Info,

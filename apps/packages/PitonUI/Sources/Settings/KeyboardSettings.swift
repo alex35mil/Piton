@@ -85,6 +85,7 @@ struct KeyboardSettings: View {
         PitonPage(settingsTitle(.keyboard, store), lead: SettingsSection.keyboard.lead) {
             head(shortcuts)
         } content: {
+            SettingsFileError(store: store)
             if !keymap.unknown.isEmpty {
                 PitonBanner("Not used by this version: " + keymap.unknown.joined(separator: ", "), role: .warning)
             }

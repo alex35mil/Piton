@@ -346,8 +346,8 @@ public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, 
     case chats
     case sandbox
     case workers
-    case integrations
     case pi
+    case integrations
     case logging
 
     public var id: Self { self }

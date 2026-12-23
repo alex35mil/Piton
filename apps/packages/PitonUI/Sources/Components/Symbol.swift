@@ -4,6 +4,8 @@ import SwiftUI
 enum PitonSymbol {
     case system(String)
     case robot
+    /// Pi's logo.
+    case pi
     case work(WorkSymbol)
 
     @ViewBuilder func view(size: CGFloat, weight: Font.Weight = .regular) -> some View {
@@ -12,6 +14,7 @@ enum PitonSymbol {
         // Lifted by 2 of its 24 units: its weight sits low (a thin antenna over a heavy body), so centered it reads
         // lower than a system symbol beside the same text (checked rendered, next to `ellipsis.bubble`).
         case .robot: RobotMark(size: size).offset(y: -size * 2 / 24)
+        case .pi: PiLogoShape().fill(.foreground).frame(width: size, height: size).accessibilityHidden(true)
         case .work(let mark): mark.fill(.foreground).frame(width: size, height: size).accessibilityHidden(true)
         }
     }

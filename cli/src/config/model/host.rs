@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
+    choice::Choice,
     duration::{ConfigDuration, Timeout},
     tables::nearer,
 };
@@ -74,6 +75,16 @@ pub enum McpWrites {
     #[default]
     Deny,
     Allow,
+}
+
+impl McpWrites {
+    pub const CHOICES: [Choice; 2] = [
+        Choice::described("deny", "Only read the configuration"),
+        Choice::described(
+            "allow",
+            "Change settings that don't decide what agents may do or how the daemon runs",
+        ),
+    ];
 }
 
 impl McpTable {

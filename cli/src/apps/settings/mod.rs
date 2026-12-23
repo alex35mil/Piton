@@ -136,8 +136,8 @@ pub enum Section {
     Chats,
     Sandbox,
     Workers,
-    Integrations,
     Pi,
+    Integrations,
     Logging,
 }
 
@@ -164,8 +164,8 @@ impl Section {
         Section::Chats,
         Section::Sandbox,
         Section::Workers,
-        Section::Integrations,
         Section::Pi,
+        Section::Integrations,
         Section::Logging,
     ];
 
@@ -510,7 +510,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     })
     .described("Hold the Mac awake while sessions are live, so the phone can reach them"),
     // Connection
-    // Unset (`null`): used when installed. See `crate::integrations`.
+    // Unset: what the daemon does without a file's say, used when installed (`integration_defaults`).
     host(
         "integrations.tailscale.enabled",
         at(Connection, "Remote Access"),
@@ -553,7 +553,8 @@ pub static CATALOG: &[CatalogEntry] = &[
         TEXT_LIST,
         Restart,
         |c| json!(c.integrations.tailscale.command),
-    ),
+    )
+    .described(INTEGRATION_COMMAND),
     // Theme
     // Unset (`null`): the built-in theme, the system's appearance, the theme's palettes and fonts.
     client("appearance.theme", at(Theme, "Appearance"), "Theme", Text),
@@ -847,7 +848,7 @@ pub static CATALOG: &[CatalogEntry] = &[
         "workers.permissions.create_by_agent",
         at(Workers, "Agent Requests"),
         "Create Worker",
-        WORKER_PERMISSION,
+        PERMISSION_MODE,
         ask,
     )
     .described("An agent asks for a new worker"),
@@ -855,65 +856,31 @@ pub static CATALOG: &[CatalogEntry] = &[
         "workers.permissions.delete_by_agent",
         at(Workers, "Agent Requests"),
         "Delete Worker",
-        WORKER_PERMISSION,
+        PERMISSION_MODE,
         ask,
     )
-    .described("An agent asks to delete its worker"),
+    .described("An agent asks to delete a worker; even when allowed, one with uncommitted or unpushed work asks you"),
     project(
         "workers.permissions.protected_files_update",
         at(Workers, "Agent Requests"),
         "Protected Files",
-        WORKER_PERMISSION,
+        PERMISSION_MODE,
         ask,
     )
-    .described("A worker's .pi/ or .piton/ would change"),
+    .described("An update would change .piton/ or .pi/ in a new worker or your checkout, whoever started it"),
     project(
         "workers.skip",
         at(Workers, "Copying"),
-        "Skip",
+        "Skipped Paths",
         ValueType::TextList { merge: Merge::PerEntry },
         empty,
     )
-    .described("Paths not copied into a new worker"),
-    // Integrations
-    host(
-        "integrations.mise.enabled",
-        at(Integrations, "mise"),
-        "mise",
-        Bool,
-        Restart,
-        null,
-    )
-    .described("Environment and trust for every launch"),
-    host(
-        "integrations.mise.command",
-        at(Integrations, "mise").advanced(),
-        "Command",
-        TEXT_LIST,
-        Restart,
-        |c| json!(c.integrations.mise.command),
-    ),
-    host(
-        "integrations.fnox.enabled",
-        at(Integrations, "fnox"),
-        "Credential Proxy",
-        Bool,
-        Restart,
-        null,
-    )
-    .described("Every launch behind fnox's credential proxy (experimental)"),
-    host(
-        "integrations.fnox.command",
-        at(Integrations, "fnox").advanced(),
-        "Command",
-        TEXT_LIST,
-        Restart,
-        |c| json!(c.integrations.fnox.command),
-    ),
+    .described("Files and folders new workers don't get; each path is relative to the project"),
     // Pi
     host("pi.command", at(Pi, "Command"), "Command", TEXT_LIST, Live, |c| {
         json!(c.pi.command)
-    }),
+    })
+    .described("The program and its first arguments"),
     host("pi.args", at(Pi, "Command"), "Arguments", TEXT_LIST, Live, |c| {
         json!(c.pi.args)
     })
@@ -926,7 +893,7 @@ pub static CATALOG: &[CatalogEntry] = &[
         Restart,
         |c| json!(c.env.login_shell),
     )
-    .described("Base environment from $SHELL -l"),
+    .described("Sessions start with your login shell's environment ($SHELL -l)"),
     host(
         "stop.terminate_after",
         at(Pi, "Stopping"),
@@ -935,7 +902,7 @@ pub static CATALOG: &[CatalogEntry] = &[
         Live,
         |c| json!(c.stop.terminate_after),
     )
-    .described("After closing stdin, before SIGTERM"),
+    .described("Time for Pi to finish once its input closes, before SIGTERM"),
     host(
         "stop.kill_after",
         at(Pi, "Stopping"),
@@ -944,14 +911,65 @@ pub static CATALOG: &[CatalogEntry] = &[
         Live,
         |c| json!(c.stop.kill_after),
     )
-    .described("After SIGTERM, before SIGKILL"),
+    .described("Time to exit after SIGTERM, before SIGKILL"),
+    // Integrations
+    host(
+        "integrations.mise.enabled",
+        at(Integrations, "mise"),
+        "Project Environments",
+        Bool,
+        Restart,
+        null,
+    )
+    .described("Every launch gets its project's mise tools and variables, and new workers are trusted"),
+    host(
+        "integrations.mise.command",
+        at(Integrations, "mise").advanced(),
+        "Command",
+        TEXT_LIST,
+        Restart,
+        |c| json!(c.integrations.mise.command),
+    )
+    .described(INTEGRATION_COMMAND),
+    host(
+        "integrations.fnox.enabled",
+        at(Integrations, "fnox"),
+        "Credential Proxy",
+        Bool,
+        Restart,
+        null,
+    )
+    .described(
+        "Pi holds placeholders, and fnox puts the real secrets into the requests its rules allow (experimental)",
+    ),
+    host(
+        "integrations.fnox.command",
+        at(Integrations, "fnox").advanced(),
+        "Command",
+        TEXT_LIST,
+        Restart,
+        |c| json!(c.integrations.fnox.command),
+    )
+    .described(INTEGRATION_COMMAND),
+    // Live: `piton mcp` reads the file on each write.
+    host(
+        "mcp.writes",
+        at(Integrations, "MCP Server"),
+        "Configuration Changes",
+        ValueType::Choice {
+            options: &crate::config::McpWrites::CHOICES,
+        },
+        Live,
+        |_| json!(crate::config::McpWrites::default()),
+    )
+    .described("What Piton's MCP server may do outside a session, such as in an editor"),
     // Logging
     host(
         "debugging.log_level",
         at(Logging, "Host"),
         "Default Level",
         ValueType::Choice {
-            options: &Choice::plain_all(["info", "debug"]),
+            options: &crate::logging::Mode::CHOICES,
         },
         Live,
         |c| json!(c.logging.mode),
@@ -964,12 +982,14 @@ pub static CATALOG: &[CatalogEntry] = &[
         Text,
         Restart,
         |c| json!(c.log),
-    ),
+    )
+    .described("Five files at most, 2 MiB each"),
     CatalogEntry {
         editable: false,
         ..host("socket", at(Logging, "Host").advanced(), "Socket", Text, Restart, |c| {
             json!(c.socket)
         })
+        .described("Used by debug builds only")
     },
 ];
 
@@ -996,9 +1016,12 @@ pub const SESSION_CARDS: &str = "layout.session_cards";
 /// The session's widgets, in order, with their options.
 pub const SESSION_WIDGETS: &str = "session.widgets";
 
-/// A `[workers.permissions]` key: unset asks.
-const WORKER_PERMISSION: ValueType = ValueType::Choice {
-    options: &Choice::plain_all(["ask", "allow", "deny"]),
+/// What an integration's `command` is.
+const INTEGRATION_COMMAND: &str = "The program and its first arguments, found through your login shell's PATH";
+
+/// What Piton does with an agent's request (`[workers.permissions]`).
+const PERMISSION_MODE: ValueType = ValueType::Choice {
+    options: &crate::config::PermissionMode::CHOICES,
 };
 
 fn ask(_: &DaemonConfig) -> Value {
@@ -1082,6 +1105,8 @@ pub struct Snapshot {
     placements: BTreeMap<Id, Option<Sharing>>,
     /// Each per-entry setting's entries, per file.
     entries: BTreeMap<Id, Vec<EntryInfo>>,
+    /// Each integration's `enabled` while no file sets it (`integration_defaults`).
+    integration_defaults: BTreeMap<Id, Value>,
     /// Restart-only values the daemon started with.
     started: BTreeMap<Id, Value>,
     /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key; a `socket` a release build
@@ -1106,6 +1131,7 @@ impl Snapshot {
             client_defaults: BTreeMap::new(),
             placements: BTreeMap::new(),
             entries: BTreeMap::new(),
+            integration_defaults: integration_defaults(integrations),
             started: BTreeMap::new(),
             warnings: integration_warnings(integrations),
             keyboard_shortcuts: Vec::new(),
@@ -1180,7 +1206,9 @@ impl Snapshot {
                         let id = (scope, entry.key);
                         let default = (entry.default)(&defaults);
                         let unset = match scope {
-                            Scope::Host | Scope::Project => default,
+                            Scope::Host | Scope::Project => {
+                                self.integration_defaults.get(&id).cloned().unwrap_or(default)
+                            }
                             Scope::Client => {
                                 self.client_defaults.insert(id, default);
                                 Value::Null
@@ -1329,6 +1357,24 @@ fn resolved<S: serde::Serializer>(
         Err(error) => map.serialize_entry("error", error)?,
     }
     map.end()
+}
+
+/// Whether the daemon uses each integration while no file sets its `enabled` key: when it's installed, as the state
+/// decided at start says. `null` for one a file turned off then: the daemon didn't look for it, so it's known once the
+/// daemon restarts.
+fn integration_defaults(integrations: &crate::integrations::Integrations) -> BTreeMap<Id, Value> {
+    use crate::integrations::{Integration, IntegrationState, OffReason};
+    Integration::ALL
+        .iter()
+        .map(|&integration| {
+            let used = match integrations.get(integration) {
+                IntegrationState::Used(_) => json!(true),
+                IntegrationState::Off(OffReason::NotInstalled) | IntegrationState::Unavailable(_) => json!(false),
+                IntegrationState::Off(OffReason::Disabled) => Value::Null,
+            };
+            ((Scope::Host, integration.enabled_key()), used)
+        })
+        .collect()
 }
 
 /// The warning for each integration enabled but not installed, on its `enabled` key.
@@ -1708,6 +1754,49 @@ mod tests {
             .unwrap();
         assert!(warning.contains("[integrations.tailscale] enabled = true"), "{warning}");
         assert_eq!(list.iter().filter(|s| s.warning.is_some()).count(), 1);
+    }
+
+    /// An integration no file sets shows whether the daemon uses it, and a change waits for a restart only when it
+    /// changes that.
+    #[test]
+    fn unset_integrations_show_whether_they_are_used() {
+        use crate::integrations::{IntegrationState, OffReason, Program};
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let file = paths.global.join("config.host.toml");
+        let shown = |snapshot: &Snapshot| {
+            let list = snapshot.info(Device::Mac);
+            let setting = info(&list, Scope::Host, "integrations.mise.enabled");
+            (setting.value.clone(), setting.applies, placement(setting))
+        };
+        let restart = |pending| AppliesInfo::Restart { pending };
+        let with_mise = |mise| crate::integrations::Integrations { mise, ..no_tools() };
+
+        let installed = with_mise(IntegrationState::Used(Program {
+            program: "/bin/mise".into(),
+            args: vec![],
+        }));
+        let mut snapshot = Snapshot::new(&paths, &installed);
+        assert_eq!(shown(&snapshot), (json!(true), restart(false), None));
+        std::fs::write(&file, "[integrations.mise]\nenabled = true\n").unwrap();
+        snapshot.reload(&paths);
+        let already_used = (json!(true), restart(false), Some(Sharing::Shared));
+        assert_eq!(shown(&snapshot), already_used);
+        std::fs::write(&file, "[integrations.mise]\nenabled = false\n").unwrap();
+        snapshot.reload(&paths);
+        let turned_off = (json!(false), restart(true), Some(Sharing::Shared));
+        assert_eq!(shown(&snapshot), turned_off);
+
+        // Off in the file when the daemon started, then reset: whether it's installed is known after a restart.
+        let mut snapshot = Snapshot::new(&paths, &with_mise(IntegrationState::Off(OffReason::Disabled)));
+        std::fs::remove_file(&file).unwrap();
+        snapshot.reload(&paths);
+        assert_eq!(shown(&snapshot), (Value::Null, restart(true), None));
+
+        let missing = with_mise(IntegrationState::Off(OffReason::NotInstalled));
+        let snapshot = Snapshot::new(&paths, &missing);
+        assert_eq!(shown(&snapshot), (json!(false), restart(false), None));
     }
 
     /// The catalog is listed as Settings shows it: sections in order, and each section's subsections together, so a

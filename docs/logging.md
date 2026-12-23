@@ -32,9 +32,9 @@ capture follows it, and the collector asks the daemon before every poll and tran
 **The phone** keeps its own capture policy in its app container (`Library/Logs/Piton/settings.json`), so it works while
 disconnected. There, the expiration persists across app restarts; an expired or malformed file falls back to Info.
 
-- **Apps:** **Settings > Logging** (⌘, on the Mac; the Settings tab on the iPhone). On the iPhone it sets the phone's
-  own capture. On the Mac it switches host logging through the daemon, shows the configured default, and
-  needs the daemon connection.
+- **Apps:** **Settings > Logging** (⌘, on the Mac; the Settings tab on the iPhone). On the iPhone and iPad, This Device
+  sets the device's own capture. On the Mac, Host switches host logging through the daemon and needs the daemon
+  connection. Every device shows and changes the host's Default Level.
 - **CLI, on the host:**
 
   ```sh
