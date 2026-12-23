@@ -2223,9 +2223,9 @@ Each section is one page (`PitonPage`) on the base surface: its title and a line
 faint caption and its advanced settings folded at the bottom of the same panel. A row (`PitonSettingRow`) has two columns:
 a label with an optional description, the setting's warning, and a pending restart under it; and, centered on them, a
 control, a value, or an arrow at the trailing edge, then the setting's scope in a fixed last column: one icon that opens a menu of where the value
-applies (`SettingReach`). A host or project setting is Shared (globe, the file dotfiles keep) or Local (house, the
+applies (`SettingReach`). A host or project setting is Shared (a page, the file dotfiles keep) or Local (a house, the
 `.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
-values other devices set, each removable. A setting no file sets offers no move. Keyboard edits its whole keymap for
+values other devices set, each removable. A setting no file sets has nothing to move: a dot in place of the button, whose tooltip says so. Keyboard edits its whole keymap for
 all devices or this one. While a file sets a number, its row has Reset. A setting that's a number or a word (a chat's
 context budget: a number of tokens, or the model's window) has a segmented control that chooses which, with the number
 control while it's a number (`PitonNumberOrWord`), and the same Reset. Every number is edited with one control (`PitonStepper`): one shape with −, a field to type
