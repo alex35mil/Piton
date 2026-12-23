@@ -1,7 +1,7 @@
 import Foundation
 
 extension SettingValueType {
-    /// A setting's value as text, to show it: lists one item per line; a map one `key = value` per line; a list item
+    /// A setting's value as text, to show it: lists one item per line (a pair with a comma between its halves); a map one `key = value` per line; a list item
     /// with options by its name.
     public func text(_ value: JSON) -> String {
         switch value {
@@ -28,7 +28,7 @@ extension SettingValueType {
         case .bool: return ["true": JSON.bool(true), "false": .bool(false)][trimmed]
         case .choice(let options): return options.contains { $0.name == trimmed } ? .string(trimmed) : nil
         case .token(let type): return type.parse(trimmed)
-        case .textList, .choiceList, .map, .sessionWidgets: return nil
+        case .textList, .choiceList, .map, .textPairs, .sessionWidgets: return nil
         }
     }
 
@@ -49,7 +49,8 @@ extension SettingValueType {
         case .bool(let b): String(b)
         case .null: ""
         case .object(let table): table["name"]?.string ?? String(describing: value)
-        case .array: String(describing: value)
+        // A pair in a list of them.
+        case .array(let items): items.map(scalar).joined(separator: ", ")
         }
     }
 }

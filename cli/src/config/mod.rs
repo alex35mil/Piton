@@ -42,7 +42,7 @@ pub use self::{
         choice::{Choice, ListChoice},
         client::{
             AppearanceGroup, ColumnWidth, CustomizationTarget, Device, DeviceSection, PerDevice, SessionCards,
-            SessionWidget, SessionWidgets,
+            SessionWidget, SessionWidgets, WidgetChoice,
         },
         daemon::{
             Build, DaemonConfig, IntegrationChoice, IntegrationConfig, TailnetConfig, Zones, ZonesConfig,

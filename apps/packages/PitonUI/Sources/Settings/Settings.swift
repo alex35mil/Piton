@@ -229,8 +229,8 @@ struct SettingsSplit<Content: View>: View {
     }
 }
 
-/// One section's page on any device: the views each section has, and, for a section whose own design hasn't come yet,
-/// its settings as generic rows grouped by the daemon's subsections.
+/// One section's page on any device: the views of its own a section has, else its settings as the shared rows and editors,
+/// grouped by the daemon's subsections.
 struct SettingsPage: View {
     let section: SettingsSection
     let store: Store
@@ -251,12 +251,8 @@ struct SettingsPage: View {
             KeyboardSettings(store: store)
         case (.logging, _):
             LoggingPage(store: store)
-        case (.workspace, .some):
-            GenericSettings(store: store, section: section) {
-                LayoutChoice(store: store)
-                WidgetChoice(store: store)
-            }
-        case (.sessions, .some), (.chats, .some), (.sandbox, .some), (.workers, .some), (.integrations, .some),
+        case (.workspace, .some), (.sessions, .some), (.chats, .some), (.sandbox, .some), (.workers, .some),
+            (.integrations, .some),
             (.pi, .some):
             GenericSettings(store: store, section: section) { EmptyView() }
         case (.workspace, nil), (.sessions, nil), (.chats, nil), (.sandbox, nil), (.workers, nil), (.integrations, nil),

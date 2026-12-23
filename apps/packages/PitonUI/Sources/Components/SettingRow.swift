@@ -441,26 +441,10 @@ struct SettingNoteView: View {
 }
 
 extension View {
-    /// A control that keeps its own size on a row and takes the width of a setting's page (a segmented control).
-    func fixedSizeOnRow() -> some View {
-        modifier(FixedSizeOnRow())
-    }
-
     /// A settings row's margins and height: `PitonSettingRow`'s, and an editor's entry rows', so they line up in one
     /// section.
     func settingRowFrame() -> some View {
         modifier(SettingRowFrame())
-    }
-}
-
-private struct FixedSizeOnRow: ViewModifier {
-    @Environment(\.settingControlPlace) private var place
-
-    func body(content: Content) -> some View {
-        switch place {
-        case .row: content.fixedSize()
-        case .page: content
-        }
     }
 }
 

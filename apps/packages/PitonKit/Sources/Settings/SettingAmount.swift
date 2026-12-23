@@ -65,7 +65,7 @@ extension SettingValueType {
         switch self {
         case .integer(let min, let max, let step, let unit):
             SettingAmount(min: Double(min), max: Double(max), step: Double(step), unit: unit, whole: true)
-        case .bool, .text, .textList, .duration, .choice, .choiceList, .map, .sessionWidgets, .token: nil
+        case .bool, .text, .textList, .duration, .choice, .choiceList, .map, .textPairs, .sessionWidgets, .token: nil
         }
     }
 }

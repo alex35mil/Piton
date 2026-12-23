@@ -11,23 +11,31 @@ struct EditorRow<Scope: View>: Identifiable {
     var description: String?
     var notes: [SettingNote] = []
     var muted = false
-    /// How the text shows: a field to edit in place (a map's key, a text item), or a fixed name as a badge (a preset, as
-    /// the Environment widget shows it).
-    var name: EditorRowName = .field
+    var name: EditorRowName = .fixed
     var selects: [SettingSelect] = []
     var scope: SettingRowScope<Scope>?
-    /// The edited text, submitted with Return; whether it took effect (false: refused, or nothing to change), so the
-    /// field goes back to the row's text. Nil: the text isn't renamed.
-    var rename: ((String) async -> Bool)?
     let remove: () -> Void
+
+    /// What a compact row shows after the text: the pair's other half, or `value`.
+    var shownValue: String? {
+        switch name {
+        case .pair(let second, _): second
+        case .fixed, .badge, .field: value
+        }
+    }
 }
 
-/// How an editor row shows its text.
+/// How an editor row shows its text, and whether it's edited. An edit is submitted with Return and says whether it took
+/// effect (false: refused, or nothing to change), so the field goes back to the row's text.
 enum EditorRowName {
-    /// A field: the text edited in place, renamed on Return.
-    case field
-    /// A fixed name, as a badge: a choice from a list (a preset).
+    /// Text that isn't edited.
+    case fixed
+    /// A fixed name, as a badge: a choice from a list (a preset, as the Environment widget shows it).
     case badge
+    /// A field: the text edited in place (a map's key, a text item).
+    case field(rename: (String) async -> Bool)
+    /// Two fields, the row's text and `second`, changed together.
+    case pair(second: String, change: (_ first: String, _ second: String) async -> Bool)
 }
 
 /// What Add does: append a draft row to fill in, or open a menu of what can be added.
@@ -36,6 +44,8 @@ enum EditorAdd {
     /// nothing saved until it's committed (Return, or its Add button); Esc or Cancel drops it. `cancel` clears what the
     /// draft's selects hold.
     case draft(placeholder: String, selects: [SettingSelect] = [], commit: (String) -> Void, cancel: () -> Void)
+    /// A new row of two fields, saved once both have text.
+    case pair(first: String, second: String, commit: (_ first: String, _ second: String) -> Void)
     /// A menu of entries (a searchable one when it's long), anchored to the Add button; a page of them on a compact one.
     case menu([MenuEntry])
     /// Nothing left to add.
@@ -60,6 +70,10 @@ struct PitonListEditor<Scope: View, HeaderScope: View>: View {
     var reset: SettingReset?
     /// Whether the entries have a scope column.
     var scoped: Bool
+    /// Saves the entries' ids in a new order, in a list whose order matters: each entry then has a handle to drag it by.
+    /// Whether it took.
+    var reorder: (([String]) async -> Bool)?
+    @State private var reordering = RowReorder()
     @State private var drafting = false
     @State private var addFrame: CGRect = .zero
     @Environment(\.theme) private var theme
@@ -85,27 +99,40 @@ struct PitonListEditor<Scope: View, HeaderScope: View>: View {
                 scope: SettingRowScope(icon: { addButton }))
             entries
         }
+        .onChange(of: rows.map(\.id)) { reordering.listChanged() }
     }
 
     @ViewBuilder private var entries: some View {
         if !rows.isEmpty || drafting {
+            let shown = reordering.shown(rows)
+            let order = shown.map(\.id)
             VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    if index > 0 { divider }
-                    EditorRowView(row: row, scoped: scoped)
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
+                    // Rows of different heights slide over the hairlines' places while one is dragged.
+                    if index > 0 { divider.opacity(reordering.isDragging ? 0 : 1) }
+                    EditorRowView(
+                        row: row, scoped: scoped,
+                        handle: reorder.map { save in
+                            RowReorderHandle(
+                                reorder: reordering, id: row.id, title: row.text, order: order, save: save)
+                        }
+                    )
+                    .reordered(row.id, in: order, by: reordering)
                 }
-                if drafting, case .draft(let placeholder, let selects, let commit, let cancel) = add {
+                if drafting, let draft = EditorDraft(add) {
                     if !rows.isEmpty { divider }
                     DraftRow(
-                        placeholder: placeholder, scoped: scoped, selects: selects,
-                        commit: { text in
-                            drafting = false
-                            commit(text)
-                        },
-                        cancel: {
-                            drafting = false
-                            cancel()
-                        })
+                        scoped: scoped,
+                        draft: EditorDraft(
+                            placeholders: draft.placeholders, selects: draft.selects,
+                            commit: { texts in
+                                drafting = false
+                                draft.commit(texts)
+                            },
+                            cancel: {
+                                drafting = false
+                                draft.cancel()
+                            }))
                 }
             }
             .nestedPanel()
@@ -124,7 +151,7 @@ struct PitonListEditor<Scope: View, HeaderScope: View>: View {
         switch add {
         case .none:
             Color.clear
-        case .draft:
+        case .draft, .pair:
             PitonRowAction(title: "Add", systemImage: PitonRowAction.addSymbol) { drafting = true }
                 .disabled(drafting)
         case .menu(let entries):
@@ -197,7 +224,10 @@ private struct ScopeSlot<Scope: View>: View {
 private struct EditorRowView<Scope: View>: View {
     let row: EditorRow<Scope>
     let scoped: Bool
+    let handle: RowReorderHandle?
     @State private var text = ""
+    /// The other half of a pair.
+    @State private var second = ""
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -206,15 +236,16 @@ private struct EditorRowView<Scope: View>: View {
         line
             .settingRowFrame()
             .opacity(row.muted ? 0.55 : 1)
-            .onAppear { text = row.text }
-            .onChange(of: row.text) { _, new in text = new }
+            .onChange(of: row.text, initial: true) { _, new in text = new }
+            .onChange(of: row.shownValue, initial: true) { _, new in second = new ?? "" }
     }
 
     private var line: some View {
         HStack(alignment: .center, spacing: theme.space.m) {
+            handle
             VStack(alignment: .leading, spacing: 2) {
-                switch (row.name, row.rename) {
-                case (.field, .some(let rename)):
+                switch row.name {
+                case .field(let rename):
                     PitonTextField("", text: $text, mono: true)
                         .onSubmit {
                             guard text != row.text else { return }
@@ -224,12 +255,24 @@ private struct EditorRowView<Scope: View>: View {
                                 if await !rename(typed) { text = row.text }
                             }
                         }
-                case (.field, nil):
+                case .pair(let saved, let change):
+                    HStack(spacing: theme.space.s) {
+                        PitonTextField("", text: $text, mono: true)
+                        PitonTextField("", text: $second, mono: true)
+                    }
+                    .onSubmit {
+                        guard text != row.text || second != saved else { return }
+                        let typed = (text, second)
+                        Task {
+                            if await !change(typed.0, typed.1) { (text, second) = (row.text, saved) }
+                        }
+                    }
+                case .fixed:
                     Text(row.text)
                         .font(theme.typography.data(.settings(.text)))
                         .foregroundStyle(theme.text)
                         .textSelection(.enabled)
-                case (.badge, _):
+                case .badge:
                     PitonBadge(row.text, lettering: .verbatim, size: .settings(.text))
                 }
                 if let description = row.description {
@@ -252,34 +295,104 @@ private struct EditorRowView<Scope: View>: View {
     }
 }
 
-/// The row Add appends: a field with focus and the draft's selects, saved as a whole: Return or ✓ commits a nonempty
+/// A new entry as its fields are filled in: one per placeholder (a pair has two), and the draft's own selects, saved as a
+/// whole once every field has text.
+struct EditorDraft {
+    let placeholders: [String]
+    let selects: [SettingSelect]
+    /// Takes one trimmed, nonempty text per placeholder.
+    let commit: ([String]) -> Void
+    let cancel: () -> Void
+
+    init(
+        placeholders: [String], selects: [SettingSelect], commit: @escaping ([String]) -> Void,
+        cancel: @escaping () -> Void
+    ) {
+        self.placeholders = placeholders
+        self.selects = selects
+        self.commit = commit
+        self.cancel = cancel
+    }
+
+    /// What Add drafts; nil when it opens a menu, or there's nothing to add.
+    init?(_ add: EditorAdd) {
+        switch add {
+        case .draft(let placeholder, let selects, let commit, let cancel):
+            self.init(placeholders: [placeholder], selects: selects, commit: { commit($0[0]) }, cancel: cancel)
+        case .pair(let first, let second, let commit):
+            self.init(placeholders: [first, second], selects: [], commit: { commit($0[0], $0[1]) }, cancel: {})
+        case .menu, .none: return nil
+        }
+    }
+}
+
+/// A draft's fields, the first with focus. Return moves to the first empty field, or saves when none is.
+struct EditorDraftFields: View {
+    let placeholders: [String]
+    @Binding var texts: [String]
+    let save: () -> Void
+    @FocusState private var focused: Int?
+
+    var body: some View {
+        ForEach(Array(placeholders.enumerated()), id: \.offset) { index, placeholder in
+            PitonTextField(
+                placeholder,
+                text: Binding(
+                    get: { texts.indices.contains(index) ? texts[index] : "" },
+                    set: { if texts.indices.contains(index) { texts[index] = $0 } }),
+                mono: true, focusOnAppear: index == 0
+            )
+            .focused($focused, equals: index)
+            .onSubmit {
+                // Every field empty: `save` drops the draft.
+                if Self.isBlank(texts) || Self.isComplete(texts) {
+                    save()
+                } else {
+                    focused = Self.trimmed(texts).firstIndex(of: "")
+                }
+            }
+        }
+    }
+
+    static func trimmed(_ texts: [String]) -> [String] {
+        texts.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    static func isBlank(_ texts: [String]) -> Bool { trimmed(texts).allSatisfy(\.isEmpty) }
+
+    static func isComplete(_ texts: [String]) -> Bool { !trimmed(texts).contains("") }
+}
+
+/// The row Add appends: the draft's fields and selects, saved as a whole: Return or ✓ commits it once every field has
 /// text, Esc or × drops it.
 private struct DraftRow: View {
-    let placeholder: String
     let scoped: Bool
-    let selects: [SettingSelect]
-    let commit: (String) -> Void
-    let cancel: () -> Void
-    @State private var text = ""
+    let draft: EditorDraft
+    @State private var texts: [String]
     @Environment(\.theme) private var theme
 
-    private var trimmed: String { text.trimmingCharacters(in: .whitespaces) }
+    init(scoped: Bool, draft: EditorDraft) {
+        self.scoped = scoped
+        self.draft = draft
+        _texts = State(initialValue: draft.placeholders.map { _ in "" })
+    }
 
     var body: some View {
         HStack(spacing: theme.space.m) {
-            PitonTextField(placeholder, text: $text, mono: true, focusOnAppear: true)
-                .onSubmit(save)
-                .onKeyPress(.escape) {
-                    cancel()
-                    return .handled
-                }
-            ForEach(Array(selects.enumerated()), id: \.offset) { SettingSelectMenu(select: $1) }
+            HStack(spacing: theme.space.s) {
+                EditorDraftFields(placeholders: draft.placeholders, texts: $texts, save: save)
+            }
+            .onKeyPress(.escape) {
+                draft.cancel()
+                return .handled
+            }
+            ForEach(Array(draft.selects.enumerated()), id: \.offset) { SettingSelectMenu(select: $1) }
             // Cancel in the column an entry's Remove takes, Confirm in its scope's: the draft lines up with the entries
             // above it, with no empty column at the end.
             HStack(spacing: theme.space.xs) {
-                PitonRowAction(title: "Cancel", systemImage: PitonRowAction.removeSymbol, action: cancel)
+                PitonRowAction(title: "Cancel", systemImage: PitonRowAction.removeSymbol, action: draft.cancel)
                 PitonRowAction(title: "Add", systemImage: PitonRowAction.confirmSymbol, action: save)
-                    .disabled(trimmed.isEmpty)
+                    .disabled(!EditorDraftFields.isComplete(texts))
                     .frame(width: scoped ? PitonSettingRow<EmptyView, EmptyView>.scopeWidth : nil)
             }
         }
@@ -287,6 +400,10 @@ private struct DraftRow: View {
     }
 
     private func save() {
-        if trimmed.isEmpty { cancel() } else { commit(trimmed) }
+        if EditorDraftFields.isComplete(texts) {
+            draft.commit(EditorDraftFields.trimmed(texts))
+        } else if EditorDraftFields.isBlank(texts) {
+            draft.cancel()
+        }
     }
 }

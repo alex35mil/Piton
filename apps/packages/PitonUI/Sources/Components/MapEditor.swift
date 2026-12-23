@@ -41,8 +41,9 @@ struct PitonMapEditor<Scope: View>: View {
             rows: rows.map { row in
                 EditorRow(
                     id: row.id, text: row.key, value: title(row.value), notes: row.notes, muted: row.muted,
+                    name: .field(rename: row.rename),
                     selects: [select(Binding(get: { row.value }, set: { row.setValue($0) }))], scope: row.scope,
-                    rename: row.rename, remove: row.remove)
+                    remove: row.remove)
             },
             add: .draft(
                 placeholder: placeholder,

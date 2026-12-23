@@ -6,14 +6,6 @@ public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
-    /// Whether the widget has an extended form at all: Settings offers it whatever the session.
-    public var extends: Bool {
-        switch self {
-        case .work, .diff, .context, .environment: true
-        case .limits: false
-        }
-    }
-
     /// Whether this session's widget shows more when extended: its mode switch shows only then. Context and Environment
     /// always draw another form; Work and Diff only when their facts hold something the default form leaves out.
     public func extends(in context: SessionContext) -> Bool {
@@ -101,19 +93,17 @@ public struct SessionWidgetList: Equatable, Sendable {
         return Self(entries: shown ? rest + [Entry(widget: widget, extended: false)] : rest)
     }
 
-    /// The list with `widget` moved `offset` places; unchanged when it isn't listed or would leave the list.
-    public func moving(_ widget: SessionWidget, by offset: Int) -> Self {
-        var next = entries
-        guard let index = next.firstIndex(where: { $0.widget == widget }), next.indices.contains(index + offset)
-        else { return self }
-        next.swapAt(index, index + offset)
-        return Self(entries: next)
+    /// The list in `order`, each widget keeping how it starts. One that isn't listed stays out; a listed one `order`
+    /// leaves out goes last.
+    public func ordered(_ order: [SessionWidget]) -> Self {
+        let named = order.compactMap { widget in entries.first { $0.widget == widget } }
+        return Self(entries: named + entries.filter { !order.contains($0.widget) })
     }
 
-    /// The list with `widget` starting extended or not; a widget with one form, or one not listed, stays as it is.
+    /// The list with `widget` starting extended or not; unchanged when it isn't listed. Which widgets extend is the
+    /// host's to say (`SettingWidgetChoice.extends`).
     public func extending(_ widget: SessionWidget, _ extended: Bool) -> Self {
-        guard widget.extends else { return self }
-        return Self(
+        Self(
             entries: entries.map { $0.widget == widget ? Entry(widget: widget, extended: extended) : $0 })
     }
 }

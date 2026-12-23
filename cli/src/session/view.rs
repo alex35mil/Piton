@@ -4337,7 +4337,32 @@ mod tests {
                             description: None,
                             warning: None,
                         };
-                        vec![
+                        // Settings > Workspace as the daemon lists it, from files that set its lists.
+                        let workspace = {
+                            use crate::integrations::{IntegrationState, Integrations, OffReason};
+                            let dir = tempfile::tempdir().unwrap();
+                            let paths = crate::config::Paths { home: dir.path().to_path_buf(), global: dir.path().join("piton") };
+                            std::fs::create_dir_all(&paths.global).unwrap();
+                            std::fs::write(
+                                paths.global.join("config.host.toml"),
+                                "[verbs]\npairs = [[\"Brewing coffee\", \"Brewed coffee\"], [\"Herding cats\", \"Herded cats\"]]\n\
+                                 [zones.window]\nwarning = 75\n",
+                            )
+                            .unwrap();
+                            std::fs::write(
+                                paths.global.join("config.client.toml"),
+                                "[session]\nwidgets = [\"limits\", { name = \"work\", extended = true }, \"diff\"]\n",
+                            )
+                            .unwrap();
+                            let off = || IntegrationState::Off(OffReason::Disabled);
+                            let tools = Integrations { mise: off(), fnox: off(), tailscale: off() };
+                            crate::apps::SettingsSnapshot::new(&paths, &tools)
+                                .info(crate::config::Device::Mac)
+                                .into_iter()
+                                .filter(|setting| setting.place.section == SettingsSection::Workspace)
+                                .collect::<Vec<_>>()
+                        };
+                        let mut settings = vec![
                             setting(Scope::Host, "keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
                             setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole }, AppliesInfo::Live, true),
                             setting(
@@ -4476,7 +4501,9 @@ mod tests {
                                 title: "Port",
                                 ..setting(Scope::Host, "integrations.tailscale.port", json!(9000), Some(Sharing::Shared), ValueType::Integer { min: 1, max: 65535, step: 1, unit: None }, AppliesInfo::Restart { pending: true }, true)
                             },
-                        ]
+                        ];
+                        settings.extend(workspace);
+                        settings
                     },
                     settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.

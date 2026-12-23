@@ -484,6 +484,302 @@
           "advanced": true
         },
         "title": "Port"
+      },
+      {
+        "key": "layout.session_cards",
+        "scope": "client",
+        "value": "normal",
+        "location": {
+          "kind": "devices",
+          "sections": {},
+          "section": null
+        },
+        "value_type": {
+          "kind": "choice",
+          "options": [
+            {
+              "name": "normal",
+              "description": "Where it runs, its state, its title, and its details"
+            },
+            {
+              "name": "compact",
+              "description": "One line: its state and title"
+            }
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Session List",
+          "advanced": false
+        },
+        "title": "Cards",
+        "description": "How much a session list card shows"
+      },
+      {
+        "key": "layout.column_max_width",
+        "scope": "client",
+        "value": 860,
+        "location": {
+          "kind": "devices",
+          "sections": {},
+          "section": null
+        },
+        "value_type": {
+          "kind": "integer",
+          "min": 480,
+          "max": 2400,
+          "step": 20,
+          "unit": "pt"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Conversation",
+          "advanced": false
+        },
+        "title": "Column Width",
+        "description": "The widest the conversation and prompt box get"
+      },
+      {
+        "key": "verbs.use_defaults",
+        "scope": "host",
+        "value": true,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "bool"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Run Verbs",
+          "advanced": false
+        },
+        "title": "Built-In Verbs",
+        "description": "Pick from Piton's own verbs too; off, only from yours"
+      },
+      {
+        "key": "verbs.pairs",
+        "scope": "host",
+        "value": [
+          [
+            "Brewing coffee",
+            "Brewed coffee"
+          ],
+          [
+            "Herding cats",
+            "Herded cats"
+          ]
+        ],
+        "location": {
+          "kind": "file",
+          "placement": "shared"
+        },
+        "value_type": {
+          "kind": "text_pairs",
+          "placeholders": [
+            "Brewing coffee",
+            "Brewed coffee"
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Run Verbs",
+          "advanced": true
+        },
+        "title": "Custom Verbs",
+        "description": "Each pair is what a run shows while it works, then once it's done"
+      },
+      {
+        "key": "session.widgets",
+        "scope": "client",
+        "value": [
+          "limits",
+          {
+            "name": "work",
+            "extended": true
+          },
+          "diff"
+        ],
+        "location": {
+          "kind": "devices",
+          "sections": {
+            "default": [
+              "limits",
+              {
+                "name": "work",
+                "extended": true
+              },
+              "diff"
+            ]
+          },
+          "section": "default"
+        },
+        "value_type": {
+          "kind": "session_widgets",
+          "widgets": [
+            {
+              "name": "work",
+              "description": "The tracker item, its plan, and its pull requests",
+              "extends": true
+            },
+            {
+              "name": "diff",
+              "description": "What the checkout changes against its base",
+              "extends": true
+            },
+            {
+              "name": "context",
+              "description": "How full the context window is",
+              "extends": true
+            },
+            {
+              "name": "limits",
+              "description": "The account's 5-hour and weekly limits",
+              "extends": false
+            },
+            {
+              "name": "environment",
+              "description": "Sandbox or host, clients, and fnox",
+              "extends": true
+            }
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Session Widgets",
+          "advanced": false
+        },
+        "title": "Widgets",
+        "description": "What a session's view shows, in this order"
+      },
+      {
+        "key": "zones.window.warning",
+        "scope": "host",
+        "value": 75,
+        "location": {
+          "kind": "file",
+          "placement": "shared"
+        },
+        "value_type": {
+          "kind": "integer",
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "%"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Context Zones",
+          "advanced": false
+        },
+        "title": "Warning",
+        "description": "The Context widget's bar turns yellow from this percent"
+      },
+      {
+        "key": "zones.window.danger",
+        "scope": "host",
+        "value": 90,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "integer",
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "%"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Context Zones",
+          "advanced": false
+        },
+        "title": "Danger",
+        "description": "The Context widget's bar turns red from this percent"
+      },
+      {
+        "key": "zones.limits.warning",
+        "scope": "host",
+        "value": 70,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "integer",
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "%"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Limits Zones",
+          "advanced": false
+        },
+        "title": "Warning",
+        "description": "The 5-hour and weekly limits bars turn yellow from this percent"
+      },
+      {
+        "key": "zones.limits.danger",
+        "scope": "host",
+        "value": 90,
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "integer",
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "unit": "%"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "workspace",
+          "subsection": "Limits Zones",
+          "advanced": false
+        },
+        "title": "Danger",
+        "description": "The 5-hour and weekly limits bars turn red from this percent"
       }
     ],
     "settings_sections": [
@@ -546,12 +842,20 @@
             "caption": "config.client.toml › [layout]"
           },
           {
+            "title": "Run Verbs",
+            "caption": "config.host.toml › [verbs]"
+          },
+          {
             "title": "Session Widgets",
             "caption": "config.client.toml › [session]"
           },
           {
-            "title": "Widget Zones",
-            "caption": "config.host.toml › [zones]"
+            "title": "Context Zones",
+            "caption": "config.host.toml › [zones.window]"
+          },
+          {
+            "title": "Limits Zones",
+            "caption": "config.host.toml › [zones.limits]"
           }
         ]
       },
