@@ -18,7 +18,7 @@ struct SettingEditor: View {
                 PairListEditor(store: store, setting: setting, placeholders: (first, second))
             case .sessionWidgets(let widgets):
                 WidgetListEditor(store: store, setting: setting, choices: widgets)
-            case .textList, .bool, .text, .integer, .duration, .choice, .choiceList, .map, .token:
+            case .textList, .bool, .text, .integer, .integerOrWord, .duration, .choice, .choiceList, .map, .token:
                 WholeListEditor(store: store, setting: setting)
             }
         }
@@ -38,7 +38,7 @@ private struct EntriesEditor: View {
             PitonMapEditor(
                 title: setting.title, description: setting.description,
                 values: values.map {
-                    MapEditorValue(name: $0.name, title: $0.name.capitalized, description: $0.description)
+                    MapEditorValue(name: $0.name, title: $0.title, description: $0.description)
                 },
                 placeholder: placeholder,
                 rows: entries.rows.map { row in
@@ -103,7 +103,7 @@ private struct EntriesEditor: View {
     private func selects(_ row: SettingEntries.Row) -> [SettingSelect] {
         (row.choice?.options ?? []).map { option in
             let effective = row.options.first { $0.key == option.key }
-            let notSet = "Not Set: \(effective?.value.capitalized ?? option.default.capitalized)\(source(effective))"
+            let notSet = "Not Set: \(option.values.title(effective?.value ?? option.default))\(source(effective))"
             return SettingSelect(
                 title: option.title,
                 selection: Binding(
@@ -111,9 +111,9 @@ private struct EntriesEditor: View {
                     set: { send(entries.setOption(row, option.key, to: $0.isEmpty ? nil : $0)) }),
                 options: [SelectOption(value: "", title: notSet)]
                     + option.values.map {
-                        SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description)
+                        SelectOption(value: $0.name, title: $0.title, description: $0.description)
                     },
-                label: effective?.set?.capitalized ?? notSet)
+                label: effective?.set.map(option.values.title) ?? notSet)
         }
     }
 

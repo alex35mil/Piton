@@ -15,16 +15,6 @@ struct GenericSettings<Content: View>: View {
             SettingsFileError(store: store)
             content()
             GenericSubsections(store: store, section: section, places: places)
-            // A section whose settings the host doesn't list yet (Chats' are set in the files for now): say where they
-            // are, rather than an empty page.
-            if places.subsections.isEmpty, Content.self == EmptyView.self {
-                PitonEmptyState(
-                    "Set in the configuration files for now", systemImage: "doc.text",
-                    hint: "These settings come to Settings in a later version. Piton's docs list them."
-                )
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
-            }
         }
     }
 
@@ -77,6 +67,17 @@ struct GenericSettingRow: View {
                     trailing: .number(setting.title, value: number(unset: min), amount: amount),
                     resetTitle: "Reset to Default")
             }
+        case (true, .integerOrWord(let amount, let start, let numberTitle, let word)):
+            // Read when asked, not as drawn: the control checks the value now before writing a number typed earlier.
+            let value = {
+                SettingNumberOrWord((store.daemon?.setting(setting.scope, setting.key) ?? setting).value)
+            }
+            PitonSettingRow(
+                setting, store: store,
+                trailing: .numberOrWord(
+                    setting.title, value: Binding(get: value, set: { save($0.json(word: word)) }),
+                    amount: amount, start: start, numberTitle: numberTitle, wordTitle: word.title),
+                resetTitle: "Reset to Default")
         case (true, .text), (true, .duration):
             let text = setting.valueType.text(setting.value)
             PitonSettingRow(
@@ -118,9 +119,9 @@ struct GenericSettingRow: View {
         return SettingSelect(
             selection: Binding(get: { value }, set: { save(.string($0)) }),
             options: options.map {
-                SelectOption(value: $0.name, title: $0.name.capitalized, description: $0.description)
+                SelectOption(value: $0.name, title: $0.title, description: $0.description)
             },
-            label: value.capitalized, isEnabled: !saving)
+            label: options.title(value), isEnabled: !saving)
     }
 
     private func save(_ value: JSON) {

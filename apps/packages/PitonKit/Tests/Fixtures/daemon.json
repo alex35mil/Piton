@@ -141,6 +141,38 @@
         "title": "Folders"
       },
       {
+        "key": "chats.app.token_budget",
+        "scope": "project",
+        "value": "window",
+        "location": {
+          "kind": "file",
+          "placement": null
+        },
+        "value_type": {
+          "kind": "integer_or_word",
+          "min": 10000,
+          "max": 1000000,
+          "step": 10000,
+          "unit": "tokens",
+          "start": 100000,
+          "number_title": "Tokens",
+          "word": {
+            "name": "window",
+            "title": "Model's Window"
+          }
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "sessions",
+          "subsection": "Projects",
+          "advanced": false
+        },
+        "title": "Folders"
+      },
+      {
         "key": "socket",
         "scope": "host",
         "value": "/Users/me/.local/state/piton/piton.sock",
@@ -895,7 +927,20 @@
         "group": "agents",
         "group_title": "Agents",
         "title": "Chats",
-        "subsections": []
+        "subsections": [
+          {
+            "title": "App Chat",
+            "caption": "config.toml › [chats.app]"
+          },
+          {
+            "title": "Project Chats",
+            "caption": "config.toml › [chats.project]"
+          },
+          {
+            "title": "Epic Chats",
+            "caption": "config.toml › [chats.parent]"
+          }
+        ]
       },
       {
         "section": "sandbox",

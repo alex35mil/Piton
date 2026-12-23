@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Merge, TableValue, nearer};
 use crate::config::{
-    ConfigDuration,
+    Choice, ConfigDuration,
     model::key::{Issue, Key},
 };
 
@@ -111,6 +111,19 @@ pub enum WriteMode {
     AlwaysAsk,
     /// Never writes: only the user edits memory.
     Manual,
+}
+
+impl WriteMode {
+    pub const CHOICES: [Choice; 4] = [
+        Choice::described("autonomous", "Saves what it judges worth keeping, without telling you"),
+        Choice::titled(
+            "save-explicit",
+            "Save Explicit",
+            "Saves what you state outright and says so; asks before saving a guess",
+        ),
+        Choice::titled("always-ask", "Always Ask", "Asks before every save"),
+        Choice::described("manual", "Never saves; only you edit memory"),
+    ];
 }
 
 impl RotatingChat {

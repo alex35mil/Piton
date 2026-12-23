@@ -19,7 +19,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::tables::chats::{ChatsTable, WriteMode},
+    config::{
+        ConfigDuration,
+        tables::chats::{ChatsTable, WriteMode},
+    },
     relations::TrackerItem,
     session::SessionKey,
 };
@@ -69,7 +72,7 @@ impl ChatScope {
     pub fn settings(&self, table: &ChatsTable) -> Settings {
         let rotating = |chat: &crate::config::tables::chats::RotatingChat| {
             Settings::Rotating(RotatingSettings {
-                idle_gap: chat.idle_gap.map_or(DEFAULT_IDLE_GAP, |gap| gap.get()),
+                idle_gap: chat.idle_gap.unwrap_or(DEFAULT_IDLE_GAP).get(),
                 token_budget: match chat.token_budget {
                     Some(crate::config::tables::chats::TokenBudget::Tokens(tokens)) => Budget::Tokens { tokens },
                     Some(crate::config::tables::chats::TokenBudget::Window(_)) | None => Budget::Window,
@@ -101,13 +104,15 @@ impl ChatScope {
 }
 
 /// The research's defaults (#239): past a provider's prompt-cache lifetime, two exchanges carried. The context budget is
-/// the model's window unless set: a discussion shouldn't lose its conversation for its length.
-const DEFAULT_IDLE_GAP: Duration = Duration::from_secs(30 * 60);
-const DEFAULT_CARRY_OVER_EXCHANGES: u32 = 2;
-const DEFAULT_CARRY_OVER_CHARS: u32 = 2_000;
-const DEFAULT_SEARCH_HITS: u32 = 5;
-const DEFAULT_SEARCH_CHARS: u32 = 400;
-const DEFAULT_MEMORY_BUDGET: u32 = 1_500;
+/// the model's window unless set: a discussion shouldn't lose its conversation for its length. Settings shows them for
+/// the keys no file sets.
+pub const DEFAULT_IDLE_GAP: ConfigDuration = ConfigDuration::from_millis(30 * 60 * 1000);
+pub const DEFAULT_CARRY_OVER_EXCHANGES: u32 = 2;
+pub const DEFAULT_CARRY_OVER_CHARS: u32 = 2_000;
+pub const DEFAULT_SEARCH_HITS: u32 = 5;
+pub const DEFAULT_SEARCH_CHARS: u32 = 400;
+pub const DEFAULT_MEMORY_BUDGET: u32 = 1_500;
+pub const DEFAULT_WRITE_MODE: WriteMode = WriteMode::SaveExplicit;
 
 /// How a chat's agent runs, by its kind: a rotating chat's settings, a parent chat's, or a thread's (a session at the
 /// project's source, which keeps one session and shares its project chat's memory).
@@ -186,7 +191,7 @@ impl MemorySettings {
     fn of(memory: &crate::config::tables::chats::Memory) -> Self {
         MemorySettings {
             budget: memory.budget.unwrap_or(DEFAULT_MEMORY_BUDGET),
-            write_mode: memory.write_mode.unwrap_or(WriteMode::SaveExplicit),
+            write_mode: memory.write_mode.unwrap_or(DEFAULT_WRITE_MODE),
         }
     }
 }
@@ -532,7 +537,7 @@ mod tests {
         match (ChatScope::Project { source: "/p".into() }).settings(&table) {
             Settings::Rotating(s) => {
                 assert_eq!(s.token_budget, Budget::Tokens { tokens: 10 });
-                assert_eq!(s.idle_gap, DEFAULT_IDLE_GAP);
+                assert_eq!(s.idle_gap, DEFAULT_IDLE_GAP.get());
                 assert_eq!(
                     s.history_search,
                     HistorySearch::On {

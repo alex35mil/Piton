@@ -275,11 +275,31 @@ public struct SettingEffectiveOption: Codable, Sendable, Hashable {
 /// One value a setting takes, as written, and what it does.
 public struct SettingChoice: Codable, Sendable, Hashable {
     public let name: String
+    /// Its name in Settings: the daemon's, else `name` capitalized.
+    public let title: String
     public let description: String?
 
-    public init(_ name: String, description: String? = nil) {
+    enum CodingKeys: String, CodingKey { case name, title, description }
+
+    public init(_ name: String, title: String? = nil, description: String? = nil) {
         self.name = name
+        self.title = title ?? name.capitalized
         self.description = description
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            try c.decode(String.self, forKey: .name), title: try c.decodeIfPresent(String.self, forKey: .title),
+            description: try c.decodeIfPresent(String.self, forKey: .description))
+    }
+}
+
+extension [SettingChoice] {
+    /// What Settings calls the value written as `name`: its choice's title, or `name` capitalized when it's none of
+    /// them.
+    public func title(_ name: String) -> String {
+        first { $0.name == name }?.title ?? name.capitalized
     }
 }
 
@@ -495,6 +515,9 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     case textList
     /// A whole number from `min` to `max`, changed `step` at a time; `unit` after it (`pt`, `%`).
     case integer(min: Int, max: Int, step: Int, unit: String?)
+    /// A whole number, as `integer`'s, or `word` (`"window"`: the model's). `start` is the number a change from the word
+    /// starts with; `numberTitle` what the control calls a number.
+    case integerOrWord(amount: SettingAmount, start: Int, numberTitle: String, word: SettingChoice)
     /// A length of time as text (`"10s"`); `"never"` too when `never`.
     case duration(never: Bool)
     case choice(options: [SettingChoice])
@@ -512,8 +535,10 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     case token(TokenType)
 
     enum CodingKeys: String, CodingKey {
-        case kind, options, choices, values, placeholder, placeholders, never, widgets, min, max, step, unit
+        case kind, options, choices, values, placeholder, placeholders, never, widgets, min, max, step, unit, start,
+            word
         case tokenType = "token_type"
+        case numberTitle = "number_title"
     }
 
     public init(from decoder: Decoder) throws {
@@ -526,6 +551,13 @@ public enum SettingValueType: Codable, Sendable, Hashable {
             self = .integer(
                 min: try c.decode(Int.self, forKey: .min), max: try c.decode(Int.self, forKey: .max),
                 step: try c.decode(Int.self, forKey: .step), unit: try c.decodeIfPresent(String.self, forKey: .unit))
+        case "integer_or_word":
+            var amount = try SettingAmount(from: decoder)
+            amount.whole = true
+            self = .integerOrWord(
+                amount: amount, start: try c.decode(Int.self, forKey: .start),
+                numberTitle: try c.decode(String.self, forKey: .numberTitle),
+                word: try c.decode(SettingChoice.self, forKey: .word))
         case "duration": self = .duration(never: try c.decode(Bool.self, forKey: .never))
         case "choice": self = .choice(options: try c.decode([SettingChoice].self, forKey: .options))
         case "choice_list": self = .choiceList(choices: try c.decode([SettingListChoice].self, forKey: .choices))
@@ -561,6 +593,12 @@ public enum SettingValueType: Codable, Sendable, Hashable {
             try c.encode(max, forKey: .max)
             try c.encode(step, forKey: .step)
             try c.encodeIfPresent(unit, forKey: .unit)
+        case .integerOrWord(let amount, let start, let numberTitle, let word):
+            try amount.encode(to: encoder)
+            try c.encode("integer_or_word", forKey: .kind)
+            try c.encode(start, forKey: .start)
+            try c.encode(numberTitle, forKey: .numberTitle)
+            try c.encode(word, forKey: .word)
         case .duration(let never):
             try c.encode("duration", forKey: .kind)
             try c.encode(never, forKey: .never)

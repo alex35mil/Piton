@@ -26,6 +26,14 @@ import Testing
     #expect(SettingValueType.text.amount == nil)
 }
 
+@Test func aNumberOrWordReadsAndWritesWhatTheHostTakes() {
+    let window = SettingChoice("window", title: "Model's Window")
+    #expect(SettingNumberOrWord(.string("window")) == .word)
+    #expect(SettingNumberOrWord(.integer(50_000)) == .number(50_000))
+    #expect(SettingNumberOrWord.word.json(word: window) == .string("window"))
+    #expect(SettingNumberOrWord.number(50_000).json(word: window) == .integer(50_000))
+}
+
 @Test func anAmountReadsWithItsUnit() {
     #expect(SettingAmount(min: 0, max: nil, step: 1, unit: "pt").text(16) == "16 pt")
     #expect(SettingAmount(min: 0, max: 1, step: 0.05).text(0.35) == "0.35")

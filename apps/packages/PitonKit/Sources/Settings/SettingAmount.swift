@@ -58,13 +58,36 @@ public struct SettingAmount: Codable, Sendable, Hashable {
     }
 }
 
+/// The value of a setting that's a whole number or a word (`SettingValueType.integerOrWord`).
+public enum SettingNumberOrWord: Sendable, Hashable {
+    case number(Int)
+    case word
+
+    /// What the host's `value` says: any value that isn't a number is the word, the only other one it takes.
+    public init(_ value: JSON) {
+        switch value {
+        case .integer(let number): self = .number(Int(number))
+        case .null, .bool, .number, .string, .array, .object: self = .word
+        }
+    }
+
+    /// As the host takes it, the word as `word` writes it.
+    public func json(word: SettingChoice) -> JSON {
+        switch self {
+        case .number(let number): .integer(Int64(number))
+        case .word: .string(word.name)
+        }
+    }
+}
+
 extension SettingValueType {
-    /// How a whole-number setting is changed, as the host says; nil for every other type (a theme token's is its
-    /// `TokenType`'s).
+    /// How a whole-number setting is changed, as the host says (a number or a word's: when it's a number); nil for
+    /// every other type (a theme token's is its `TokenType`'s).
     public var amount: SettingAmount? {
         switch self {
         case .integer(let min, let max, let step, let unit):
             SettingAmount(min: Double(min), max: Double(max), step: Double(step), unit: unit, whole: true)
+        case .integerOrWord(let amount, _, _, _): amount
         case .bool, .text, .textList, .duration, .choice, .choiceList, .map, .textPairs, .sessionWidgets, .token: nil
         }
     }
