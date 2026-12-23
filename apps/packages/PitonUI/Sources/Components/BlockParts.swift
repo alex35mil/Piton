@@ -108,14 +108,19 @@ enum SidewaysScroll {
             return block.nextResponder
         }
 
-        private final class Sideways: NSScrollView {
+        /// A block's scroll view: the sideways events that reach it are its own.
+        class Sideways: NSScrollView {
             override func scrollWheel(with event: NSEvent) {
                 if SidewaysScroll.isVertical(event) {
                     SidewaysScroll.outside(self)?.scrollWheel(with: event)
                 } else {
-                    super.scrollWheel(with: event)
+                    scrollSideways(with: event)
                 }
             }
+
+            /// AppKit's own scrolling, which moves the content in step with the display: not at all while the screen
+            /// sleeps, so a test overrides it to see what gets here.
+            func scrollSideways(with event: NSEvent) { super.scrollWheel(with: event) }
         }
     #endif
 }
