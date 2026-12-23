@@ -126,6 +126,15 @@
             #expect(places.without(title).subsections.isEmpty)
         }
 
+        /// A widget's zones are whole subsections of its own, so a phone can move them to the widget's page.
+        @Test func aWidgetsZonesAreItsOwnSubsections() throws {
+            let places = SettingsPlaces(try #require(try store().daemon?.settings), section: .workspace)
+            #expect(places.subsections.compactMap(\.widget) == ["context", "limits"])
+            for subsection in places.subsections where subsection.widget != nil {
+                #expect(subsection.basic.map(\.title) == ["Warning", "Danger"])
+            }
+        }
+
         /// Pictures of the real pages, for a look by eye: written only when asked for.
         @Test(.enabled(if: ProcessInfo.processInfo.environment["PITON_SETTING_SHOTS"] != nil))
         func pictures() async throws {
@@ -149,6 +158,13 @@
             // Behind the Advanced fold.
             let verbs = try #require(store.daemon?.setting(.host, "workspace.runs.verbs.custom"))
             let pairs = PitonPage("Run Verbs") { PitonSection { SettingEditor(store: store, setting: verbs) } }
+            let limits = EditorRow<EmptyView>(
+                id: "limits", text: "Limits", description: "The account's 5-hour and weekly limits", name: .badge,
+                details: AnyView(WidgetSettings(store: store, section: .workspace, widget: .limits)), remove: {})
+            let command = try #require(store.daemon?.setting(.host, "pi.args"))
+            let commands = PitonPage("Pi") {
+                PitonSection("Command") { GenericSettingRow(store: store, setting: command) }
+            }
             let widget = EditorRow<EmptyView>(
                 id: "work", text: "Work", description: "The tracker item, its plan, and its pull requests",
                 name: .badge,
@@ -190,6 +206,12 @@
                 ("general-mac", AnyView(page(.general)), .regular, CGSize(width: 645, height: 520)),
                 ("workflows-mac", AnyView(page(.workflows)), .regular, CGSize(width: 645, height: 520)),
                 ("workflows-phone", AnyView(page(.workflows)), .compact, CGSize(width: 390, height: 600)),
+                (
+                    "limits-phone", AnyView(NavigationStack { EditorEntryPage(row: limits) }), .compact,
+                    CGSize(width: 390, height: 600)
+                ),
+                ("command-mac", AnyView(NavigationStack { commands }), .regular, CGSize(width: 645, height: 200)),
+                ("command-phone", AnyView(NavigationStack { commands }), .compact, CGSize(width: 390, height: 200)),
                 ("verbs-mac", AnyView(NavigationStack { pairs }), .regular, CGSize(width: 645, height: 300)),
                 (
                     "widget-phone", AnyView(NavigationStack { EditorEntryPage(row: widget) }), .compact,

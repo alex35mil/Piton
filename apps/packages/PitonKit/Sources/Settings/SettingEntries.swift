@@ -61,8 +61,8 @@ public struct SettingEntries: Equatable, Sendable {
         case .textList: kind = .text
         case .choiceList(let choices): kind = .choices(choices)
         case .modelProfiles: kind = .profiles
-        case .bool, .text, .integer, .integerOrWord, .duration, .choice, .models, .textPairs, .sessionWidgets,
-            .token:
+        case .bool, .text, .commandLine, .integer, .integerOrWord, .duration, .choice, .models, .textPairs,
+            .sessionWidgets, .token:
             return nil
         }
         scope = setting.scope

@@ -20,7 +20,8 @@ extension SettingValueType {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .null }
         switch self {
-        case .text: return .string(trimmed)
+        // The host splits a command line, and refuses one with an open quote.
+        case .text, .commandLine: return .string(trimmed)
         case .integer(let min, let max, _, _):
             return Int64(trimmed).flatMap { (Int64(min)...Int64(max)).contains($0) ? JSON.integer($0) : nil }
         case .duration(let never):

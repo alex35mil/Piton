@@ -77,6 +77,7 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
         }
         ValueType::Bool
         | ValueType::Text
+        | ValueType::CommandLine
         | ValueType::TextList { .. }
         | ValueType::Integer { .. }
         | ValueType::IntegerOrWord { .. }
@@ -251,6 +252,7 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
                 ValueType::ChoiceList { .. } => return Err(wrong("a new entry rather than a renamed preset")),
                 ValueType::Bool
                 | ValueType::Text
+                | ValueType::CommandLine
                 | ValueType::TextList { .. }
                 | ValueType::Integer { .. }
                 | ValueType::IntegerOrWord { .. }
@@ -306,6 +308,7 @@ fn check_value(entry: &CatalogEntry, name: &str, value: Value) -> Result<Value, 
         ),
         ValueType::Bool
         | ValueType::Text
+        | ValueType::CommandLine
         | ValueType::Integer { .. }
         | ValueType::IntegerOrWord { .. }
         | ValueType::Duration { .. }

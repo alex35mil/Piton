@@ -18,7 +18,8 @@ struct SettingEditor: View {
                 PairListEditor(store: store, setting: setting, placeholders: (first, second))
             case .sessionWidgets(let widgets):
                 WidgetListEditor(store: store, setting: setting, choices: widgets)
-            case .textList, .bool, .text, .integer, .integerOrWord, .duration, .choice, .choiceList, .map, .models,
+            case .textList, .bool, .text, .commandLine, .integer, .integerOrWord, .duration, .choice, .choiceList, .map,
+                .models,
                 .modelProfiles, .token:
                 WholeListEditor(store: store, setting: setting)
             }
@@ -160,8 +161,7 @@ private struct EntriesEditor: View {
 }
 
 /// A list the files replace whole: its items as rows (`SettingList`), each add, edit, or remove saving the whole list in
-/// the file that sets it. One whose order means something (a command's arguments) is reordered by dragging. The setting
-/// keeps its one scope, on the header row.
+/// the file that sets it. The setting keeps its one scope, on the header row.
 private struct WholeListEditor: View {
     let store: Store
     let setting: Setting
@@ -181,13 +181,7 @@ private struct WholeListEditor: View {
             },
             add: .draft(placeholder: "Item", commit: { save(list.adding($0)) }, cancel: {}),
             headerScope: SettingRowScope(setting, store: store), reset: SettingReset(setting, store: store),
-            scoped: true,
-            reorder: list.isOrdered
-                ? { ids in
-                    // The same list again: nothing to save, and the rows go back to it.
-                    guard let changed = list.ordering(ids) else { return false }
-                    return await write(changed)
-                } : nil)
+            scoped: true)
     }
 
     private func save(_ list: [String]) {
@@ -279,6 +273,7 @@ private struct WidgetListEditor: View {
                 return EditorRow<EmptyView>(
                     id: widget.rawValue, text: Self.title(widget), description: choice?.description, name: .badge,
                     trailing: choice?.extends == true ? .selects([starts(widget, list)]) : .none,
+                    details: AnyView(WidgetSettings(store: store, section: setting.place.section, widget: widget)),
                     remove: { write(list.showing(widget, false)) })
             },
             add: add(list), headerScope: SettingRowScope(setting, store: store),

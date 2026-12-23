@@ -7,6 +7,7 @@
 //! overrides aren't catalog entries: each is a client setting of its own, keyed by where it applies and its token
 //! ([`customization`]).
 
+mod command_line;
 mod customization;
 mod entries;
 mod models;
@@ -45,6 +46,8 @@ pub enum Applies {
 pub enum ValueType {
     Bool,
     Text,
+    /// A command as one line, as typed in a terminal; the file has its list of arguments ([`command_line`]).
+    CommandLine,
     /// A list of text; how the files combine it is `merge`'s (not sent: the setting's location says it).
     TextList {
         #[serde(skip)]
@@ -111,20 +114,12 @@ pub enum ValueType {
     },
 }
 
-/// What the order of a list's items is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListOrder {
-    /// It means something (a command's arguments): shown as the file has it.
-    AsListed,
-    /// Nothing: folders, shown by name, as the project picker lists them. The file keeps its own order.
-    ByName,
-}
-
 /// How the global pair (`config.toml` and `config.local.toml`) combines a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Merge {
-    /// The nearer file's list replaces the other's.
-    Whole(ListOrder),
+    /// The nearer file's list replaces the other's. Folders, shown by name, as the project picker lists them; the file
+    /// keeps its own order.
+    Whole,
     /// Items from both files are kept.
     PerEntry,
 }
@@ -139,9 +134,8 @@ impl ValueType {
             }
             Bool
             | Text
-            | ValueType::TextList {
-                merge: Merge::Whole(ListOrder::AsListed | ListOrder::ByName),
-            }
+            | ValueType::CommandLine
+            | ValueType::TextList { merge: Merge::Whole }
             | ValueType::Integer { .. }
             | ValueType::IntegerOrWord { .. }
             | ValueType::Duration { .. }
@@ -343,6 +337,7 @@ fn caption(entries: &[&CatalogEntry]) -> String {
                 ValueType::Map { .. } | ValueType::ModelProfiles => key.parts(),
                 Bool
                 | Text
+                | ValueType::CommandLine
                 | ValueType::TextList { .. }
                 | ValueType::Integer { .. }
                 | ValueType::IntegerOrWord { .. }
@@ -378,6 +373,9 @@ pub struct Place {
     pub section: Section,
     pub subsection: &'static str,
     pub advanced: bool,
+    /// The session widget it belongs to, when it's one widget's: a phone shows it on that widget's page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget: Option<&'static str>,
 }
 
 /// A setting shown in `subsection` of `section`.
@@ -386,6 +384,7 @@ const fn at(section: Section, subsection: &'static str) -> Place {
         section,
         subsection,
         advanced: false,
+        widget: None,
     }
 }
 
@@ -393,6 +392,14 @@ impl Place {
     /// The same place, under the subsection's Advanced fold.
     const fn advanced(self) -> Place {
         Place { advanced: true, ..self }
+    }
+
+    /// The same place, for a setting of the session widget named `widget`.
+    const fn of_widget(self, widget: &'static str) -> Place {
+        Place {
+            widget: Some(widget),
+            ..self
+        }
     }
 }
 
@@ -481,14 +488,8 @@ fn null(_: &DaemonConfig) -> Value {
 use Applies::{Live, Restart};
 use ValueType::{Bool, Text};
 
-/// A list the nearer file replaces whole, whose order matters.
-const TEXT_LIST: ValueType = ValueType::TextList {
-    merge: Merge::Whole(ListOrder::AsListed),
-};
 /// A list of folders the nearer file replaces whole.
-const FOLDER_LIST: ValueType = ValueType::TextList {
-    merge: Merge::Whole(ListOrder::ByName),
-};
+const FOLDER_LIST: ValueType = ValueType::TextList { merge: Merge::Whole };
 
 /// A port.
 const PORT: ValueType = ValueType::Integer {
@@ -648,6 +649,15 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Serve the apps on this Mac's tailnet addresses"),
     host(
+        "integrations.tailscale.command",
+        at(Connection, "Tailscale").advanced(),
+        "Command",
+        ValueType::CommandLine,
+        Restart,
+        |c| json!(c.integrations.tailscale.command),
+    )
+    .described(INTEGRATION_COMMAND),
+    host(
         "integrations.tailscale.port",
         at(Connection, "Tailscale").advanced(),
         "Port",
@@ -673,15 +683,6 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.integrations.tailnet.retry),
     )
     .described("While Tailscale isn't up, try again this often"),
-    host(
-        "integrations.tailscale.command",
-        at(Connection, "Tailscale").advanced(),
-        "Command",
-        TEXT_LIST,
-        Restart,
-        |c| json!(c.integrations.tailscale.command),
-    )
-    .described(INTEGRATION_COMMAND),
     // Appearance
     // Unset (`null`): the built-in theme, the system's appearance, the theme's palettes and fonts.
     client("appearance.theme", at(Appearance, "Theme"), "Theme", Text),
@@ -795,7 +796,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     // warning below danger.
     host(
         "workspace.widgets.context.zones.warning",
-        at(Workspace, "Context Zones"),
+        at(Workspace, "Context Zones").of_widget("context"),
         "Warning",
         PERCENT,
         Live,
@@ -804,7 +805,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("The Context widget's bar turns yellow from this percent"),
     host(
         "workspace.widgets.context.zones.danger",
-        at(Workspace, "Context Zones"),
+        at(Workspace, "Context Zones").of_widget("context"),
         "Danger",
         PERCENT,
         Live,
@@ -813,7 +814,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("The Context widget's bar turns red from this percent"),
     host(
         "workspace.widgets.limits.zones.warning",
-        at(Workspace, "Limits Zones"),
+        at(Workspace, "Limits Zones").of_widget("limits"),
         "Warning",
         PERCENT,
         Live,
@@ -822,7 +823,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("The 5-hour and weekly limits bars turn yellow from this percent"),
     host(
         "workspace.widgets.limits.zones.danger",
-        at(Workspace, "Limits Zones"),
+        at(Workspace, "Limits Zones").of_widget("limits"),
         "Danger",
         PERCENT,
         Live,
@@ -851,7 +852,7 @@ pub static CATALOG: &[CatalogEntry] = &[
     .described("Where a new session works"),
     project(
         "sessions.defaults.runtime",
-        at(Sessions, "Defaults").advanced(),
+        at(Sessions, "Defaults"),
         "Runtime",
         ValueType::Choice {
             options: &crate::launch::SessionRuntime::CHOICES,
@@ -1266,14 +1267,14 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Files and folders not copied into a new worker clone; each path is relative to the project"),
     // Pi
-    host("pi.command", at(Pi, "Command"), "Command", TEXT_LIST, Live, |c| {
+    host("pi.command", at(Pi, "Command"), "Command", ValueType::CommandLine, Live, |c| {
         json!(c.pi.command)
     })
-    .described("The program and its first arguments"),
-    host("pi.args", at(Pi, "Command"), "Arguments", TEXT_LIST, Live, |c| {
+    .described("What starts Pi, typed as in a terminal; quote an argument that has spaces"),
+    host("pi.args", at(Pi, "Command"), "Arguments", ValueType::CommandLine, Live, |c| {
         json!(c.pi.args)
     })
-    .described("Added after --mode rpc"),
+    .described("Added after --mode rpc, typed as in a terminal"),
     host(
         "pi.stop.terminate_after",
         at(Pi, "Stop"),
@@ -1306,7 +1307,7 @@ pub static CATALOG: &[CatalogEntry] = &[
         "integrations.mise.command",
         at(Integrations, "mise").advanced(),
         "Command",
-        TEXT_LIST,
+        ValueType::CommandLine,
         Restart,
         |c| json!(c.integrations.mise.command),
     )
@@ -1326,7 +1327,7 @@ pub static CATALOG: &[CatalogEntry] = &[
         "integrations.fnox.command",
         at(Integrations, "fnox").advanced(),
         "Command",
-        TEXT_LIST,
+        ValueType::CommandLine,
         Restart,
         |c| json!(c.integrations.fnox.command),
     )
@@ -1390,7 +1391,7 @@ pub const SESSION_CARDS: &str = "workspace.session_list.cards";
 pub const SESSION_WIDGETS: &str = "workspace.widgets.shown";
 
 /// What an integration's `command` is.
-const INTEGRATION_COMMAND: &str = "The program and its first arguments, found through your login shell's PATH";
+const INTEGRATION_COMMAND: &str = "Typed as in a terminal; the program is found through your login shell's PATH";
 
 /// What Piton does with an agent's request (`[workers.permissions]`).
 const PERMISSION_MODE: ValueType = ValueType::Choice {
@@ -1611,15 +1612,15 @@ impl Snapshot {
                                 Value::Null
                             }
                         };
-                        let current = lookup(&value, entry.key).cloned().unwrap_or(unset);
+                        let mut current = lookup(&value, entry.key).cloned().unwrap_or(unset);
+                        if let ValueType::CommandLine = entry.value_type {
+                            current = command_line::shown(&current);
+                        }
                         let origin = placements.of(entry.key);
                         if let Some(shape) = entry.value_type.shape() {
                             self.entries.insert(id, entries::read(paths, entry, shape, &current));
                         }
-                        if let ValueType::TextList {
-                            merge: Merge::Whole(ListOrder::ByName),
-                        } = entry.value_type
-                        {
+                        if let ValueType::TextList { merge: Merge::Whole } = entry.value_type {
                             self.sorted.insert(id, by_name(&current, &paths.home));
                         }
                         self.values.insert(id, current);
@@ -2062,6 +2063,7 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
             return Err(SetError::PerEntry { key: entry.key.into() });
         }
         ValueType::Models => return models::written(value),
+        ValueType::CommandLine => return command_line::written(entry.key, value),
         // A customization isn't a catalog entry: `customization::validate` checks its value.
         ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
         ValueType::TextPairs { .. } => (
@@ -2322,7 +2324,7 @@ mod tests {
             .value
             .clone();
             let expected = match merge {
-                Merge::Whole(ListOrder::AsListed | ListOrder::ByName) => json!([item("local")]),
+                Merge::Whole => json!([item("local")]),
                 Merge::PerEntry => json!([item("shared"), item("local")]),
             };
             assert_eq!(shown, expected, "{}", entry.key);
@@ -2368,6 +2370,7 @@ mod tests {
                     json!(unset != json!(true))
                 }
                 Text => json!("/x"),
+                ValueType::CommandLine => json!("/x --name 'two words'"),
                 // `workers.clone.skipped_paths` takes relative paths.
                 ValueType::TextList { .. } if entry.key == "workers.clone.skipped_paths" => json!(["x"]),
                 ValueType::TextList { .. } => json!(["~/x"]),
@@ -3107,8 +3110,55 @@ mod tests {
         );
     }
 
-    /// Folders are shown by name, whatever the file's order, which the value keeps; a list whose order means something
-    /// says nothing about it.
+    /// A widget's own settings name one the apps offer, each in a subsection with no other's: a phone moves it whole.
+    #[test]
+    fn a_widgets_settings_name_a_widget() {
+        for entry in CATALOG {
+            let Some(widget) = entry.place.widget else { continue };
+            assert!(
+                crate::config::SessionWidget::CHOICES
+                    .iter()
+                    .any(|offered| offered.choice.name == widget),
+                "{}: {widget}",
+                entry.key
+            );
+            assert!(
+                CATALOG
+                    .iter()
+                    .filter(|other| {
+                        (other.place.section, other.place.subsection) == (entry.place.section, entry.place.subsection)
+                    })
+                    .all(|other| other.place.widget == Some(widget)),
+                "{}",
+                entry.key
+            );
+        }
+    }
+
+    /// A command is one line for the apps and a list of arguments in the file, both ways.
+    #[test]
+    fn a_command_is_shown_and_written_as_a_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let host = paths.global.join("config.host.toml");
+        std::fs::write(&host, "[pi]\ncommand = [\"/opt/my pi\", \"--fast\"]\n").unwrap();
+        let shown = |key: &str| {
+            info(&Snapshot::new(&paths, &no_tools()).info(Device::Mac), Scope::Host, key)
+                .value
+                .clone()
+        };
+        assert_eq!(shown("pi.command"), json!("'/opt/my pi' --fast"));
+        assert_eq!(shown("pi.args"), json!(""), "no arguments");
+        assert_eq!(shown("integrations.mise.command"), json!("mise"), "the default");
+        let change = validate(Scope::Host, "pi.command", &json!("mise x -- pi"), file(None)).unwrap();
+        assert_eq!(change.value, Some(json!(["mise", "x", "--", "pi"])));
+        let refused = validate(Scope::Host, "pi.command", &json!("pi 'x"), file(None)).unwrap_err();
+        assert!(refused.to_string().contains("every quote closed"), "{refused}");
+    }
+
+    /// Folders are shown by name, whatever the file's order, which the value keeps; any other setting says nothing about
+    /// order.
     #[test]
     fn folder_lists_are_shown_by_name() {
         let dir = tempfile::tempdir().unwrap();

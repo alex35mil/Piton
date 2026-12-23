@@ -225,20 +225,16 @@
                 #expect(await host.changes.count == 3)
             }
 
-            /// A list whose order means something is reordered, one item twice in it too: trading its two copies changes
-            /// nothing, so nothing is sent and the rows can be moved again.
-            @Test func argumentsAreReordered() async throws {
+            /// A command is one field, sent as typed: the host splits it.
+            @Test func aCommandIsOneField() async throws {
                 let (store, host) = try await connected()
                 defer { store.stop() }
-                // -v, x, -v.
                 let window = await show(store, .host, "pi.args")
-                #expect(try await window.perform("Move Down", on: "Reorder x"))
-                #expect(await host.changes.map { $0["value"] } == [.array(["-v", "-v", "x"].map(JSON.string))])
-                #expect(try await window.perform("Move Down", on: "Reorder -v"), "onto its other copy")
-                #expect(await host.changes.count == 1)
-                #expect(try await window.perform("Move Up", on: "Reorder x"))
-                #expect(await host.changes.last?["value"] == .array(["-v", "x", "-v"].map(JSON.string)))
-                #expect(await host.changes.count == 2)
+                #expect(window.fields.map(\.stringValue) == ["-v --name 'two words'"])
+                let field = try #require(window.fields.first)
+                try await window.type("--name \"a b\" -q", into: field)
+                try await window.submit(field)
+                #expect(await host.changes.map { $0["value"] } == [.string("--name \"a b\" -q")])
             }
 
             /// Folders are shown by name: they have no order to change.

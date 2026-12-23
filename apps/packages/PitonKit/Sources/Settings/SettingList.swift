@@ -1,7 +1,7 @@
 import Foundation
 
 /// A list the files replace whole: its rows as the host shows them, and each change as the whole new list, in the file's
-/// order. The two differ for a list shown by name (folders), whose file keeps the order it was written in.
+/// order. The two differ: the list is shown by name (folders), and the file keeps the order it was written in.
 public struct SettingList: Equatable, Sendable {
     /// One shown item.
     public struct Row: Equatable, Sendable, Identifiable {
@@ -11,7 +11,7 @@ public struct SettingList: Equatable, Sendable {
         /// Which of the items with this text it is, in the file's order: a list may repeat one.
         let copy: Int
 
-        /// The same wherever the item stands in the list, so moving it, or changing another one, keeps its row.
+        /// The same wherever the item stands in the list, so changing another one keeps its row.
         public var id: String { "\(copy).\(text)" }
     }
 
@@ -19,13 +19,10 @@ public struct SettingList: Equatable, Sendable {
     public let items: [String]
     /// The items as shown.
     public let rows: [Row]
-    /// Whether the order in the file means something, so the rows can be put in another: not for a list shown by name.
-    public let isOrdered: Bool
 
     public init(_ setting: Setting) {
         let items = setting.value.array?.compactMap(\.string) ?? []
         self.items = items
-        isOrdered = setting.sorted == nil
         var copies: [String: Int] = [:]
         let listed = items.enumerated().map { place, text in
             let copy = copies[text, default: 0]
@@ -47,14 +44,6 @@ public struct SettingList: Equatable, Sendable {
     public func removing(_ row: Row) -> [String] {
         var list = items
         list.remove(at: row.place)
-        return list
-    }
-
-    /// The list with its rows in the order of `ids`; nil when that's the list it is, as when two copies of one item trade
-    /// places.
-    public func ordering(_ ids: [String]) -> [String]? {
-        let list = ids.compactMap { id in rows.first { $0.id == id }?.text }
-        guard isOrdered, list.count == items.count, list != items else { return nil }
         return list
     }
 

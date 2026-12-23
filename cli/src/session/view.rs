@@ -4331,7 +4331,7 @@ mod tests {
                             location: SettingLocation::File { placement },
                             value_type,
                             applies,
-                            place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false },
+                            place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false, widget: None },
                             title: "Folders",
                             description: None,
                             warning: None,
@@ -4368,15 +4368,19 @@ mod tests {
                         };
                         let mut settings = vec![
                             SettingInfo {
-                                place: SettingPlace { section: SettingsSection::General, subsection: "Daemon", advanced: false },
+                                place: SettingPlace { section: SettingsSection::General, subsection: "Daemon", advanced: false, widget: None },
                                 title: "Keep Mac Awake",
                                 ..setting(Scope::Host, "daemon.keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live)
                             },
                             SettingInfo {
                                 sorted: Some(vec![0]),
-                                ..setting(Scope::Host, "projects.folders", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::ByName) }, AppliesInfo::Live)
+                                ..setting(Scope::Host, "projects.folders", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole }, AppliesInfo::Live)
                             },
-                            setting(Scope::Host, "pi.args", json!(["-v", "x", "-v"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::AsListed) }, AppliesInfo::Live),
+                            SettingInfo {
+                                place: SettingPlace { section: SettingsSection::Pi, subsection: "Command", advanced: false, widget: None },
+                                title: "Arguments",
+                                ..setting(Scope::Host, "pi.args", json!("-v --name 'two words'"), Some(Sharing::Shared), ValueType::CommandLine, AppliesInfo::Live)
+                            },
                             setting(
                                 Scope::Host,
                                 "logging.default_level",
@@ -4514,7 +4518,7 @@ mod tests {
                                 )
                             },
                             SettingInfo {
-                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Defaults", advanced: false },
+                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Defaults", advanced: false, widget: None },
                                 title: "Models",
                                 ..setting(
                                     Scope::Project,
@@ -4535,7 +4539,7 @@ mod tests {
                                         options: Vec::new(),
                                     }],
                                 },
-                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Model Profiles", advanced: false },
+                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Model Profiles", advanced: false, widget: None },
                                 title: "Profiles",
                                 ..setting(
                                     Scope::Project,
@@ -4548,13 +4552,13 @@ mod tests {
                             },
                             SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
-                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: false },
+                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: false, widget: None },
                                 title: "Tailscale",
                                 description: Some("Serve the apps on this Mac's tailnet addresses"),
                                 ..setting(Scope::Host, "integrations.tailscale.enabled", json!(true), Some(Sharing::Shared), ValueType::Bool, AppliesInfo::Restart { pending: false })
                             },
                             SettingInfo {
-                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: true },
+                                place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: true, widget: None },
                                 title: "Port",
                                 ..setting(Scope::Host, "integrations.tailscale.port", json!(9000), Some(Sharing::Shared), ValueType::Integer { min: 1, max: 65535, step: 1, unit: None }, AppliesInfo::Restart { pending: true })
                             },

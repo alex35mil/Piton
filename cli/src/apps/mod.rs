@@ -24,9 +24,9 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(test)]
 pub use self::settings::{
     AppliesInfo, CODE_FONT, EffectiveOption as SettingEffectiveOption, EntryInfo as SettingEntryInfo,
-    ListOrder as SettingListOrder, Location as SettingLocation, Merge as SettingMerge,
-    OptionSource as SettingOptionSource, Overridden as SettingOverridden, Place as SettingPlace,
-    Section as SettingsSection, TEXT_FONT, ValueType, customizations as theme_customizations, theme_tokens,
+    Location as SettingLocation, Merge as SettingMerge, OptionSource as SettingOptionSource,
+    Overridden as SettingOverridden, Place as SettingPlace, Section as SettingsSection, TEXT_FONT, ValueType,
+    customizations as theme_customizations, theme_tokens,
 };
 pub use self::{
     protocol::{

@@ -274,6 +274,8 @@ struct SettingsPlaces {
         var basic: [Setting]
         var advanced: [Setting]
         var id: String { title }
+        /// The session widget the subsection is about, when it is: the daemon gives all its settings the same one.
+        var widget: String? { (basic + advanced).first?.place.widget }
     }
 
     let subsections: [Subsection]

@@ -437,6 +437,8 @@ public struct SettingPlace: Codable, Sendable, Hashable {
     public let section: SettingsSection
     public let subsection: String
     public let advanced: Bool
+    /// The session widget it belongs to (its name), when it's one widget's: a phone shows it on that widget's page.
+    public var widget: String?
 }
 
 /// A settings change the host refused: the key and the host's reason.
@@ -474,7 +476,7 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     /// Something the user should fix, shown with the setting: an integration enabled but not installed.
     public let warning: String?
     /// For a list the host shows by name (folders), where each shown item is in `value`, which keeps the file's order
-    /// (`SettingList`). Nil when the order in the file means something.
+    /// (`SettingList`). Nil for every other setting.
     public var sorted: [Int]?
 
     public var id: String { "\(scope.rawValue).\(key)" }
@@ -513,6 +515,8 @@ public enum SettingPlacement: String, Codable, Sendable {
 public enum SettingValueType: Codable, Sendable, Hashable {
     case bool
     case text
+    /// A command as one line, typed as in a terminal: the host splits it into the file's list of arguments.
+    case commandLine
     /// A list of text. Whether the files merge it whole or per entry is the setting's location's to say.
     case textList
     /// A whole number from `min` to `max`, changed `step` at a time; `unit` after it (`pt`, `%`).
@@ -552,6 +556,7 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         switch try c.decode(String.self, forKey: .kind) {
         case "bool": self = .bool
         case "text": self = .text
+        case "command_line": self = .commandLine
         case "text_list": self = .textList
         case "integer":
             self = .integer(
@@ -594,6 +599,7 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         switch self {
         case .bool: try c.encode("bool", forKey: .kind)
         case .text: try c.encode("text", forKey: .kind)
+        case .commandLine: try c.encode("command_line", forKey: .kind)
         case .textList: try c.encode("text_list", forKey: .kind)
         case .integer(let min, let max, let step, let unit):
             try c.encode("integer", forKey: .kind)

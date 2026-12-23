@@ -201,6 +201,7 @@ pub fn list(appearance: &AppearanceGroup, theme: &ResolvedTheme, device: Device)
                         section: Section::Appearance,
                         subsection: token.group.title(),
                         advanced: token.advanced,
+                        widget: None,
                     },
                     title: token.title,
                     description: Some(token.summary),
