@@ -179,6 +179,27 @@ export default async function (pi: ExtensionAPI) {
         });
     }
 
+    // A custom message sent as a steer when each run's first turn ends, as the queue extension hands over other agents'
+    // messages between turns, with what the handler can tell of the run (docs/pi-findings.md, "Custom messages").
+    if (process.env.PITON_FAUX_CUSTOM_STEER) {
+        let sent = false;
+        pi.on("agent_start", () => {
+            sent = false;
+        });
+        pi.on("turn_end", async (event, ctx) => {
+            const { stopReason } = event.message as { stopReason?: string };
+            ctx.ui.notify(`turn_end ${JSON.stringify({ stopReason, aborted: ctx.signal?.aborted ?? null })}`);
+            if (sent) return;
+            sent = true;
+            // pi waits for the handler, however long it takes.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            pi.sendMessage(
+                { customType: "faux-steer", content: "from an extension", display: true, details: {} },
+                { deliverAs: "steer", triggerTurn: true },
+            );
+        });
+    }
+
     pi.registerTool({
         name: "faux_ask",
         label: "Faux ask",

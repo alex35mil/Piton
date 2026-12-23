@@ -161,28 +161,32 @@ final class RowPlacer {
 
     // MARK: Lines
 
-    /// A line's items from its leading edge: fixed items at their size, a truncating label as wide as it is up to
-    /// what's left, spacers sharing the rest. Items are centered on the line.
+    /// A line's items from its leading edge: fixed items at their size, a truncating one as wide as it is up to
+    /// what's left, spacers sharing the rest. When they don't all fit whole, labels with a short text take it first.
+    /// Items are centered on the line.
     func placeLine(_ items: [LineItem], width: CGFloat) -> (height: CGFloat, items: [(item: LineItem, frame: CGRect)]) {
-        var sizes = items.map { size(of: $0, width: width) }
         let spacing = items.dropLast().reduce(CGFloat(0)) { $0 + Self.gap(after: $1, style: style) }
-        let fixed = zip(items, sizes).reduce(CGFloat(0)) { total, pair in
-            switch pair.0 {
-            case .label(_, let truncates, _, _) where truncates: total
-            case .label, .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .copy, .menu,
-                .chevron, .link, .marked:
-                total + pair.1.width
+        var items = items
+        var sizes = items.map { size(of: $0, width: width) }
+        if sizes.reduce(spacing, { $0 + $1.width }) > width {
+            for index in items.indices {
+                guard case .label(_, let short?, let truncates, let lines, let middle) = items[index] else { continue }
+                items[index] = .label(short, truncates: truncates, lines: lines, middle: middle)
+                sizes[index] = size(of: items[index], width: width)
             }
         }
+        let fixed = zip(items, sizes).reduce(CGFloat(0)) { total, pair in
+            Self.truncates(pair.0) ? total : total + pair.1.width
+        }
         var left = max(width - fixed - spacing, 0)
-        // Truncating labels first, as wide as they are, then spacers share what's left.
-        for index in items.indices {
-            guard case .label(let text, true, let lines, _) = items[index] else { continue }
-            let ideal = sizes[index].width
-            let given = min(ideal, left)
+        // Truncating items first, as wide as they are, then spacers share what's left.
+        for index in items.indices where Self.truncates(items[index]) {
+            let given = min(sizes[index].width, left)
             left -= given
-            let height = lines > 1 ? style.height(of: text, width: given, lines: lines) : sizes[index].height
-            sizes[index] = CGSize(width: given, height: height)
+            sizes[index].width = given
+            if case .label(let text, _, _, let lines, _) = items[index], lines > 1 {
+                sizes[index].height = style.height(of: text, width: given, lines: lines)
+            }
         }
         let fillers = items.filter(Self.fills).count
         for index in items.indices where Self.fills(items[index]) {
@@ -211,6 +215,16 @@ final class RowPlacer {
         }
     }
 
+    /// Whether `item` gives up width when its line is too narrow for all of it.
+    private static func truncates(_ item: LineItem) -> Bool {
+        switch item {
+        case .label(_, _, let truncates, _, _): truncates
+        case .link: true
+        case .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .copy, .menu, .chevron, .marked:
+            false
+        }
+    }
+
     /// Whether `item` shares what's left of its line.
     private static func fills(_ item: LineItem) -> Bool {
         switch item {
@@ -233,7 +247,7 @@ final class RowPlacer {
     /// An item's natural size.
     private func size(of item: LineItem, width: CGFloat) -> CGSize {
         switch item {
-        case .label(let text, _, let lines, _):
+        case .label(let text, _, _, let lines, _):
             let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont : nil)
             let line = font.map(RowStyle.lineHeight) ?? style.labelLine
             let ideal = style.width(of: text)

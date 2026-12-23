@@ -585,8 +585,8 @@ pub struct Hooks {
 /// What a session tells the daemon about messages between agents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessagesHook {
-    /// pi is at a boundary where the waiting messages go: the batch, handed over, if any.
-    Take,
+    /// pi can take messages at this moment: the batch that goes there, handed over, if any.
+    Take { moment: crate::messages::Moment },
     /// pi's custom message with these messages arrived, or its file shows them.
     Arrived { ids: Vec<crate::messages::MessageId> },
     /// The user sent the session something: the loop limit's counts start again, and held messages go.
@@ -606,7 +606,7 @@ pub struct WaitingMessage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitingState {
-    /// Goes when pi can take it.
+    /// With the daemon: goes when pi can take it.
     Waiting,
     /// Past the loop limit: goes when the user sends something.
     Held,

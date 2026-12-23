@@ -80,13 +80,18 @@
             var elapsed: [(NSTextField, Int64, PlatformFont, PlatformColor)] = []
             for (item, frame) in items {
                 switch item {
-                case .label(let text, let truncates, let lines, let middle):
-                    // Wrapping lines as tall as the layout measured them (`RowStyle.height(of:)`).
-                    let shown = label(lines > 1 ? RowStyle.labelLines(text) : text, lines: lines)
-                    shown.lineBreakMode = truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping
+                case .label(let text, _, let truncates, let lines, let middle):
+                    let shown: NSTextField
                     if lines > 1 {
+                        // Wrapping lines as tall as the layout measured them (`RowStyle.height(of:)`).
+                        shown = label(RowStyle.labelLines(text), lines: lines)
                         shown.lineBreakMode = .byWordWrapping
                         shown.cell?.truncatesLastVisibleLine = true
+                    } else {
+                        let mode: NSLineBreakMode =
+                            truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping
+                        shown = label(Self.breaking(text, mode), lines: 1)
+                        shown.lineBreakMode = mode
                     }
                     put(.label, shown, Self.labelFrame(frame))
                 case .link(let text, let tooltip, let action):
@@ -194,6 +199,16 @@
         }
 
         private static let labelPadding: CGFloat = 2
+
+        /// `text` breaking its line by `mode`: a label draws an attributed text by the text's own paragraph style, which
+        /// wraps unless it says otherwise, so a cut text would end at a word with no ….
+        private static func breaking(_ text: NSAttributedString, _ mode: NSLineBreakMode) -> NSAttributedString {
+            let broken = NSMutableAttributedString(attributedString: text)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = mode
+            broken.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+            return broken
+        }
 
         /// What kind of view an item shows in: a line keeps its views by kind and reuses them.
         private enum ItemView: Hashable {

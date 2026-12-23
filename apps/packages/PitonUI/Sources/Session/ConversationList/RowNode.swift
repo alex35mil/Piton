@@ -59,7 +59,10 @@ struct PlainText: TextSource {
 /// A one-line item of a row's line (`RowNode.line`).
 enum LineItem {
     /// Text on one line, cut with … when it doesn't fit (`truncates`), or kept whole; `lines` > 1 wraps that far.
-    case label(NSAttributedString, truncates: Bool = false, lines: Int = 1, middle: Bool = false)
+    /// `short` takes its place on a line too narrow for all its items whole.
+    case label(
+        NSAttributedString, short: NSAttributedString? = nil, truncates: Bool = false, lines: Int = 1,
+        middle: Bool = false)
     case badge(String, role: Role)
     /// A system symbol at `size` points.
     case symbol(String, size: CGFloat, color: PlatformColor)
@@ -81,7 +84,7 @@ enum LineItem {
     /// A fold's chevron: a block's (`expanded` turns it down) or a disclosure's (`PitonDisclosure`: semibold, turned
     /// by 90°, closer to its label).
     case chevron(Chevron, expanded: Bool, size: CGFloat)
-    /// A label that runs `action` when clicked, with a tooltip.
+    /// A label that runs `action` when clicked, with a tooltip: one line, cut with … when it doesn't fit.
     case link(NSAttributedString, tooltip: String, action: @MainActor () -> Void)
     /// A symbol with a tooltip (a queued message being edited).
     case marked(String, size: CGFloat, color: PlatformColor, tooltip: String)

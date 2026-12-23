@@ -1,7 +1,8 @@
 //! Messages between agents, for every caller: a session's agent sends one (`agent/messages.rs`), the daemon reports a
 //! child's events, and the user's sends reset the loop limit. The daemon resolves the recipient, stores the message,
 //! and delivers what's waiting when the recipient can take it: at once to an idle pi (`/piton-messages` makes its queue
-//! extension ask), at the end of a run to a working one, and to a stopped one after resuming it. The model is
+//! extension ask), to a working one at a turn's end (a notice alone at its run's end), and to a stopped one after
+//! resuming it. The model is
 //! `crate::messages`. See "Messages between agents" in docs/design.md.
 
 use std::{path::Path, sync::Arc};
@@ -11,7 +12,8 @@ use crate::{
     chat::ChatScope,
     messages::{
         self, Address, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
-        DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, NewMessage, ParentFound, Recipient, Sender,
+        DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage, ParentFound, Recipient,
+        Sender,
         agents::{AgentEntry, AgentKind, AgentState},
         events::{ChildEvent, Subscribable, Subscriptions},
     },
@@ -400,8 +402,8 @@ impl Daemon {
         }
     }
 
-    /// `recipient` has messages to take: delivered now when its pi is idle, at its run's end when working, after a
-    /// resume when it's stopped. A chat wakes as a message from the user would wake it: resumed, and given a new
+    /// `recipient` has messages to take: delivered now when its pi is idle, at its next boundary they go at when
+    /// working (`Batch::at`), after a resume when it's stopped. A chat wakes as a message from the user would wake it: resumed, and given a new
     /// session first when the idle gap passed (`rotate_before_prompt`). A chat with no session yet keeps them until it
     /// first runs.
     pub(super) fn messages_changed(self: &Arc<Self>, recipient: Recipient) {
@@ -418,7 +420,7 @@ impl Daemon {
             Some(Lifecycle::Creating { .. } | Lifecycle::Failed { .. }) | None => return,
         };
         match (recipient, stopped) {
-            // Live: the session asks its pi to take them when it's idle; a working one takes them at its run's end.
+            // Live: the session asks its pi to take them when it's idle; a working one takes them at its boundaries.
             (Recipient::Session { .. }, false) => self.tell_waiting(key, recipient),
             (Recipient::Session { .. }, true) => {
                 let daemon = self.clone();
@@ -442,7 +444,7 @@ impl Daemon {
 
     /// A chat's session `key` takes its messages: resumed when `stopped`, then, when it's idle and the idle gap passed,
     /// rotated to a new session first, as before a message from the user (`rotate_before_prompt`). Then it's offered
-    /// them; a working one takes them at its run's end.
+    /// them; a working one takes them at its boundaries.
     async fn wake_chat(
         self: &Arc<Self>,
         chat: crate::chat::ChatId,
@@ -535,7 +537,7 @@ impl Daemon {
     /// user's send.
     pub(super) fn messages_hook(self: &Arc<Self>, key: SessionKey, hook: session::MessagesHook) -> Option<Batch> {
         match hook {
-            session::MessagesHook::Take => self.take_messages(key),
+            session::MessagesHook::Take { moment } => self.take_messages(key, moment),
             session::MessagesHook::Arrived { ids } => {
                 self.messages_delivered(&ids, DeliveryEvent::Arrived { at: session::now_ms() });
                 if let Some(recipient) = self.recipient_of(key) {
@@ -550,9 +552,9 @@ impl Daemon {
         }
     }
 
-    /// The batch session `key`'s pi takes now: everything waiting for its recipient, handed over. None when nothing
-    /// waits.
-    fn take_messages(&self, key: SessionKey) -> Option<Batch> {
+    /// The batch session `key`'s pi takes at `moment` of what waits for its recipient (`Batch::at`), handed over. None
+    /// when nothing goes.
+    fn take_messages(&self, key: SessionKey, moment: Moment) -> Option<Batch> {
         let recipient = self.recipient_of(key)?;
         let waiting: Vec<Message> = lock(&self.state)
             .undelivered_messages(recipient)
@@ -560,7 +562,7 @@ impl Daemon {
             .into_iter()
             .filter(|m| m.delivery == Delivery::Waiting)
             .collect();
-        let batch = Batch::of(&waiting)?;
+        let batch = Batch::at(moment, &waiting)?;
         for id in &batch.ids {
             self.message_event(*id, DeliveryEvent::HandOver);
         }
