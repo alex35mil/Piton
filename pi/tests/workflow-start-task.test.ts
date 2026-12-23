@@ -180,7 +180,11 @@ describe("start_task", () => {
         assert.deepEqual(first.facts.comments, [{ author: "maintainer", body: "Please keep it small." }])
         assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/tasks")), false, "nothing is created before intake")
 
-        const result = await start(cwd, { reads, intake: { ...intake, labels: { area: ["cli"] } } })
+        // A slug that already carries the issue's number doesn't repeat it in the directory and branch.
+        const result = await start(cwd, {
+            reads,
+            intake: { ...intake, slug: "4-issue-4", labels: { area: ["cli"] } },
+        })
         assert.equal(result.state, "started")
         if (result.state !== "started") return
         assert.equal(result.directory, ".piton/.local/tasks/4-issue-4")

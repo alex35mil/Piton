@@ -13,6 +13,7 @@ import {
     formatBranchName,
     readyBranch,
     type ReadyBranchContract,
+    entitySlug,
     slugify,
     TASK_ROOT,
     trackerReferenceLabel,
@@ -171,7 +172,6 @@ interface Prepared {
     root: string
     projectConfig: ProjectConfig
     tracker: TrackerConfig
-    slug: string
     start: string
     parent: PreparedParent
 }
@@ -199,7 +199,8 @@ async function prepare(
 ): Promise<Prepared> {
     const { root, projectConfig } = prepareRepository(options.cwd)
     const tracker = requireTracker(loadIntegrationRoles(root), `${input.entity} initialization from a tracker item`)
-    const slug = slugify(input.slug)
+    // Only checked here: the entity's own slug needs its tracker item (`entitySlug`).
+    slugify(input.slug)
     const parent = await resolveParent(root, tracker)
     const start = await (async () => {
         switch (parent.kind) {
@@ -210,7 +211,7 @@ async function prepare(
         }
     })()
     assertCloneBranch(root, start)
-    return { root, projectConfig, tracker, slug, start, parent }
+    return { root, projectConfig, tracker, start, parent }
 }
 
 /**
@@ -339,9 +340,11 @@ async function initializeEpic(
     options: InitializeEntityOptions,
     origin: EpicOrigin,
 ): Promise<InitializedEntity<"epic">> {
-    const { root, tracker: configured, slug, start } = await prepare(input, options)
+    const { root, tracker: configured, start } = await prepare(input, options)
     const object = epicTrackerObject(input, configured)
-    const name = entityName(trackerReference(object), slug)
+    const reference = trackerReference(object)
+    const slug = entitySlug(reference, input.slug)
+    const name = entityName(reference, slug)
     const relativeDirectory = path.join(EPIC_ROOT, name)
     const absoluteDirectory = path.join(root, relativeDirectory)
     if (fs.existsSync(absoluteDirectory)) throw new Error(`entity directory already exists: ${relativeDirectory}`)
@@ -384,9 +387,10 @@ async function initializeTask(
         }
         return resolved.prepared
     })
-    const { root, tracker: configured, slug, start, parent } = prepared
+    const { root, tracker: configured, start, parent } = prepared
     const object = resolved!.object
     const reference = trackerReference(object)
+    const slug = entitySlug(reference, input.slug)
     const name = entityName(reference, slug)
     const relativeDirectory = await (async () => {
         switch (parent.kind) {
@@ -462,12 +466,13 @@ export async function initializeLocalTask(
 ): Promise<InitializedEntity<"task">> {
     parse(LocalTaskInitializationValidator, input)
     const { root, projectConfig } = prepareRepository(options.cwd)
-    const slug = slugify(input.slug)
-    const start = await resolveDefaultBranch(root)
-    assertCloneBranch(root, start)
     const createdAt = (options.now ?? new Date()).toISOString()
     const tracker = { provider: "local" as const, createdAt }
-    const name = entityName(trackerReference(tracker), slug)
+    const reference = trackerReference(tracker)
+    const slug = entitySlug(reference, input.slug)
+    const start = await resolveDefaultBranch(root)
+    assertCloneBranch(root, start)
+    const name = entityName(reference, slug)
     const relativeDirectory = path.join(TASK_ROOT, name)
     const absoluteDirectory = path.join(root, relativeDirectory)
     if (fs.existsSync(absoluteDirectory)) throw new Error(`entity directory already exists: ${relativeDirectory}`)

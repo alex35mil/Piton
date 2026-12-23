@@ -6,7 +6,7 @@ import { type Static, Type } from "typebox"
 import { compile, parse } from "../../../extensions/__lib/schema.js"
 import { mcpResponsePayload, requireMcpTool, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import * as project from "../../../extensions/__lib/project.js"
-import { EPIC_ROOT, entityName, slugify } from "../__lib/domain.js"
+import { EPIC_ROOT, entityName, entitySlug } from "../__lib/domain.js"
 import {
     EntityStatusValidator,
     findLocalEpic,
@@ -171,8 +171,9 @@ export async function restoreEpic(cwd: string, input: RestoreEpicInput, tools: M
     const unpublished = unpublishedRecord(facts.object, configured)
     const plan = publishedPlan(configured, unpublished, facts.title, input.pages, tools)
 
-    const slug = slugify(input.slug)
-    const name = entityName(trackerReference(facts.object), slug)
+    const reference = trackerReference(facts.object)
+    const slug = entitySlug(reference, input.slug)
+    const name = entityName(reference, slug)
     const directory = path.join(root, EPIC_ROOT, name)
     // Restore never touches an existing directory, with or without metadata.
     if (fs.existsSync(directory)) throw new Error(`target directory already exists: ${path.join(EPIC_ROOT, name)}`)
