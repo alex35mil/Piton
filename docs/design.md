@@ -671,11 +671,12 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   A correction keeps the same launch. Multiple reviewers are future work: extend this selection, not the first-run lifecycle.
   `models.list` lists what a session can use, with its project's profiles (`[models.profiles]`, for a session as
   for a new one's target): a live session's from its pi (`get_available_models`); otherwise
-  the same `providers.mjs` probe loads extensions with the launch's trust and extension flags
+  the same `providers.mjs` probe loads extensions with the launch's trust and the user's own extension flags, without
+  Piton's pi package (it registers no provider, and loading it takes most of a listing's time),
   and answers pi's available models (providers with credentials, extension providers included) and the model and
   level pi would start with. Both lists include provider names before credential filtering so a signed-out provider
   keeps its name in configured choices. The probe result is cached per pi installation, workspace, runtime, trust, arguments and launch
-  environment, until a file that can change it changes: pi's settings, packages, extensions, `models.json`, the
+  environment (without the Claude Code socket folder, which every launch picks anew), until a file that can change it changes: pi's settings, packages, extensions, `models.json`, the
   project's `.pi/` settings and extensions, and `auth.json` (its modification time; the daemon never reads it). A new
   worker's models are its project's. Each model carries the levels it supports, as pi's `getSupportedThinkingLevels`
   decides them.

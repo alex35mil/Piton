@@ -143,6 +143,23 @@ pub enum Prepared {
     Sandbox(Box<Sandboxed>),
 }
 
+impl Prepared {
+    /// pi's environment without what's picked anew for every launch (the session's own Claude Code socket folder):
+    /// equal for two launches prepared from the same inputs, so an answer can be kept by it.
+    pub fn repeatable_env(&self) -> Env {
+        match self {
+            Prepared::Host { env, .. } => env.clone(),
+            Prepared::Sandbox(sandboxed) => {
+                let mut env = sandboxed.env.clone();
+                if sandboxed.sockets.is_some() {
+                    env.remove(claude_sockets::VAR);
+                }
+                env
+            }
+        }
+    }
+}
+
 /// A sandboxed launch's environment and policy, and the credential proxy it starts behind, checked against the policy.
 pub struct Sandboxed {
     pub env: Env,
@@ -476,9 +493,7 @@ pub fn command_line(
     project_trusted: bool,
     package: &package::PackageLoad,
 ) -> Vec<String> {
-    let mut pi: Vec<String> = config.pi.command.clone();
-    pi.extend(["--mode".into(), "rpc".into()]);
-    pi.extend(config.pi.args.iter().cloned());
+    let mut pi = pi_command(config);
     pi.extend(package.args());
     pi.push(approve_flag(project_trusted).into());
     match session {
@@ -489,6 +504,22 @@ pub fn command_line(
             pi.extend(choice.args());
         }
     }
+    pi
+}
+
+/// The command line whose models a workspace's sessions can use: a new session's without the pi package, which registers
+/// no provider and takes most of the time a listing would.
+pub fn models_command_line(config: &DaemonConfig, project_trusted: bool) -> Vec<String> {
+    let mut pi = pi_command(config);
+    pi.push(approve_flag(project_trusted).into());
+    pi
+}
+
+/// pi in RPC mode with the user's arguments, which every command line starts with.
+fn pi_command(config: &DaemonConfig) -> Vec<String> {
+    let mut pi: Vec<String> = config.pi.command.clone();
+    pi.extend(["--mode".into(), "rpc".into()]);
+    pi.extend(config.pi.args.iter().cloned());
     pi
 }
 
@@ -816,6 +847,57 @@ mod tests {
             assert_eq!(with_claude_sockets(&mut env, &r), None);
             assert_eq!(env, from_workspace);
         }
+    }
+
+    /// Two launches prepared from the same inputs have the same repeatable environment, though each picks a Claude Code
+    /// socket folder of its own: what the models' cache is keyed by.
+    #[tokio::test]
+    async fn a_launchs_repeatable_environment_leaves_out_its_own_socket_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let mut config = DaemonConfig::for_tests();
+        config.paths.home = root.join("home");
+        config.paths.global = root.join("global");
+        let repo = root.join("home/repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&config.paths.global).unwrap();
+        std::fs::write(
+            config.paths.global.join("config.toml"),
+            "[sandbox]\npresets = [\"pi-claude-code\"]\n",
+        )
+        .unwrap();
+        let base: Env = [
+            ("HOME", config.paths.home.as_path()),
+            ("TMPDIR", Path::new("/private/tmp")),
+        ]
+        .map(|(name, path)| (name.to_string(), path.to_string_lossy().into_owned()))
+        .into();
+        let tools = crate::integrations::Integrations::resolve(&config, &base);
+        let workspace = resolve_workspace(&repo).unwrap();
+        let resolved = resolve_config(&config, &workspace, &crate::config::GrantFilter::All).unwrap();
+        let prepared = async || {
+            prepare(&config, &tools, &resolved, &base, &repo, SessionRuntime::Sandbox)
+                .await
+                .unwrap()
+        };
+        let folder = |prepared: &Prepared| match prepared {
+            Prepared::Sandbox(sandboxed) => sandboxed.env[claude_sockets::VAR].clone(),
+            Prepared::Host { .. } => panic!("a sandboxed launch"),
+        };
+        let (first, second) = (prepared().await, prepared().await);
+        assert_ne!(folder(&first), folder(&second), "each launch has a folder of its own");
+        assert_eq!(first.repeatable_env(), second.repeatable_env());
+    }
+
+    /// Listing models runs pi as a session does, the user's own arguments included, without Piton's package.
+    #[test]
+    fn models_are_listed_without_the_pi_package() {
+        let mut config = DaemonConfig::for_tests();
+        config.pi.args = vec!["--extension".into(), "/mine.ts".into()];
+        assert_eq!(
+            models_command_line(&config, false),
+            ["pi", "--mode", "rpc", "--extension", "/mine.ts", "--no-approve"]
+        );
     }
 
     /// The `pi-claude-code` preset's warnings: its folder when it isn't opened, and its token login with no token in pi's

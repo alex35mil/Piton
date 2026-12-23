@@ -133,20 +133,14 @@ impl Daemon {
         .await
         .map_err(failed)?;
         let run = oneoff::Launch::new(&config, &prepared, &launch_config.levels);
-        let package = launch::package_load(&config, &workspace).map_err(failed)?;
-        let args = launch::command_line(
-            &config,
-            &launch::SessionArg::New(Default::default()),
-            state.pi_trusts(),
-            &package,
-        );
+        let args = launch::models_command_line(&config, state.pi_trusts());
         let pi_program = &args[0];
         let key = models::Key {
             package: crate::pi::providers::package(pi_program, run.env())?,
             workspace: workspace.path.clone(),
             runtime,
             project_trusted: state.pi_trusts(),
-            launch: models::launch_digest(run.env(), &args),
+            launch: models::launch_digest(&prepared.repeatable_env(), &args),
         };
         let agent_dir = launch::sandbox::agent_dir(
             run.env()
