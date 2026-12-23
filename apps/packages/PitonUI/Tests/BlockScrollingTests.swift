@@ -2,6 +2,7 @@
     import AppKit
     import Foundation
     import Mermaid
+    import SwiftUI
     import Testing
 
     @testable import PitonKit
@@ -80,5 +81,101 @@
         let source = try #require(block.subviews.compactMap { $0 as? CodeBody }.first)
         source.scrollWheel(with: event)
         #expect(holder.scrolls == 2)
+    }
+
+    /// A message's text view, 500 wide, in a window's `Holder`.
+    @MainActor
+    private final class Message {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        let holder: Holder
+        let view = TextKitView.make()
+        private let state = TextState<MarkdownText>()
+
+        init() {
+            holder = Holder(frame: window.contentLayoutRect)
+            window.contentView = holder
+            view.configure()
+            holder.addSubview(view)
+        }
+
+        /// Shows `text`, laid out with its blocks' views made.
+        func show(_ text: String, appearance: Appearance = .dark) throws {
+            let theme = Theme(Theme.builtIn, appearance: appearance)
+            let source = MarkdownText(
+                document: MarkdownDocument(text, streaming: false),
+                style: MarkdownStyle(theme: theme, typography: theme.typography, tone: .primary),
+                embeds: .blocks(
+                    theme: theme, typography: theme.typography, highlighter: highlighter(), openInspector: .none,
+                    showingSource: [], show: { _, _ in }))
+            let size = try #require(
+                state.size(source, proposal: ProposedViewSize(width: 500, height: nil), view: view))
+            view.frame = CGRect(origin: .zero, size: size)
+            holder.layoutSubtreeIfNeeded()
+        }
+
+        /// The view under a pointer in the middle of the message.
+        func under() throws -> NSView {
+            try #require(holder.hitTest(CGPoint(x: view.frame.midX, y: view.frame.midY)))
+        }
+    }
+
+    private let wide = "a cell long enough that three of them never fit the message"
+
+    /// A table of one row under its header, each cell `cell`.
+    private func table(_ cell: String) -> String {
+        "| a | b | c |\n| --- | --- | --- |\n| \(cell) | \(cell) | \(cell) |"
+    }
+
+    /// A vertical scroll with the pointer over a table goes to the conversation, once: a table that fits is the
+    /// message's text; one too wide for it is a block of its own.
+    @MainActor
+    @Test(arguments: ["short", wide])
+    func aVerticalScrollLeavesATable(cell: String) throws {
+        let message = Message()
+        try message.show(table(cell))
+        try message.under().scrollWheel(with: try verticalScroll(in: message.window))
+        #expect(message.holder.scrolls == 1)
+    }
+
+    /// A sideways scroll over a wide table is the table's: it never reaches the conversation.
+    @MainActor
+    @Test func aSidewaysScrollMovesAWideTable() async throws {
+        let message = Message()
+        try message.show(table(wide))
+        let under = try message.under()
+        let scroll = try #require(under.enclosingScrollView)
+        #expect(scroll.contentView.bounds.minX == 0)
+        let wheel = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -40, wheel3: 0))
+        under.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        #expect(message.holder.scrolls == 0)
+        // AppKit moves it on a later turn of the run loop.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while scroll.contentView.bounds.minX == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(scroll.contentView.bounds.minX > 0)
+    }
+
+    /// A wide table given more rows (a streaming message) or another theme's look keeps its view, which shows them.
+    @MainActor
+    @Test func aWideTableKeepsItsViewAsItChanges() throws {
+        let message = Message()
+        try message.show(table(wide))
+        let block = try #require(message.view.subviews.compactMap { $0 as? TableBlockView }.first)
+        let text = try #require(try message.under() as? TextKitView)
+        let color = { text.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
+        let height = block.frame.height
+        let dark = try #require(color())
+        try message.show(table(wide) + "\n| last | row | here |")
+        #expect(block.frame.height > height)
+        #expect(text.string.hasSuffix("last\trow\there"))
+        #expect(text.frame.height == block.frame.height, "the rows fill the block")
+        try message.show(table(wide), appearance: .light)
+        #expect(message.view.subviews.compactMap { $0 as? TableBlockView } == [block])
+        #expect(block.frame.height == height)
+        #expect(color() != dark)
     }
 #endif

@@ -41,7 +41,7 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   buttons as `PitonBadge`, `PitonBanner`, and `PitonButton` are sized, all from the same theme tokens and rebuilt when
   the theme changes. On touch they behave as the components do there: no hover, a card's menu through its menu button,
   a tooltip on a tap. They reuse the components' AppKit/UIKit
-  views (`TextKitView`, the code and diagram blocks, `SpinnerView`, `EdgeLightView`) and the window's menu
+  views (`TextKitView`, the code, diagram, and wide table blocks, `SpinnerView`, `EdgeLightView`) and the window's menu
   (`WindowMenu` with `PitonMenuList`). A row that needs something the folder lacks gets it there, matching the SwiftUI
   component; never a SwiftUI view hosted in a row.
 - **Missing a component? Build it first.** When a screen needs something the library doesn't have, add the component

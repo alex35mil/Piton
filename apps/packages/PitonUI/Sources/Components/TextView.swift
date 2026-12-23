@@ -472,9 +472,9 @@ final class TextState<Source: TextSource> {
     }
 #endif
 
-/// A block drawn by its own view inside the text: a code block (a native view) or a table too wide for the text (a
-/// hosted SwiftUI view). Its character holds an `EmbeddedPlace` attachment, which only takes the block's room, and the
-/// block itself (under `pitonEmbedded`); the text view puts the block's view there (`EmbeddedViews`). TextKit 2's
+/// A block drawn by its own native view inside the text: a code block, a diagram, or a table too wide for the text,
+/// never a hosted SwiftUI view. Its character holds an `EmbeddedPlace` attachment, which only takes the block's room,
+/// and the block itself (under `pitonEmbedded`); the text view puts the block's view there (`EmbeddedViews`). TextKit 2's
 /// attachment view providers load their view but don't show it in a read-only text view on macOS 27 (checked in a
 /// probe), so the text view places it itself. A selection that crosses it takes it whole; a copy gives its text
 /// (`pitonCopy`).
@@ -485,12 +485,11 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
     let content: Content
     let size: CGSize
 
-    /// What draws the block: a SwiftUI view, hosted (a wide table), or a native one (a code block, a diagram), made by
-    /// `make` and given each new block by `update`, which says whether the view could take it: a slot whose block
-    /// changes kind (a `mermaid` fence that closes into a diagram) gets a new view.
-    enum Content {
-        case swiftUI(AnyView)
-        case native(make: @MainActor () -> PlatformView, update: @MainActor (PlatformView) -> Bool)
+    /// What draws the block: a view made by `make` and given each new block by `update`, which says whether the view
+    /// could take it: a slot whose block changes kind (a `mermaid` fence that closes into a diagram) gets a new view.
+    struct Content {
+        let make: @MainActor () -> PlatformView
+        let update: @MainActor (PlatformView) -> Bool
     }
 
     init(slot: AnyHashable, content: Content, size: CGSize) {
@@ -560,10 +559,8 @@ final class EmbeddedPlace: NSTextAttachment {
 /// history that lands above what shows makes no views for its code blocks until they're scrolled to.
 @MainActor
 private final class EmbeddedViews {
-    typealias Host = PlatformView
-
     /// Each slot's view, and the block it shows.
-    private var hosts: [AnyHashable: (host: Host, block: ObjectIdentifier)] = [:]
+    private var views: [AnyHashable: (view: PlatformView, block: ObjectIdentifier)] = [:]
 
     /// Places every embedded block's view in `parent` at its attachment's frame (`origin` is the text container's): a
     /// slot's view takes its block's new content when the block was built again, and the views of slots the text no
@@ -589,32 +586,30 @@ private final class EmbeddedViews {
                 x: fragment.layoutFragmentFrame.minX + line.minX + origin.x,
                 y: fragment.layoutFragmentFrame.minY + line.maxY - block.size.height + origin.y,
                 width: block.size.width, height: block.size.height)
-            let host: Host
-            if let kept = hosts[block.slot],
-                kept.block == ObjectIdentifier(block) || update(kept.host, to: block)
+            let view: PlatformView
+            if let kept = views[block.slot],
+                kept.block == ObjectIdentifier(block) || block.content.update(kept.view)
             {
-                host = kept.host
+                view = kept.view
             } else {
                 // A new slot, or one whose view can't show its new block (a fence that became a diagram).
-                if let kept = hosts[block.slot] { remove(kept.host, slot: block.slot) }
+                if let kept = views[block.slot] { remove(kept.view, slot: block.slot) }
                 guard near(frame, in: parent) else {
                     pending = true
                     return
                 }
-                host = make(block, in: parent)
+                view = block.content.make()
+                parent.addSubview(view)
             }
-            hosts[block.slot] = (host, ObjectIdentifier(block))
-            if host.frame != frame { host.frame = frame }
+            views[block.slot] = (view, ObjectIdentifier(block))
+            if view.frame != frame { view.frame = frame }
         }
-        for (slot, kept) in hosts where !seen.contains(slot) { remove(kept.host, slot: slot) }
+        for (slot, kept) in views where !seen.contains(slot) { remove(kept.view, slot: slot) }
     }
 
-    private func remove(_ host: Host, slot: AnyHashable) {
-        host.removeFromSuperview()
-        hosts[slot] = nil
-        #if os(iOS)
-            controllers[ObjectIdentifier(host)] = nil
-        #endif
+    private func remove(_ view: PlatformView, slot: AnyHashable) {
+        view.removeFromSuperview()
+        views[slot] = nil
     }
 
     /// Whether `frame` (in `parent`) is within a screen of the window's visible area; a parent not in a window yet
@@ -632,50 +627,6 @@ private final class EmbeddedViews {
 
     /// Whether a block has no view yet: the text view then places its blocks again as the conversation scrolls.
     private(set) var pending = false
-
-    /// Gives `host` its slot's new block; false when it can't show it (another kind of view).
-    private func update(_ host: Host, to block: EmbeddedBlock) -> Bool {
-        switch block.content {
-        case .swiftUI(let view):
-            #if os(macOS)
-                guard let hosting = host as? NSHostingView<AnyView> else { return false }
-                hosting.rootView = view
-            #else
-                guard let controller = controllers[ObjectIdentifier(host)] else { return false }
-                controller.rootView = view
-            #endif
-            return true
-        case .native(_, let update):
-            return update(host)
-        }
-    }
-
-    private func make(_ block: EmbeddedBlock, in parent: PlatformView) -> Host {
-        let host: Host
-        switch block.content {
-        case .swiftUI(let view):
-            #if os(macOS)
-                let hosting = NSHostingView(rootView: view)
-                hosting.sizingOptions = []
-                host = hosting
-            #else
-                let controller = UIHostingController(rootView: view)
-                controller.sizingOptions = []
-                host = controller.view
-                host.backgroundColor = .clear
-                controllers[ObjectIdentifier(host)] = controller
-            #endif
-        case .native(let make, _):
-            host = make()
-        }
-        parent.addSubview(host)
-        return host
-    }
-
-    #if os(iOS)
-        /// Each host view's controller, which owns it.
-        private var controllers: [ObjectIdentifier: UIHostingController<AnyView>] = [:]
-    #endif
 }
 
 #if os(macOS)

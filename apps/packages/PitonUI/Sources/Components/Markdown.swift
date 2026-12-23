@@ -65,7 +65,7 @@ extension MarkdownEmbeds {
                     let page: MarkdownDiagram.Page = showingSource.contains(diagram.source) ? .source : .drawing
                     let actions = DiagramBlockView.Actions(
                         open: openInspector, show: { page in show(diagram.source, page) })
-                    let content = EmbeddedBlock.Content.native(
+                    let content = EmbeddedBlock.Content(
                         make: {
                             DiagramBlockView(
                                 diagram: diagram, drawn: drawn, page: page, look: look, highlighter: highlighter,
@@ -91,7 +91,7 @@ extension MarkdownEmbeds {
     private static func code(
         _ code: MarkdownCode, note: String?, look: CodeBlockLook, highlighter: CodeHighlighter
     ) -> (content: EmbeddedBlock.Content, height: CGFloat) {
-        let content = EmbeddedBlock.Content.native(
+        let content = EmbeddedBlock.Content(
             make: { CodeBlockView(code: code, note: note, look: look, highlighter: highlighter) },
             update: { view in
                 guard let view = view as? CodeBlockView else { return false }
