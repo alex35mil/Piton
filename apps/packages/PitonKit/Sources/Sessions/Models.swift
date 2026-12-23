@@ -277,20 +277,24 @@ public struct ModelNames: Sendable, Hashable {
 
     public init() {}
 
-    /// Remembers every model `list` names, and its default model as `project`'s.
-    public mutating func remember(_ list: ModelList, project: String) {
+    /// Remembers every model `list` names, and its default model as `project`'s (none for a list of no project).
+    public mutating func remember(_ list: ModelList, project: String?) {
         for model in list.models {
             byName[Self.key(model.provider, model.id)] = model.name
         }
-        if let model = list.option(list.defaults.model) { defaults[project] = model.name }
+        if let project, let model = list.option(list.defaults.model) { defaults[project] = model.name }
     }
 
     /// The name of the model `choice` starts with in `project`: the chosen one, else the project's default.
     public func name(for choice: ModelChoice, project: String) -> String? {
-        switch choice.model {
-        case .exact(let ref)?: byName[Self.key(ref.provider, ref.id)]
-        case .pattern(let pattern)?: byName[pattern.lowercased()]
-        case nil: defaults[project]
+        choice.model.map(name(of:)) ?? defaults[project]
+    }
+
+    /// The name a list gave the model `selection` names.
+    public func name(of selection: ModelSelection) -> String? {
+        switch selection {
+        case .exact(let ref): byName[Self.key(ref.provider, ref.id)]
+        case .pattern(let pattern): byName[pattern.lowercased()]
         }
     }
 
@@ -300,9 +304,11 @@ public struct ModelNames: Sendable, Hashable {
 }
 
 /// What `models.list` lists for: a session (live: its pi's; a first run not launched: its project's), a chat (its live
-/// session's pi's, else where it runs), or a new session's target.
+/// session's pi's, else where it runs), a new session's target, or the settings that belong to no project (the defaults
+/// and the profiles).
 public enum ModelsFor: Sendable, Hashable {
     case session(SessionKey)
     case chat(ChatID)
     case target(DraftTarget)
+    case settings
 }

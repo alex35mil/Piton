@@ -392,13 +392,26 @@ impl Daemon {
         if let Some(key) = chat.session.filter(|key| self.live_model_source(*key).is_some()) {
             return self.session_models(key).await;
         }
-        let (project, checkout, runtime, _) =
-            self.chat_placement(&chat.scope)
-                .await
-                .map_err(|e| RouteError::WrongState {
-                    state: "chat",
-                    message: e.to_string(),
-                })?;
+        self.scope_model_list(&chat.scope).await
+    }
+
+    /// The models for the defaults and the profiles Settings edits, which belong to no project: what the app's chat can
+    /// use where it runs, with the global profiles.
+    pub async fn default_model_list(
+        self: &Arc<Self>,
+    ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
+        self.scope_model_list(&ChatScope::App).await
+    }
+
+    /// The models a chat of `scope` can use where it runs, with the profiles of the configuration it reads.
+    async fn scope_model_list(
+        self: &Arc<Self>,
+        scope: &ChatScope,
+    ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
+        let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })?;
         let workspace = match checkout {
             NewCheckout::Worker { name } => crate::project::workers_dir(&project)
                 .map(|dir| dir.join(name))
@@ -407,7 +420,7 @@ impl Daemon {
         };
         let mut list = self.list_models(&workspace, runtime).await?;
         list.profiles = self
-            .chat_config(&chat.scope)
+            .chat_config(scope)
             .ok()
             .and_then(|config| super::defaults::SessionDefaults::resolve(&config).ok())
             .map(|defaults| defaults.profiles)

@@ -214,7 +214,7 @@ impl Daemon {
         })
     }
 
-    /// Favorites, in order, and the most recently used projects, each with whether sessions can start there.
+    /// Favorites, by name, and the most recently used projects, each with whether sessions can start there.
     pub fn projects(&self) -> Result<Projects, RouteError> {
         let config = self.config();
         let roots = crate::apps::workspace_roots(&config.roots);
@@ -229,13 +229,14 @@ impl Daemon {
             };
             ProjectEntry { path, name, state }
         };
-        let favorites = config
+        let mut favorites: Vec<PathBuf> = config
             .favorites
             .iter()
             .map(|f| crate::config::expand_home(f, &config.paths.home))
             .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
-            .map(entry)
             .collect();
+        favorites.sort_by_key(|p| crate::apps::folder_by_name(p));
+        let favorites = favorites.into_iter().map(entry).collect();
         let recent = lock(&self.state)
             .recent_projects(RECENT_LIMIT)?
             .into_iter()

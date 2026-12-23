@@ -161,8 +161,8 @@ private struct ChatStart: View {
                 ModelControls(
                     store: store, source: .chat(chat.chat), project: chat.scope.project, choice: chat.models.choice,
                     chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
-                ) { choice in
-                    request { try await store.chooseChatModels(chat.chat, .own(choice)) }
+                ) { pick in
+                    request { try await store.chooseChatModels(chat.chat, .own(pick.choice)) }
                 }
                 // A parent's chat's gates: what its own work waits for ("drive this Epic unattended"), kept until
                 // changed. The app's and a project's chat have none.

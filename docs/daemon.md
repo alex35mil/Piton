@@ -165,7 +165,7 @@ log = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
 roots = []                # where the apps may browse and start sessions; none until you list some,
                           # e.g. ["~/Projects"]; piton attach and the CLI aren't limited
 favorites = []            # projects the apps' new-session picker offers first, e.g. ["~/Projects/app"];
-                          # the picker's ⌘K adds and removes them here
+                          # the picker's ⌘K adds and removes them here. The apps list both by name, not in this order
 approval_timeout = "10m"  # an approval (a blocked command, a held connection, a protected write, delete, or
                           # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
                           # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
@@ -634,8 +634,11 @@ Piton matches the longest enabled provider name. Picking a model in the app sele
 If Pi loads another provider during startup and the name now means something different, Piton stops before
 sending the first prompt. Pick the exact model and retry.
 Main and titles default to pi's own selection. Titles also accepts a bare pi model pattern; qualify it to avoid another provider's
-first match. Settings shows the resolved global title model read-only: edit the selection in configuration,
-since moving just the title setting could shadow the main and reviewer models. An omitted reviewer or `@main` follows the session's **current** model and thinking at each review.
+first match. Settings › Sessions edits the global defaults and profiles: Models takes a profile or models of its own, and
+Model Profiles names, changes, and removes them, each in its own file. A profile the global defaults name can't be renamed
+or removed while no other global file defines it, since new sessions would fail to start. A project's files that name it
+aren't checked. A model whose id has a colon (`openrouter/x:free`) is saved with a level, because the file reads what
+follows the last colon as one. An omitted reviewer or `@main` follows the session's **current** model and thinking at each review.
 `@main:high` pins only the level. A fixed reviewer without a level uses pi's default. A review tool's explicit
 model wins for that call. A reviewer can use standard providers and enabled extension providers, including
 Claude Code. Piton uses the same lookup as titles to find the file that registered the selected provider.

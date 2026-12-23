@@ -85,7 +85,11 @@ struct GenericSettingRow: View {
                 trailing: .wide(
                     TextSettingField(text: text, parse: setting.valueType.parse(_:), save: save(_:)),
                     value: .text(text.isEmpty ? "Default" : text)))
-        case (true, .textList), (true, .choiceList), (true, .map), (true, .textPairs), (true, .sessionWidgets):
+        case (true, .models):
+            let control = SettingModelControl(setting, store: store, save: save(_:))
+            PitonSettingRow(setting, store: store, trailing: .wide(control, value: .text(control.summary)))
+        case (true, .textList), (true, .choiceList), (true, .map), (true, .modelProfiles),
+            (true, .textPairs), (true, .sessionWidgets):
             SettingEditor(store: store, setting: setting)
         // A setting with a control of its own elsewhere (a theme customization), or read only: its value.
         case (false, _), (true, .token):

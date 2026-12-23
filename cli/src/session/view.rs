@@ -4336,6 +4336,7 @@ mod tests {
                             title: "Folders",
                             description: None,
                             warning: None,
+                            sorted: None,
                         };
                         // Settings > Workspace as the daemon lists it, from files that set its lists.
                         let workspace = {
@@ -4364,7 +4365,11 @@ mod tests {
                         };
                         let mut settings = vec![
                             setting(Scope::Host, "keep_awake", json!(true), Some(Sharing::Local), ValueType::Bool, AppliesInfo::Live, true),
-                            setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole }, AppliesInfo::Live, true),
+                            SettingInfo {
+                                sorted: Some(vec![0]),
+                                ..setting(Scope::Host, "roots", json!(["~/Projects"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::ByName) }, AppliesInfo::Live, true)
+                            },
+                            setting(Scope::Host, "pi.args", json!(["-v", "x", "-v"]), Some(Sharing::Shared), ValueType::TextList { merge: crate::apps::SettingMerge::Whole(crate::apps::SettingListOrder::AsListed) }, AppliesInfo::Live, true),
                             setting(
                                 Scope::Host,
                                 "debugging.log_level",
@@ -4502,6 +4507,41 @@ mod tests {
                                     json!([{ "name": "pi-claude-code", "login": "token" }]),
                                     None,
                                     ValueType::ChoiceList { choices: &crate::config::Preset::CHOICES },
+                                    AppliesInfo::Live,
+                                    true,
+                                )
+                            },
+                            SettingInfo {
+                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Defaults", advanced: false },
+                                title: "Models",
+                                ..setting(
+                                    Scope::Project,
+                                    "sessions.defaults.models",
+                                    json!({ "kind": "profile", "name": "work", "choice": { "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } } }),
+                                    Some(Sharing::Shared),
+                                    ValueType::Models,
+                                    AppliesInfo::Live,
+                                    true,
+                                )
+                            },
+                            SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![SettingEntryInfo {
+                                        entry: "work".into(),
+                                        value: json!({ "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } }),
+                                        placement: Sharing::Shared,
+                                        overridden: SettingOverridden::No,
+                                        options: Vec::new(),
+                                    }],
+                                },
+                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Model Profiles", advanced: false },
+                                title: "Profiles",
+                                ..setting(
+                                    Scope::Project,
+                                    "models.profiles",
+                                    json!({ "work": { "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } } }),
+                                    None,
+                                    ValueType::ModelProfiles,
                                     AppliesInfo::Live,
                                     true,
                                 )

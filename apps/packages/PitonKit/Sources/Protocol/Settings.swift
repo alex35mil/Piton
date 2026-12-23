@@ -474,11 +474,14 @@ public struct Setting: Codable, Sendable, Hashable, Identifiable {
     public let description: String?
     /// Something the user should fix, shown with the setting: an integration enabled but not installed.
     public let warning: String?
+    /// For a list the host shows by name (folders), where each shown item is in `value`, which keeps the file's order
+    /// (`SettingList`). Nil when the order in the file means something.
+    public var sorted: [Int]?
 
     public var id: String { "\(scope.rawValue).\(key)" }
 
     enum CodingKeys: String, CodingKey {
-        case key, scope, value, location, applies, editable, place, title, description, warning
+        case key, scope, value, location, applies, editable, place, title, description, warning, sorted
         case valueType = "value_type"
     }
 
@@ -528,6 +531,10 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     case map(values: [SettingChoice], placeholder: String)
     /// A list of pairs of text, which the files replace whole. The placeholders are an example of each half.
     case textPairs(first: String, second: String)
+    /// The models new sessions start with (`SettingModels`): a profile by its name, or a model choice.
+    case models
+    /// The model profiles: a table of names to model choices (`ModelChoice`). Per entry.
+    case modelProfiles
     /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
     /// and, for one that extends, `extended`.
     case sessionWidgets([SettingWidgetChoice])
@@ -572,6 +579,8 @@ public enum SettingValueType: Codable, Sendable, Hashable {
                     forKey: .placeholders, in: c, debugDescription: "a pair has two placeholders")
             }
             self = .textPairs(first: placeholders[0], second: placeholders[1])
+        case "models": self = .models
+        case "model_profiles": self = .modelProfiles
         case "session_widgets":
             self = .sessionWidgets(try c.decode([SettingWidgetChoice].self, forKey: .widgets))
         case "token": self = .token(try c.decode(TokenType.self, forKey: .tokenType))
@@ -615,6 +624,8 @@ public enum SettingValueType: Codable, Sendable, Hashable {
         case .textPairs(let first, let second):
             try c.encode("text_pairs", forKey: .kind)
             try c.encode([first, second], forKey: .placeholders)
+        case .models: try c.encode("models", forKey: .kind)
+        case .modelProfiles: try c.encode("model_profiles", forKey: .kind)
         case .sessionWidgets(let widgets):
             try c.encode("session_widgets", forKey: .kind)
             try c.encode(widgets, forKey: .widgets)

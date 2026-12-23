@@ -639,6 +639,14 @@ const tests = {
         const { chat } = await c.req("chat.open", { scope });
         await say(c, chat, scope, "remember solarized", "a");
         assert.ok(existsSync(join(ctx.data, "piton/chat/.git")), "the app chat runs in Piton's data folder");
+        // Settings' model list belongs to no project: what this chat can use, with the global profiles.
+        const profile = { scope: "project", key: "models.profiles", entry: "e2e", file: "shared" };
+        const models = { model: { provider: "faux", id: "faux-2" }, thinking: "low" };
+        await c.req("settings.entry", { ...profile, change: { kind: "set", value: models } });
+        const listed = await c.req("models.list", { settings: "models" });
+        assert.ok(listed.models.some((m) => m.id === "faux-2"), JSON.stringify(listed));
+        assert.deepEqual(listed.profiles.e2e, { model: "faux/faux-2", thinking: "low", reviewer: { kind: "follow" } });
+        await c.req("settings.entry", { ...profile, change: { kind: "remove" } });
         await c.req("chat.clear", { chat });
         await say(c, chat, scope, "env", "b");
         const before = chain(ctx, chat);

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     config::{
-        GrantEntry, GrantFilter, Grants,
+        Choice, GrantEntry, GrantFilter, Grants,
         model::key::{Issue, Key},
     },
     launch::SessionRuntime,
@@ -27,6 +27,14 @@ use crate::{
 pub enum Checkout {
     Source,
     NewWorker,
+}
+
+impl Checkout {
+    /// Each checkout as Settings offers it.
+    pub const CHOICES: [Choice; 2] = [
+        Choice::titled("new_worker", "New Worker", "A copy of the project of its own"),
+        Choice::described("source", "The project's own checkout"),
+    ];
 }
 
 /// A profile's name from `[models.profiles]`, or a selection written in place (`main`, `reviewer`, `titles`).

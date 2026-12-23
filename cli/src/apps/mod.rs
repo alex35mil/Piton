@@ -24,12 +24,15 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(test)]
 pub use self::settings::{
     AppliesInfo, CODE_FONT, EffectiveOption as SettingEffectiveOption, EntryInfo as SettingEntryInfo,
-    Location as SettingLocation, Merge as SettingMerge, OptionSource as SettingOptionSource,
-    Overridden as SettingOverridden, Place as SettingPlace, Section as SettingsSection, TEXT_FONT, ValueType,
-    customizations as theme_customizations, theme_tokens,
+    ListOrder as SettingListOrder, Location as SettingLocation, Merge as SettingMerge,
+    OptionSource as SettingOptionSource, Overridden as SettingOverridden, Place as SettingPlace,
+    Section as SettingsSection, TEXT_FONT, ValueType, customizations as theme_customizations, theme_tokens,
 };
 pub use self::{
-    protocol::{DaemonState, ModelsFor, ResumeTarget, SendModeWire, TrustDecisionWire, ViewEnvelope, ViewRequest},
+    protocol::{
+        DaemonState, ModelsFor, ModelsSettings, ResumeTarget, SendModeWire, TrustDecisionWire, ViewEnvelope,
+        ViewRequest,
+    },
     settings::{
         Change as SettingChange, Destination as SettingDestination, EntryEdit as SettingEntryEdit,
         EntryRequest as SettingEntryRequest, SectionInfo as SettingsSectionInfo, SetError as SettingError, SettingInfo,
@@ -38,7 +41,7 @@ pub use self::{
     },
     tailnet::{SelfNode, TailnetError, self_node as tailnet_self_node},
     websocket::serve_tailnet,
-    workspaces::{check_start as check_workspace, roots as workspace_roots},
+    workspaces::{by_name as folder_by_name, check_start as check_workspace, roots as workspace_roots},
 };
 use crate::{
     daemon::Daemon,
@@ -465,6 +468,21 @@ fn handle(
             )
         }
         ViewRequest::ModelsList(ModelsFor::Chat { chat }) => chats::models(daemon, chat),
+        ViewRequest::ModelsList(ModelsFor::Settings {
+            settings: ModelsSettings::Models,
+        }) => {
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    daemon
+                        .default_model_list()
+                        .await
+                        .map(|list| json!(list))
+                        .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
+        }
         ViewRequest::ModelsList(ModelsFor::Target { target }) => {
             let daemon = daemon.clone();
             Handled::Later(

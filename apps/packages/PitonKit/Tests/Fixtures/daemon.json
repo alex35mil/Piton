@@ -61,6 +61,35 @@
           "subsection": "Projects",
           "advanced": false
         },
+        "title": "Folders",
+        "sorted": [
+          0
+        ]
+      },
+      {
+        "key": "pi.args",
+        "scope": "host",
+        "value": [
+          "-v",
+          "x",
+          "-v"
+        ],
+        "location": {
+          "kind": "file",
+          "placement": "shared"
+        },
+        "value_type": {
+          "kind": "text_list"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "sessions",
+          "subsection": "Projects",
+          "advanced": false
+        },
         "title": "Folders"
       },
       {
@@ -465,6 +494,83 @@
           "advanced": false
         },
         "title": "Folders"
+      },
+      {
+        "key": "sessions.defaults.models",
+        "scope": "project",
+        "value": {
+          "kind": "profile",
+          "name": "work",
+          "choice": {
+            "model": "p/a",
+            "thinking": "high",
+            "reviewer": {
+              "kind": "follow"
+            }
+          }
+        },
+        "location": {
+          "kind": "file",
+          "placement": "shared"
+        },
+        "value_type": {
+          "kind": "models"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "sessions",
+          "subsection": "Defaults",
+          "advanced": false
+        },
+        "title": "Models"
+      },
+      {
+        "key": "models.profiles",
+        "scope": "project",
+        "value": {
+          "work": {
+            "model": "p/a",
+            "thinking": "high",
+            "reviewer": {
+              "kind": "follow"
+            }
+          }
+        },
+        "location": {
+          "kind": "entries",
+          "entries": [
+            {
+              "entry": "work",
+              "value": {
+                "model": "p/a",
+                "thinking": "high",
+                "reviewer": {
+                  "kind": "follow"
+                }
+              },
+              "placement": "shared",
+              "overridden": {
+                "kind": "no"
+              }
+            }
+          ]
+        },
+        "value_type": {
+          "kind": "model_profiles"
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "editable": true,
+        "place": {
+          "section": "sessions",
+          "subsection": "Model Profiles",
+          "advanced": false
+        },
+        "title": "Profiles"
       },
       {
         "key": "integrations.tailscale.enabled",
@@ -905,6 +1011,10 @@
         "title": "Sessions",
         "subsections": [
           {
+            "title": "Defaults",
+            "caption": "config.toml › [sessions.defaults]"
+          },
+          {
             "title": "Gates",
             "caption": "config.toml › [sessions.defaults.gates]"
           },
@@ -917,8 +1027,12 @@
             "caption": "config.host.toml › approval_timeout"
           },
           {
-            "title": "Models",
-            "caption": "config.toml › [sessions.defaults.models]"
+            "title": "Agent Requests",
+            "caption": "config.toml › [sessions]"
+          },
+          {
+            "title": "Model Profiles",
+            "caption": "config.toml › [models.profiles]"
           }
         ]
       },

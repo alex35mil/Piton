@@ -253,6 +253,20 @@ pub fn item_from_json(key: &[&str], value: &serde_json::Value, path: &Path) -> R
     Ok(item)
 }
 
+/// An item taken from one document, to insert into another: a table follows the one it's inserted after, with a blank
+/// line before it.
+pub(super) fn unplaced(mut item: Item) -> Item {
+    place(&mut item, None);
+    if let Item::Table(table) = &mut item {
+        let above = table.decor().prefix().and_then(|raw| raw.as_str()).unwrap_or("");
+        if !above.starts_with('\n') {
+            let above = format!("\n{above}");
+            table.decor_mut().set_prefix(above);
+        }
+    }
+    item
+}
+
 /// Sets the document position of `item`'s tables (nested ones too).
 fn place(item: &mut Item, position: Option<isize>) {
     match item {

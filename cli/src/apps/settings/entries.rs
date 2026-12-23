@@ -1,4 +1,4 @@
-//! A setting the global pair merges entry by entry (a `[sandbox]` map, the presets, `workers.skip`), listed and changed
+//! A setting the global pair merges entry by entry (a `[sandbox]` map, the presets, `workers.skip`, the model profiles), listed and changed
 //! one entry at a time, each in the file that holds it. Writing such a value whole would copy one file's entries into
 //! the other and leave a removed entry in effect where the other file still sets it, so `settings.set` refuses it and
 //! `settings.entry` changes one entry of one file.
@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{CatalogEntry, SetError, ValueType, catalog_entry, catalog_key};
+use super::{CatalogEntry, SetError, ValueType, catalog_entry, catalog_key, models};
 use crate::config::{EntryChange, EntryShape, ListChoice, Paths, Scope, Sharing};
 
 /// One entry of one file.
@@ -64,9 +64,17 @@ pub enum OptionSource {
 /// Every entry of `entry`'s value in the global pair, local before shared for the same entry. `current` is the merged
 /// value, which a list's order follows.
 pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, current: &Value) -> Vec<EntryInfo> {
-    let found = crate::config::global_entries(paths, entry.scope, &catalog_key(entry.key), shape);
+    let mut found = crate::config::global_entries(paths, entry.scope, &catalog_key(entry.key), shape);
     let choices: &[ListChoice] = match entry.value_type {
         ValueType::ChoiceList { choices } => choices,
+        // The apps get each profile's choice, not its text.
+        ValueType::ModelProfiles => {
+            found = found
+                .into_iter()
+                .filter_map(|(sharing, name, value)| Some((sharing, name, models::shown_profile(&value)?)))
+                .collect();
+            &[]
+        }
         ValueType::Bool
         | ValueType::Text
         | ValueType::TextList { .. }
@@ -76,6 +84,7 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
         | ValueType::Choice { .. }
         | ValueType::Map { .. }
         | ValueType::TextPairs { .. }
+        | ValueType::Models
         | ValueType::SessionWidgets { .. }
         | ValueType::Token { .. } => &[],
     };
@@ -235,10 +244,7 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
         return Err(wrong("an entry name with no surrounding spaces"));
     }
     let change = match request.change {
-        EntryChangeRequest::Set { value } => {
-            check_value(entry, &request.entry, &value)?;
-            EntryChange::Set(value)
-        }
+        EntryChangeRequest::Set { value } => EntryChange::Set(check_value(entry, &request.entry, value)?),
         EntryChangeRequest::Rename { to } => {
             if !name_ok(&to) {
                 return Err(wrong("an entry name with no surrounding spaces"));
@@ -255,6 +261,8 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
                 | ValueType::Choice { .. }
                 | ValueType::Map { .. }
                 | ValueType::TextPairs { .. }
+                | ValueType::Models
+                | ValueType::ModelProfiles
                 | ValueType::SessionWidgets { .. }
                 | ValueType::Token { .. } => {}
             }
@@ -274,9 +282,10 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
 }
 
 /// A value for entry `name`: a map's value is one of its values; a list item is its name (a text list's, or a choice's
-/// with only valid options).
-fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), SetError> {
+/// with only valid options); a profile is a model choice. Returned in the file's form.
+fn check_value(entry: &CatalogEntry, name: &str, value: Value) -> Result<Value, SetError> {
     let (ok, expected) = match entry.value_type {
+        ValueType::ModelProfiles => return models::written_profile(&value),
         ValueType::Map { values, .. } => (
             value.as_str().is_some_and(|v| values.iter().any(|c| c.name == v)),
             "one of the listed values",
@@ -286,7 +295,7 @@ fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), Se
             choices
                 .iter()
                 .find(|c| c.choice.name == name)
-                .is_some_and(|choice| match value {
+                .is_some_and(|choice| match &value {
                     Value::String(s) => s == name,
                     Value::Object(table) => table.iter().all(|(k, v)| match k.as_str() {
                         "name" => v.as_str() == Some(name),
@@ -305,11 +314,12 @@ fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), Se
         | ValueType::Duration { .. }
         | ValueType::Choice { .. }
         | ValueType::TextPairs { .. }
+        | ValueType::Models
         | ValueType::SessionWidgets { .. }
         | ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
     };
     match ok {
-        true => Ok(()),
+        true => Ok(value),
         false => Err(SetError::WrongType {
             key: entry.key.into(),
             expected,
@@ -319,6 +329,9 @@ fn check_value(entry: &CatalogEntry, name: &str, value: &Value) -> Result<(), Se
 
 /// Writes a checked entry change to its file (and, for a move, the other one).
 pub fn write_entry(paths: &Paths, edit: &EntryEdit) -> Result<(), SetError> {
+    if edit.key == models::PROFILES {
+        models::check_profile(paths, &edit.entry, edit.file, &edit.change)?;
+    }
     crate::config::set_global_entry(
         paths,
         edit.scope,

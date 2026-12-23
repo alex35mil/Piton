@@ -57,8 +57,8 @@ struct SessionStateView: View {
                         chat: store.chat(running: session.key).map { chat in
                             (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
                         }
-                    ) { choice in
-                        request { try await store.choose(session.key, choice) }
+                    ) { pick in
+                        request { try await store.choose(session.key, pick.choice) }
                     }
                 }
                 .padding(.horizontal)

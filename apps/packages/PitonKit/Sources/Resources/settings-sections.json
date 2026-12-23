@@ -90,6 +90,10 @@
       "title": "Sessions",
       "subsections": [
         {
+          "title": "Defaults",
+          "caption": "config.toml › [sessions.defaults]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
         },
@@ -102,8 +106,12 @@
           "caption": "config.host.toml › approval_timeout"
         },
         {
-          "title": "Models",
-          "caption": "config.toml › [sessions.defaults.models]"
+          "title": "Agent Requests",
+          "caption": "config.toml › [sessions]"
+        },
+        {
+          "title": "Model Profiles",
+          "caption": "config.toml › [models.profiles]"
         }
       ]
     },
@@ -304,6 +312,10 @@
       "title": "Sessions",
       "subsections": [
         {
+          "title": "Defaults",
+          "caption": "config.toml › [sessions.defaults]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
         },
@@ -316,8 +328,12 @@
           "caption": "config.host.toml › approval_timeout"
         },
         {
-          "title": "Models",
-          "caption": "config.toml › [sessions.defaults.models]"
+          "title": "Agent Requests",
+          "caption": "config.toml › [sessions]"
+        },
+        {
+          "title": "Model Profiles",
+          "caption": "config.toml › [models.profiles]"
         }
       ]
     },
@@ -525,6 +541,10 @@
       "title": "Sessions",
       "subsections": [
         {
+          "title": "Defaults",
+          "caption": "config.toml › [sessions.defaults]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
         },
@@ -537,8 +557,12 @@
           "caption": "config.host.toml › approval_timeout"
         },
         {
-          "title": "Models",
-          "caption": "config.toml › [sessions.defaults.models]"
+          "title": "Agent Requests",
+          "caption": "config.toml › [sessions]"
+        },
+        {
+          "title": "Model Profiles",
+          "caption": "config.toml › [models.profiles]"
         }
       ]
     },

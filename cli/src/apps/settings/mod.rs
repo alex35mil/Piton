@@ -2,12 +2,14 @@
 //! each key, which file it lives in (its scope), its type, whether a change applies to the next launch or needs a
 //! restart, whether the apps may change it, and where Settings shows it: its section, subsection, and title. Reads and
 //! writes go through [`crate::config`]; this module only describes the list. A value the files merge entry by entry (a
-//! map, the presets, `workers.skip`) is listed and changed one entry at a time: [`entries`]. The user's theme token
+//! map, the presets, `workers.skip`, the model profiles) is listed and changed one entry at a time: [`entries`]. The
+//! model settings reach the apps as model choices, not as the files' text: [`models`]. The user's theme token
 //! overrides aren't catalog entries: each is a client setting of its own, keyed by where it applies and its token
 //! ([`customization`]).
 
 mod customization;
 mod entries;
+mod models;
 
 use std::collections::BTreeMap;
 
@@ -92,6 +94,10 @@ pub enum ValueType {
         /// An example of each half, for an empty pair's fields.
         placeholders: [&'static str; 2],
     },
+    /// The models new sessions start with: a profile by its name, or a model choice ([`models`]).
+    Models,
+    /// The model profiles: a table of names to model choices. Merged entry by entry.
+    ModelProfiles,
     /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
     /// and, for one that extends, `extended`.
     SessionWidgets {
@@ -105,11 +111,20 @@ pub enum ValueType {
     },
 }
 
+/// What the order of a list's items is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListOrder {
+    /// It means something (a command's arguments): shown as the file has it.
+    AsListed,
+    /// Nothing: folders, shown by name, as the project picker lists them. The file keeps its own order.
+    ByName,
+}
+
 /// How the global pair (`config.toml` and `config.local.toml`) combines a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Merge {
     /// The nearer file's list replaces the other's.
-    Whole,
+    Whole(ListOrder),
     /// Items from both files are kept.
     PerEntry,
 }
@@ -118,18 +133,21 @@ impl ValueType {
     /// How the files combine a value of this type: whole (the nearer file's), or entry by entry, in a map or list.
     pub fn shape(self) -> Option<crate::config::EntryShape> {
         match self {
-            ValueType::Map { .. } => Some(crate::config::EntryShape::Map),
+            ValueType::Map { .. } | ValueType::ModelProfiles => Some(crate::config::EntryShape::Map),
             ValueType::ChoiceList { .. } | ValueType::TextList { merge: Merge::PerEntry } => {
                 Some(crate::config::EntryShape::List)
             }
             Bool
             | Text
-            | ValueType::TextList { merge: Merge::Whole }
+            | ValueType::TextList {
+                merge: Merge::Whole(ListOrder::AsListed | ListOrder::ByName),
+            }
             | ValueType::Integer { .. }
             | ValueType::IntegerOrWord { .. }
             | ValueType::Duration { .. }
             | ValueType::Choice { .. }
             | ValueType::TextPairs { .. }
+            | ValueType::Models
             | ValueType::SessionWidgets { .. }
             | ValueType::Token { .. } => None,
         }
@@ -316,7 +334,7 @@ fn caption(entries: &[&CatalogEntry]) -> String {
         .zip(&keys)
         .fold(None::<Vec<String>>, |shared, (entry, key)| {
             let table = match entry.value_type {
-                ValueType::Map { .. } => key.parts(),
+                ValueType::Map { .. } | ValueType::ModelProfiles => key.parts(),
                 Bool
                 | Text
                 | ValueType::TextList { .. }
@@ -326,6 +344,7 @@ fn caption(entries: &[&CatalogEntry]) -> String {
                 | ValueType::Choice { .. }
                 | ValueType::ChoiceList { .. }
                 | ValueType::TextPairs { .. }
+                | ValueType::Models
                 | ValueType::SessionWidgets { .. }
                 | ValueType::Token { .. } => &key.parts()[..key.parts().len() - 1],
             };
@@ -459,8 +478,14 @@ fn null(_: &DaemonConfig) -> Value {
 use Applies::{Live, Restart};
 use ValueType::{Bool, Text};
 
-/// A list the nearer file replaces whole.
-const TEXT_LIST: ValueType = ValueType::TextList { merge: Merge::Whole };
+/// A list the nearer file replaces whole, whose order matters.
+const TEXT_LIST: ValueType = ValueType::TextList {
+    merge: Merge::Whole(ListOrder::AsListed),
+};
+/// A list of folders the nearer file replaces whole.
+const FOLDER_LIST: ValueType = ValueType::TextList {
+    merge: Merge::Whole(ListOrder::ByName),
+};
 
 /// A port.
 const PORT: ValueType = ValueType::Integer {
@@ -498,6 +523,13 @@ const COLUMN_WIDTH: ValueType = ValueType::Integer {
     unit: Some("pt"),
 };
 
+/// How many sessions may work at once.
+const WORKING_SESSIONS: ValueType = ValueType::Integer {
+    min: 1,
+    max: 50,
+    step: 1,
+    unit: None,
+};
 /// A chat's context budget; the file's check only refuses 0.
 const CONTEXT_BUDGET: ValueType = ValueType::IntegerOrWord {
     min: 10_000,
@@ -564,8 +596,6 @@ const fn effect_map(placeholder: &'static str) -> ValueType {
 fn empty_map(_: &DaemonConfig) -> Value {
     json!({})
 }
-
-const TITLES: &str = "sessions.defaults.models.titles";
 
 const TIME_STAMPS: &str = "Tell the agent each message's date and time, and the gap since the last one";
 const IDLE_GAP: &str = "A message after a gap this long starts a new session";
@@ -781,6 +811,35 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The 5-hour and weekly limits bars turn red from this percent"),
     // Sessions
+    // Unset (`null`): pi's own defaults.
+    project(
+        models::MODELS,
+        at(Sessions, "Defaults"),
+        "Models",
+        ValueType::Models,
+        null,
+    )
+    .described("What new sessions start with, and chats that follow the default"),
+    project(
+        "sessions.defaults.checkout",
+        at(Sessions, "Defaults"),
+        "Checkout",
+        ValueType::Choice {
+            options: &crate::config::tables::sessions::Checkout::CHOICES,
+        },
+        |_| json!(crate::config::tables::sessions::Checkout::NewWorker),
+    )
+    .described("Where a new session works"),
+    project(
+        "sessions.defaults.runtime",
+        at(Sessions, "Defaults").advanced(),
+        "Runtime",
+        ValueType::Choice {
+            options: &crate::launch::SessionRuntime::CHOICES,
+        },
+        |_| json!(crate::launch::SessionRuntime::Sandbox),
+    )
+    .described("What a new session runs in"),
     project(
         "sessions.defaults.gates.plan",
         at(Sessions, "Gates"),
@@ -804,13 +863,13 @@ pub static CATALOG: &[CatalogEntry] = &[
         waits,
     )
     .described("Merge, Done, and cleanup"),
-    host("roots", at(Sessions, "Projects"), "Folders", TEXT_LIST, Live, empty)
+    host("roots", at(Sessions, "Projects"), "Folders", FOLDER_LIST, Live, empty)
         .described("Where the apps browse and start sessions"),
     host(
         "favorites",
         at(Sessions, "Projects"),
         "Favorites",
-        TEXT_LIST,
+        FOLDER_LIST,
         Live,
         empty,
     )
@@ -824,11 +883,30 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.approval_timeout),
     )
     .described("How long an approval waits for you; then the action doesn't happen"),
-    // Titles belong to a complete selection. A separate Local move would shadow main and reviewer.
-    CatalogEntry {
-        editable: false,
-        ..project(TITLES, at(Sessions, "Models"), "Title Model", Text, null)
-    },
+    project(
+        crate::config::tables::sessions::START_BY_AGENT,
+        at(Sessions, "Agent Requests"),
+        "Start Session",
+        PERMISSION_MODE,
+        ask,
+    )
+    .described("An agent asks to start a session you asked it for"),
+    project(
+        "sessions.max_working",
+        at(Sessions, "Agent Requests"),
+        "Working Sessions",
+        WORKING_SESSIONS,
+        |_| json!(crate::config::tables::sessions::DEFAULT_MAX_WORKING),
+    )
+    .described("An agent's start is refused while this many sessions work, yours included; your own never is"),
+    project(
+        models::PROFILES,
+        at(Sessions, "Model Profiles"),
+        "Profiles",
+        ValueType::ModelProfiles,
+        empty_map,
+    )
+    .described("Named models to choose together, here and in the model menu"),
     // Chats
     project(
         "chats.app.memory.write_mode",
@@ -1350,6 +1428,10 @@ pub struct SettingInfo {
     /// Something the user should fix, shown with the setting: an integration enabled but not installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// For a list shown by name, where each shown item is in `value`, which keeps the file's order: a change writes the
+    /// list whole, so the apps change the item in its own place. Absent when the order in the file means something.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sorted: Option<Vec<usize>>,
 }
 
 /// Where a setting's value is set: which file of its scope's pair, or which device sections of the client file.
@@ -1393,6 +1475,8 @@ pub struct Snapshot {
     entries: BTreeMap<Id, Vec<EntryInfo>>,
     /// Each integration's `enabled` while no file sets it (`integration_defaults`).
     integration_defaults: BTreeMap<Id, Value>,
+    /// Each list shown by name: its items' places in the value, in the order shown.
+    sorted: BTreeMap<Id, Vec<usize>>,
     /// Restart-only values the daemon started with.
     started: BTreeMap<Id, Value>,
     /// Warnings by setting: each enabled integration that isn't installed, on its `enabled` key; a `socket` a release build
@@ -1418,6 +1502,7 @@ impl Snapshot {
             placements: BTreeMap::new(),
             entries: BTreeMap::new(),
             integration_defaults: integration_defaults(integrations),
+            sorted: BTreeMap::new(),
             started: BTreeMap::new(),
             warnings: integration_warnings(integrations),
             keyboard_shortcuts: Vec::new(),
@@ -1445,15 +1530,6 @@ impl Snapshot {
     /// values and says why; the others update.
     pub fn reload(&mut self, paths: &Paths) {
         let GlobalConfig { host, client, project } = crate::config::global(paths);
-        // A named selection gets its titles from the winning profile, not the file selecting it.
-        let title_profile =
-            project
-                .as_ref()
-                .ok()
-                .and_then(|p| match p.sessions.as_ref().ok()?.defaults.models.as_ref()? {
-                    crate::config::tables::sessions::Selection::Named(name) => Some(name.clone()),
-                    crate::config::tables::sessions::Selection::Inline(_) => None,
-                });
         let defaults = DaemonConfig::defaults(paths.clone());
         // A release build ignores the host file's `socket`: the row keeps the file's value and says so.
         let socket_note = host
@@ -1501,16 +1577,15 @@ impl Snapshot {
                             }
                         };
                         let current = lookup(&value, entry.key).cloned().unwrap_or(unset);
-                        let origin = match entry.key {
-                            TITLES if current.is_null() => None,
-                            TITLES => match &title_profile {
-                                Some(name) => placements.placement(&["models", "profiles", name]),
-                                None => placements.of("sessions.defaults.models"),
-                            },
-                            key => placements.of(key),
-                        };
+                        let origin = placements.of(entry.key);
                         if let Some(shape) = entry.value_type.shape() {
                             self.entries.insert(id, entries::read(paths, entry, shape, &current));
+                        }
+                        if let ValueType::TextList {
+                            merge: Merge::Whole(ListOrder::ByName),
+                        } = entry.value_type
+                        {
+                            self.sorted.insert(id, by_name(&current, &paths.home));
                         }
                         self.values.insert(id, current);
                         self.placements.insert(id, origin);
@@ -1588,11 +1663,29 @@ impl Snapshot {
                     title: entry.title,
                     description: entry.description,
                     warning: self.warnings.get(&id).cloned(),
+                    sorted: self.sorted.get(&id).cloned(),
                     value,
                 }
             })
             .collect()
     }
+}
+
+/// The places of `folders` (a list of paths) by folder name, as the project picker orders them.
+fn by_name(folders: &Value, home: &std::path::Path) -> Vec<usize> {
+    let mut places: Vec<_> = folders
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(place, folder)| {
+            let path = crate::config::expand_home(folder.as_str().unwrap_or_default(), home);
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            (super::workspaces::by_name(&path), place)
+        })
+        .collect();
+    places.sort();
+    places.into_iter().map(|(_, place)| place).collect()
 }
 
 /// What the apps need to draw and to choose a theme.
@@ -1720,7 +1813,14 @@ fn file_value<T: Serialize>(file: &T) -> Value {
 fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Result<Value, String> {
     let project = project.map_err(|e| e.to_string())?;
     let defaults = crate::daemon::SessionDefaults::resolve(&project).map_err(|e| e.to_string())?;
-    let titles = defaults.choice.titles;
+    let sessions = project.sessions.map_err(|e| e.to_string())?;
+    let mut sessions_value = file_value(&sessions);
+    if let (Some(selection), Some(value)) = (
+        &sessions.defaults.models,
+        sessions_value.pointer_mut("/defaults/models"),
+    ) {
+        *value = models::shown(selection, defaults.choice);
+    }
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
     let chats = project.chats.map_err(|e| e.to_string())?;
@@ -1758,7 +1858,8 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
         "sandbox": sandbox_value,
         "workers": file_value(&workers),
         "chats": file_value(&chats),
-        "sessions": {"defaults": {"models": {"titles": titles}, "gates": defaults.gates}},
+        "sessions": sessions_value,
+        "models": {"profiles": defaults.profiles},
     }))
 }
 
@@ -1787,6 +1888,12 @@ pub enum SetError {
     PerEntry { key: String },
     #[error("{key} is set whole: it has no entries")]
     Whole { key: String },
+    #[error(transparent)]
+    Models(#[from] crate::config::tables::models::UnwritableChoice),
+    #[error("no profile is named {name:?}")]
+    UnknownProfile { name: String },
+    #[error("Defaults uses {name:?}: choose other models there first")]
+    ProfileInUse { name: String },
     #[error("{0}")]
     Customization(#[from] CustomizationError),
     #[error(transparent)]
@@ -1916,9 +2023,10 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
             "one of the listed choices",
         ),
         // Changed one entry at a time (`entries::check`); `validate` refuses a whole value first.
-        ValueType::ChoiceList { .. } | ValueType::Map { .. } => {
+        ValueType::ChoiceList { .. } | ValueType::Map { .. } | ValueType::ModelProfiles => {
             return Err(SetError::PerEntry { key: entry.key.into() });
         }
+        ValueType::Models => return models::written(value),
         // A customization isn't a catalog entry: `customization::validate` checks its value.
         ValueType::Token { .. } => return Err(SetError::Whole { key: entry.key.into() }),
         ValueType::TextPairs { .. } => (
@@ -1958,6 +2066,9 @@ pub fn write(paths: &Paths, change: &Change) -> Result<(), SetError> {
     let key = catalog_key(&change.key);
     match change.target {
         Target::File(placement) => {
+            if let (models::MODELS, Some(value)) = (change.key.as_str(), &change.value) {
+                models::check_models(paths, value)?;
+            }
             let edit = KeyChange {
                 key,
                 value: change.value.clone(),
@@ -2176,7 +2287,7 @@ mod tests {
             .value
             .clone();
             let expected = match merge {
-                Merge::Whole => json!([item("local")]),
+                Merge::Whole(ListOrder::AsListed | ListOrder::ByName) => json!([item("local")]),
                 Merge::PerEntry => json!([item("shared"), item("local")]),
             };
             assert_eq!(shown, expected, "{}", entry.key);
@@ -2202,6 +2313,13 @@ mod tests {
                     json!([{ "name": widgets[0].choice.name, "extended": true }, widgets[1].choice.name])
                 }
                 ValueType::Token { .. } => panic!("{}: a customization isn't a catalog entry", entry.key),
+                // The apps' form, read back as it was sent.
+                ValueType::Models => {
+                    json!({ "kind": "own", "choice": { "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } } })
+                }
+                ValueType::ModelProfiles => {
+                    json!({ "work": { "model": "p/a", "reviewer": { "kind": "fixed", "model": "p/b", "thinking": "low" } } })
+                }
                 // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
                 Bool => {
                     let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
@@ -2283,7 +2401,7 @@ mod tests {
                 continue;
             }
             // `check_type` is what `validate` uses; calling it directly covers the non-editable `socket` too.
-            check_type(entry, &sample).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
+            let written = check_type(entry, &sample).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
             let target = match entry.scope {
                 Scope::Host | Scope::Project => Target::File(Placement::Current),
                 Scope::Client => Target::Section {
@@ -2294,7 +2412,7 @@ mod tests {
             let change = Change {
                 scope: entry.scope,
                 key: entry.key.into(),
-                value: Some(sample.clone()),
+                value: Some(written),
                 target,
             };
             write(&paths, &change).unwrap_or_else(|e| panic!("{}: {e}", entry.key));
@@ -2949,38 +3067,144 @@ mod tests {
         );
     }
 
+    /// Folders are shown by name, whatever the file's order, which the value keeps; a list whose order means something
+    /// says nothing about it.
     #[test]
-    fn titles_display_the_resolved_selection_and_cannot_move_independently() {
+    fn folder_lists_are_shown_by_name() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
-        let key = TITLES;
-        let inline = "[sessions.defaults.models]\nmain='a/b'\ntitles='a/title'";
-        let named = "[sessions.defaults]\nmodels='work'";
-        let profile = "[models.profiles.work]\nmain='a/b'\ntitles='a/title'";
-        let shared = format!("{named}\n{profile}");
-        for (global, local, origin, title) in [
-            (inline, "", Some(Sharing::Shared), json!("a/title")),
-            (&shared, "", Some(Sharing::Shared), json!("a/title")),
-            (profile, named, Some(Sharing::Shared), json!("a/title")),
-            (named, profile, Some(Sharing::Local), json!("a/title")),
-            (&shared, inline, Some(Sharing::Local), json!("a/title")),
-            (inline, &shared, Some(Sharing::Local), json!("a/title")),
-            (inline, "[sessions.defaults.models]\nmain='x/y'", None, Value::Null),
-            (&shared, "[models.profiles.work]\nmain='x/y'", None, Value::Null),
-        ] {
-            std::fs::write(paths.global.join("config.toml"), global).unwrap();
-            std::fs::write(paths.global.join("config.local.toml"), local).unwrap();
+        std::fs::write(
+            paths.global.join("config.host.toml"),
+            "favorites = [\"~/b/web\", \"~/Zoo\", \"/a/web\", \"~/z/api\"]\n[pi]\nargs = [\"-z\", \"-a\"]\n",
+        )
+        .unwrap();
+        let list = Snapshot::new(&paths, &no_tools()).info(Device::Mac);
+        let favorites = info(&list, Scope::Host, "favorites");
+        assert_eq!(favorites.value, json!(["~/b/web", "~/Zoo", "/a/web", "~/z/api"]));
+        let mut webs = [(dir.path().join("b/web"), 0), ("/a/web".into(), 2)];
+        webs.sort();
+        assert_eq!(favorites.sorted, Some(vec![3, webs[0].1, webs[1].1, 1]));
+        assert_eq!(info(&list, Scope::Host, "roots").sorted, Some(vec![]));
+        assert_eq!(info(&list, Scope::Host, "pi.args").sorted, None);
+        assert_eq!(info(&list, Scope::Project, "workers.skip").sorted, None);
+    }
+
+    /// The defaults' models are a profile by its name, with the choice the nearest file gives it, or models of their own;
+    /// what's shown can be sent back to move it to the other file.
+    #[test]
+    fn default_models_are_a_profile_or_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let shared = paths.global.join("config.toml");
+        let local = paths.global.join("config.local.toml");
+        let shown = || {
             let snapshot = Snapshot::new(&paths, &no_tools());
-            let list = snapshot.info(Device::Mac);
-            let shown = info(&list, Scope::Project, key);
-            assert_eq!(shown.value, title);
-            assert_eq!(placement(shown), origin);
-            assert!(!shown.editable);
-            for local in [None, Some(true), Some(false)] {
-                assert!(validate(Scope::Project, key, &json!("a/new"), file(local)).is_err());
+            assert_eq!(snapshot.error, None);
+            info(&snapshot.info(Device::Mac), Scope::Project, models::MODELS).clone()
+        };
+        let set = |value: Value, to: Option<bool>| {
+            let change = validate(Scope::Project, models::MODELS, &value, file(to)).map_err(|e| e.to_string())?;
+            write(&paths, &change).map_err(|e| e.to_string())
+        };
+        assert_eq!((shown().value, placement(&shown())), (Value::Null, None));
+
+        std::fs::write(&shared, "[models.profiles.work]\nmain = \"p/a\"\ntitles = \"p/t\"\n").unwrap();
+        std::fs::write(&local, "[models.profiles.work]\nmain = \"p/b:high\"\n").unwrap();
+        set(json!({ "kind": "profile", "name": "work" }), None).unwrap();
+        assert!(
+            std::fs::read_to_string(&shared)
+                .unwrap()
+                .contains("[sessions.defaults]\nmodels = \"work\"\n")
+        );
+        let named = shown();
+        assert_eq!(placement(&named), Some(Sharing::Shared));
+        assert_eq!(
+            named.value,
+            json!({ "kind": "profile", "name": "work", "choice": {
+                "model": "p/b", "thinking": "high", "reviewer": { "kind": "follow" }
+            } })
+        );
+        set(named.value.clone(), Some(true)).unwrap();
+        assert_eq!(shown().value, named.value);
+        assert_eq!(placement(&shown()), Some(Sharing::Local));
+        assert!(!std::fs::read_to_string(&shared).unwrap().contains("sessions"));
+
+        let before = std::fs::read_to_string(&local).unwrap();
+        assert!(
+            set(json!({ "kind": "profile", "name": "other" }), None)
+                .unwrap_err()
+                .contains("other")
+        );
+        assert!(set(json!("work"), None).is_err());
+        assert!(set(json!({ "kind": "own", "choice": { "thinking": "high" } }), None).is_err());
+        assert_eq!(std::fs::read_to_string(&local).unwrap(), before);
+
+        // A picked model is an exact reference, shown by its name once saved.
+        let own =
+            json!({ "kind": "own", "choice": { "model": { "provider": "p", "id": "team/c" }, "titles": "haiku" } });
+        set(own, None).unwrap();
+        assert_eq!(
+            shown().value,
+            json!({ "kind": "own", "choice": {
+                "model": "p/team/c", "reviewer": { "kind": "follow" }, "titles": "haiku"
+            } })
+        );
+        set(Value::Null, None).unwrap();
+        assert_eq!(shown().value, Value::Null);
+    }
+
+    /// A profile the defaults name keeps its last definition: renaming or removing it would stop every new session.
+    #[test]
+    fn a_profile_in_use_keeps_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let shared = paths.global.join("config.toml");
+        let local = paths.global.join("config.local.toml");
+        let work = "[models.profiles.work]\nmain = \"p/a\"\n";
+        let used = format!("[sessions.defaults]\nmodels = \"work\"\n\n{work}");
+        let own = "[sessions.defaults.models]\nmain = \"p/z\"\n";
+        use entries::EntryChangeRequest::{Move, Remove, Rename};
+        let change = |sharing, change| {
+            let edit = validate_entry(EntryRequest {
+                scope: Scope::Project,
+                key: models::PROFILES.into(),
+                entry: "work".into(),
+                file: sharing,
+                change,
+            })
+            .unwrap();
+            write_entry(&paths, &edit)
+        };
+        let files = |one: &str, other: &str| {
+            std::fs::write(&shared, one).unwrap();
+            std::fs::write(&local, other).unwrap();
+        };
+        // The defaults' own file, the other one, or one the local file overrides here.
+        for (one, other) in [
+            (used.as_str(), ""),
+            (work, "[sessions.defaults]\nmodels = \"work\"\n"),
+            (&used, own),
+        ] {
+            for refused in [Remove, Rename { to: "job".into() }] {
+                files(one, other);
+                assert!(matches!(
+                    change(Sharing::Shared, refused),
+                    Err(SetError::ProfileInUse { .. })
+                ));
+                assert_eq!(std::fs::read_to_string(&shared).unwrap(), one);
             }
         }
+        // Still defined in the other file, only moved, or not named: allowed.
+        files(&used, work);
+        change(Sharing::Shared, Remove).unwrap();
+        files(&used, "");
+        change(Sharing::Shared, Move).unwrap();
+        files(&format!("{own}\n{work}"), "");
+        change(Sharing::Shared, Rename { to: "job".into() }).unwrap();
+        assert_eq!(Snapshot::new(&paths, &no_tools()).error, None);
     }
 
     /// The column width is set per device under `[layout]`; a width outside its range never reaches the file.

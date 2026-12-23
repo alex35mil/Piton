@@ -143,13 +143,13 @@
             let widget = EditorRow<EmptyView>(
                 id: "work", text: "Work", description: "The tracker item, its plan, and its pull requests",
                 name: .badge,
-                selects: [
+                trailing: .selects([
                     SettingSelect(
                         title: "Starts", selection: .constant(true),
                         options: [
                             SelectOption(value: false, title: "Default"), SelectOption(value: true, title: "Extended"),
                         ])
-                ], remove: {})
+                ]), remove: {})
             let pair = EditorRow<EmptyView>(
                 id: "0", text: "Brewing coffee", name: .pair(second: "Brewed coffee", change: { _, _ in true }),
                 remove: {})
@@ -189,6 +189,26 @@
                 ),
                 ("theme-phone", AnyView(NavigationStack { ThemeSettings(store: store) }), .compact, phone),
                 ("theme-mac", AnyView(window), .regular, mac),
+                (
+                    "sessions-phone",
+                    AnyView(
+                        NavigationStack {
+                            SettingsPage(
+                                section: .sessions, store: store,
+                                connection: .mac(role: .host, hostAddress: "", change: {}))
+                        }),
+                    .compact, phone
+                ),
+                (
+                    "sessions-mac",
+                    AnyView(
+                        NavigationStack {
+                            SettingsPage(
+                                section: .sessions, store: store,
+                                connection: .mac(role: .host, hostAddress: "", change: {}))
+                        }),
+                    .regular, CGSize(width: 645, height: 1500)
+                ),
                 ("text-mac", AnyView(area("Text")), .regular, CGSize(width: 645, height: 700)),
                 ("controls-mac", AnyView(area("Controls")), .regular, CGSize(width: 645, height: 700)),
                 (

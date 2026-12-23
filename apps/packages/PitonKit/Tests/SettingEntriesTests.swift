@@ -50,6 +50,23 @@ private let presets = SettingValueType.choiceList(choices: [
     #expect(model.add("~/b") == nil, "already in the shared file")
 }
 
+/// Profiles: a new one sets nothing, a row's models are written whole in its own file, and its name can change.
+@Test func profileRowsSetTheirModels() throws {
+    let work = ModelChoice(model: .pattern("p/a"), thinking: .high)
+    let model = try #require(
+        SettingEntries(
+            setting(
+                .modelProfiles, [SettingEntry(entry: "work", value: work.json, placement: .local)],
+                key: "models.profiles")))
+    let row = model.rows[0]
+    #expect(row.models == work)
+    #expect(
+        model.setModels(row, to: .defaults)
+            == .init(entry: "work", file: .local, change: .set(ModelChoice.defaults.json)))
+    #expect(model.rename(row, to: "job") == .init(entry: "work", file: .local, change: .rename("job")))
+    #expect(model.add("home") == .init(entry: "home", file: .shared, change: .set(ModelChoice.defaults.json)))
+}
+
 /// Presets: Add offers those in neither file; an option is written in the row's own table, and not setting any writes
 /// the plain name.
 @Test func presetRowsSetTheirOptions() throws {

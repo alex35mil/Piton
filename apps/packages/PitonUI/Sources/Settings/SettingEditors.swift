@@ -18,7 +18,8 @@ struct SettingEditor: View {
                 PairListEditor(store: store, setting: setting, placeholders: (first, second))
             case .sessionWidgets(let widgets):
                 WidgetListEditor(store: store, setting: setting, choices: widgets)
-            case .textList, .bool, .text, .integer, .integerOrWord, .duration, .choice, .choiceList, .map, .token:
+            case .textList, .bool, .text, .integer, .integerOrWord, .duration, .choice, .choiceList, .map, .models,
+                .modelProfiles, .token:
                 WholeListEditor(store: store, setting: setting)
             }
         }
@@ -63,6 +64,21 @@ private struct EntriesEditor: View {
                 add: .draft(
                     placeholder: "Item", commit: { send(entries.add($0)) }, cancel: {}),
                 scoped: true)
+        case .profiles:
+            PitonListEditor(
+                setting.title, description: setting.description,
+                rows: entries.rows.map { row in
+                    let control = SettingModelControl(
+                        store: store, source: .profile, choice: row.models,
+                        save: { send(entries.setModels(row, to: $0.choice)) })
+                    return EditorRow(
+                        id: row.id, text: row.entry, notes: notes(row), muted: row.isOverridden,
+                        name: .field(rename: { await apply(entries.rename(row, to: $0)) }),
+                        trailing: .control(AnyView(control), value: control.summary), scope: scope(row),
+                        remove: { send(entries.remove(row)) })
+                },
+                add: .draft(placeholder: "Name", commit: { send(entries.add($0)) }, cancel: {}),
+                scoped: true)
         case .choices:
             PitonListEditor(
                 setting.title, description: setting.description,
@@ -70,7 +86,7 @@ private struct EntriesEditor: View {
                     EditorRow(
                         id: row.id, text: row.entry, description: row.choice?.description, notes: notes(row),
                         muted: row.isOverridden, name: .badge,
-                        selects: selects(row),
+                        trailing: .selects(selects(row)),
                         scope: scope(row), remove: { send(entries.remove(row)) })
                 },
                 add: entries.available.isEmpty
@@ -143,40 +159,35 @@ private struct EntriesEditor: View {
     }
 }
 
-/// A list the files replace whole: its items as rows, each add, edit, or remove saving the whole list in the file that
-/// sets it. The setting keeps its one scope, on the header row.
+/// A list the files replace whole: its items as rows (`SettingList`), each add, edit, or remove saving the whole list in
+/// the file that sets it. One whose order means something (a command's arguments) is reordered by dragging. The setting
+/// keeps its one scope, on the header row.
 private struct WholeListEditor: View {
     let store: Store
     let setting: Setting
 
-    private var items: [String] {
-        guard case .array(let items) = setting.value else { return [] }
-        return items.compactMap(\.string)
-    }
-
     var body: some View {
-        let items = items
+        let list = SettingList(setting)
         PitonListEditor(
             title: setting.title, description: setting.description, notes: SettingRowNotes(setting).notes,
-            rows: items.enumerated().map { index, item in
+            rows: list.rows.map { row in
                 EditorRow<EmptyView>(
-                    id: "\(index).\(item)", text: item,
+                    id: row.id, text: row.text,
                     name: .field(rename: { new in
-                        let new = new.trimmingCharacters(in: .whitespaces)
-                        guard !new.isEmpty else { return false }
-                        var list = items
-                        list[index] = new
-                        return await write(list)
+                        guard let changed = list.replacing(row, with: new) else { return false }
+                        return await write(changed)
                     }),
-                    remove: {
-                        var list = items
-                        list.remove(at: index)
-                        save(list)
-                    })
+                    remove: { save(list.removing(row)) })
             },
-            add: .draft(placeholder: "Item", commit: { save(items + [$0]) }, cancel: {}),
+            add: .draft(placeholder: "Item", commit: { save(list.adding($0)) }, cancel: {}),
             headerScope: SettingRowScope(setting, store: store), reset: SettingReset(setting, store: store),
-            scoped: true)
+            scoped: true,
+            reorder: list.isOrdered
+                ? { ids in
+                    // The same list again: nothing to save, and the rows go back to it.
+                    guard let changed = list.ordering(ids) else { return false }
+                    return await write(changed)
+                } : nil)
     }
 
     private func save(_ list: [String]) {
@@ -267,7 +278,7 @@ private struct WidgetListEditor: View {
                 let choice = choices.first { $0.name == widget.rawValue }
                 return EditorRow<EmptyView>(
                     id: widget.rawValue, text: Self.title(widget), description: choice?.description, name: .badge,
-                    selects: choice?.extends == true ? [starts(widget, list)] : [],
+                    trailing: choice?.extends == true ? .selects([starts(widget, list)]) : .none,
                     remove: { write(list.showing(widget, false)) })
             },
             add: add(list), headerScope: SettingRowScope(setting, store: store),

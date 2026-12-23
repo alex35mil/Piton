@@ -114,6 +114,14 @@ impl TryFrom<String> for ModelPattern {
 }
 
 impl ModelSelection {
+    /// Its `provider/id` name, as the files write it.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Exact(reference) => reference.pattern(),
+            Self::Pattern(ModelPattern(name)) => name.clone(),
+        }
+    }
+
     /// Only names with several possible boundaries need discovery, then confirmation after startup.
     pub fn provider_pattern(&self) -> Option<&ModelPattern> {
         match self {
