@@ -146,6 +146,71 @@
             #expect(strip.height == ImageStripMeasure.height(style))
         }
 
+        /// An agent message card's header stays inside its card whatever the sender's name, a link or not: the name is
+        /// cut, never the badges or the time after it, which is the day alone when there's no room for both. A name with
+        /// room keeps its whole width. The narrowest card is a 375 pt phone's.
+        @Test(arguments: [375.0, 402.0, 700.0])
+        func aLongSenderNameLeavesRoomForTheBadges(screen: Double) throws {
+            let width = screen - (style.space.l + style.space.m) * 2
+            let long = "#779 Sessions section: a name much longer than any card of the conversation is wide, twice over"
+            let old: UInt64 = 1_700_000_000_000
+            for session in [SessionKey(7), nil] {
+                for state in [WaitingMessageState.waiting, .held, .sending] {
+                    let items = try header(name: long, session: session, state: state, sentAt: old, width: width)
+                    for item in items { #expect(item.frame.maxX <= width + 0.5, "\(item) past \(width)") }
+                    for (item, next) in zip(items, items.dropFirst()) {
+                        #expect(item.frame.maxX <= next.frame.minX, "\(item) over \(next)")
+                    }
+                    let name = try #require(items.dropFirst().first)
+                    #expect(name.frame.width > 20, "\(state): the name still shows, \(name.frame.width)")
+                    #expect(name.frame.width < style.width(of: style.sectionLabel(long)))
+                }
+                let short = try header(name: "#7", session: session, state: .waiting, sentAt: old, width: width)
+                #expect(short[1].frame.width == style.width(of: style.sectionLabel("#7")))
+            }
+        }
+
+        /// A one-line label cut on the Mac ends with …: the text itself says how it's cut, since a label draws an
+        /// attributed text by the text's own paragraph style, whatever the label's break mode.
+        @Test func aCutLabelsTextSaysHowItsCut() throws {
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            let text = style.line("longer than its line", font: style.caption, color: style.text)
+            for (middle, mode) in [(false, NSLineBreakMode.byTruncatingTail), (true, .byTruncatingMiddle)] {
+                let line = RowLineView()
+                let placed = RowPlacer(style: style).placeLine(
+                    [.label(text, truncates: true, middle: middle)], width: 60)
+                line.show(placed.items, tap: nil, tooltip: nil, style: style, context: context, row: line)
+                let label = try #require(line.subviews.lazy.compactMap { $0 as? NSTextField }.first)
+                let paragraph =
+                    label.attributedStringValue.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+                    as? NSParagraphStyle
+                #expect(paragraph?.lineBreakMode == mode)
+            }
+        }
+
+        /// The items of a waiting agent message's header, `width` wide.
+        private func header(
+            name: String, session: SessionKey?, state: WaitingMessageState, sentAt: UInt64, width: Double
+        ) throws -> [(item: LineItem, frame: CGRect)] {
+            let message = AgentMessage(
+                id: 1, kind: .question, from: AgentMessageSender(name: name, session: session, chat: nil), text: "hi",
+                sentAt: sentAt)
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            let node = RowBuilder(style: style, context: context)
+                .node(.tail(TailContent(waiting: [WaitingMessage(message: message, state: state)])))
+            let padding = style.space.m * 2
+            let placed = RowPlacer(style: style).place(node, row: "tail", width: CGFloat(width) + padding)
+            return try #require(
+                placed.parts.lazy.compactMap { part -> [(item: LineItem, frame: CGRect)]? in
+                    guard case .line(let id, let items, let frame, _, _) = part, id.hasSuffix(".header") else {
+                        return nil
+                    }
+                    return items.map { ($0.item, $0.frame.offsetBy(dx: -frame.minX, dy: 0)) }
+                }.first)
+        }
+
         private enum Unexpected: Error {
             case notUser
         }

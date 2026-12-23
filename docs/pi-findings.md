@@ -95,6 +95,12 @@ What Piton's messages between agents rely on (#732), probed in RPC mode with the
   and its `customType`, then the assistant's reply. The model sees `content` as its input.
 - **During a run,** the same call is held until the run would stop: it's delivered after the last tool-free turn, as
   a new turn of the same run (one `agent_end`), like a follow-up.
+- **Between turns** (`custom-steer`, pi 1.11.0, 2026-12-23): sent with `deliverAs: "steer"` from a `turn_end` handler,
+  even one that waited 300 ms, it starts right after that `turn_end`, before the next reply. After a tool-free turn too,
+  which continues the run (one `agent_end`).
+- **A run stopped during a tool** (`custom-steer`): that turn's `turn_end` still has `stopReason: "toolUse"`; only
+  `ctx.signal.aborted` tells. pi then takes a steer sent there into the stopped run, whose next reply ends at once as
+  `aborted`. So a hand-off at a boundary checks the signal.
 - **Saved:** pi's file keeps it as a `custom_message` entry with `customType`, `content`, `display`, and `details`
   unchanged, so a restart can tell which messages pi already has.
 - It never passes through `input` handlers and never expands templates or skills.

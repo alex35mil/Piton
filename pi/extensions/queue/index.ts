@@ -46,7 +46,7 @@ export default function queue(pi: ExtensionAPI): void {
     pi.registerCommand(MESSAGES_COMMAND, {
         description: "Piton: take the messages other agents sent this session (the daemon sends it)",
         handler: async (_args, ctx) => {
-            // During a run they go at its end, when the daemon offers them there.
+            // During a run they go at its boundaries, where the daemon hands them over.
             if (ctx.isIdle()) await handoff.boundary("settled", "normally", ctx)
         },
     })
@@ -69,7 +69,12 @@ export class Handoff {
     ) {}
 
     /** A message pi would have queued in `lane`: the daemon holds it. */
-    add(lane: QueueLane, text: string, images: readonly unknown[], ctx: Pick<ExtensionContext, "isIdle">): void {
+    add(
+        lane: QueueLane,
+        text: string,
+        images: readonly unknown[],
+        ctx: Pick<ExtensionContext, "isIdle" | "signal">,
+    ): void {
         const pi = this.pi
         this.adding = this.adding.then(async () => {
             try {
@@ -88,12 +93,20 @@ export class Handoff {
         })
     }
 
-    /** pi reached `boundary`: hands it the message the daemon gives for it, if any. */
-    async boundary(boundary: QueueBoundary, ended: QueueEnded, ctx: Pick<ExtensionContext, "isIdle">): Promise<void> {
+    /**
+     * pi reached `boundary`: hands it the message the daemon gives for it, if any. A run the user stopped during a tool
+     * ends that turn as any other (its message says `toolUse`), and pi would take a message into the stopped run: only
+     * the run's signal tells, so an aborted one counts as `aborted` whatever `ended` says.
+     */
+    async boundary(
+        boundary: QueueBoundary,
+        ended: QueueEnded,
+        ctx: Pick<ExtensionContext, "isIdle" | "signal">,
+    ): Promise<void> {
         await this.adding
         let handover: QueueHandover | undefined
         try {
-            handover = await this.api.next(this.session, boundary, ended)
+            handover = await this.api.next(this.session, boundary, ctx.signal?.aborted ? "aborted" : ended)
         } catch {
             return
         }

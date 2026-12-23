@@ -14,10 +14,12 @@ queues as it always does.
   as they would have. pi awaits these handlers before it reads its own queue, so the message goes at that boundary.
 - **What the daemon hands over** (`cli/src/session/queue.rs`): the steers waiting at a boundary merged into one message,
   or one follow-up when the run would stop; nothing after an abort (the queue waits for the user), and nothing after an
-  error pi may retry or a cut-off reply until the run settles.
-- **Other agents' messages** (`messages` extension): when the user's queue has nothing for a boundary where the run
-  would stop or settled, the daemon may hand a batch of them instead. It goes to pi as one custom message
-  (`sendMessage` of type `piton-message`, with `triggerTurn`), never a user message, so nothing in it expands or runs.
+  error pi may retry or a cut-off reply until the run settles. A run the user stopped during a tool ends that turn as
+  any other, so an aborted `ctx.signal` is reported as an abort whatever the turn's message says.
+- **Other agents' messages** (`messages` extension): when the user's queue has nothing for a boundary, the daemon may
+  hand a batch of them instead: between turns as a steer, at the run's end as a follow-up. It goes to pi as one custom
+  message (`sendMessage` of type `piton-message`, with `triggerTurn`), never a user message, so nothing in it expands or
+  runs.
 - **`/piton-messages`:** the daemon sends this command to an idle pi when messages wait for it; the command runs the
   settled boundary, which asks for them. An RPC prompt of an extension command adds no user message.
 - **When the daemon can't take a message,** pi gets it back as it would have queued it.

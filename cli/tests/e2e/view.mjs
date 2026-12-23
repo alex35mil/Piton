@@ -1924,6 +1924,18 @@ const tests = {
             await c.wait(() => users().some(([t]) => t === "kept") && c.model(key).state?.status === "idle", 20000);
             assert.equal(queue().length, 0);
 
+            // Stopped during a tool, whose turn pi ends as any other: a waiting steer is kept too, not delivered into the
+            // stopped run.
+            await c.req("session.send", { session: key, message_id: "q-tool", text: "tool" });
+            await c.wait(() => c.model(key).items.some((i) => i.type === "tool" && i.status === "running"), 20000);
+            await c.req("session.send", { session: key, message_id: "q-stopped", text: "stopped steer", mode: "steer" });
+            await c.wait(() => queue().length === 1);
+            await c.req("session.abort", { session: key });
+            await c.wait(() => c.model(key).state?.status === "idle", 20000);
+            assert.deepEqual(queue().map((m) => [m.text, m.state]), [["stopped steer", "paused"]]);
+            assert.ok(!users().some(([t]) => t === "stopped steer"), "not delivered");
+            await c.req("queue.remove", { session: key, message: id("stopped steer") });
+
             // A new message after an abort resumes what the abort kept: it goes when the new run would stop.
             await c.req("session.send", { session: key, message_id: "q-slow2", text: "slow 400" });
             await c.wait(() => c.model(key).items.filter((i) => i.type === "assistant" && i.streaming).length > 0, 20000);

@@ -71,7 +71,7 @@
             var elapsed: [(UILabel, Int64, PlatformFont, PlatformColor)] = []
             for (item, frame) in items {
                 switch item {
-                case .label(let text, let truncates, let lines, let middle):
+                case .label(let text, _, let truncates, let lines, let middle):
                     // Wrapping lines as tall as the layout measured them (`RowStyle.height(of:)`).
                     let shown = label(lines > 1 ? RowStyle.labelLines(text) : text, lines: lines)
                     shown.lineBreakMode = truncates ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byClipping

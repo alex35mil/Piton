@@ -422,6 +422,28 @@ const scenarios = {
         await pi.close();
     },
 
+    // A custom message an extension sends as a steer at `turn_end` (#847): where it lands after a tool's turn and after a
+    // tool-free one, and what tells the handler that the user stopped the run during the tool.
+    async "custom-steer"() {
+        for (const [name, prompt, abort] of [["tool", "tool", false], ["tool-free", "hello", false], ["abort during a tool", "tool", true]]) {
+            const pi = startPi(scratch(), [], { PITON_FAUX_CUSTOM_STEER: "1" });
+            await pi.call({ type: "get_state" });
+            pi.send({ type: "prompt", message: prompt });
+            if (abort) {
+                await pi.wait((r) => r.type === "tool_execution_start");
+                pi.send({ type: "abort" });
+            }
+            await pi.wait((r) => r.type === "agent_settled");
+            const order = pi.records.flatMap((r) => {
+                if (r.type === "extension_ui_request" && r.message?.startsWith?.("turn_end")) return [r.message];
+                if (r.type === "message_end") return [[r.message.role, r.message.stopReason].filter(Boolean).join("/")];
+                return ["agent_start", "turn_start", "agent_end", "agent_settled"].includes(r.type) ? [r.type] : [];
+            });
+            log(`--- ${name}:\n${order.join("\n")}`);
+            await pi.close();
+        }
+    },
+
     // pi killed mid-run (SIGKILL): what the session file holds, and what a resume sees.
     async "killed"() {
         const s = scratch();

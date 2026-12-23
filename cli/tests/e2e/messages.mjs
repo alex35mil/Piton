@@ -1,6 +1,6 @@
 // End-to-end tests of messages between agents (`cli/src/daemon/messages.rs`) against real pi with the faux model and the
 // pi package's queue extension, pi in host mode: addressing a session's parent, waking a stopped recipient, batching
-// what arrives during a run, a question and its reply, the loop limit, and the daemon's own notices.
+// what arrives during a run at its next turn's end, a stop during a tool, a question and its reply, the loop limit, and the daemon's own notices.
 //
 // Usage (in cli/): cargo build && node tests/e2e/messages.mjs [test-name...], or `mise run cli:test:host`. An Epic's
 // chat runs in a worker, made with Git in the sandbox a launch there gets, and sandboxes don't nest: in a sandbox
@@ -199,6 +199,26 @@ async function recordEpic(ctx, rec, task) {
     assert.equal(started.type, "relations", JSON.stringify(started));
 }
 
+/// Epic #10's chat, live and idle, watched by `c`, and the channel of its Task #11's pi.
+async function epicChat(ctx, c) {
+    const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
+    const pi = await channelOf(c, task.key);
+    await recordEpic(ctx, pi, pi);
+    const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+    const chat = (await c.req("chat.open", { scope })).chat;
+    await c.req("chat.send", { chat, message_id: "a", text: "env" });
+    const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
+    const chatKey = running.session.key;
+    await c.req("session.watch", { session: chatKey });
+    return { pi, scope, chat, chatKey };
+}
+
+/// Has `chat`'s agent run a tool that takes 2 s, and waits until it runs.
+async function runTool(c, chat, chatKey, id) {
+    await c.req("chat.send", { chat, message_id: id, text: "tool" });
+    await until(() => items(c, chatKey), (all) => all.some((i) => i.type === "tool" && i.status === "running"), "the tool didn't start");
+}
+
 const tests = {
     async "a Task messages its Epic's chat: the chat is made, woken, and its agent sees who sent it"(ctx) {
         const c = viewClient(ctx);
@@ -324,20 +344,11 @@ const tests = {
         c.close();
     },
 
-    async "messages that arrive during a run go together at its end, after the user's follow-up"(ctx) {
+    async "messages that arrive during a tool go together once it finishes, before the user's follow-up"(ctx) {
         const c = viewClient(ctx);
-        const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
-        const pi = await channelOf(c, task.key);
-        await recordEpic(ctx, pi, pi);
-        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
-        const chat = (await c.req("chat.open", { scope })).chat;
-        await c.req("chat.send", { chat, message_id: "a", text: "env" });
-        const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
-        const chatKey = running.session.key;
-        await c.req("session.watch", { session: chatKey });
-        // A long run in the chat; while it works, two messages and the user's follow-up arrive.
-        await c.req("chat.send", { chat, message_id: "long", text: "slow 400" });
-        await until(() => c.req("chat.open", { scope }), (o) => o.session?.status === "working", "the run didn't start");
+        const { pi, scope, chat, chatKey } = await epicChat(ctx, c);
+        // A tool runs in the chat; meanwhile two messages and the user's follow-up arrive.
+        await runTool(c, chat, chatKey, "busy");
         const one = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "one" });
         const two = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "two" });
         assert.equal(one.type, "message_sent");
@@ -348,10 +359,47 @@ const tests = {
         const batches = await until(() => agentMessages(c, chatKey), (found) => found.length > 0, "nothing delivered", 60000);
         assert.equal(batches.length, 1, "one batch");
         assert.deepEqual(batches[0].messages.map((m) => m.text), ["one", "two"]);
-        // The user's follow-up went first: it comes before the batch in the conversation.
-        const all = items(c, chatKey);
-        const user = all.findLast((i) => i.type === "user" && JSON.stringify(i.content).includes("the user's"));
-        assert.ok(user && user.id < batches[0].id, "the user's follow-up first");
+        // Right after the tool, in the same run; the user's follow-up is for the run's end, so it goes after.
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.status === "idle", "the run didn't end", 60000);
+        const after = items(c, chatKey);
+        const tool = after.findLast((i) => i.type === "tool");
+        assert.deepEqual(
+            after.filter((i) => i.id > tool.id).map((i) => i.type),
+            ["agent_message", "assistant", "user", "assistant", "run"],
+        );
+        c.close();
+    },
+
+    async "a notice alone waits for the run's end, after the user's follow-up"(ctx) {
+        const c = viewClient(ctx);
+        const { pi, scope, chat, chatKey } = await epicChat(ctx, c);
+        await runTool(c, chat, chatKey, "busy");
+        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
+        await c.req("chat.send", { chat, message_id: "user", text: "the user's", mode: "follow_up" });
+        const [notice] = await until(() => agentMessages(c, chatKey), (found) => found.length > 0, "nothing delivered", 60000);
+        assert.deepEqual(notice.messages.map((m) => [m.kind, m.text]), [["notice", "Done."]]);
+        await until(() => c.req("chat.open", { scope }), (o) => o.session?.status === "idle", "the run didn't end", 60000);
+        const after = items(c, chatKey);
+        const tool = after.findLast((i) => i.type === "tool");
+        const types = after.filter((i) => i.id > tool.id && i.type !== "run").map((i) => i.type);
+        assert.deepEqual(types, ["assistant", "user", "assistant", "agent_message", "assistant"]);
+        c.close();
+    },
+
+    async "a message that waits when the user stops the agent during a tool isn't delivered until the user writes"(ctx) {
+        const c = viewClient(ctx);
+        const { pi, scope, chat, chatKey } = await epicChat(ctx, c);
+        await runTool(c, chat, chatKey, "busy");
+        const sent = await agentRequest(pi.relay, pi.token, { type: "message_send", kind: "send", to: { kind: "parent" }, text: "late" });
+        assert.equal(sent.type, "message_sent", JSON.stringify(sent));
+        await c.req("session.abort", { session: chatKey });
+        await until(() => items(c, chatKey).at(-1), (i) => i?.type === "run" && i.outcome === "aborted", "the run wasn't stopped");
+        await sleep(1000);
+        assert.equal(agentMessages(c, chatKey).length, 0, "nothing after a stop");
+        assert.equal((await c.req("chat.open", { scope })).session.messages_waiting, 1, "kept");
+        await c.req("chat.send", { chat, message_id: "on", text: "go on" });
+        const batches = await until(() => agentMessages(c, chatKey), (found) => found.length > 0, "the message was lost", 60000);
+        assert.deepEqual(batches.flatMap((i) => i.messages.map((m) => m.text)), ["late"]);
         c.close();
     },
 

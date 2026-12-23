@@ -1079,14 +1079,18 @@ threads are no one's parent.
   (`get_entries` at launch) are marked delivered, so none goes twice. At start, every recipient with waiting messages
   is offered them.
 - **Delivery and wake:** what waits goes as one batch, Piton's custom message `piton-message` (`sendMessage` with
-  `triggerTurn`; never a user message, so no skill or template expands from it), when the run would stop or settled,
-  after the user's own follow-ups, never between turns, after an abort, or before pi's recovery from an error
-  (`MessageQueue::agent_messages_go`). The queue extension's `next` answers a sum type: the user's message or the batch.
+  `triggerTurn`; never a user message, so no skill or template expands from it). A working agent takes it between
+  turns, once its tool calls finish (`deliverAs: "steer"`), as it takes the user's steers: after those, and never past
+  one open for editing; the user's follow-ups are for the run's end and don't hold it back. When the run would stop or
+  settled, it goes after the follow-ups too (`followUp`). Never after an abort or before pi's recovery from an error
+  (`MessageQueue::agent_messages_go`, which names the `messages::Moment`). The daemon's notices alone don't interrupt a
+  run: they wait for its end, but go along when an agent's message goes between turns, so nothing overtakes
+  (`Batch::at`). The queue extension's `next` answers a sum type: the user's message or the batch.
   An idle pi is woken by the session task sending `prompt` with `/piton-messages`, the queue extension's command, which
   runs its settled boundary (an extension command over RPC adds no user message, `docs/pi-findings.md`). A stopped
   recipient is resumed first (a chat through its session); a chat with no session yet keeps them until it first runs.
   Every message that isn't held wakes its recipient (`Message::wakes`), the daemon's notices too: only events a manager
-  acts on are sent. A working recipient takes them at its run's end, in one batch with anything else waiting.
+  acts on are sent.
   The session task marks a batch delivered at its custom message's `message_end`.
 - **What the agent reads:** each message framed as `<piton-message id kind from session|chat>…</piton-message>`, a
   question ending with how to answer it; `details` carries `{messages: [{id, kind, to?, from: {name, session?, chat?},
@@ -1113,8 +1117,10 @@ threads are no one's parent.
   lists them, read-only, each as it will show once delivered (`messages: [{id, kind, to?, from, text, sent_at, state}]`).
 - **In the apps** (`RowBuilder.agentMessages`, `Session/ConversationList/HistoryRows.swift`): an `agent_message` item shows each message as a card with its
   sender, which opens the sending session or chat (a notice's: the child's), what it is (message, question, answer,
-  notice, with a bell for a notice), and when it was sent. Waiting ones are the same cards after the queue, where the
-  batch lands, marked "arriving" (or "waits for you" while held); the delivered item replaces them in place.
+  notice, with a bell for a notice), and when it was sent. A long sender name is cut so the rest stays inside the card,
+  and on a card too narrow for everything an older message shows its day without the time. Waiting ones are the same
+  cards after the queue, marked "waiting" until pi is handed them, then "arriving" (or "waits for you" while held); the
+  delivered item replaces them, above any follow-up still waiting when it went between turns.
 
 ### Gates
 
@@ -1392,7 +1398,8 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   message per hand-off, so pi's own queue modes never apply and Piton never writes pi's settings.
 - **After an error pi may retry, or a cut-off reply,** nothing until the run settles: pi's retry or compaction first.
 - **After an abort,** nothing: every waiting message is kept, `paused`, until the user sends something (`queue.send`
-  or a new message), which resumes them all. Saving or cancelling an edit isn't a send. A hand-off pi never delivered
+  or a new message), which resumes them all. A run stopped during a tool ends that turn as any other (`toolUse`), so the
+  extension reads the stop from the run's signal. Saving or cancelling an edit isn't a send. A hand-off pi never delivered
   (an abort right after it) runs with pi's next run.
 - **Editing** (as pi-queue-steer does): `queue.edit` loads a message into the session's prompt box (its draft, so every
   device's box shows it), keeping what the box had. It stays in its place, and its lane is held from it on: the messages

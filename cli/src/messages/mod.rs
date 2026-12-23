@@ -472,10 +472,29 @@ pub struct From {
     pub chat: Option<ChatId>,
 }
 
+/// A moment a recipient's pi can take messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    /// A turn ended and the run goes on.
+    BetweenTurns,
+    /// The run would stop or has settled, or pi is idle.
+    RunEnd,
+}
+
 impl Batch {
-    /// The batch of `messages`, in the order they were sent.
-    pub fn of(messages: &[Message]) -> Option<Batch> {
-        if messages.is_empty() {
+    /// The batch pi takes at `moment` when `messages` wait for it, in the order they were sent: all of them, so none
+    /// overtakes another. Between turns only what an agent wrote is worth the interruption: the daemon's notices alone
+    /// wait for the run's end.
+    pub fn at(moment: Moment, messages: &[Message]) -> Option<Batch> {
+        let goes = messages.iter().any(|m| match (moment, &m.kind) {
+            (
+                Moment::BetweenTurns | Moment::RunEnd,
+                MessageKind::Message | MessageKind::Question | MessageKind::Reply { .. },
+            )
+            | (Moment::RunEnd, MessageKind::Notice { .. }) => true,
+            (Moment::BetweenTurns, MessageKind::Notice { .. }) => false,
+        });
+        if !goes {
             return None;
         }
         let shown: Vec<ShownMessage> = messages.iter().map(ShownMessage::of).collect();
@@ -786,13 +805,16 @@ mod tests {
             session: 87,
             chat: None,
         };
-        let batch = Batch::of(&[
-            message(41, MessageKind::Question, agent.clone()),
-            Message {
-                sent_at: 1_700_000_000_000,
-                ..message(42, done(), Sender::Daemon { about: 87 })
-            },
-        ])
+        let batch = Batch::at(
+            Moment::RunEnd,
+            &[
+                message(41, MessageKind::Question, agent.clone()),
+                Message {
+                    sent_at: 1_700_000_000_000,
+                    ..message(42, done(), Sender::Daemon { about: 87 })
+                },
+            ],
+        )
         .unwrap();
         assert_eq!(batch.ids, vec![41, 42]);
         assert!(batch.text.starts_with(
@@ -805,7 +827,6 @@ mod tests {
             "a notice is from the child it's about"
         );
         assert_eq!(batch.details.ids(), vec![41, 42]);
-        assert!(Batch::of(&[]).is_none());
         let json = serde_json::to_value(&batch.details).unwrap();
         assert_eq!(json["messages"][0]["kind"], "question");
         assert_eq!(json["messages"][0]["from"]["session"], 87);
@@ -822,15 +843,47 @@ mod tests {
     }
 
     #[test]
+    fn notices_wait_for_the_run_s_end_unless_an_agent_s_message_goes() {
+        let agent = Sender::Agent {
+            session: 87,
+            chat: None,
+        };
+        let notice = |id| message(id, done(), Sender::Daemon { about: 87 });
+        let ids = |moment, messages: &[Message]| Batch::at(moment, messages).map(|b| b.ids);
+        assert_eq!(ids(Moment::BetweenTurns, &[notice(1), notice(2)]), None);
+        assert_eq!(ids(Moment::RunEnd, &[notice(1), notice(2)]), Some(vec![1, 2]));
+        for kind in [
+            MessageKind::Message,
+            MessageKind::Question,
+            MessageKind::Reply { to: 7 },
+        ] {
+            assert_eq!(
+                ids(
+                    Moment::BetweenTurns,
+                    &[notice(1), message(2, kind, agent.clone()), notice(3)]
+                ),
+                Some(vec![1, 2, 3]),
+                "what waits goes together, in order"
+            );
+        }
+        for moment in [Moment::BetweenTurns, Moment::RunEnd] {
+            assert_eq!(ids(moment, &[]), None);
+        }
+    }
+
+    #[test]
     fn a_reply_names_its_question() {
-        let batch = Batch::of(&[message(
-            43,
-            MessageKind::Reply { to: 41 },
-            Sender::Agent {
-                session: 9,
-                chat: Some(2),
-            },
-        )])
+        let batch = Batch::at(
+            Moment::BetweenTurns,
+            &[message(
+                43,
+                MessageKind::Reply { to: 41 },
+                Sender::Agent {
+                    session: 9,
+                    chat: Some(2),
+                },
+            )],
+        )
         .unwrap();
         assert!(batch.text.contains("kind=\"reply\" to=\"41\""));
         assert!(batch.text.contains("chat=\"2\""));

@@ -158,6 +158,9 @@
             super.init(frame: .zero)
             isBordered = false
             bezelStyle = .regularSquare
+            // A cut name starts where a whole one does.
+            alignment = .left
+            lineBreakMode = .byTruncatingTail
             target = self
             self.action = #selector(tapped)
         }

@@ -1,11 +1,12 @@
 //! The session task's queue handlers: it takes each message pi would have queued (the queue extension's `add`), hands
-//! pi one message at each boundary (`next`): the user's, else, when the run would stop or settled, the batch of other
-//! agents' messages waiting for it (`crate::messages`); applies clients' changes to queued messages, and keeps attached
+//! pi one message at each boundary (`next`): the user's, else the batch of other agents' messages that goes there
+//! (`crate::messages`); applies clients' changes to queued messages, and keeps attached
 //! clients' view of the queue (pi's `queue_update` records) the daemon's. The queue itself is `session/queue.rs`.
 
 use super::*;
 use crate::{
     agent::queue::{Handover as WireHandover, QueueOp, QueueResponse},
+    messages::Moment,
     session::{
         MessagesHook,
         queue::{Boundary, BoxContent, Ended, Handover, Lane, QueueError, QueuedImage, Sent},
@@ -46,13 +47,19 @@ impl SessionTask {
 
     /// The batch of other agents' messages to hand pi at `boundary`, when they go there and some wait.
     fn agent_messages(&mut self, boundary: Boundary, ended: Ended) -> Option<WireHandover> {
-        if !self.view.queue_mut().agent_messages_go(boundary, ended) || self.restarting() {
+        let moment = self.view.queue_mut().agent_messages_go(boundary, ended)?;
+        if self.restarting() {
             return None;
         }
         let key = lock(&self.shared).key;
-        let batch = (self.hooks.messages)(key, MessagesHook::Take)?;
+        let batch = (self.hooks.messages)(key, MessagesHook::Take { moment })?;
+        // The lane pi reads at that moment.
+        let lane = match moment {
+            Moment::BetweenTurns => Lane::Steer,
+            Moment::RunEnd => Lane::FollowUp,
+        };
         Some(WireHandover::Messages {
-            deliver_as: Lane::FollowUp.pi_name(),
+            deliver_as: lane.pi_name(),
             custom_type: crate::messages::CUSTOM_TYPE,
             text: batch.text,
             details: batch.details,
@@ -77,6 +84,7 @@ impl SessionTask {
                 .view
                 .queue_mut()
                 .agent_messages_go(Boundary::Settled, Ended::Normally)
+                .is_some()
         {
             self.next_internal += 1;
             let id = format!("piton:m:{}", self.next_internal);

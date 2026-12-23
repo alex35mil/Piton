@@ -40,8 +40,8 @@ function harness(answers: { next?: QueueHandover; addFails?: boolean } = {}) {
     return { handoff, calls, sent, custom, releaseAdd }
 }
 
-const working = { isIdle: () => false }
-const idle = { isIdle: () => true }
+const working = { isIdle: () => false, signal: new AbortController().signal }
+const idle = { isIdle: () => true, signal: undefined }
 
 describe("queue extension", () => {
     it("registers nothing outside a Piton session", () => {
@@ -82,6 +82,18 @@ describe("queue extension", () => {
         ])
     })
 
+    it("reports a turn as aborted when the user stopped the run during its tool", async () => {
+        const h = harness()
+        const run = new AbortController()
+        h.handoff.add("steer", "s", [], working)
+        // The turn's own message says `toolUse`; the stop may come while the boundary waits for an add.
+        const boundary = h.handoff.boundary("turn_end", "normally", { isIdle: () => false, signal: run.signal })
+        run.abort()
+        h.releaseAdd()
+        await boundary
+        assert.deepEqual(h.calls, ["add steer s", "next turn_end aborted"])
+    })
+
     it("starts a run with it once pi settled", async () => {
         const h = harness({ next: { kind: "user", deliver_as: "followUp", text: "later", images: [] } })
         h.releaseAdd()
@@ -109,18 +121,29 @@ describe("queue extension", () => {
         const details = {
             messages: [{ id: 4, kind: "question" as const, from: { name: "#12", session: 9 }, text: "/skill:x" }],
         }
-        const h = harness({
-            next: { kind: "messages", deliver_as: "followUp", custom_type: "piton-message", text: "framed", details },
-        })
-        h.releaseAdd()
-        await h.handoff.boundary("agent_end", "normally", working)
-        assert.deepEqual(h.sent, [], "no user message")
-        assert.deepEqual(h.custom, [
-            {
-                content: { customType: "piton-message", content: "framed", display: true, details },
-                options: { deliverAs: "followUp", triggerTurn: true },
-            },
-        ])
+        for (const [boundary, deliverAs] of [
+            ["turn_end", "steer"],
+            ["agent_end", "followUp"],
+        ] as const) {
+            const h = harness({
+                next: {
+                    kind: "messages",
+                    deliver_as: deliverAs,
+                    custom_type: "piton-message",
+                    text: "framed",
+                    details,
+                },
+            })
+            h.releaseAdd()
+            await h.handoff.boundary(boundary, "normally", working)
+            assert.deepEqual(h.sent, [], "no user message")
+            assert.deepEqual(h.custom, [
+                {
+                    content: { customType: "piton-message", content: "framed", display: true, details },
+                    options: { deliverAs, triggerTurn: true },
+                },
+            ])
+        }
     })
 
     it("registers the command that has an idle pi take its messages", async () => {
@@ -135,7 +158,7 @@ describe("queue extension", () => {
                     void commands.set(name, options),
             } as unknown as ExtensionAPI)
             assert.ok(commands.has(MESSAGES_COMMAND))
-            // While pi works it does nothing: the messages go at the run's end. (It would reach the daemon otherwise.)
+            // While pi works it does nothing: the messages go at its boundaries. (It would reach the daemon otherwise.)
             await commands.get(MESSAGES_COMMAND)?.handler("", working)
         } finally {
             if (saved.socket !== undefined) process.env.PITON_AGENT_SOCKET = saved.socket

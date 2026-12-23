@@ -152,6 +152,7 @@
         init() {
             super.init(frame: .zero)
             contentHorizontalAlignment = .leading
+            titleLabel?.lineBreakMode = .byTruncatingTail
             addTarget(self, action: #selector(tapped), for: .touchUpInside)
         }
 

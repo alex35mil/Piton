@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::view::ImageId;
+use crate::messages::Moment;
 
 /// How a message is delivered: a steer at the next turn boundary, a follow-up when the run would stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -452,23 +453,28 @@ impl MessageQueue {
         }
     }
 
-    /// Whether messages from other agents go at `boundary`, after a turn or run that `ended` so, when the user's own
-    /// queue had nothing to hand over there: when the run would stop or has settled, after the user's follow-ups and
-    /// never with a user's message still waiting or with pi, and never after an abort (the user stopped the agent: the
-    /// next thing it hears is the user's) or before pi's own recovery from an error.
-    pub fn agent_messages_go(&self, boundary: Boundary, ended: Ended) -> bool {
-        match (boundary, ended) {
-            (Boundary::TurnEnd, _) | (_, Ended::Aborted) => false,
-            (Boundary::AgentEnd, Ended::Error | Ended::Length) => false,
+    /// The moment `boundary` is for messages from other agents, after a turn or run that `ended` so, when the user's own
+    /// queue had nothing to hand over there; none when they don't go. Between turns they go once no steer waits, is
+    /// open in the prompt box, or is with pi: the user's follow-ups are for the run's end and hold nothing back before
+    /// it. When the run would stop or has settled, they go after the follow-ups too. Never after an abort (the user
+    /// stopped the agent: the next thing it hears is the user's) or before pi's own recovery from an error.
+    pub fn agent_messages_go(&self, boundary: Boundary, ended: Ended) -> Option<Moment> {
+        let moment = match (boundary, ended) {
+            (_, Ended::Aborted) => return None,
+            (Boundary::TurnEnd | Boundary::AgentEnd, Ended::Error | Ended::Length) => return None,
+            (Boundary::TurnEnd, Ended::Normally) => Moment::BetweenTurns,
             (Boundary::AgentEnd, Ended::Normally)
-            | (Boundary::Settled, Ended::Normally | Ended::Error | Ended::Length) => {
-                // Paused messages wait for the user, who resumes them by sending: they hold nothing else back.
-                self.messages.iter().all(|m| match m.held {
-                    Held::Paused => true,
-                    Held::Waiting | Held::Editing { .. } | Held::Handed => false,
-                })
-            }
-        }
+            | (Boundary::Settled, Ended::Normally | Ended::Error | Ended::Length) => Moment::RunEnd,
+        };
+        let free = self.messages.iter().all(|m| match (&m.held, m.lane, moment) {
+            // Paused messages wait for the user, who resumes them by sending: they hold nothing else back.
+            (Held::Paused, Lane::Steer | Lane::FollowUp, Moment::BetweenTurns | Moment::RunEnd) => true,
+            (Held::Waiting | Held::Editing { .. }, Lane::FollowUp, Moment::BetweenTurns) => true,
+            (Held::Waiting | Held::Editing { .. }, Lane::Steer, Moment::BetweenTurns)
+            | (Held::Waiting | Held::Editing { .. }, Lane::Steer | Lane::FollowUp, Moment::RunEnd)
+            | (Held::Handed, Lane::Steer | Lane::FollowUp, Moment::BetweenTurns | Moment::RunEnd) => false,
+        });
+        free.then_some(moment)
     }
 
     /// Whether a message of `lane` is open in the prompt box: it and what's after it in its lane are held.
@@ -813,39 +819,71 @@ mod tests {
         assert_eq!(text(q.next(Boundary::Settled, Ended::Error)).as_deref(), Some("s"));
     }
 
-    /// Agent messages go when the run would stop or settled, after the user's own, never after an abort or before pi's
-    /// recovery.
+    /// Agent messages go at every boundary the user's queue leaves free, never after an abort or before pi's recovery.
     #[test]
-    fn agent_messages_go_after_the_user_s_queue() {
+    fn agent_messages_go_at_each_boundary_unless_stopped_or_recovering() {
         let empty = MessageQueue::default();
-        assert!(
-            !empty.agent_messages_go(Boundary::TurnEnd, Ended::Normally),
-            "not between turns"
-        );
-        assert!(empty.agent_messages_go(Boundary::AgentEnd, Ended::Normally));
-        assert!(empty.agent_messages_go(Boundary::Settled, Ended::Normally));
-        assert!(
-            !empty.agent_messages_go(Boundary::AgentEnd, Ended::Error),
-            "pi may retry"
-        );
-        assert!(empty.agent_messages_go(Boundary::Settled, Ended::Error));
-        assert!(
-            !empty.agent_messages_go(Boundary::Settled, Ended::Aborted),
-            "the user stopped it"
-        );
+        for (boundary, ended, moment) in [
+            (Boundary::TurnEnd, Ended::Normally, Some(Moment::BetweenTurns)),
+            (Boundary::AgentEnd, Ended::Normally, Some(Moment::RunEnd)),
+            (Boundary::Settled, Ended::Normally, Some(Moment::RunEnd)),
+            // pi may retry or compact until the run settles.
+            (Boundary::TurnEnd, Ended::Error, None),
+            (Boundary::TurnEnd, Ended::Length, None),
+            (Boundary::AgentEnd, Ended::Error, None),
+            (Boundary::AgentEnd, Ended::Length, None),
+            (Boundary::Settled, Ended::Error, Some(Moment::RunEnd)),
+            (Boundary::Settled, Ended::Length, Some(Moment::RunEnd)),
+            // The user stopped it.
+            (Boundary::TurnEnd, Ended::Aborted, None),
+            (Boundary::AgentEnd, Ended::Aborted, None),
+            (Boundary::Settled, Ended::Aborted, None),
+        ] {
+            assert_eq!(
+                empty.agent_messages_go(boundary, ended),
+                moment,
+                "{boundary:?} {ended:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_user_s_steers_go_before_agent_messages_between_turns_and_follow_ups_only_at_the_run_s_end() {
+        let between = |q: &MessageQueue| q.agent_messages_go(Boundary::TurnEnd, Ended::Normally);
+        let at_end = |q: &MessageQueue| q.agent_messages_go(Boundary::AgentEnd, Ended::Normally);
+        let mut q = queue(&[(Lane::Steer, "s")]);
+        let s = q.messages()[0].id;
+        assert_eq!(between(&q), None, "a waiting steer first");
+        q.edit(s, content("")).unwrap();
+        assert_eq!(between(&q), None, "one open for editing isn't overtaken");
+        q.cancel_edit().unwrap();
+        q.next(Boundary::TurnEnd, Ended::Normally);
+        assert_eq!(between(&q), None, "with pi");
+        q.delivered("s");
+        assert_eq!(between(&q), Some(Moment::BetweenTurns));
+
         let mut q = queue(&[(Lane::FollowUp, "f")]);
-        assert!(
-            !q.agent_messages_go(Boundary::AgentEnd, Ended::Normally),
-            "the user's follow-up first"
+        let f = q.messages()[0].id;
+        assert_eq!(
+            between(&q),
+            Some(Moment::BetweenTurns),
+            "a follow-up is for the run's end"
         );
+        assert_eq!(at_end(&q), None, "where it goes first");
+        q.edit(f, content("")).unwrap();
+        assert_eq!(between(&q), Some(Moment::BetweenTurns));
+        assert_eq!(at_end(&q), None);
+        q.cancel_edit().unwrap();
         q.next(Boundary::AgentEnd, Ended::Normally);
-        assert!(!q.agent_messages_go(Boundary::AgentEnd, Ended::Normally), "with pi");
+        assert_eq!((between(&q), at_end(&q)), (None, None), "with pi");
         q.delivered("f");
-        assert!(q.agent_messages_go(Boundary::AgentEnd, Ended::Normally));
-        let mut paused = queue(&[(Lane::FollowUp, "f")]);
+        assert_eq!(at_end(&q), Some(Moment::RunEnd));
+
+        let mut paused = queue(&[(Lane::Steer, "s"), (Lane::FollowUp, "f")]);
         paused.next(Boundary::Settled, Ended::Aborted);
-        assert!(
-            paused.agent_messages_go(Boundary::Settled, Ended::Normally),
+        assert_eq!(
+            (between(&paused), at_end(&paused)),
+            (Some(Moment::BetweenTurns), Some(Moment::RunEnd)),
             "what an abort kept waits for the user, not the agents"
         );
     }

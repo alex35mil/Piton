@@ -180,22 +180,27 @@ extension RowBuilder {
                             actions?.select(session)
                         })
                 } else {
-                    line.append(.label(style.sectionLabel(message.from.name)))
+                    line.append(.label(style.sectionLabel(message.from.name), truncates: true))
                 }
                 line.append(.badge(kind, role: role))
                 switch state {
                 case .held?: line.append(.badge("waits for you", role: .warning))
-                case .waiting?, .sending?: line.append(.badge("arriving", role: .quiet))
+                case .waiting?: line.append(.badge("waiting", role: .quiet))
+                case .sending?: line.append(.badge("arriving", role: .quiet))
                 case nil: break
                 }
                 line.append(.spacer(min: style.space.s))
                 if let ms = message.sentAt.map(Int64.init) ?? fallback {
                     let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-                    let time =
-                        Calendar.current.isDateInToday(date)
-                        ? date.formatted(date: .omitted, time: .shortened)
-                        : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-                    line.append(.label(style.line(time, font: style.caption, color: style.dim)))
+                    let label = { style.line($0, font: style.caption, color: style.dim) }
+                    if Calendar.current.isDateInToday(date) {
+                        line.append(.label(label(date.formatted(date: .omitted, time: .shortened))))
+                    } else {
+                        // On a narrow card the day alone: the time would take the sender's name's room.
+                        let day = Date.FormatStyle.dateTime.month(.abbreviated).day()
+                        line.append(
+                            .label(label(date.formatted(day.hour().minute())), short: label(date.formatted(day))))
+                    }
                 }
                 return RowNode.card(
                     id, CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
