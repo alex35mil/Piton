@@ -1,9 +1,10 @@
 import Foundation
 
 // The keymap: blocks of bindings, each saying where they apply. The app's defaults are one value of the same type
-// (`Keymap.defaults`); the user's blocks come from the host's `config.client.toml` (`[[keyboard.shortcuts]]`) and layer
-// over them. One resolution (`resolve`) decides every key: the matcher, the Mac's key monitor, the iOS registrations,
-// and the menus' shortcuts all use it.
+// (`Keymap.defaults`); the user's blocks come from the host's `config.client.toml` (`[[keyboard.shortcuts]]`). A user's
+// bindings of an action are its whole list of keys where they apply: they replace its defaults there, and a narrower
+// device's replace a broader one's (`Keymap.lists`). One resolution (`resolve`) decides every key: the matcher, the
+// Mac's key monitor, the iOS registrations, and the menus' shortcuts all use it.
 
 /// The devices a block applies to, when it names them. A block without one applies everywhere.
 public enum BlockDevice: String, CaseIterable, Sendable, Hashable, Codable {
@@ -54,7 +55,8 @@ extension Optional where Wrapped == BlockDevice {
     public var devices: [ClientDevice] { ClientDevice.allCases.filter { covers($0) } }
 }
 
-/// What a sequence does for the rows it applies to: run an action, or nothing (turning off what another layer binds).
+/// What a sequence does for the rows it applies to: run an action, or nothing (`false`: the key does nothing there, and
+/// goes nowhere else).
 public enum KeyAction: Sendable, Hashable {
     case action(AppAction)
     case off
@@ -391,13 +393,44 @@ public enum KeymapIssue: Sendable, Hashable {
     }
 }
 
+/// One list of keys: an action's in one context, for one kind of row (nil: every row, or a context without kinds).
+struct KeymapSlot: Sendable, Hashable {
+    let action: AppAction
+    let context: KeymapContext
+    let kind: PickerRowKind?
+
+    /// The action's lists in `context`: one per kind of row it acts on there.
+    static func all(of action: AppAction, at context: KeymapContext) -> [KeymapSlot] {
+        let kinds = action.rowKinds.filter { context.rowKinds.contains($0) }
+        return (kinds.isEmpty ? [nil] : kinds.map { $0 }).map { KeymapSlot(action: action, context: context, kind: $0) }
+    }
+
+    /// The list a binding of `action` belongs to.
+    init(action: AppAction, context: KeymapContext, scope: RowScope) {
+        switch scope {
+        case .every: self.init(action: action, context: context, kind: nil)
+        case .kind(let kind): self.init(action: action, context: context, kind: kind)
+        }
+    }
+
+    init(action: AppAction, context: KeymapContext, kind: PickerRowKind?) {
+        self.action = action
+        self.context = context
+        self.kind = kind
+    }
+}
+
 /// The keymap of one device: the defaults and the host's blocks, resolved for a focus path on demand.
 public struct Keymap: Sendable, Hashable {
     public let device: ClientDevice
     /// The host's blocks, as sent (every device's).
     public let file: [KeymapBlockWire]
-    /// Defaults, then the file's readable blocks, for this device, with where each came from.
+    /// Defaults, then the file's readable blocks, for this device, with where each came from; without the bindings a
+    /// list of the user's replaces (`lists`).
     public let layers: [(KeymapBlock, BlockSource)]
+    /// Where each list the user wrote is: the most specific `device` among the blocks that bind the action there. Its
+    /// defaults and broader blocks' bindings of it don't apply.
+    let lists: [KeymapSlot: BlockDevice?]
     /// What the file has that this app can't read.
     public let unknown: [String]
 
@@ -411,8 +444,54 @@ public struct Keymap: Sendable, Hashable {
             unknown += missing
             if let block { layers.append((block, .file(index))) }
         }
-        self.layers = layers.filter { $0.0.device.covers(device) }
+        layers = layers.filter { $0.0.device.covers(device) }
+        lists = Self.lists(layers, device: device)
+        self.layers = Self.withoutReplaced(layers, lists: lists, device: device)
         self.unknown = unknown
+    }
+
+    /// The lists the user's blocks make. A binding that can't run on this device (its key is the system's, or the
+    /// focused field's) makes none: the action would be left without a key.
+    private static func lists(_ layers: [(KeymapBlock, BlockSource)], device: ClientDevice)
+        -> [KeymapSlot: BlockDevice?]
+    {
+        var lists: [KeymapSlot: BlockDevice?] = [:]
+        for (block, source) in layers where source != .defaults {
+            for binding in block.bindings {
+                guard case .action(let action) = binding.action else { continue }
+                let active = ActiveBinding(
+                    sequence: binding.sequence, scope: binding.scope, binding: binding.action,
+                    context: block.innermost, block: block, source: source)
+                guard ownIssues(active, device: device).allSatisfy(\.keepsBinding) else { continue }
+                let slot = KeymapSlot(action: action, context: block.innermost, scope: binding.scope)
+                if let current = lists[slot], current.specificity(on: device) >= block.device.specificity(on: device) {
+                    continue
+                }
+                lists.updateValue(block.device, forKey: slot)
+            }
+        }
+        return lists
+    }
+
+    private static func withoutReplaced(
+        _ layers: [(KeymapBlock, BlockSource)], lists: [KeymapSlot: BlockDevice?], device: ClientDevice
+    ) -> [(KeymapBlock, BlockSource)] {
+        guard !lists.isEmpty else { return layers }
+        return layers.map { block, source in
+            var block = block
+            let context = block.innermost
+            let level = block.device.specificity(on: device)
+            block.bindings.removeAll { binding in
+                guard case .action(let action) = binding.action,
+                    let list = lists[KeymapSlot(action: action, context: context, scope: binding.scope)]
+                else { return false }
+                switch source {
+                case .defaults: return true
+                case .file: return level < list.specificity(on: device)
+                }
+            }
+            return (block, source)
+        }
     }
 
     public static func == (a: Keymap, b: Keymap) -> Bool { a.device == b.device && a.file == b.file }
@@ -662,6 +741,14 @@ public struct Keymap: Sendable, Hashable {
             if let every = winners[Slot(sequence: slot.sequence, scope: .every)], wins(every, candidate) {
                 winners[slot] = nil
             }
+        }
+        // One for every row that a later or deeper one beats on each kind of row there is.
+        let kinds = path.last?.rowKinds ?? []
+        for (slot, candidate) in winners where slot.scope == .every && !kinds.isEmpty {
+            let beaten = kinds.allSatisfy { kind in
+                winners[Slot(sequence: slot.sequence, scope: .kind(kind))].map { wins($0, candidate) } ?? false
+            }
+            if beaten { winners[slot] = nil }
         }
         // Prefix clashes: a sequence active with a longer one it starts, for rows they share. The deeper or later one
         // keeps it.

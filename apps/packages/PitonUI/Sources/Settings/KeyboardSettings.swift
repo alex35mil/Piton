@@ -217,7 +217,7 @@ struct KeyboardSettings: View {
     // MARK: Intents
 
     private var editor: KeymapEditor {
-        KeymapEditor(file: store.keymap.file, scope: keymapScope)
+        KeymapEditor(file: store.keymap.file, scope: keymapScope, device: store.device)
     }
 
     private var keymapScope: KeymapScope {
@@ -252,7 +252,7 @@ struct KeyboardSettings: View {
             case .changed(let replacing): replacing
             case .turnedOff, .untouched, .added: shortcut.sequence
             }
-        let check = store.keymap.check(sequence, for: action, in: shortcut.context, scope: keymapScope)
+        let check = editor.check(sequence, for: action, in: shortcut.context, replacing: shortcut)
         switch check {
         case .conflicts(let places, let device):
             // Swap gives the other action the changed shortcut; only when it takes it with no new conflict.
@@ -265,8 +265,7 @@ struct KeyboardSettings: View {
                 replace: {
                     send(action) {
                         try editor.record(
-                            sequence, for: action, in: shortcut.context,
-                            replacing: shortcut.binding == nil ? nil : shortcut, choice: .replace(places))
+                            sequence, for: action, in: shortcut.context, replacing: shortcut, choice: .replace(places))
                     }
                 },
                 swap: { other in send(action) { try editor.reset(shortcut, of: action, swapTo: other.action) } })
@@ -360,7 +359,7 @@ struct KeyboardSettings: View {
         if pending.replacing?.sequence == sequence {
             return Verdict(kind: .ready(note: "It's this shortcut already"), places: [])
         }
-        let check = store.keymap.check(sequence, for: action, in: pending.context, scope: keymapScope)
+        let check = editor.check(sequence, for: action, in: pending.context, replacing: pending.replacing)
         switch check {
         case .ok:
             // Shadowing says so; nothing to resolve.

@@ -7,15 +7,15 @@ import Foundation
 
 /// How a shortcut stands against the app's defaults.
 public enum ShortcutState: Sendable, Hashable {
-    /// A default, still running the action where the defaults put it.
+    /// A default, still running the action where the defaults put it (the file may list it beside a key of the user's).
     case untouched
     /// A default that no longer runs the action there: turned off with `false`, or taken by another action in the
     /// same context. The field shows nothing; Reset brings it back.
     case turnedOff
     /// One the user added.
     case added
-    /// One the user added in place of a default that's turned off (`replacing`, in the same context): Reset puts that
-    /// default back.
+    /// One of the user's in place of a default the action no longer has (`replacing`, in the same context): Reset puts
+    /// that default back.
     case changed(replacing: KeySequence)
 }
 
