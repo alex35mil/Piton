@@ -27,21 +27,23 @@ import {
     planActivityWrites,
 } from "../integrations/phase.js"
 import { requireProviderCall } from "../integrations/provider-evidence.js"
+import { trackerRecordFromObject } from "../integrations/records.js"
 import { type KeptStateReport, reportItemState } from "../integrations/kept-state.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
 import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
 import { preflightIssueConversion } from "./convert.js"
 import { createdTrackerItem } from "./created.js"
-import { initializeEntity } from "./entity.js"
+import { type EntityInitialization, initializeEntity } from "./entity.js"
 import { seedInitializedEntityResourceIds } from "./resource-ids.js"
 
 // Starts an Epic from its tracker item in one call, as start_task starts a Task: asks for the reads it needs, checks
 // adoption, returns the facts for intake, initializes the Epic, and returns the board writes and blocker check to run
 // in one script. A new Epic passes its create call as `reads.created`, which marks the item as new, so an adopted
 // item still has to be queued. A queued GitHub issue with a Task Kind converts: the conversion checks run first
-// (`preflightIssueConversion`), and the user confirms before the call with `convert: true`. It calls no provider. The
-// tools it folds (inspect_adoption, init_github_epic, init_linear_epic, initialize_integration, the board's prepare
-// tools) stay for a started Task's conversion, Linear's, and recovery.
+// (`preflightIssueConversion`), and the user confirms before the call with `convert: true`. It calls no provider. It
+// plans every board call before it initializes, so an intake it refuses leaves nothing behind. The tools it folds
+// (inspect_adoption, init_github_epic, init_linear_epic, initialize_integration, the board's prepare tools) stay for a
+// started Task's conversion, Linear's, and recovery.
 
 const ReadsSchema = Type.Object(
     {
@@ -317,19 +319,8 @@ async function startGitHub(
     if (isNew && tracker.fields.priority.scope === "project" && !input.intake.priority)
         return { state: "intakeRequired", facts, ask: "pass intake.priority: the new Epic's Priority, or `not set`" }
 
-    const initialized = await initializeEntity(
-        {
-            entity: "epic",
-            title: input.intake.title,
-            request: input.intake.request,
-            slug: input.intake.slug,
-            object: { issueNumber: number, issueUrl: facts.url, ...(itemId ? { projectItemId: itemId } : {}) },
-        },
-        { cwd, tools },
-    )
-    await seedInitializedEntityResourceIds(initialized, cwd)
-    const record = initialized.status.tracker
-    if (record.provider !== "github") throw new Error("unreachable: a GitHub Epic records a GitHub issue")
+    const object = { issueNumber: number, issueUrl: facts.url, ...(itemId ? { projectItemId: itemId } : {}) }
+    const record = trackerRecordFromObject({ provider: "github", ...object }, tracker.repository)
     const resolveTool = (s: string, operation: string) => call(s, operation, {}, tools).tool
     const entity = { entity: "epic" as const, tracker: record }
     const next: ProviderMutation[] = []
@@ -374,6 +365,8 @@ async function startGitHub(
             next.push(call(server, "issue_write", { method: "update", ...address, ...update }, tools))
     }
     next.push(blockerCheckCall(record))
+
+    const initialized = await initialize(cwd, input.intake, object, tools)
     return started(tracker, root, initialized, facts, next, skipped)
 }
 
@@ -459,20 +452,8 @@ async function startLinear(
     }
     if (!input.intake) return { state: "intakeRequired", facts }
 
-    const initialized = await initializeEntity(
-        {
-            entity: "epic",
-            title: input.intake.title,
-            request: input.intake.request,
-            slug: input.intake.slug,
-            object: { projectId, projectUrl: facts.url, createdAt: text(projectRead.createdAt, "creation time") },
-        },
-        { cwd, tools },
-    )
-    await seedInitializedEntityResourceIds(initialized, cwd)
-    const record = initialized.status.tracker
-    if (record.provider !== "linear" || record.resource !== "project")
-        throw new Error("unreachable: a Linear Epic records a Project")
+    const object = { projectId, projectUrl: facts.url, createdAt: text(projectRead.createdAt, "creation time") }
+    const record = trackerRecordFromObject({ provider: "linear", resource: "project", ...object }, undefined)
     const next: ProviderMutation[] = []
     if (!isNew) {
         // One save: In Progress with Planning (with the Project's labels), the lead, and the derived labels.
@@ -507,10 +488,26 @@ async function startLinear(
     }
     // A new Project's create already set In Progress, Planning, Priority, the lead, and labels.
     next.push(blockerCheckCall(record))
+
+    const initialized = await initialize(cwd, input.intake, object, tools)
     return started(tracker, root, initialized, facts, next, [])
 }
 
 // Shared ------------------------------------------------------------------------------------------------------------
+
+async function initialize(
+    cwd: string,
+    intake: Static<typeof IntakeSchema>,
+    object: Extract<EntityInitialization, { entity: "epic" }>["object"],
+    tools: McpToolCatalog,
+) {
+    const initialized = await initializeEntity(
+        { entity: "epic", title: intake.title, request: intake.request, slug: intake.slug, object },
+        { cwd, tools },
+    )
+    await seedInitializedEntityResourceIds(initialized, cwd)
+    return initialized
+}
 
 async function started(
     tracker: GitHubTracker | LinearTracker,

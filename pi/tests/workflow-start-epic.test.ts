@@ -155,6 +155,11 @@ describe("start_epic", () => {
         assert.deepEqual(first.facts.comments, [{ author: "maintainer", body: "Ship it in two steps." }])
         assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/epics")), false, "nothing is created before intake")
 
+        // A refused label selection creates nothing, so the corrected call starts.
+        const refused = await start(cwd, { reads, intake: { ...intake, labels: { kind: ["epic"] } } })
+        assert.match(refused.state === "stop" ? refused.reason : "", /kind/)
+        assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/epics")), false)
+
         const result = await start(cwd, { reads, intake })
         assert.ok(result.state === "started", JSON.stringify(result))
         assert.equal(result.directory, ".piton/.local/epics/12-rollout")
@@ -253,6 +258,9 @@ describe("start_epic", () => {
         const reads = { item: issueRead(13), created }
         const asked = await start(cwd, { reads, intake })
         assert.match(asked.state === "intakeRequired" ? (asked.ask ?? "") : "", /priority/)
+        // An unconfigured Priority creates nothing either.
+        await assert.rejects(start(cwd, { reads, intake: { ...intake, priority: "Someday" } }), /Someday/)
+        assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/epics")), false)
         const result = await start(cwd, { reads, intake: { ...intake, priority: "High" } })
         assert.ok(result.state === "started", JSON.stringify(result))
         assert.equal(result.facts.origin, "new")
@@ -305,11 +313,15 @@ describe("start_epic", () => {
             { id: "execution", name: "Execution", isGroup: false, parentId: "phase" },
             { id: "self", name: "Self-Review", isGroup: false, parentId: "phase" },
         ]
-        const result = await start(cwd, {
+        const input = {
             reads: { item: project("Todo"), comments: [listing] },
             labels: { catalog: catalogLabels, applied: [] },
-            intake,
-        })
+        }
+        // A refused label selection creates nothing, so the corrected call starts.
+        const refused = await start(cwd, { ...input, intake: { ...intake, labels: { kind: ["epic"] } } })
+        assert.match(refused.state === "stop" ? refused.reason : "", /kind/)
+        assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/epics")), false)
+        const result = await start(cwd, { ...input, intake })
         assert.ok(result.state === "started", JSON.stringify(result))
         assert.equal(result.next[0].tool, "mcp__linear__save_project")
         assert.deepEqual(result.next[0].arguments, {
