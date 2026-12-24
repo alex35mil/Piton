@@ -3458,7 +3458,7 @@ widened with Seatbelt extension tokens, so a block in pi's own process needs no 
   of pi's connection, so only pi's process can consume it; a resolved path (Seatbelt matches resolved paths; a missing
   file's folder must exist). Before issuing it checks the target again (`grant::check_live`): refused when any deny that
   covers the path is floor or the user's own, not only the deciding one, and for a folder when such a deny covers
-  anything below it; for a write token, connect and bind denies count too (its class reopens them).
+  anything below it (fnox's daemon socket is denied by name, so while its proxy runs no folder is lifted, only files); for a write token, connect and bind denies count too (its class reopens them).
 - **The addon.** `cli/native/lift.c`, a Node-API module (`consume(token)`, `release(handle)`), is compiled by
   `cli/build.rs` with clang (the Node-API functions it calls are resolved by Node at load, so no Node headers) and
   embedded in `piton`. The daemon writes it to `<state>/native/lift.node` at start, a folder every sandbox may read

@@ -3247,10 +3247,47 @@ mod tests {
             grant::liftability(rule, Credentials::Floor),
             Liftability::Floor(FloorItem::FnoxDaemon)
         );
-        assert!(matches!(
-            grant::check_live(&behind, &LiveLift::Write { path: temp.join("run") }, Credentials::Floor),
-            Err(LiveRefusal::Floor(_))
-        ));
+        // A live lift: never the socket, by folder or by name, nor a folder it could be in; any other file, there or not
+        // yet, is no business of fnox's.
+        let live = |path: PathBuf| grant::check_live(&behind, &LiveLift::Write { path }, Credentials::Floor);
+        let outside = f.home.join("app");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("settings.json"), "").unwrap();
+        for closed in [&socket, &elsewhere, &outside.join("0a1b-fnoxd.sock"), &outside] {
+            let refused = live(closed.clone());
+            assert!(
+                matches!(&refused, Err(LiveRefusal::Floor(why)) if why.contains("fnox's daemon socket")),
+                "{}: {refused:?}",
+                closed.display()
+            );
+        }
+        for file in ["settings.json", "settings.json.tmp.1"] {
+            assert_eq!(live(outside.join(file)), Ok(()), "{file}");
+        }
+        // A path lifted as a file could become a folder: every rule a write token reopens excludes the name itself.
+        let mut pi = behind.clone();
+        pi.lifts = crate::launch::sandbox::rules::Lifts::Pi {
+            credentials: Credentials::Floor,
+        };
+        // Tagged as at a launch: only then is there the leading write deny, whose companion reopens ordinary paths.
+        pi.tag = "t".into();
+        let name = format!("(require-not (regex #\"{}\"))", DaemonSocket::NAME_REGEX);
+        let rules = pi.seatbelt().unwrap();
+        let writes = rules
+            .iter()
+            .position(|r| r.starts_with("(deny file-write* (with"))
+            .unwrap();
+        assert!(
+            rules[writes + 1].starts_with("(allow file-write* (require-all (require-not"),
+            "{}",
+            rules[writes + 1]
+        );
+        let companions = rules
+            .iter()
+            .filter(|r| r.contains(crate::launch::sandbox::rules::LIFT_WRITE));
+        for companion in companions {
+            assert!(companion.contains(&name), "{companion}");
+        }
         // Seatbelt gets the folder and the name rule.
         let seatbelt = behind.seatbelt().unwrap().join("\n");
         assert!(

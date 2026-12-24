@@ -948,6 +948,9 @@ pub fn check_live(policy: &Policy, lift: &LiveLift, credentials: Credentials) ->
             if !path.is_absolute() {
                 return Err(LiveRefusal::Unsupported(format!("{} isn't absolute", path.display())));
             }
+            // Only a folder has something below it that a rule by name could match. A path that becomes a folder after
+            // this check gains nothing: the companions exclude the name themselves (`rules::with_companions`).
+            let folder = path.is_dir();
             // Any deny of those accesses covering the path, or below it (a folder token opens what's inside).
             let below = |rule: &Rule| match &rule.target {
                 Target::Subpath { path: p } | Target::Literal { path: p } | Target::Prefix { path: p } => {
@@ -957,23 +960,37 @@ pub fn check_live(policy: &Policy, lift: &LiveLift, credentials: Credentials) ->
                 Target::Protected { source, checkout } => source.starts_with(path) || checkout.starts_with(path),
                 Target::GitControl { control } => control.checkouts.iter().any(|c| c.starts_with(path)),
                 // Its regex reaches any folder: a folder token could cover a socket of that name inside it.
-                Target::FnoxDaemonSocket => true,
+                Target::FnoxDaemonSocket => folder,
             };
             for rule in &policy.rules {
                 if rule.effect != Effect::Deny || !rule.access.iter().any(|a| accesses.contains(a)) {
                     continue;
                 }
-                if !(rule.target.covers(path) || below(rule)) {
+                let covers = rule.target.covers(path);
+                if !(covers || below(rule)) {
                     continue;
                 }
                 match liftability(rule, credentials) {
                     Liftability::Liftable(_) => {}
-                    Liftability::Floor(item) => {
-                        return Err(LiveRefusal::Floor(format!(
-                            "{} is closed by {} ({item:?})",
-                            path.display(),
-                            describe_source(&rule.source)
-                        )));
+                    Liftability::Floor(_) => {
+                        let source = describe_source(&rule.source);
+                        return Err(LiveRefusal::Floor(match (covers, &rule.target) {
+                            (true, _) => format!("{} is closed by {source}", path.display()),
+                            (false, Target::FnoxDaemonSocket) => {
+                                format!(
+                                    "{} is a folder {source} could be in, which stays closed",
+                                    path.display()
+                                )
+                            }
+                            (
+                                false,
+                                Target::Subpath { .. }
+                                | Target::Literal { .. }
+                                | Target::Prefix { .. }
+                                | Target::Protected { .. }
+                                | Target::GitControl { .. },
+                            ) => format!("something in {} is closed by {source}", path.display()),
+                        }));
                     }
                 }
             }
