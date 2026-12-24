@@ -738,9 +738,9 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   project's relations record (anything else is refused, `not_a_parent`). One chat per scope (the state database's
   `chats`, unique by the scope's key: the app; the source; the source and the item's id).
 - **Where it runs:**
-  - the Assistant: Piton's own folder, `$XDG_DATA_HOME/piton/chat` (else `~/.local/share/piton/chat`), outside the
-    state folder the sandbox closes, made a Git checkout of its own once (every session runs in a checkout);
-    sandboxed;
+  - the Assistant: Piton's own folder, `$XDG_DATA_HOME/piton/chat` (else `~/.local/share/piton/chat`; `chat` beside
+    the state folder when a debug build's socket is moved), outside the state folder the sandbox closes, made a Git
+    checkout of its own once (every session runs in a checkout); sandboxed;
   - a project's chat: the source checkout, sandboxed;
   - a parent's chat: the parent's worker, the source's worker whose `item_id` is the parent's item when one exists,
     else a new one the route's worker step makes from the item (`Naming::Item`, so its base is the parent's branch);
@@ -3078,7 +3078,9 @@ denies:
    `PITON_SOCKET`, for tests): a moved socket closes its whole folder, so a release build ignores the key (the daemon
    log and `piton config check` say so) and refuses the flag.
    Without it, a socket entry covering the folder (yolo's `/`) would let a sandboxed agent connect to it and act as
-   a client: approve its own protected writes, start host sessions.
+   a client: approve its own protected writes, start host sessions. The other instance's state folder, the installed
+   daemon's or the dev one's ("The dev instance"), is closed whole for the same reason, whichever daemon starts the
+   sandbox.
 8. **Mach services and apps** (`Policy::services`, `Policy::apps`, emitted after the path rules). nono allows every
    lookup but the keychain's, and any app's Mach service is a way to drive that app outside the sandbox (Hammerspoon's
    `hs`, Keyboard Maestro, Shortcuts). `Services::Listed` emits a tagged `(deny mach-lookup)` and then each entry,
@@ -3760,6 +3762,30 @@ per target:
 The gates apply to every deploy, the user's included: on the host, `mise run cli:install` goes through the same
 request while a daemon is running (and installs directly when none is). `--now` is the user's override, never an
 agent's.
+
+### The dev instance
+
+A branch is tested on its own daemon and Mac app, beside the installed ones, so testing never restarts the daemon
+the user's sessions run on (`mise run dev`, `cli/src/dev/`; use in [development.md](development.md)).
+
+- **One folder,** `~/.local/state/piton-dev/`, holds everything of the instance, and each start recreates it: `state/`
+  (the socket, the database), `config/` (its global tier: Piton's defaults with the user's sandbox presets and Tailscale command), `bin/` (the `piton` it runs, a
+  copy, so a build in the checkout doesn't change a running daemon's helper), `logs/`, `sessions/` (pi's files, through
+  `PI_CODING_AGENT_SESSION_DIR`, set after the login shell's environment is read, so the user's own never wins), `projects/` with their `remotes/`, the app chat's `chat/`, and the app's `unsent/`.
+  Only a folder with the instance's marker is deleted. It isn't in the checkout: a socket's path may be at most 103
+  bytes.
+- **Never a copy of the real database.** Its rows point at the user's checkouts, workers, and conversations: a second
+  daemon on them would resume live sessions on files the installed one writes, deliver waiting messages again, and
+  delete real workers. A seed makes what a change needs instead.
+- **A seed is data,** TOML that the branch's own types validate, not a script: an agent writes it, and it's read on
+  the host. Stopped sessions are written through `state::State` and as pi session files; live ones start through the
+  creation route on the end-to-end tests' scripted model.
+- **Debug builds only,** as a moved socket is. The daemon to stop is found by asking the kernel which process listens
+  on the instance's socket, never by a saved pid.
+- **On the phone and the iPad** the dev daemon is reached over the tailnet like the installed one, on port 7358. A device
+  can't tell when the instance is recreated, so Piton Dev keeps no unsent work there.
+- **Piton Dev** is each platform's second app target, from the same sources. Its Info.plist names the instance (`PitonInstance`), which picks its
+  socket, logs, and unsent work (PitonKit's `Instance`); its bundle ID keeps its preferences and windows apart.
 
 ## Scope
 

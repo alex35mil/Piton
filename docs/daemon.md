@@ -981,7 +981,8 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
 - **Always closed:** protected files (`.piton/`, `.pi/`, except the lock pi takes to read `.pi/settings.json`), every
   configuration level, pi's agent directory except its runtime state, the files fnox loads, what their symlinks point
   to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. Also the
-  daemon's state folder (except `logs/` for reading and `agent.sock`), and the daemon's control socket.
+  daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, and the state
+  folder of a development daemon running beside it.
 - **Closed to commands:** pi's credentials in its agent directory, `auth.json` (provider logins) and `mcp-auth.json`
   (MCP OAuth tokens), for reading and writing, in every sandbox a command runs in: bash calls, `!` commands, runs
   from pi's process, the environment tools at launch (`mise env`), and Git on a source checkout. pi's own process

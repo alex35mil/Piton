@@ -7,13 +7,11 @@ import Foundation
 public enum UnsentStorage: Sendable, Hashable {
     /// Folders under this one.
     case directory(URL)
-    /// Nowhere: for stores that never send (UI tests, the bench).
+    /// Nowhere: for stores that never send (UI tests, the bench), and Piton Dev on a device.
     case memory
 
-    /// The apps' folder: `Piton/Unsent` in Application Support.
-    public static var device: URL {
-        URL.applicationSupportDirectory.appending(path: "Piton/Unsent", directoryHint: .isDirectory)
-    }
+    /// The running app's: `Piton/Unsent` in Application Support, or the dev instance's own.
+    public static var device: UnsentStorage { Instance.current.unsent() }
 
     /// The endpoint's folder, named by a hash of the endpoint so an address or a socket path never becomes a path.
     func folder(for endpoint: Endpoint) -> URL? {

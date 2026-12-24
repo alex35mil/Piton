@@ -6,7 +6,7 @@
 //! (`<parent>/<repo>.workers/<name>` next to `<parent>/<repo>`).
 
 pub mod diff;
-mod git;
+pub mod git;
 pub mod name;
 mod pr_review;
 pub mod tools;

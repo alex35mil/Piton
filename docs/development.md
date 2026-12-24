@@ -20,6 +20,7 @@ mise trust && mise install
 pi/                pi package (TypeScript): extensions, skills, workflows; tests in pi/tests
 cli/               Rust crate: the `piton` binary (daemon + CLI)
   src/
+  seeds/           what a dev run can start with ("Testing a branch beside your Piton")
   tests/e2e/       daemon + attach against real pi (faux model)
   tests/fixtures/  faux-extension.ts: credential-free scripted model for pi
   tests/probe/     pi RPC probes (docs/pi-findings.md)
@@ -52,6 +53,9 @@ load when they read the area's files.
 | `mise run cli:lint` | Formatting (pinned nightly rustfmt), then clippy with warnings as errors |
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
+| `mise run dev [--seed <seed>]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
+| `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
+| `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
 | `mise run apps:build` | Build the iOS (simulator) and macOS apps into `apps/.build/xcode` |
 | `mise run apps:test` | Every Swift package test group this environment can run: `apps:test:unit`, `apps:test:e2e` |
@@ -126,17 +130,93 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   `piton` the daemon names in a session's `PITON_BIN`: `apps:test` and `apps:test:e2e` build it first, and a bare
   `swift test` fails them when it's missing.
 
+## Testing a branch beside your Piton
+
+`mise run dev` runs a checkout's daemon and a second Mac app, Piton Dev, beside the installed Piton. The installed
+daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits both.
+
+- **Every run starts over.** The dev instance lives in `~/.local/state/piton-dev/` (state, configuration, logs, session
+  files, projects), which each run deletes and makes again. So branches with different migrations don't meet, and
+  nothing in it is worth keeping. There's one instance per Mac: a run from another checkout replaces it.
+- **What it shares with your Piton:** pi's agent directory (providers, logins, packages), so your models work, and the
+  integrations found on your `PATH` (mise, fnox). Of `~/.config/piton`, each start takes only the `[sandbox] presets`,
+  which your pi packages need (pi-claude-code runs `claude` in every session, whatever its model), and whether and how
+  Tailscale is run.
+- **The rest of its configuration is Piton's defaults,** so permission questions appear as they do for a new user. Two exceptions let
+  seeded sessions run without asking: the scripted model's own tools (`faux_*`) and `sleep` in bash.
+- **What it can't reach:** the apps start sessions only in the instance's own projects, and every sandbox closes both
+  daemons' state folders.
+- **It never starts by itself:** the daemon is a plain process, not a login item. It runs until `mise run dev:stop`, a
+  logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad.
+- **A changed icon still looks old?** `killall Dock Finder` makes both read it again.
+- Logs: `~/.local/state/piton-dev/logs/` (`daemon/`, `macos/`), readable from a sandbox started by the dev daemon and
+  by your own.
+
+### On the iPhone and iPad
+
+`mise run dev:iphone` and `mise run dev:ipad` install Piton Dev beside Piton, on the devices `PITON_IPHONE` and `PITON_IPAD`
+name ([One-time setup](#one-time-setup)). It keeps its own settings: enter the Mac's address once, on first launch.
+
+- It reaches whichever checkout's `mise run dev` is running, over the tailnet on port 7358 (Piton's is 7357), with the same
+  check that the device is yours. While none runs, it says it can't connect.
+- Install it again only when a branch changes the app.
+- A message the daemon never got is dropped when the app closes, so it can't reach the next run.
+- A firewall that asks (Little Snitch) sees `~/.local/state/piton-dev/bin/piton`, signed as
+  `com.alex35mil.piton.daemon.dev`: the same in every run, so one rule is enough.
+
+### Seeds
+
+A seed says what a run starts with. It's a TOML file, checked before anything is replaced; without one there's a single
+empty project, `scratch`. `--seed <name>` takes one from `cli/seeds/` (`many-sessions`, `long-conversation`, `live`);
+`--seed <path>` takes any file. Write one for the change you made, in the worker's `.piton/.local/`, and commit a seed
+only when it's useful again.
+
+```toml
+[[projects]]
+name = "app"                                # its folder's name
+files = { "README.md" = "# App" }           # committed, with a local origin, so New Worker works
+
+[[projects.sessions]]
+title = "Fix the login"
+worker = "fix-login"                        # made if it isn't there; without it, a thread at the source
+minutes_ago = 30                            # when its last message was
+repeat = 3                                  # three of them, numbered
+turns = [
+    { user = "Fix it", assistant = "Done.", repeat = 100 },
+    { user = "Run the tests", tool = { command = "npm test", output = "1 failing", failed = true }, assistant = "One fails." },
+]
+
+[[projects.sessions]]
+title = "Waiting for an answer"
+runtime = "host"                            # "sandbox" unless set
+live = "ask"                                # instead of `turns`: running, with this prompt
+```
+
+- A session is stopped with `turns`, or running with `live`. Both use the scripted model `faux/faux-1`, which costs
+  nothing; what a prompt makes it do is listed at the top of `cli/tests/fixtures/faux-extension.ts` (`slow 500`,
+  `bash sleep 900`, `ask`).
+- What the sidebar shows: running sessions; stopped ones with a `worker`, under the project's "stopped" fold. A stopped
+  thread (no `worker`) is only in the project's History, and `piton dev check` says so.
+- A project whose files have a `.piton/` folder (an empty `.piton/config.toml` will do) counts as set up; without one its
+  chat offers Set Up Piton. A project's chat isn't seeded: it runs on your own default model.
+- At most 1,000 sessions, 20 of them live, and 20,000 turns, repeats counted.
+- `cli/target/debug/piton dev check <seed>` checks a seed without starting anything, in a sandbox too.
+
+**For agents.** Asked to run the dev app, do all of it: write the seed for the change, check it in the sandbox, then
+ask for one host run of `mise run dev --seed <path>` (the bash tool's `rerun`, runtime `host`, up front: the task is
+host-only). An agent can't `open` Piton Dev itself: Piton refuses to open an app from a folder a sandbox can write to, and
+sees only the command it's given, not what the task runs. Say what to look at in the app. Run `mise run dev:stop` the same way when the user is done.
+
 ## Apps
 
 - Minimum OS: iOS 27, macOS 27.
-- One app per platform, "Piton": `com.alex35mil.piton.ios`, `com.alex35mil.piton.macos`, in every build configuration.
+- One app per platform, "Piton": `com.alex35mil.piton.ios`, `com.alex35mil.piton.macos`, in every build configuration,
+  and Piton Dev (`com.alex35mil.piton.ios.dev`, `com.alex35mil.piton.macos.dev`) for a branch's daemon, never distributed.
   Conversation state lives in the daemon; the apps keep local address/logging preferences, bounded logs, and their
-  unsent work (messages, images, and text the host hasn't confirmed) in Application Support. A separate dev variant protects no saved conversations. Shared IDs use the bare prefix:
+  unsent work (messages, images, and text the host hasn't confirmed) in Application Support. Shared IDs use the bare prefix:
   `group.com.alex35mil.piton`.
 - Signing: Apple Development, team `Q62V4YP545`, automatic. Push (APNs), TestFlight, and the privileged
   helper need an active Apple Developer Program membership.
-- If the macOS app later registers the daemon itself, a test build would replace the daemon your sessions run on;
-  revisit a dev variant for macOS then.
 - Apple-side conventions (project setup, signing, app structure, theming) follow the author's Kiddo app (private):
   align with its patterns, but don't copy its code or internals into this public repository.
 

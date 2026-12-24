@@ -7,7 +7,7 @@ import SwiftUI
 @main
 struct PitonApp: App {
     @AppStorage("macHost") private var macHost = ""
-    @AppStorage("macPort") private var macPort = 7357
+    @AppStorage("macPort") private var macPort = Instance.current.port
 
     init() {
         // Fonts the user imported in Settings > Appearance.
@@ -52,7 +52,7 @@ struct RemoteRoot: View {
         _store = State(
             initialValue: Store(
                 endpoint: .remote(url: url), client: UIDevice.current.name, device: .current,
-                unsent: .directory(UnsentStorage.device)))
+                unsent: .device))
         _host = host
         _port = port
     }

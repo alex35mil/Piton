@@ -5,6 +5,7 @@
 mod attach;
 mod config;
 mod control;
+mod dev;
 mod logging;
 mod mcp;
 mod sandbox;
@@ -154,11 +155,37 @@ enum Cmd {
     /// Print the tools a repository can configure for itself (environment managers, agents, editors) and the
     /// repository files each reads, as JSON (for the pi package's incoming-PR review).
     Tools,
+    /// Run this checkout's daemon beside the installed one, with what a seed says (debug builds; `mise run dev`).
+    #[usage(hide)]
+    Dev {
+        #[usage(subcommand)]
+        action: DevAction,
+    },
     /// Print a shell completion script.
     Completion {
         #[usage(long, choices("bash", "zsh", "fish"))]
         shell: String,
     },
+}
+
+#[derive(Subcommands)]
+enum DevAction {
+    /// Replace the dev instance with a new one and start its daemon. Exits 2 for an invalid seed, changing nothing.
+    Up {
+        /// A committed seed's name (cli/seeds/), or a seed file's path. Without one: an empty project.
+        #[usage(long)]
+        seed: Option<String>,
+        /// The instance's folder (default ~/.local/state/piton-dev; for tests).
+        #[usage(long)]
+        root: Option<PathBuf>,
+    },
+    /// Stop the dev instance's daemon and its sessions.
+    Stop {
+        #[usage(long)]
+        root: Option<PathBuf>,
+    },
+    /// Check a seed, a committed one's name or a file's path. Starts nothing, so it runs in a sandbox too.
+    Check { seed: String },
 }
 
 #[derive(Subcommands)]
@@ -438,6 +465,7 @@ pub fn main() -> ExitCode {
     match &cli.command {
         Cmd::Config { action } => return config::run(action, cli.config_home.as_deref()),
         Cmd::Mcp { workspace } => return mcp::run(workspace.as_deref(), cli.config_home.as_deref()),
+        Cmd::Dev { action } => return dev::run(action),
         Cmd::SandboxExec { command } => {
             let command: Vec<std::ffi::OsString> = command.iter().map(Into::into).collect();
             let error = crate::launch::sandbox::exec(&command);
@@ -523,6 +551,7 @@ pub fn main() -> ExitCode {
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
         | Cmd::Tools
+        | Cmd::Dev { .. }
         | Cmd::Completion { .. } => crate::agent::facts::View::NoSession,
     };
     let config_home = match (&cli.config_home, &view) {
@@ -553,6 +582,7 @@ pub fn main() -> ExitCode {
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
         | Cmd::Tools
+        | Cmd::Dev { .. }
         | Cmd::Completion { .. } => crate::config::daemon(config_home.as_deref()),
     };
     let config = match loaded {
@@ -601,6 +631,7 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
+        | Cmd::Dev { .. }
         | Cmd::Tools => {
             unreachable!("handled before the runtime starts")
         }

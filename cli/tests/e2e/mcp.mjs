@@ -101,7 +101,7 @@ const tests = {
         const before = readFileSync(file, "utf8");
         const refused = await s.call("set", { changes: { "chats.project.timestamps": false }, level: "repository" });
         assert.equal(refused.outcome, "refused");
-        assert.match(refused.reason, /\[mcp\] writes/);
+        assert.match(refused.reason, /\[mcp_server\] allow_configuration_changes/);
         assert.equal(readFileSync(file, "utf8"), before);
 
         writeFileSync(join(configHome(ctx.dir), "config.host.toml"), '[mcp_server]\nallow_configuration_changes = true\n');

@@ -238,8 +238,11 @@ const tests = {
             writeFileSync(ctx.stopped, "");
         },
         async run(ctx, daemon) {
+            const down = /tailnet: not listening: tailscale isn't running/;
+            for (let i = 0; i < 100 && !down.test(daemon.err()); i++) await sleep(50);
+            assert.match(daemon.err(), down);
+            // Several retries later, still once.
             await sleep(500);
-            assert.match(daemon.err(), /tailnet: not listening: tailscale isn't running/);
             assert.equal((daemon.err().match(/not listening/g) ?? []).length, 1, "logged once, not on every retry");
             rmSync(ctx.stopped);
             await listening(daemon, ctx);

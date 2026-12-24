@@ -46,10 +46,11 @@ pub use self::{
         },
         daemon::{
             Build, DaemonConfig, IntegrationChoice, IntegrationConfig, TailnetConfig, Zones, ZonesConfig,
-            default_socket,
+            default_socket, dev_root, dev_state_dir, instance_state_dirs,
         },
         duration::{ConfigDuration, Timeout},
         grants::{GrantEntry, GrantFilter, Grants},
+        host::IntegrationTable,
         key::Location,
         keyboard::{Binding, BlockDevice, ContextName, KeySequence, KeymapBlock},
         paths::{AGENTS_DIR, LOCAL_DIR, PITON_DIR, Paths, Scope, Sharing, expand_home, home},
