@@ -38,6 +38,7 @@ import {
 import { type KeptStateReport, reportItemState } from "../integrations/kept-state.js"
 import { recordTaskDesign } from "../integrations/plan-tasks/task-design.js"
 import { requireProviderCall } from "../integrations/provider-evidence.js"
+import { type TrackerObject, trackerRecordFromObject } from "../integrations/records.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
 import type { Read as StepRead, ReadRequired, Stop } from "../__lib/steps.js"
 import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
@@ -50,9 +51,10 @@ import { NEXT, routeIssue } from "./route.js"
 // Starts a Task from its tracker issue in one call: routes it, checks adoption, initializes it, and returns every
 // remaining board call in order, so the agent runs the start as one script. New work passes its create as
 // `reads.created`, as start_epic takes it: the issue is then new, not queued, and the create already set what it could.
-// It decides from the reads it's given and local artifacts; it calls no provider. The tools it folds (route_task,
-// inspect_adoption, init_task, initialize_integration, the board's prepare tools, record_task_design) stay for the
-// cases this doesn't cover.
+// It decides from the reads it's given and local artifacts; it calls no provider. It plans every board call before it
+// initializes, so an intake it refuses (labels, Priority) leaves nothing behind and the corrected call starts. The
+// tools it folds (route_task, inspect_adoption, init_task, initialize_integration, the board's prepare tools,
+// record_task_design) stay for the cases this doesn't cover.
 
 // The declaration stays small, since every start looks it up: reads are one map keyed by the `as` each `readRequired`
 // read names, checked here against the shapes below.
@@ -244,6 +246,7 @@ type Routed =
     | {
           state: "ready"
           facts: StartFacts
+          object: TrackerObject
           kind: DeliverableKind | undefined
           planKind: DeliverableKind | undefined
           umbrella?: string
@@ -305,6 +308,7 @@ async function route(
             return {
                 state: "ready",
                 facts: { ...base, parent: decided.parentDir, kind: decided.kind },
+                object: facts.object,
                 kind: decided.kind,
                 planKind: decided.kind,
                 ...(decided.startsFrom === "umbrella" ? { umbrella: decided.start } : {}),
@@ -313,6 +317,7 @@ async function route(
             return {
                 state: "ready",
                 facts: { ...base, ...(kindLabels.length === 1 ? { kind: kindLabels[0] } : {}) },
+                object: facts.object,
                 kind: kindLabels.length === 1 ? kindLabels[0] : undefined,
                 planKind: undefined,
             }
@@ -446,12 +451,8 @@ async function startGitHub(
     const kind = decideKind(routed, tracker, input.intake)
     if (!input.intake || "ask" in kind)
         return { state: "intakeRequired", facts, ...("ask" in kind ? { ask: kind.ask } : {}) }
-    const umbrella = syncUmbrella(root, routed.umbrella)
-    if (umbrella) return umbrella
 
-    const initialized = await initialize(cwd, input, kind.kind, item.itemId, routed.planKind !== undefined, tools)
-    const record = initialized.status.tracker
-    if (record.provider !== "github") throw new Error("unreachable: a GitHub start records a GitHub issue")
+    const record = trackerRecordFromObject(routed.object, tracker.repository)
     const resolveTool = (s: string, operation: string) => call(s, operation, {}, tools).tool
     const entity = { entity: "task" as const, tracker: record }
     // In Progress and Planning, written together as absolute values; the item read checked the Phase field already.
@@ -470,6 +471,10 @@ async function startGitHub(
         next.push(call(server, "issue_write", { method: "update", ...address, ...update }, tools))
     next.push(blockerCheckCall(record))
     const gate = planGate(tracker, gates, { provider: "github", names: facts.labels })
+
+    const umbrella = syncUmbrella(root, routed.umbrella)
+    if (umbrella) return umbrella
+    const initialized = await initialize(cwd, input, kind.kind, item.itemId, routed.planKind !== undefined, tools)
     return started(tracker, root, initialized, { ...facts, gate }, next, skipped)
 }
 
@@ -510,9 +515,7 @@ async function startNewGitHub(
             ask: "pass intake.priority: the new Task's Priority, or `not set`",
         }
 
-    const initialized = await initialize(cwd, input, kind.kind, undefined, routed.planKind !== undefined, tools)
-    const record = initialized.status.tracker
-    if (record.provider !== "github") throw new Error("unreachable: a GitHub start records a GitHub issue")
+    const record = trackerRecordFromObject(routed.object, tracker.repository)
     const resolveTool = (s: string, operation: string) => call(s, operation, {}, tools).tool
     const entity = { entity: "task" as const, tracker: record }
     const next: ProviderMutation[] = [
@@ -535,6 +538,8 @@ async function startNewGitHub(
     next.push(...planActivityWrites(tracker, entity, "inProgress", "planning", resolveTool))
     next.push(blockerCheckCall(record))
     const gate = planGate(tracker, gates, { provider: "github", names: facts.labels })
+
+    const initialized = await initialize(cwd, input, kind.kind, undefined, routed.planKind !== undefined, tools)
     return started(tracker, root, initialized, { ...facts, gate }, next, [])
 }
 
@@ -588,49 +593,51 @@ async function startLinear(
     const kind = decideKind(routed, tracker, input.intake)
     if (!input.intake || "ask" in kind)
         return { state: "intakeRequired", facts, ...("ask" in kind ? { ask: kind.ask } : {}) }
-    const umbrella = syncUmbrella(root, routed.umbrella)
-    if (umbrella) return umbrella
 
-    const initialized = await initialize(cwd, input, kind.kind, undefined, routed.planKind !== undefined, tools)
-    const record = initialized.status.tracker
-    if (record.provider !== "linear" || record.resource !== "issue")
-        throw new Error("unreachable: a Linear start records a Linear issue")
+    const record = trackerRecordFromObject(routed.object, undefined)
     // Without label facts (a tracker with neither labels nor Phase), only the session decides.
     const gate = planGate(
         tracker,
         gates,
         input.labels ? linearGateLabels(input.labels) : { provider: "linear", catalog: [], applied: [] },
     )
-    if (created) return started(tracker, root, initialized, { ...facts, gate }, [blockerCheckCall(record)], [])
-    // One save: In Progress with Planning (one write with the item's labels), the assignee, and the derived labels.
-    const native = input.labels ? linearPhaseFacts(input.labels) : undefined
-    const labelFacts = native?.provider === "linear" ? native : undefined
-    const [activity] = planActivityWrites(
-        tracker,
-        { entity: "task", tracker: record },
-        "inProgress",
-        "planning",
-        (s, operation) => call(s, operation, {}, tools).tool,
-        labelFacts,
-    )
-    const fields: Record<string, unknown> = { ...activity.arguments, assignee: "me" }
-    if (labelFacts && (tracker.labels || tracker.phase)) {
-        const applied = Array.isArray(fields.labels) ? (fields.labels as string[]) : labelFacts.applied
-        const labels = labelUpdateOutcome(() =>
-            planLinearLabelUpdate(
-                tracker.labels,
-                linearPhaseGroup(tracker.phase, "task"),
-                tracker.team,
-                "deliverable",
-                kind.kind,
-                input.intake?.labels,
-                { catalog: labelFacts.catalog, applied },
-            ),
+    const next: ProviderMutation[] = []
+    if (!created) {
+        // One save: In Progress with Planning (one write with the item's labels), the assignee, and the derived labels.
+        const native = input.labels ? linearPhaseFacts(input.labels) : undefined
+        const labelFacts = native?.provider === "linear" ? native : undefined
+        const [activity] = planActivityWrites(
+            tracker,
+            { entity: "task", tracker: record },
+            "inProgress",
+            "planning",
+            (s, operation) => call(s, operation, {}, tools).tool,
+            labelFacts,
         )
-        if ("reason" in labels) return { state: "stop", reason: labels.reason }
-        fields.labels = labels.labels
+        const fields: Record<string, unknown> = { ...activity.arguments, assignee: "me" }
+        if (labelFacts && (tracker.labels || tracker.phase)) {
+            const applied = Array.isArray(fields.labels) ? (fields.labels as string[]) : labelFacts.applied
+            const labels = labelUpdateOutcome(() =>
+                planLinearLabelUpdate(
+                    tracker.labels,
+                    linearPhaseGroup(tracker.phase, "task"),
+                    tracker.team,
+                    "deliverable",
+                    kind.kind,
+                    input.intake?.labels,
+                    { catalog: labelFacts.catalog, applied },
+                ),
+            )
+            if ("reason" in labels) return { state: "stop", reason: labels.reason }
+            fields.labels = labels.labels
+        }
+        next.push({ tool: activity.tool, arguments: fields })
     }
-    const next: ProviderMutation[] = [{ tool: activity.tool, arguments: fields }, blockerCheckCall(record)]
+    next.push(blockerCheckCall(record))
+
+    const umbrella = syncUmbrella(root, routed.umbrella)
+    if (umbrella) return umbrella
+    const initialized = await initialize(cwd, input, kind.kind, undefined, routed.planKind !== undefined, tools)
     // The label facts are the ones read before this start's writes, so they show a gate the user set.
     return started(tracker, root, initialized, { ...facts, gate }, next, [])
 }

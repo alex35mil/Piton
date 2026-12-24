@@ -180,6 +180,12 @@ describe("start_task", () => {
         assert.deepEqual(first.facts.comments, [{ author: "maintainer", body: "Please keep it small." }])
         assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/tasks")), false, "nothing is created before intake")
 
+        // A refused label selection creates nothing, so the corrected call starts.
+        const refused = await start(cwd, { reads, intake: { ...intake, labels: { kind: ["chore"] } } })
+        assert.match(refused.state === "stop" ? refused.reason : "", /kind/)
+        assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/tasks")), false)
+        assert.equal(git(cwd, ["branch", "--list", "4-*"]), "")
+
         // A slug that already carries the issue's number doesn't repeat it in the directory and branch.
         const result = await start(cwd, {
             reads,
@@ -276,6 +282,9 @@ describe("start_task", () => {
             ["hierarchy", "comments"],
         )
         const reads = { issue, created, hierarchy: githubReads({ number: 4 }).hierarchy, comments: comments(4) }
+        // An unconfigured Priority creates nothing either.
+        await assert.rejects(start(cwd, { reads, intake: { ...intake, priority: "Someday" } }), /Someday/)
+        assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/tasks")), false)
         const result = await start(cwd, { reads, intake: { ...intake, priority: "High" } })
         assert.ok(result.state === "started", JSON.stringify(result))
         assert.equal(result.facts.origin, "new")
@@ -574,12 +583,17 @@ describe("start_task", () => {
             { id: "self", name: "Self-Review", isGroup: false, parentId: "phase" },
             { id: "chore", name: "Kind: Chore", isGroup: false },
         ]
-        const result = await start(cwd, {
+        const input = {
             reads: { issue, comments: [listing] },
             labels: { catalog: catalogLabels, applied: [] },
             status: "Todo",
-            intake: { ...intake, kind: "chore", title: "Issue ENG-4", slug: "issue-eng-4" },
-        })
+        }
+        const linearIntake = { ...intake, kind: "chore" as const, title: "Issue ENG-4", slug: "issue-eng-4" }
+        // A refused label selection creates nothing, so the corrected call starts.
+        const refused = await start(cwd, { ...input, intake: { ...linearIntake, labels: { kind: ["chore"] } } })
+        assert.match(refused.state === "stop" ? refused.reason : "", /kind/)
+        assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/tasks")), false)
+        const result = await start(cwd, { ...input, intake: linearIntake })
         assert.ok(result.state === "started", JSON.stringify(result))
         if (result.state !== "started") return
         assert.equal(result.next.length, 2)
