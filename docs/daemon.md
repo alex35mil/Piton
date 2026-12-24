@@ -1244,8 +1244,18 @@ A preset is its name, or a table with its name and options (`{ name = "pi-claude
 nearer file's options win one by one. Settings lists a row per preset and file, each option a select that writes only
 that file's entry (Not Set leaves it to the other file or the default). No
 preset lets the sandbox write what the host runs or trusts (installed tools, `~/.cargo/bin`, rustup's toolchains,
-mise's trusted configs). The `mise` preset writes mise's cache and its install bookkeeping; `mise install` itself is
-asked about when the sandbox blocks it (below), or granted per command.
+mise's trusted configs, the Swift macros you trust). The `mise` preset writes mise's cache, its install bookkeeping, and
+its task history; `mise install` itself is asked about when the sandbox blocks it (below), or granted per command. The
+`node` preset writes the package managers' caches, not what your own shell runs again later: packages `npx` and `pnpm dlx`
+install, pnpm's global commands, and the pnpm corepack downloads. Commands that write those are asked about. Agents
+share pnpm's store with you, so one could tamper with a package your next install uses. Run `pnpm install` in a project
+once yourself first, and again when its pinned pnpm changes: agents can't create pnpm's store or download pnpm through
+corepack. A project on pnpm's global virtual store asks on install.
+
+A preset also decides the bookkeeping its tools write on every run, so a call that fails for its own reasons isn't asked
+about over it. Most of it is opened. What isn't safe to open stays blocked and silenced: SwiftPM's `security` folder and
+the link to it (`swift`), and for `node`, pnpm's record of verified lockfiles, its state folder, and tsx's connection to
+its parent process, without which `tsx watch` misses changes to imported files.
 
 Git over SSH in `standard`: ssh reads `~/.ssh/config`, `known_hosts`, and the public keys, and asks your SSH agent to
 sign, never reading a private key. Every key loaded in the agent works for every host, not just the Git host. To
@@ -1361,7 +1371,8 @@ answered it.
 
 Some blocks aren't asked about, only listed for the agent: credential reads (ssh opens your private keys on every SSH
 Git command and recovers), what the floor protects (signals to other processes and `sysctl` writes included: only a
-host run passes them), and silenced paths. A few refusals programs always hit and recover from (`open`'s CPU-type
+host run passes them), and silenced paths. When a preset you haven't turned on opens everything that was blocked, the
+question names it. A few refusals programs always hit and recover from (`open`'s CPU-type
 `sysctl` write) are only logged. After you deny a question about a command, the agent can't ask again for the same
 command in that turn.
 

@@ -375,6 +375,9 @@ pub fn resolve(config: &LaunchConfig, facts: &Facts) -> Result<Resolution, Sandb
     if let Some(claude_code) = &claude_code {
         silence.extend(claude_code_silence(claude_code));
     }
+    for preset in &config.sandbox.presets {
+        silence.extend(toolchain_silence(&preset.value, facts));
+    }
     Ok(Resolution {
         silence,
         policy: built.policy,
@@ -384,6 +387,48 @@ pub fn resolve(config: &LaunchConfig, facts: &Facts) -> Result<Resolution, Sandb
         agent_dirs: [built.host_agent, built.agent],
         ignored: grants.ignored,
     })
+}
+
+/// The blocks a toolchain's preset expects: its tools hit them routinely, work without them (docs/pi-findings.md), and
+/// opening them isn't safe.
+fn toolchain_silence(preset: &Preset, facts: &Facts) -> Vec<Silenced> {
+    // Empty and relative values count as unset, as the tools read them.
+    let folder = |var: &str| facts.base_env.get(var).map(PathBuf::from).filter(|p| p.is_absolute());
+    let paths = match preset {
+        Preset::Node => {
+            let temp = folder("TMPDIR").unwrap_or_else(|| "/tmp".into());
+            let state = folder("XDG_STATE_HOME").unwrap_or_else(|| facts.home.join(".local/state"));
+            vec![
+                // tsx's child connects to its parent there. A connect grant on a folder agents write would reach any
+                // host socket hard-linked into it.
+                canonical_target(&temp.join(format!("tsx-{}", nix::unistd::getuid()))),
+                // pnpm's record of lockfiles that passed its supply-chain checks, which the user's own installs trust.
+                canonical_target(&facts.home.join("Library/Caches/pnpm/lockfile-verified.jsonl")),
+                canonical_target(&state.join("pnpm")),
+            ]
+        }
+        // Every build removes and remakes the link to the security folder (the kernel names the link itself), and a new
+        // package's fingerprint is saved in the folder. It also lists the macros trusted to run in builds.
+        Preset::Swift => {
+            let links =
+                folder("XDG_CONFIG_HOME").map_or_else(|| facts.home.join(".swiftpm"), |config| config.join("swiftpm"));
+            vec![
+                canonical_target(&links).join("security"),
+                canonical_target(&facts.home.join("Library/org.swift.swiftpm/security")),
+            ]
+        }
+        Preset::Mise | Preset::Rust => Vec::new(),
+        // `claude_code_silence`: its own depend on what became of its folders.
+        Preset::PiClaudeCode(_) => Vec::new(),
+    };
+    paths
+        .into_iter()
+        .map(|path| Silenced {
+            target: Silent::Path(path),
+            process: None,
+            source: SilenceSource::Preset(preset.name()),
+        })
+        .collect()
 }
 
 /// The blocks the `pi-claude-code` preset expects, only logged. With the token login, `claude` looks for a stored login
@@ -695,6 +740,20 @@ fn build(
             },
         ));
     }
+    let offset = ordered.len();
+    for (index, (path, source)) in grants.write_prefixes.iter().enumerate() {
+        ordered.push((
+            path.components().count(),
+            BASE,
+            offset + index,
+            Rule {
+                effect: Effect::Allow,
+                access: vec![Access::Read, Access::Write],
+                target: Target::Prefix { path: path.clone() },
+                source: source.clone(),
+            },
+        ));
+    }
     ordered.sort_by_key(|(depth, rank, index, _)| (*depth, *rank, *index));
     rules.rules = ordered.into_iter().map(|(_, _, _, rule)| rule).collect();
 
@@ -1001,6 +1060,8 @@ struct PathEntry<V> {
 /// entry with the rule source that names where it came from.
 struct Grants {
     filesystem: Vec<PathEntry<FileAccess>>,
+    /// The presets' writes to every path that starts with one of these.
+    write_prefixes: Vec<(PathBuf, Source)>,
     sockets: Vec<PathEntry<Effect>>,
     bindings: Vec<PathEntry<Effect>>,
     network: Vec<NetworkGrant>,
@@ -1077,8 +1138,12 @@ impl Grants {
                 base(&mut filesystem, path, FileAccess::Read, profile_source("filesystem"));
             }
         }
+        let mut write_prefixes: Vec<(PathBuf, Source)> = Vec::new();
         for (preset, from) in &presets {
             let granted = policy::preset_grants(preset);
+            for prefix in granted.write_prefixes {
+                write_prefixes.push((expand(prefix)?, preset_source(preset, from)));
+            }
             for path in granted.write {
                 base(
                     &mut filesystem,
@@ -1325,6 +1390,7 @@ impl Grants {
 
         Ok(Self {
             filesystem,
+            write_prefixes,
             sockets,
             bindings,
             network,
@@ -2112,6 +2178,7 @@ mod tests {
         let h = &f.home;
         assert!(allowed(&p, &h.join(".cargo/registry/index/x"), Access::Write));
         assert!(allowed(&p, &h.join(".cargo/.package-cache"), Access::Write));
+        assert!(allowed(&p, &h.join(".cargo/.global-cache-journal"), Access::Write));
         assert!(!allowed(&p, &h.join(".cargo/bin/cargo"), Access::Write));
         assert!(allowed(&p, &h.join("out/x"), Access::Write));
         assert!(allowed(&p, &h.join("f"), Access::Write));
@@ -3491,6 +3558,85 @@ mod tests {
             source: crate::launch::env::ToolSource::File(f.repo.join("mise.toml")),
         };
         assert!(refused(&from(Widening::ClaudeCodeTmp, "~/run/claude", workspace_file)).contains("leads out"));
+    }
+
+    /// The toolchain presets open their bookkeeping or silence it; without the preset it's a block like any other.
+    #[test]
+    fn toolchain_presets_decide_their_bookkeeping() {
+        let f = fixture("[sandbox]\npresets = [\"mise\", \"node\", \"swift\"]\n", "");
+        let h = &f.home;
+        let run = |f: &Fixture, base: &Env| resolve_env(f, &f.repo, base, &SandboxEnv::daemon(&Env::new())).unwrap();
+        let temp = h.join("t").display().to_string();
+        let hit = |r: &Resolution, operation: &str, path: PathBuf| {
+            silenced(&r.silence, "any", operation, &path.to_string_lossy()).map(|s| s.source.clone())
+        };
+        let r = run(&f, &env(&[("TMPDIR", &temp)]));
+        assert!(allowed(
+            &r.policy,
+            &h.join(".local/state/mise/task-history/8a6b/cc.lock"),
+            Access::Write
+        ));
+        let pipe = h.join(format!("t/tsx-{}/1.pipe", nix::unistd::getuid()));
+        assert_eq!(hit(&r, "network-outbound", pipe), Some(SilenceSource::Preset("node")));
+        assert_eq!(hit(&r, "network-outbound", h.join("t/other/1.sock")), None);
+
+        // pnpm: its caches and link test open, in either home; what the user runs again later closed.
+        for home in ["Library/pnpm", ".local/share/pnpm"] {
+            for open in [
+                "_tmp_1_ab/_tmp_2_cd",
+                "store/v10/files/00/x",
+                "store/v10/index/00/x",
+                "store/v11/index.db-wal",
+                "store/v11/projects/x",
+            ] {
+                assert!(
+                    allowed(&r.policy, &h.join(home).join(open), Access::Write),
+                    "{home}/{open}"
+                );
+            }
+            for closed in [
+                "tsc",
+                "bin/tsc",
+                "global/v11/x",
+                "store",
+                "store/v10",
+                "store/v11/links/@/x",
+            ] {
+                assert!(
+                    !allowed(&r.policy, &h.join(home).join(closed), Access::Write),
+                    "{home}/{closed}"
+                );
+            }
+        }
+        assert!(allowed(
+            &r.policy,
+            &h.join("Library/Caches/pnpm/metadata-v1.3/x"),
+            Access::Write
+        ));
+        for closed in ["Library/Caches/pnpm/dlx/x", ".cache/node/corepack/v1/x", ".npm/_npx/x"] {
+            assert!(!allowed(&r.policy, &h.join(closed), Access::Write), "{closed}");
+            assert_eq!(hit(&r, "file-write-create", h.join(closed)), None, "{closed} asks");
+        }
+        for quiet in ["Library/Caches/pnpm/lockfile-verified.jsonl", ".local/state/pnpm"] {
+            assert!(!allowed(&r.policy, &h.join(quiet), Access::Write), "{quiet}");
+            assert!(hit(&r, "file-write-create", h.join(quiet)).is_some(), "{quiet}");
+        }
+
+        // SwiftPM: its security folder and the link to it stay closed and silent; its configuration closed, not silent.
+        let swift = Some(SilenceSource::Preset("swift"));
+        for path in [".swiftpm/security", "Library/org.swift.swiftpm/security/macros.json"] {
+            assert!(!allowed(&r.policy, &h.join(path), Access::Write), "{path}");
+            assert_eq!(hit(&r, "file-write-unlink", h.join(path)), swift, "{path}");
+        }
+        let mirrors = h.join("Library/org.swift.swiftpm/configuration/mirrors.json");
+        assert!(!allowed(&r.policy, &mirrors, Access::Write));
+        assert_eq!(hit(&r, "file-write-create", mirrors), None);
+        let config = h.join("c").display().to_string();
+        let r = run(&f, &env(&[("XDG_CONFIG_HOME", &config)]));
+        assert_eq!(hit(&r, "file-write-unlink", h.join("c/swiftpm/security")), swift);
+
+        let none = fixture("", "");
+        assert!(run(&none, &Env::new()).silence.is_empty());
     }
 
     /// The token login expects `claude`'s keychain lookups, its own and through `security`: they're silenced, and no

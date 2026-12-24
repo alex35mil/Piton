@@ -18,7 +18,7 @@ use super::{
 };
 use crate::config::{
     AllGrant, CommandGrant, CommandRuntime, FileAccess, Grant, GrantEntries, LaunchConfig, Listed, NetworkTarget,
-    Origin, PathKey, ServiceKey, ServiceName,
+    Origin, PathKey, Preset, ServiceKey, ServiceName, expand_home,
 };
 
 /// The policies a session's approved commands run with, resolved at launch: `all`, and each `[[sandbox.commands]]`
@@ -1204,6 +1204,30 @@ pub const INCIDENTAL: [(&str, &str); 2] = [
 /// Whether a refusal is one programs hit and recover from.
 pub fn incidental(operation: &str, target: &str) -> bool {
     INCIDENTAL.iter().any(|(op, t)| *op == operation && *t == target)
+}
+
+/// The preset that's off in `config` and opens a refused write of `target`, if one does.
+pub fn preset_opening(config: &LaunchConfig, home: &Path, operation: &str, target: &str) -> Option<&'static str> {
+    if !operation.starts_with("file-write") {
+        return None;
+    }
+    Preset::ALL
+        .iter()
+        .filter(|preset| {
+            let on = &config.sandbox.presets;
+            !on.iter().any(|entry| entry.value.name() == preset.name())
+        })
+        .find(|preset| {
+            let grants = policy::preset_grants(preset);
+            let real = |path: &str| crate::agent::canonical_target(&expand_home(path, home));
+            let covers = |written: Target| written.covers(Path::new(target));
+            grants.write.iter().any(|p| covers(Target::Subpath { path: real(p) }))
+                || grants
+                    .write_prefixes
+                    .iter()
+                    .any(|p| covers(Target::Prefix { path: real(p) }))
+        })
+        .map(Preset::name)
 }
 
 /// Classifies the kernel's refusal of `operation` on `target` in a call that ran under `launch`, against `all` (the
