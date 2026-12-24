@@ -45,7 +45,7 @@ load when they read the area's files.
 
 | Command | What it does |
 | --- | --- |
-| `mise run cli:build` | Build the daemon and CLI (debug) |
+| `mise run cli:build` | Build the daemon and CLI (debug); on the host, signed with your Apple Development certificate when there is one, so a firewall doesn't take each build for a new program |
 | `mise run cli:test` | Every CLI test group this environment can run (below) |
 | `mise run cli:test:unit` | Rust unit tests and the e2e suites that need no daemon socket |
 | `mise run cli:test:sockets` | The e2e suites against the debug daemon over its socket (pi in host mode) |

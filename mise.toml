@@ -62,10 +62,12 @@ run = "npx --prefix {{config_root}}/pi tsx {{config_root}}/pi/workflows/metrics/
 
 # The piton binary (Rust): daemon and CLI
 
+# On the host the debug binary is signed: one code identity across builds and workers, so a firewall (Little Snitch)
+# doesn't take every build for a new program.
 [tasks."cli:build"]
-description = "Build the piton daemon and CLI (debug)"
+description = "Build the piton daemon and CLI (debug), signed on the host when this Mac can sign"
 dir = "cli"
-run = "cargo build"
+run = ["cargo build", "bash ../scripts/sign-debug.sh target/debug/piton"]
 
 [tasks."cli:test"]
 description = "Every CLI test group this environment can run; lists the ones it skipped"
@@ -218,10 +220,7 @@ xcodebuild -project apps/Piton.xcodeproj -scheme 'Piton Dev macOS' -configuratio
 }
 # The app first: it keeps its unsent work in the folder the new instance replaces.
 bash scripts/quit-dev-app.sh
-# The daemon runs as a signed copy: one code identity across builds, so a firewall's rule for it keeps applying.
-cp "$piton" apps/.build/dev-piton
-codesign --force --sign "Apple Development" --identifier com.alex35mil.piton.daemon.dev apps/.build/dev-piton
-apps/.build/dev-piton dev up ${seed[@]+"${seed[@]}"}
+"$piton" dev up ${seed[@]+"${seed[@]}"}
 app="apps/.build/xcode/Build/Products/Debug/Piton Dev.app"
 # An incremental build leaves the bundle's date as it was, so macOS would keep showing an icon that has changed.
 touch "$app"

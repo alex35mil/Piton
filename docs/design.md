@@ -2127,8 +2127,10 @@ client's name. `cli/src/apps/tailnet.rs`,
   `~/.cargo/bin/piton` with the team's Apple Development certificate (identifier `com.alex35mil.piton.daemon`), so its
   code identity stays the same across rebuilds and a rule for that path keeps matching. Allow incoming TCP on port
   7357 from the tailnet ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`); the identity check (Tailscale `whois`) is
-  Piton's own, the firewall rule only lets the connection reach it. Debug builds (`cli/target/debug/piton`, tests)
-  aren't signed and don't need the rule (tests listen on loopback).
+  Piton's own, the firewall rule only lets the connection reach it. Debug builds (`cli/target/debug/piton`: the
+  tests, the dev instance) are signed by `mise run cli:build` on the host as `com.alex35mil.piton.daemon.dev`, their own
+  identity, so a rule for them holds across builds and one for the installed daemon never covers code under development.
+  In a sandbox, or without the certificate, they stay ad hoc signed.
 
 ### Protocols
 
