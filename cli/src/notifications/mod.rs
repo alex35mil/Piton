@@ -9,6 +9,14 @@
 pub mod presence;
 pub mod relay;
 
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome, user_request::UserRequest};
+
+/// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
+const BODY_MAX: usize = 1_000;
+
 /// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delivery {
@@ -28,14 +36,6 @@ impl Delivery {
         }
     }
 }
-
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome, user_request::UserRequest};
-
-/// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
-const BODY_MAX: usize = 1_000;
 
 /// What happened in a session that the user may hear about.
 #[derive(Debug, Clone, PartialEq, Eq)]
