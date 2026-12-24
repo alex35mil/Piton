@@ -68,6 +68,7 @@ Default host root: `~/.local/state/piton/logs/`:
 daemon/current.log              info records, plus debug records while at Debug
 macos/current.log               Mac app capture
 collector/current.log           collector failures
+relay/current.log               the installed local relay's latest start only, no archives (relay/README.md)
 iphone/status.json              collection status (collected, disabled, no daemon, unavailable), timestamps, failure
 iphone/snapshot/current.log     last successfully copied iPhone capture
 ```

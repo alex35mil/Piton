@@ -50,8 +50,14 @@ set_up() {
   for file in fnox.toml fnox.local.toml; do
     [ ! -f "$file" ] || install -m 600 "$file" "$copy/$file"
   done
-  # A login shell: launchd's environment is minimal, and node and fnox are on the user's PATH. The log starts over with
-  # each start, so one that keeps failing doesn't fill it.
+  # The agent's program: macOS shows its file name in Login Items. It goes through a login shell, since launchd's
+  # environment is minimal, and node and fnox are on the user's PATH. The log starts over with each start, so one that
+  # keeps failing doesn't fill it.
+  cat >"$copy/piton-relay" <<START
+#!/bin/bash
+exec "\${SHELL:-/bin/zsh}" -l -c "exec bash '$copy/scripts/relay.sh' local >'$log' 2>&1"
+START
+  chmod 755 "$copy/piton-relay"
   cat >"$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -61,10 +67,7 @@ set_up() {
     <string>$label</string>
     <key>ProgramArguments</key>
     <array>
-        <string>${SHELL:-/bin/zsh}</string>
-        <string>-l</string>
-        <string>-c</string>
-        <string>exec bash '$copy/scripts/relay.sh' local &gt;'$log' 2&gt;&amp;1</string>
+        <string>$copy/piton-relay</string>
     </array>
     <key>WorkingDirectory</key>
     <string>$copy</string>
