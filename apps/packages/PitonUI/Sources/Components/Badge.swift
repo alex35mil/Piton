@@ -8,6 +8,14 @@ enum BadgeLettering {
     case verbatim
 }
 
+/// How a badge stands on its surface.
+enum BadgeForm {
+    /// On its role's tint.
+    case filled
+    /// A dashed outline around dim text: something that's there but off.
+    case off
+}
+
 /// A short label in a role's color on its tint: `host`, `sandbox`, a tracker reference, `draft`, a branch. `size` is its
 /// text's size: the label size by default; a badge that is a row's name (a preset in Settings) takes the row's.
 struct PitonBadge: View {
@@ -16,32 +24,59 @@ struct PitonBadge: View {
     var systemImage: String?
     var lettering: BadgeLettering = .label
     var size: TextSize = .label
+    var form: BadgeForm = .filled
+    /// Its symbol's own color (a warning mark in a quiet badge); none, the text's.
+    var symbolTint: Color?
     @Environment(\.theme) private var theme
 
     init(
         _ text: String, role: Role = .quiet, systemImage: String? = nil, lettering: BadgeLettering = .label,
-        size: TextSize = .label
+        size: TextSize = .label, form: BadgeForm = .filled, symbolTint: Color? = nil
     ) {
         self.text = text
         self.role = role
         self.systemImage = systemImage
         self.lettering = lettering
         self.size = size
+        self.form = form
+        self.symbolTint = symbolTint
     }
 
     var body: some View {
         HStack(spacing: theme.space.xs) {
-            if let systemImage { Image(systemName: systemImage) }
+            if let systemImage { Image(systemName: systemImage).foregroundStyle(symbolTint ?? textColor) }
             Text(text).lineLimit(1).truncationMode(.middle)
         }
         .font(theme.typography.data(size))
         .tracking(tracking)
         .textCase(textCase)
-        .foregroundStyle(role.colors(theme).fg)
+        .foregroundStyle(textColor)
         // Its room grows with its text: the label size's 6 and 2 pt.
         .padding(.horizontal, (theme.space.xs + 2) * scale)
         .padding(.vertical, 2 * scale)
-        .pitonShape(.s, fill: role.tint(theme), border: .clear, borderWidth: 0)
+        .pitonShape(.s, fill: fill, border: .clear, borderWidth: 0)
+        .overlay {
+            switch form {
+            case .filled: EmptyView()
+            case .off:
+                PitonShape(.s, in: theme)
+                    .stroke(theme.dim.opacity(0.5), style: StrokeStyle(lineWidth: theme.borderWidth, dash: [3, 2]))
+            }
+        }
+    }
+
+    private var textColor: Color {
+        switch form {
+        case .filled: role.colors(theme).fg
+        case .off: theme.dim
+        }
+    }
+
+    private var fill: Color {
+        switch form {
+        case .filled: role.tint(theme)
+        case .off: .clear
+        }
     }
 
     /// Its size against the label size.

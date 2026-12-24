@@ -192,6 +192,16 @@ impl SessionTask {
                 let command = command_type(rpc.as_object().expect("an object"));
                 (rpc, Pending::View { command, reply })
             }
+            ViewCommand::McpServer { server, action } => {
+                // Only a server the session has: its name goes into the command's text.
+                if !self.context.environment.mcp.iter().any(|shown| shown.name == server) {
+                    let _ = reply.send(Err(format!("this session has no MCP server named {server}")));
+                    return;
+                }
+                let rpc = json!({"type": "prompt", "message": action.command(&server)});
+                let command = command_type(rpc.as_object().expect("an object"));
+                (rpc, Pending::View { command, reply })
+            }
             ViewCommand::NewConversation(main) => {
                 // Never during a run: pi would abort it (`switch_session` while streaming does).
                 let busy = self.replay.working()
@@ -238,6 +248,15 @@ impl SessionTask {
         command.insert("id".into(), Value::String(id.clone()));
         self.pending.insert(id, pending);
         self.send_to_pi(&Value::Object(command));
+    }
+
+    /// pi closed one of its dialogs without an answer: it leaves every client, and a question waiting for it may show.
+    pub(super) fn pi_dialog_closed(&mut self, title: &str) {
+        if self.replay.close_pi_dialog(title) {
+            self.ask_next();
+            self.sync_shared();
+            self.publish_view_state();
+        }
     }
 
     pub(super) fn remember_sent(&mut self, message: String, sent: Sent) {

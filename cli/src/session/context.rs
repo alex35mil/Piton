@@ -264,6 +264,8 @@ pub struct Environment {
     /// The clients attached, by kind.
     pub clients: Vec<ClientKind>,
     pub fnox: Fnox,
+    /// The session's MCP servers, as pi's extension last reported them.
+    pub mcp: Vec<super::mcp_servers::ShownServer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
@@ -410,7 +412,7 @@ mod tests {
         let json = serde_json::to_value(SessionContext::default()).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"environment": {"runtime": {"kind": "host"}, "clients": [], "fnox": {"state": "off"}}})
+            serde_json::json!({"environment": {"runtime": {"kind": "host"}, "clients": [], "fnox": {"state": "off"}, "mcp": []}})
         );
     }
 }

@@ -620,8 +620,13 @@ Read in pi 1.11.0's `dist/extensions/mcp/runtime.js` and `index.js`, 2026-12-24.
   reports `<server>: <state>…` per server, error lines indented. States: `starting`, `connecting`, `connected`,
   `disconnected`, `failed`, `disabled`, `closed`, and `needs sign-in`. Extensions get no other view of the state.
 - **`/mcp reconnect <server>`** closes the server's connection and opens a new one, waiting for an attempt that is still
-  running first. While it runs, a server without tools is a pending
-  namespace, so codemode scripts wait for it.
+  running first. While it runs, a server without tools is a pending namespace, so codemode scripts wait for it.
+- **`/mcp login <server>`** over RPC sends the page's address in a `notify`, opens the browser itself (`open`, which a
+  sandbox blocks), and asks for the redirected address with an `input` dialog. When its listener on 127.0.0.1 gets the
+  redirect, it aborts the dialog, which RPC mode resolves without a record. A failure is a notice, `Sign-in failed: …`.
+  It refuses a server with `auth`. `/login` exists only in the terminal interface.
+- **An extension command's `prompt`** is answered when its handler ends, so a handler that waits holds up the prompts
+  sent after it.
 
 `pi/tests/mcp-recovery.test.ts` runs pi's real extension, so it fails when `failed`, `connecting`, or the command
 change. Re-check the other states after a pi upgrade.

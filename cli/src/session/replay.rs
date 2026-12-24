@@ -224,6 +224,18 @@ impl Replay {
         true
     }
 
+    /// pi closed its own dialog with this title without an answer: whether one was there. pi's extension names it by its
+    /// title, since pi gives it no id.
+    pub fn close_pi_dialog(&mut self, title: &str) -> bool {
+        let before = self.dialogs.len();
+        self.dialogs.retain(|d| {
+            let titled = serde_json::from_str::<Value>(&d.line)
+                .is_ok_and(|record| record.get("title").and_then(Value::as_str) == Some(title));
+            d.owner != Owner::Pi || !titled
+        });
+        self.dialogs.len() < before
+    }
+
     pub fn needs_input(&self) -> bool {
         self.pending_dialogs().next().is_some()
     }
@@ -302,6 +314,29 @@ mod tests {
             "a run's dialogs end with it"
         );
         assert_eq!(types(&replay.frames()), ["queue_update", "extension_ui_request:ui"]);
+    }
+
+    /// A dialog pi closed itself (a sign-in the browser completed) leaves by its title, and only pi's own does.
+    #[test]
+    fn pi_closes_its_dialog_by_title() {
+        let mut replay = Replay::default();
+        feed(
+            &mut replay,
+            &[
+                json!({"type":"extension_ui_request","id":"d1","method":"input","title":"Waiting\nhttps://a/1"}),
+                json!({"type":"extension_ui_request","id":"d2","method":"input","title":"Waiting\nhttps://a/2"}),
+            ],
+        );
+        assert!(!replay.close_pi_dialog("Waiting"));
+        assert!(replay.close_pi_dialog("Waiting\nhttps://a/1"));
+        assert!(!replay.has_dialog("d1") && replay.has_dialog("d2"));
+        assert!(replay.pi_dialog_pending());
+        assert!(replay.close_pi_dialog("Waiting\nhttps://a/2"));
+        assert!(!replay.needs_input());
+        let piton = json!({"type":"extension_ui_request","id":"piton:write:1","method":"select","title":"Write?"});
+        let line: Arc<str> = piton.to_string().into();
+        replay.track_as("extension_ui_request", piton.as_object().unwrap(), &line, Owner::Piton);
+        assert!(!replay.close_pi_dialog("Write?"));
     }
 
     #[test]

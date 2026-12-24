@@ -8,6 +8,15 @@ public struct ContextLine: Decodable, Sendable, Hashable {
     public let context: SessionContext
 }
 
+/// What the user does to an MCP server (`session.mcp_server`), by the daemon's words.
+public enum McpServerAction: String, Sendable, Hashable {
+    case reconnect
+    case signIn = "sign_in"
+    /// For this session: no file changes.
+    case turnOff = "turn_off"
+    case turnOn = "turn_on"
+}
+
 /// What's around a live session. Each widget's part is nil when there's nothing to show: the widget is left out.
 public struct SessionContext: Decodable, Sendable, Hashable {
     public let work: Work?
@@ -279,6 +288,54 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public let runtime: RuntimeDetails
         public let clients: [ClientKind]
         public let fnox: Fnox
+        /// The session's MCP servers, by name, as pi last reported them; none before the first report.
+        public let mcp: [McpServer]
+    }
+
+    public struct McpServer: Decodable, Sendable, Hashable, Identifiable {
+        public let name: String
+        /// The `mcp.json` its entry came from, on the daemon's Mac; none for Piton's own server.
+        public let file: String?
+        public let state: McpServerState
+
+        public var id: String { name }
+    }
+
+    public enum McpServerState: Decodable, Sendable, Hashable {
+        case opening
+        case connected(tools: Int)
+        /// Counted as connected: pi reconnects it on the next call.
+        case dropped
+        /// Turned off for this session.
+        case off
+        /// `byProvider`: a pi provider's login, which the apps can't start; `details` says what does.
+        case needsSignIn(details: String?, byProvider: Bool)
+        /// `details`: why, and whether Piton keeps trying. `error`: pi's own text.
+        case failed(details: String, error: String)
+
+        private enum Keys: String, CodingKey {
+            case kind, tools, details, error
+            case byProvider = "by_provider"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            switch try c.decode(String.self, forKey: .kind) {
+            case "opening": self = .opening
+            case "connected": self = .connected(tools: try c.decode(Int.self, forKey: .tools))
+            case "dropped": self = .dropped
+            case "off": self = .off
+            case "needs_sign_in":
+                self = .needsSignIn(
+                    details: try c.decodeIfPresent(String.self, forKey: .details),
+                    byProvider: try c.decode(Bool.self, forKey: .byProvider))
+            case "failed":
+                self = .failed(
+                    details: try c.decode(String.self, forKey: .details),
+                    error: try c.decode(String.self, forKey: .error))
+            case let kind: throw UnknownVariant(kind: "MCP server state", value: kind)
+            }
+        }
     }
 
     public enum RuntimeDetails: Decodable, Sendable, Hashable {

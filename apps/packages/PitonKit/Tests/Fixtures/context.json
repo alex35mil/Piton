@@ -154,7 +154,58 @@
           "secrets": [
             "CLAUDE_CODE_OAUTH_TOKEN"
           ]
-        }
+        },
+        "mcp": [
+          {
+            "name": "github",
+            "file": "/Users/me/Projects/app/.piton/mcp.json",
+            "state": {
+              "kind": "failed",
+              "details": "The server didn't answer within 60 seconds. Piton keeps trying.",
+              "error": "MCP request timed out after 60000ms"
+            }
+          },
+          {
+            "name": "linear",
+            "state": {
+              "kind": "opening"
+            }
+          },
+          {
+            "name": "notes",
+            "state": {
+              "kind": "off"
+            }
+          },
+          {
+            "name": "piton",
+            "state": {
+              "kind": "connected",
+              "tools": 7
+            }
+          },
+          {
+            "name": "radius",
+            "state": {
+              "kind": "needs_sign_in",
+              "details": "It uses pi's radius login: run `pi auth login radius` in a terminal, then reconnect.",
+              "by_provider": true
+            }
+          },
+          {
+            "name": "sentry",
+            "state": {
+              "kind": "dropped"
+            }
+          },
+          {
+            "name": "slack",
+            "state": {
+              "kind": "needs_sign_in",
+              "by_provider": false
+            }
+          }
+        ]
       },
       "checked_at": 1793350060000,
       "problems": [
@@ -176,7 +227,8 @@
         "clients": [],
         "fnox": {
           "state": "off"
-        }
+        },
+        "mcp": []
       }
     }
   }

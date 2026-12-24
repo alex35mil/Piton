@@ -264,21 +264,33 @@ export type McpServerRetry = "background" | "on_prompt" | "by_hand"
 /** An MCP server's connection (`cli/src/session/mcp_servers.rs`). */
 export type McpServerState =
     | { kind: "opening" }
-    | { kind: "connected" }
+    | { kind: "connected"; tools: number }
     /** It connected and then dropped: pi reconnects it on the next call. */
     | { kind: "dropped" }
+    /** Turned off for this session. */
     | { kind: "disabled" }
-    | { kind: "needs_sign_in" }
+    /** `provider`: the pi provider whose login the server uses, when it does. `error`: why the last sign-in failed. */
+    | { kind: "needs_sign_in"; provider?: string; error?: string }
     | { kind: "failed"; error: string; retry: McpServerRetry }
 
 export interface McpServerReport {
     name: string
+    /** The `mcp.json` its entry came from; none for Piton's own server. */
+    file?: string
     state: McpServerState
 }
 
 /** Tells the daemon the state of every MCP server this extension registered: it warns the user about broken ones. */
 export function reportMcpServers(session: SessionChannel, servers: McpServerReport[]): Promise<void> {
     return send<{ type: "ok" }, void>(session, { type: "mcp_servers", servers }, () => ({ done: undefined }))
+}
+
+/**
+ * Tells the daemon that pi closed its pending dialog titled `title` without an answer (its signal aborted): pi tells
+ * its RPC clients nothing, so the daemon would keep showing it.
+ */
+export function reportDialogClosed(session: SessionChannel, title: string): Promise<void> {
+    return send<{ type: "ok" }, void>(session, { type: "dialog_closed", title }, () => ({ done: undefined }))
 }
 
 /** What the daemon did with a protected write. */

@@ -1167,6 +1167,7 @@ impl View {
             .filter(|name| !servers.iter().any(|server| server.name == **name))
             .map(|name| McpServer {
                 name: name.clone(),
+                file: None,
                 state: McpServerState::Disabled {},
             })
             .collect();
@@ -2441,7 +2442,7 @@ mod tests {
     fn mcp_notices_change_in_place() {
         let report = |state: &str| -> Vec<McpServer> {
             serde_json::from_str(&format!(
-                r#"[{{"name":"chat","state":{state}}},{{"name":"fine","state":{{"kind":"connected"}}}}]"#
+                r#"[{{"name":"chat","state":{state}}},{{"name":"fine","state":{{"kind":"connected","tools":1}}}}]"#
             ))
             .unwrap()
         };
@@ -2472,7 +2473,7 @@ mod tests {
         view.begin_reset();
         view.finish_reset(&entries(vec![]), &[]);
         assert_eq!(count(&view), 1);
-        let changes = view.set_mcp_servers(&report(r#"{"kind":"connected"}"#));
+        let changes = view.set_mcp_servers(&report(r#"{"kind":"connected","tools":1}"#));
         assert!(matches!(
             &changes[..],
             [Change::Replace {
@@ -4159,6 +4160,20 @@ mod tests {
                         fnox: Fnox::On {
                             secrets: vec!["CLAUDE_CODE_OAUTH_TOKEN".into()],
                         },
+                        mcp: crate::session::mcp_servers::shown(
+                            &serde_json::from_str::<Vec<McpServer>>(
+                                r#"[
+                                    {"name":"github","file":"/Users/me/Projects/app/.piton/mcp.json","state":{"kind":"failed","error":"MCP request timed out after 60000ms","retry":"background"}},
+                                    {"name":"linear","state":{"kind":"opening"}},
+                                    {"name":"notes","state":{"kind":"disabled"}},
+                                    {"name":"piton","state":{"kind":"connected","tools":7}},
+                                    {"name":"radius","state":{"kind":"needs_sign_in","provider":"radius"}},
+                                    {"name":"sentry","state":{"kind":"dropped"}},
+                                    {"name":"slack","state":{"kind":"needs_sign_in"}}
+                                ]"#,
+                            )
+                            .unwrap(),
+                        ),
                     },
                     checked_at: Some(1_793_350_060_000),
                     problems: vec![Problem {

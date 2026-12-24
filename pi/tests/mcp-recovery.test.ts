@@ -236,7 +236,9 @@ describe("MCP connection recovery", () => {
             await h.command("mcp", "reconnect local")
             await prompt()
             await h.waitFor(() => reports.length === 2)
-            assert.deepEqual(reports[1], [{ name: "local", state: { kind: "connected" } }])
+            const [{ name, file, state }] = reports[1]
+            assert.deepEqual([name, state], ["local", { kind: "connected", tools: 1 }])
+            assert.match(file ?? "", /mcp\.json$/)
             assert.equal(h.connects(), 3)
         } finally {
             await h.cleanup()

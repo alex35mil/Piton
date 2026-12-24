@@ -11,6 +11,7 @@ struct SessionWidgetsView: View {
     let store: Store
     let session: SessionKey
     @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
         ScrollView {
@@ -57,7 +58,13 @@ struct SessionWidgetsView: View {
         case .limits:
             if let limits = context.limits { LimitsWidget(limits: limits) }
         case .environment:
-            EnvironmentWidget(environment: context.environment, extended: extended(.environment, context))
+            EnvironmentWidget(
+                environment: context.environment,
+                act: { server, action in
+                    actions.run("\(server.name) didn't change") {
+                        try await store.mcpServer(session, server.name, action)
+                    }
+                }, extended: extended(.environment, context))
         }
     }
 

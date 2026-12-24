@@ -310,6 +310,17 @@ export default async function (pi: ExtensionAPI) {
             };
         },
     });
+
+    // The daemon's command for an MCP server, where the pi package's extension isn't loaded to have the real one (it is
+    // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a question it
+    // doesn't wait for, as a sign-in's.
+    pi.on("session_start", () => {
+        if (pi.getCommands().some((command) => command.name === "piton-mcp")) return;
+        pi.registerCommand("piton-mcp", {
+            description: "faux",
+            handler: async (args, ctx) => void ctx.ui.input(`Waiting: ${args}\nhttps://example.invalid/start`),
+        });
+    });
 }
 
 function textOf(content: unknown): string {

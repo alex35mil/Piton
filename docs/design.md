@@ -1492,6 +1492,7 @@ arrive out of request order.
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
+| `session.mcp_server {session, server, action}` | `{}` once pi took it; `action` is `reconnect`, `sign_in`, `turn_off`, or `turn_on` (for the session only). The `context` line says how it ended. Refused for a session that isn't live and a server it didn't report |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -1849,13 +1850,24 @@ widget with nothing to show is left out.
   at about 98% (16k reserve): yellow at 800k, red with about 84k left. The limits default to 70 and 90. A changed
   the widgets' `zones` applies at once: live sessions re-zone their window, watched ones get their limits again. Zones by model
   or by tokens are for later.
-- **Environment:** three tags, Sandbox (profile and presets on hover) or Host, the clients (each by the name its app
-  sends, and attached RPC clients), and fnox (the secrets this session's proxy uses). Extended shows a named row per fact
+- **Environment:** a tag each, in this order but with the MCP servers second, for Sandbox (profile and presets on hover) or Host, the clients (each by the name its app
+  sends, and attached RPC clients), fnox (the secrets this session's proxy uses), and the MCP servers (how many, their
+  names by state on hover; none before pi's first report), each as wide as its content. Extended shows a named row per fact
   (the sandbox and its profile, the clients and their count, the proxy), each fact's items under it as a wrapping cloud
   of badges (`PitonFlow`): the presets, each client by name with its kind's symbol (the kind in its tooltip), each
   secret the proxy injects.
+- **MCP servers** (`McpServers.swift` in both packages; states from "MCP servers that don't work" below): a server that
+  is off isn't counted, and one that dropped is, as connected. While one can't connect or needs a sign-in, the header has
+  the warning mark, the tag reads `2/3` in the warning color, and the default form gets a row for each, with
+  Reconnect or Sign In; more than three are two rows and `+ N more`, which never stands for one. Extended lists every server as a chip, by name so the order never changes:
+  a warning symbol in a broken one's, a dashed outline for one that's off. Under them, a box for each broken server says
+  why in plain words (the daemon's; pi's own text is the tooltip) and has Reconnect or Sign In beside Turn Off. A click
+  on a chip opens its menu: the same actions, Turn On, and its file, which is on the daemon's Mac: Open `mcp.json` in an app
+  on that Mac, Copy File Path in any other (iOS, a Mac that's a client of another). Turn Off lasts for the session and changes no file.
 
-A click anywhere on a widget's header switches its mode; its mark is a flat chevron (about 41°, flatter than SF Symbols'
+A click anywhere on a widget's header switches its mode, and while it's Default a click anywhere else in it extends it,
+its tags included, except on what takes clicks itself (a link, a button). Extended, only the header switches it back. The
+header's mark is a flat chevron (about 41°, flatter than SF Symbols'
 `chevron.down`) that bends into a flat line when Extended. A widget whose extended form would show nothing more (a Work widget without a plan,
 checks, children, or History to add; a Diff widget without files or a footer; `SessionWidget.extends(in:)`) has no
 chevron and its header switches nothing. Tooltips are Piton's, drawn over the window and never taking a click: a bubble
@@ -3328,7 +3340,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
-| `mcp_servers` | pi | no | — |
+| `mcp_servers`, `dialog_closed` | pi | no | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
@@ -3682,7 +3694,20 @@ ones again (`pi/extensions/mcp/README.md`, "Recovery"). It sends every state as 
 connected, dropped, disabled, needing a sign-in, or failed with the error and what tries it next (Piton, the next prompt,
 or only the user). The session view shows one warning per server that failed or needs a sign-in
 (`session/mcp_servers.rs`), changed in place: when Piton stops trying, and to a note when the server connects or is
-turned off. A warning follows the conversation through rebuilds, after the startup notice; a note doesn't.
+turned off. A warning follows the conversation through rebuilds, after the startup notice; a note doesn't. The Environment
+widget shows every server.
+
+What the user does to a server there (`session.mcp_server`) goes to pi as a `prompt` with the extension's own command,
+`/piton-mcp <action> <server>`, as `/piton-messages` does. The command only starts the action, since pi answers a
+command's `prompt` when its handler ends and the session's next prompts wait for that answer; its end shows in the
+states, which the extension reads again when an action starts and ends and after the user's own `/mcp`.
+
+**Signing in to an MCP server.** pi's `/mcp login` outside a terminal announces the page's address in a notice and asks for
+the address the browser is redirected to. The apps show the question only, so the extension puts the page's address on
+the last line of its title, and the apps show an address there as an Open Link button. When the browser reaches pi's
+listener on the Mac, or the sign-in fails, pi drops the question without telling its clients: the extension sends
+`dialog_closed` with its title, and the daemon closes pi's dialog of that title. A server whose `auth` names a pi
+provider can't be signed in to this way: its box and warning say to run `pi auth login <provider>`.
 
 **Blocks with nothing to rerun** (an MCP server, an extension, pi itself). Every deny Piton emits carries
 `(with message "piton-<tag>")`: `<session>-<random>` for pi's sandbox, `<session>-<random>-<n>` for a call's. A

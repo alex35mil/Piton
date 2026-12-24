@@ -53,7 +53,7 @@ describe("MCP server states on the daemon's channel", () => {
         const daemon = await fakeDaemon()
         try {
             const servers = [
-                { name: "github", state: { kind: "connected" as const } },
+                { name: "github", state: { kind: "connected" as const, tools: 26 } },
                 { name: "chat", state: { kind: "failed" as const, error: "down", retry: "background" as const } },
             ]
             await reportMcpServers({ kind: "session", socket: daemon.socket, token: "pi-token" }, servers)
