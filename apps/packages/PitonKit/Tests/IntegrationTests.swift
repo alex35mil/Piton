@@ -318,6 +318,40 @@ struct IntegrationTests {
         await connection.close()
     }
 
+    /// A notification's reply over a store that only just started, as when iOS starts the app for it; the device
+    /// registers, and the user's presence is taken.
+    @Test @MainActor func aNotificationIsAnsweredWithoutAWindow() async throws {
+        let daemon = try Daemon()
+        defer { daemon.stop() }
+        let connection = try await daemon.connect("other")
+        let session = try await connection.live(daemon.workspace.path)
+        try await connection.watch(session)
+        _ = try await next(connection.events, settledModel(session) { assistantText($0) == "echo: hi" })
+
+        let phone = Store(
+            endpoint: .remote(url: try await daemon.webSocketURL()), client: "phone", device: .iphone,
+            unsent: daemon.unsent)
+        var open: Set<SessionKey>?
+        phone.takeNotifications(
+            .init(
+                device: "d1", address: .init(token: Data([1, 2]), topic: "com.example.app", environment: .development)
+            ) { open = $0 })
+        phone.presence = Presence(shows: session, inUse: true)
+        phone.start()
+        defer { phone.stop() }
+        #expect(await phone.reply(to: .session(session), text: "from the phone", within: .seconds(20)) == .delivered)
+        _ = try await next(
+            connection.events, settledModel(session) { assistantText($0) == "echo: from the phone" })
+        try await eventually { open == [] }
+        // A dialog that's gone is refused, never queued.
+        let gone = await phone.reply(to: .session(session), dialog: "none", .confirmed(true), within: .seconds(5))
+        guard case .refused = gone else {
+            Issue.record("\(gone)")
+            return
+        }
+        await phone.dropNotifications(device: "d1")
+    }
+
     @Test func resumeAfterADrop() async throws {
         let daemon = try Daemon()
         defer { daemon.stop() }

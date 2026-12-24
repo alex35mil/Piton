@@ -84,6 +84,8 @@ final class Connection {
     }
     private let hostPort: Int
     private let defaults = UserDefaults.standard
+    /// Watches whether the user is at this Mac, for as long as the app runs.
+    @ObservationIgnored private var watchingUse: Task<Void, Never>?
 
     init() {
         // Piton Dev is only ever its own daemon's app: nothing to ask.
@@ -95,6 +97,21 @@ final class Connection {
         hostAddress = defaults.string(forKey: "hostAddress") ?? ""
         hostPort = defaults.object(forKey: "hostPort") as? Int ?? Instance.installed.port
         connect()
+        watchingUse = Task { [weak self] in
+            while !Task.isCancelled {
+                // Set only when it changes: views follow the store.
+                let inUse = Self.inUse
+                if let store = self?.store, store.presence.inUse != inUse { store.presence.inUse = inUse }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// The app is in front and its user is there: a window left open stays in front when they walk away.
+    private static var inUse: Bool {
+        guard NSApp?.isActive == true, let any = CGEventType(rawValue: ~0) else { return false }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+        return idle < Presence.idleLimit
     }
 
     var roleBinding: Binding<MacRole?> {

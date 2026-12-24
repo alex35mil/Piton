@@ -162,6 +162,8 @@ name ([One-time setup](#one-time-setup)). It keeps its own settings: enter the M
 - It reaches whichever checkout's `mise run dev` is running, over the tailnet on port 7358 (Piton's is 7357), with the same
   check that the device is yours. While none runs, it says it can't connect.
 - Install it again only when a branch changes the app.
+- Notifications need Piton Dev's own push key (docs/daemon.md, "Notifications"; `[development.apns]`): without it the
+  daemon's log says why nothing is sent.
 - A message the daemon never got is dropped when the app closes, so it can't reach the next run.
 - A firewall that asks (Little Snitch) sees `~/.local/state/piton-dev/bin/piton`, signed as
   `com.alex35mil.piton.daemon.dev`: the same in every run, so one rule is enough.

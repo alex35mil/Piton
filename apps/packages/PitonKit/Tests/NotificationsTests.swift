@@ -1,0 +1,166 @@
+import Foundation
+import Testing
+
+@testable import PitonKit
+
+// What a push carries, what the app does with the user's response, and what the store tells the host. The payloads are
+// the daemon's (`payloads_carry_what_the_app_acts_on_and_fit` in cli/src/notifications/apns.rs).
+
+private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNotification {
+    let payload: [String: Any] = [
+        "kind": "show", "host": "h1", "session": 7, "chat": chat.map { $0 as Any } ?? NSNull(), "at": 5,
+        "action": action,
+    ]
+    guard case .show(let shown)? = PushPayload(userInfo: ["aps": [:], "piton": payload]) else {
+        throw Connection.RequestError.badReply("not shown")
+    }
+    return shown
+}
+
+@Test func payloadsDecode() throws {
+    let dialog = try shown(["kind": "confirm", "dialog": "d1"], chat: 3)
+    #expect(dialog.action == .confirm(dialog: "d1"))
+    #expect(dialog.chat == 3)
+    let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9]
+    #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9))
+    #expect(PushPayload(userInfo: ["aps": ["alert": "x"]]) == nil, "not Piton's")
+}
+
+@Test func responsesDoWhatTheNotificationOffers() throws {
+    let finished = try shown(["kind": "reply"])
+    #expect(NotificationReply(finished, .tapped, host: "h1") == .open(.session(7)))
+    #expect(NotificationReply(finished, .text(" ship it \n"), host: "h1") == .send(.session(7), text: "ship it"))
+    #expect(NotificationReply(finished, .text("  "), host: "h1") == .nothing)
+    #expect(NotificationReply(finished, .yes, host: "h1") == .nothing, "not one of its actions")
+
+    let chat = try shown(["kind": "reply"], chat: 3)
+    #expect(NotificationReply(chat, .text("go"), host: "h1") == .send(.chat(3, session: 7), text: "go"))
+
+    let confirm = try shown(["kind": "confirm", "dialog": "d1"])
+    #expect(
+        NotificationReply(confirm, .no, host: "h1") == .answer(.session(7), dialog: "d1", .confirmed(false)))
+    let input = try shown(["kind": "answer", "dialog": "d2"])
+    #expect(NotificationReply(input, .text(""), host: "h1") == .answer(.session(7), dialog: "d2", .value("")))
+
+    #expect(NotificationReply(finished, .text("go"), host: "h2") == .otherHost)
+    #expect(NotificationReply(finished, .tapped, host: nil) == .otherHost)
+}
+
+@Test func theBuildSaysWhichPushServiceItsTokenIsFor() {
+    func profile(_ value: String) -> Data {
+        Data([0x30, 0x82, 0xff]) + Data("<key>aps-environment</key>\n\t\t<string>\(value)</string>".utf8)
+    }
+    #expect(PushEnvironment(provisioningProfile: nil) == .production, "TestFlight has none")
+    #expect(PushEnvironment(provisioningProfile: profile("development")) == .development)
+    #expect(PushEnvironment(provisioningProfile: profile("production")) == .production)
+    let address = PushAddress(token: Data([0x0a, 0xff]), topic: "com.x", environment: .development)
+    #expect(address.token == "0aff")
+}
+
+@Test func presenceIsTheSessionOnScreenWhileInUse() {
+    #expect(Presence(shows: 7, inUse: true).session == 7)
+    #expect(Presence(shows: 7, inUse: false).session == nil)
+    #expect(Presence(shows: nil, inUse: true).session == nil)
+}
+
+private func daemon(_ rest: @escaping @Sendable (String, JSON) -> FakeTransport.Answer = FakeTransport.standard)
+    -> FakeConnector
+{
+    FakeConnector {
+        let transport = FakeTransport()
+        await transport.setAnswer { type, json in
+            if type == "sessions.subscribe" {
+                Task { await transport.push(emptySessions) }
+                return .ok(.object([:]))
+            }
+            return rest(type, json)
+        }
+        return transport
+    }
+}
+
+@MainActor private func store(_ fake: FakeConnector) -> Store {
+    Store(
+        endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "test", device: .iphone,
+        connector: fake.connector(fastLiveness), unsent: .memory)
+}
+
+private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
+    await fake.last?.received.filter { $0.type == type }.map(\.json) ?? []
+}
+
+@Test @MainActor func presenceIsToldOnChangeAndOnEveryConnection() async throws {
+    let fake = daemon()
+    let store = store(fake)
+    store.presence.shows = 7
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected }
+    store.presence.inUse = true
+    try await until { await sent(fake, "presence").last?["session"]?.uint64 == 7 }
+    let count = await sent(fake, "presence").count
+    store.presence.inUse = true
+    await store.flushPresence()
+    #expect(await sent(fake, "presence").count == count, "no change, nothing told")
+
+    await fake.last?.reset()
+    try await until { store.link == .connected && fake.transports.count == 2 }
+    try await until { await sent(fake, "presence").last?["session"]?.uint64 == 7 }
+
+    store.presence.inUse = false
+    await store.flushPresence()
+    #expect(await sent(fake, "presence").last?["session"] == nil)
+}
+
+@Test @MainActor func aDeviceRegistersOnEveryConnectionAndHearsWhatIsOpen() async throws {
+    let fake = daemon { type, _ in
+        type == "devices.register" ? .ok(.object(["open": .array([.integer(7)])])) : .ok(.object([:]))
+    }
+    let store = store(fake)
+    var open: [Set<SessionKey>] = []
+    store.takeNotifications(
+        .init(device: "d", address: .init(token: Data([1]), topic: "com.x", environment: .production)) {
+            open.append($0)
+        })
+    store.start()
+    defer { store.stop() }
+    try await until { open == [[7]] }
+    let request = await sent(fake, "devices.register").first
+    #expect(request?["device"]?.string == "d")
+    #expect(request?["address"]?["environment"]?.string == "production")
+    await fake.last?.reset()
+    try await until { open.count == 2 }
+    await store.dropNotifications(device: "d")
+    #expect(await sent(fake, "devices.unregister").count == 1)
+}
+
+@Test @MainActor func aReplyGoesWhereItsNotificationSaysAndSaysWhatCameOfIt() async throws {
+    let fake = daemon { type, json in
+        if json["text"]?.string == "no" { return .refused("it stopped") }
+        // A chat's reply names the session that took the message.
+        return .ok(type == "chat.send" ? .object(["session": .integer(7)]) : .object([:]))
+    }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    // Before the connection is up, as when iOS starts the app for it.
+    #expect(await store.reply(to: .chat(3, session: 7), text: "go", within: .seconds(5)) == .delivered)
+    let chat = await sent(fake, "chat.send").first
+    #expect(chat?["chat"]?.uint64 == 3 && chat?["mode"]?.string == SendMode.followUp.rawValue)
+    #expect(await store.reply(to: .session(7), text: "no", within: .seconds(5)) == .refused("it stopped"))
+    #expect(
+        await store.reply(to: .session(7), dialog: "d1", .confirmed(true), within: .seconds(5)) == .delivered)
+    #expect(await sent(fake, "session.answer").first?["request_id"]?.string == "d1")
+}
+
+@Test @MainActor func aReplyThatCannotGoYetWaitsInTheOutboxAndAnAnswerDoesNot() async throws {
+    let fake = FakeConnector { throw TransportError.closed }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    #expect(await store.reply(to: .session(7), text: "go", within: .milliseconds(200)) == .waiting)
+    #expect(store.outbox.map(\.text) == ["go"])
+    #expect(
+        await store.reply(to: .session(7), dialog: "d1", .confirmed(true), within: .milliseconds(200)) == .waiting)
+    #expect(store.outbox.count == 1)
+}

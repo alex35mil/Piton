@@ -127,6 +127,12 @@ public enum Request: Sendable, Hashable {
     case chatRestore(ChatID)
     /// Deletes a chat in History for good.
     case chatDelete(ChatID)
+    /// The session the user is looking at here, or none: no notification is sent for it.
+    case presence(SessionKey?)
+    /// Sends notifications to this device: `device` is the app's own id for itself.
+    case devicesRegister(device: String, PushAddress)
+    /// Sends this device no more notifications.
+    case devicesUnregister(device: String)
 
     /// Whether the reply can be large (an image's data): such a reply holds the connection's probe back while it
     /// arrives (`Liveness.largeReply`).
@@ -148,7 +154,7 @@ public enum Request: Sendable, Hashable {
             .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
             .chatSend, .chatStop, .chatClear, .chatSetGates, .chatChoose, .chatMemory, .chatMemoryChange,
             .chatMemorySource, .chatRestore,
-            .chatDelete:
+            .chatDelete, .presence, .devicesRegister, .devicesUnregister:
             false
         }
     }
@@ -413,6 +419,16 @@ public enum Request: Sendable, Hashable {
         case .chatDelete(let chat):
             fields["type"] = .string("chat.delete")
             fields["chat"] = .integer(Int64(chat))
+        case .presence(let key):
+            fields["type"] = .string("presence")
+            if let key { session(key) }
+        case .devicesRegister(let device, let address):
+            fields["type"] = .string("devices.register")
+            fields["device"] = .string(device)
+            fields["address"] = address.json
+        case .devicesUnregister(let device):
+            fields["type"] = .string("devices.unregister")
+            fields["device"] = .string(device)
         case .chatMemory(let chat):
             fields["type"] = .string("chat.memory")
             fields["chat"] = .integer(Int64(chat))

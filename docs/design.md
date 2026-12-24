@@ -2203,7 +2203,21 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
 - **Privacy:** the text passes Apple's servers. The log never has a notification's text, a device's token, or a key.
 - **Piton Dev** has its own key (`[development.apns]`), so a branch under test can't notify the installed app.
 
-Not yet: the apps' side (registering, replying, presence).
+**The apps' side** (PitonKit's `Notifications/`, `apps/ios/Sources/Notifications.swift`):
+
+- **Presence:** the session on screen while the app is in use. A phone or an iPad is in use while its scene is active; a
+  Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
+  when its user walks away. Told on every change and on every connection.
+- **Permission** is asked once the app first reaches its host. The device registers on every connection, and
+  unregisters when permission is gone or the Mac's address changes (best effort: Apple tells the host once the app is
+  gone).
+- **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens
+  the app. All need the device unlocked: a reply such as "ship it" approves a merge.
+- **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
+  view. A message goes through the outbox, so one the Mac can't take yet goes when the app opens, and a notification
+  says it's waiting. (Piton Dev keeps no outbox on a device, and says it wasn't sent.) A dialog's answer is never kept: the
+  question may be gone.
+- **Another host's** notifications, from before the address changed, do nothing but say so.
 
 ### Keep-awake
 

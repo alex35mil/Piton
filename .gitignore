@@ -6,10 +6,11 @@ node_modules/
 # Rust (cli/)
 /cli/target
 
-# Xcode / XcodeGen (apps/; the project and Info.plist files are generated from apps/project.yml)
+# Xcode / XcodeGen (apps/; the project, Info.plist, and entitlements files are generated from apps/project.yml)
 *.xcodeproj
 /apps/ios/Info.plist
 /apps/ios/Dev-Info.plist
+/apps/ios/Piton.entitlements
 /apps/macos/Info.plist
 /apps/macos/Dev-Info.plist
 *.xcworkspace

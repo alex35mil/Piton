@@ -278,6 +278,31 @@ public struct RootView: View {
             if let old { store.unwatch(old) }
             if let new { store.watch(new) }
         }
+        .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
+        .onChange(of: store.requested, initial: true) { _, requested in
+            guard let requested else { return }
+            store.requested = nil
+            show(requested)
+        }
+    }
+
+    /// The session on screen, in any state: the floating chat's over the selection. The host sends no notification for it
+    /// while the app is in use (`Presence`).
+    private var onScreen: SessionKey? {
+        switch mode {
+        case .sessions: actions.floating.flatMap { store.chat($0)?.session?.key } ?? selection
+        case .settings: nil
+        }
+    }
+
+    /// Shows the session a tapped notification is about.
+    private func show(_ requested: NotificationReply.ShownSession) {
+        mode = .sessions
+        actions.floating = nil
+        switch requested {
+        case .session(let key): actions.select(key)
+        case .chat(let chat, _): actions.select(chat: chat)
+        }
     }
 
     /// The floating chat's session while it's live.

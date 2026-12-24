@@ -639,6 +639,20 @@ public actor Connection {
         try await send(.credentialsCancel)
     }
 
+    public func present(_ session: SessionKey?) async throws {
+        try await send(.presence(session))
+    }
+
+    /// Registers this device for notifications: the sessions whose notifications the user hasn't dealt with.
+    public func register(device: String, _ address: PushAddress) async throws -> Set<SessionKey> {
+        let reply = try await send(.devicesRegister(device: device, address))
+        return Set((reply["open"]?.array ?? []).compactMap(\.uint64))
+    }
+
+    public func unregister(device: String) async throws {
+        try await send(.devicesUnregister(device: device))
+    }
+
     // MARK: Incoming
 
     private func readLoop() async {

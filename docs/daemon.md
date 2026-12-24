@@ -599,6 +599,8 @@ developer account:
   from TestFlight (production), not both. Set the ones you use. An older key that works for both goes in both tables.
 - **Where to keep it:** `~/.local/state/piton/apns/`, readable by you alone (`chmod 600`). Every sandbox is closed to
   that folder, so no agent can read it.
+- **Piton Dev** takes a key of its own, `[development.apns]`, best limited to `com.alex35mil.piton.ios.dev` and
+  development.
 - Changes apply at once. A key that can't be read, and an app with no key, are named in the daemon's log.
 - The text of a notification (titles, replies, what a dialog asks) passes through Apple's servers.
 
