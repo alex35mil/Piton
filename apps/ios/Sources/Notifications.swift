@@ -164,22 +164,28 @@ final class Notifications: NSObject {
     }
 }
 
+/// These take completion handlers, not the `async` forms: Swift calls those forms' handlers on a background thread, and
+/// UIKit ends the app for it.
 extension Notifications: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
-        guard case .show(let shown)? = PushPayload(userInfo: response.notification.request.content.userInfo) else {
-            return
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler done: @escaping () -> Void
+    ) {
+        let shown = PushPayload(userInfo: response.notification.request.content.userInfo)
+        let chosen: NotificationResponse? =
+            switch response.actionIdentifier {
+            case UNNotificationDefaultActionIdentifier: .tapped
+            case "text": .text((response as? UNTextInputNotificationResponse)?.userText ?? "")
+            case "yes": .yes
+            case "no": .no
+            default: nil
+            }
+        // Called once, on the main actor.
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            if case .show(let shown)? = shown, let chosen { await reply(to: shown, chosen) }
+            done()
         }
-        let chosen: NotificationResponse
-        switch response.actionIdentifier {
-        case UNNotificationDefaultActionIdentifier: chosen = .tapped
-        case "text": chosen = .text((response as? UNTextInputNotificationResponse)?.userText ?? "")
-        case "yes": chosen = .yes
-        case "no": chosen = .no
-        default: return
-        }
-        await reply(to: shown, chosen)
     }
 
     private func reply(to shown: ShownNotification, _ response: NotificationResponse) async {
@@ -188,12 +194,16 @@ extension Notifications: UNUserNotificationCenterDelegate {
 
     /// While the app is open: shown, unless it's about the session on screen.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        guard case .show(let shown)? = PushPayload(userInfo: notification.request.content.userInfo) else {
-            return [.banner, .list]
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        let payload = PushPayload(userInfo: notification.request.content.userInfo)
+        // Called once, on the main actor.
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            guard case .show(let shown)? = payload else { return done([.banner, .list]) }
+            done(isOnScreen(shown.session) ? [] : [.banner, .list, .sound])
         }
-        return await isOnScreen(shown.session) ? [] : [.banner, .list, .sound]
     }
 
     private func isOnScreen(_ session: SessionKey) -> Bool {
@@ -220,10 +230,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(
-        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
-    ) async -> UIBackgroundFetchResult {
-        guard let payload = PushPayload(userInfo: userInfo) else { return .noData }
-        await Notifications.shared.received(payload)
-        return .newData
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard let payload = PushPayload(userInfo: userInfo) else { return done(.noData) }
+        Task {
+            await Notifications.shared.received(payload)
+            done(.newData)
+        }
     }
 }
