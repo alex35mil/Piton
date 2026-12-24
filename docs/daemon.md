@@ -1431,6 +1431,9 @@ runs (a script, a Makefile, a package script, a `mise` task) or into a file that
 too, and no question shows the variables first. Claude Code's docs say the same about `excludedCommands`. Prefer a
 sandbox entry, narrowed if you can, and save a host entry only for a command whose files the agent can't change.
 
+The agent can ask for more than the sandbox gives before trying, but a command you already granted, here or for this
+session, runs by that grant instead of asking you. You're asked only once it failed that way.
+
 A matching command runs where its entry says from the start, matched as `[tools.permissions]` rules match (every part
 of a compound command must match the same entry; a command that writes a file with `>` gets none). Your
 `[tools.permissions]` rules still decide first whether it runs at all.

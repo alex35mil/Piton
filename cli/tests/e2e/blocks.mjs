@@ -152,6 +152,13 @@ const tests = {
         const result = await b.bash(`bash touch ${target}`);
         assert.doesNotMatch(result, /Operation not permitted/);
         assert.ok(existsSync(target), "the grant ran it outside the sandbox");
+        // Asking up front for what's granted asks nobody: the grant runs it.
+        rmSync(target);
+        const before = b.records.length;
+        const rerun = await b.bash(`rerun x|touch ${target}`);
+        assert.match(rerun, /saved per-command entry/);
+        assert.ok(existsSync(target));
+        assert.ok(!b.records.slice(before).some((r) => QUESTION.test(r.title ?? "")), "not asked");
         assert.ok(!b.records.some((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? "")));
         await b.close();
     },

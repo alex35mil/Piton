@@ -3575,7 +3575,7 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   connection closes) or the timeout kills the call's process group.
 - Limit: commands the daemon runs don't go through fnox's proxy. And pi reports a call running before its permission
   gate decides, so another command could ask the daemon to run a call that's still waiting for an `ask` answer; only a
-  command a per-command grant covers runs widened that way, and a rerun always asks the user.
+  command the user granted runs widened that way, and any other rerun asks the user.
 
 **Per-command entries** (`[[sandbox.commands]]`, `match = "bash(...)"`, a required `runtime`: `"sandbox"` with
 `grant = "all"` or a table of the `[sandbox]` grant lists, or `"host"` with no grant; in a repository's committed
@@ -3618,7 +3618,10 @@ later than 50 ms (node's first refusals can take seconds) aren't chased: they st
 tool's system-prompt guideline tells the agent that such a failure is likely a block and to ask with `rerun`.
 
 **The block question.** The agent asks for a rerun with `rerun: {runtime: "sandbox" | "host"}` (and a `reason`) after
-a command failed in the sandbox and Piton didn't ask; `runtime` is only a hint for the side the question opens on, and
+a command failed in the sandbox and Piton didn't ask. A command the user granted already (a saved entry, or for this
+session) runs by the grant first, `rerun` or not: agents ask up front for commands they believe are blocked, and a
+question the user has answered isn't asked again. It's asked once the last run of that command failed by the grant
+(`Granted`). In `rerun`, `runtime` is only a hint for the side the question opens on, and
 anything else in `rerun`, such as a grant, is refused. The question is Piton's own, a typed value the daemon holds
 (`agent/question.rs`): the command, who asked (`Asker`: the agent with its reason, or Piton, which opens in the
 sandbox), the refusals the kernel recorded for the call's last run, what `open` would do, the session's

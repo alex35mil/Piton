@@ -66,8 +66,10 @@ export const SANDBOX_GUIDELINE =
     "permitted', a refused socket or keychain, or `open` error -54, the sandbox likely blocked it even when no block is " +
     "listed: ask with `rerun` instead of explaining the failure or working around it. Ask up front only for a command " +
     "you know the sandbox blocks, because it was blocked earlier in this session or the project says so, and name " +
-    "that evidence in `reason`. A guess or a habit isn't evidence. Never ask after the user declined to run that " +
-    "command again. When Piton saw the block it asks the user itself, and the result says so."
+    "that evidence in `reason`. A guess or a habit isn't evidence, nor is another command's block: the user may have " +
+    "saved an entry that opens what this one needs, which it gets when it runs alone or piped into filters, not " +
+    "chained (`;`, `&&`). Never ask after the user declined to run that command again. When Piton saw the block it " +
+    "asks the user itself, and the result says so."
 
 /** The bash tool's `rerun`: the side of the user's question it opens on. The user may choose the other or deny. */
 export const RerunSchema = Type.Object(
