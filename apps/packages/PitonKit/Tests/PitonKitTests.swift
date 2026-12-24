@@ -576,7 +576,7 @@ private let decoder = JSONDecoder()
     #expect(connection.caption("Tailscale") == "config.host.toml › [integrations.tailscale]")
     #expect(port.valueType == .integer(min: 1, max: 65535, step: 1, unit: nil))
     #expect(SettingScope.host.fileName(.local) == "config.host.local.toml")
-    #expect(state.keepAwake && state.awake && state.sessions == 2)
+    #expect(state.keepAwake && state.notifications && state.awake && state.sessions == 2)
     #expect(
         state.logging
             == HostLogging(policy: .debug(expiration: .until(unixMS: 1234)), default: .info))

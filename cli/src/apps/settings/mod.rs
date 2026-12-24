@@ -615,6 +615,9 @@ use Section::{
     Appearance, Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Workers, Workflows, Workspace,
 };
 
+const NOTIFICATIONS_ENABLED: &str = "notifications.enabled";
+const NOTIFICATIONS_RELAY: &str = "notifications.relay";
+
 /// Every setting the apps show, in the order Settings lists them: by section, then by subsection in the order each
 /// first appears, then as listed.
 pub static CATALOG: &[CatalogEntry] = &[
@@ -637,6 +640,24 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.env.login_shell),
     )
     .described("Sessions start with your login shell's environment ($SHELL -l)"),
+    host(
+        NOTIFICATIONS_ENABLED,
+        at(General, "Notifications"),
+        "Notifications",
+        Bool,
+        Live,
+        |c| json!(c.notifications.turned_on()),
+    )
+    .described("Tell your iPhone and iPad when a session finishes, asks something, or fails while you're away"),
+    host(
+        NOTIFICATIONS_RELAY,
+        at(General, "Notifications"),
+        "Relay Address",
+        Text,
+        Live,
+        null,
+    )
+    .described("Where notifications are sent, to be handed to Apple"),
     // Connection
     // Unset: what the daemon does without a file's say, used when installed (`integration_defaults`).
     host(
@@ -1332,15 +1353,6 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.integrations.fnox.command),
     )
     .described(INTEGRATION_COMMAND),
-    host(
-        "notifications.relay",
-        at(Integrations, "Notifications"),
-        "Relay",
-        Text,
-        Live,
-        null,
-    )
-    .described("Address your iPhone's and iPad's notifications are sent to"),
     // Live: `piton mcp` reads the file on each write.
     host(
         "mcp_server.allow_configuration_changes",
@@ -1665,6 +1677,15 @@ impl Snapshot {
         }
     }
 
+    /// The warning on the notifications switch while it's on with no address to send to.
+    fn missing_relay(&self, id: Id) -> Option<String> {
+        let written = |key| self.values.get(&(Scope::Host, key));
+        let missing = id == (Scope::Host, NOTIFICATIONS_ENABLED)
+            && written(NOTIFICATIONS_ENABLED) == Some(&json!(true))
+            && written(NOTIFICATIONS_RELAY).is_none_or(Value::is_null);
+        missing.then(|| "Nothing is sent yet: enter a relay address below.".into())
+    }
+
     /// The list as a client on `device` sees it: client settings resolved for that device.
     pub fn info(&self, device: Device) -> Vec<SettingInfo> {
         CATALOG
@@ -1706,7 +1727,7 @@ impl Snapshot {
                     place: entry.place,
                     title: entry.title,
                     description: entry.description,
-                    warning: self.warnings.get(&id).cloned(),
+                    warning: self.warnings.get(&id).cloned().or_else(|| self.missing_relay(id)),
                     sorted: self.sorted.get(&id).cloned(),
                     value,
                 }
@@ -2205,6 +2226,28 @@ mod tests {
         assert_eq!(list.iter().filter(|s| s.warning.is_some()).count(), 1);
     }
 
+    /// Notifications are off until turned on, and turned on with no address they say what's missing.
+    #[test]
+    fn notifications_say_when_they_need_a_relay() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let shown = |text: &str| {
+            std::fs::write(paths.global.join("config.host.toml"), text).unwrap();
+            let list = Snapshot::new(&paths, &no_tools()).info(Device::Iphone);
+            let setting = info(&list, Scope::Host, NOTIFICATIONS_ENABLED);
+            (setting.value.clone(), setting.warning.is_some())
+        };
+        assert_eq!(shown(""), (json!(false), false));
+        assert_eq!(
+            shown("[notifications]\nrelay = \"https://r.example\"\n"),
+            (json!(false), false)
+        );
+        assert_eq!(shown("[notifications]\nenabled = true\n"), (json!(true), true));
+        let both = "[notifications]\nenabled = true\nrelay = \"https://r.example\"\n";
+        assert_eq!(shown(both), (json!(true), false));
+    }
+
     /// An integration no file sets shows whether the daemon uses it, and a change waits for a restart only when it
     /// changes that.
     #[test]
@@ -2379,7 +2422,7 @@ mod tests {
                     json!(unset != json!(true))
                 }
                 // An address, as its file checks.
-                Text if entry.key == "notifications.relay" => json!("https://relay.example.com"),
+                Text if entry.key == NOTIFICATIONS_RELAY => json!("https://relay.example.com"),
                 Text => json!("/x"),
                 ValueType::CommandLine => json!("/x --name 'two words'"),
                 // `workers.clone.skipped_paths` takes relative paths.

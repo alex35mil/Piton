@@ -217,7 +217,8 @@ heartbeat = "10s"         # ping each app this often; drop it after three unansw
 retry = "10s"             # while Tailscale isn't up, try again this often
 
 [notifications]
-relay = "https://relay.example.com"     # where your iPhone's and iPad's notifications are sent (below); unset: none are
+enabled = false           # true: tell your iPhone and iPad when a session needs you (below); it also takes a relay
+relay = "https://relay.example.com"     # the address notifications are sent to
 
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
@@ -596,11 +597,14 @@ requires only pi and lists the integrations with their state.
 The daemon tells your iPhone and iPad when a session finishes, asks something, or fails while you're elsewhere (what is
 sent when is in docs/design.md, "Notifications").
 
+- **Off by default.** Turn them on in Settings › General › Notifications, or with `[notifications] enabled = true`, and
+  give a relay's address. Your iPhone and iPad then ask for permission the next time Piton is open there. Turning them off
+  keeps the address. To silence one device, use its own iOS settings.
 - **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.
   The relay there (`relay/README.md`) serves one app, has the key Apple asks for, and hands them to Apple. Changes apply
   at once.
-- **On your own Mac,** for a Piton you installed from it: `mise run relay:install` once in the checkout, and
-  `relay = "http://127.0.0.1:7360"`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
+- **On your own Mac,** for a Piton you installed from it: `mise run relay:install` once in the checkout, and the
+  address `http://127.0.0.1:7360`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
 - **When something isn't sent,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
 - A notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 

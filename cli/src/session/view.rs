@@ -4506,6 +4506,7 @@ mod tests {
                     version: "0.1.0 (abc1234)".into(),
                     host_id: "0123456789abcdef0123456789abcdef".into(),
                     keep_awake: true,
+                    notifications: true,
                     awake: true,
                     sessions: 2,
                     logging: crate::logging::State {

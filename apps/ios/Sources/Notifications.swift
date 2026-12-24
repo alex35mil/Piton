@@ -55,10 +55,12 @@ final class Notifications: NSObject {
         ])
     }
 
-    /// `store` reached its host: the user is asked once whether they want notifications, then the device registers. Again
-    /// whenever the app comes back, since the user may have changed their mind in Settings.
-    func connected(_ store: Store, host: String) async {
+    /// `store` reached its host. With notifications turned on there, iOS asks the user once whether this device may show
+    /// them, then it registers. Again whenever they're turned on and whenever the app comes back, since the user may have
+    /// changed their mind in iOS's settings.
+    func connected(_ store: Store, host: String, notifications: Bool) async {
         self.store = store
+        guard notifications else { return }
         let allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
         guard self.store === store else { return }
         guard allowed else {

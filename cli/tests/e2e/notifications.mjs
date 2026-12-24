@@ -2,7 +2,7 @@
 // (`relay/src/`), and a stand-in for Apple over HTTP/2. Usage (in cli/): cargo build && node tests/e2e/notifications.mjs, or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
-import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { configHome, liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const piton = join(root, "target/debug/piton");
@@ -67,6 +67,7 @@ async function pushService() {
     return service;
 }
 
+/// `options.notifications` replaces the host file's `[notifications]`: on, with the relay.
 function setup(service, options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
     const projects = join(dir, "Projects");
@@ -90,7 +91,7 @@ function setup(service, options = {}) {
             projects: { folders: [projects] },
             development: { socket },
             logging: { file: join(dir, "piton.log") },
-            ...(options.relay === false ? {} : { notifications: { relay: service.relay } }),
+            notifications: options.notifications ?? { enabled: true, relay: service.relay },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
         },
@@ -258,7 +259,7 @@ const tests = {
         mac.close();
     },
     "without a relay nothing is sent, and the log says so once": {
-        options: { relay: false },
+        options: { notifications: { enabled: true } },
         async run(ctx) {
             const phone = viewClient(ctx, "phone", "iphone");
             await register(phone, "phone", "aa01");
@@ -270,6 +271,33 @@ const tests = {
             const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:"));
             assert.equal(said.length, 1, said.join("\n"));
             assert.match(said[0], /no relay is set/);
+            phone.close();
+        },
+    },
+    "nothing is sent until the user turns notifications on, and again once they're off": {
+        options: { notifications: {} },
+        async run(ctx, service) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const { key, error } = await liveSession(phone, ctx.ws, { title: "Off" });
+            assert.ok(key, error);
+            const set = (name, value) =>
+                phone.req("settings.set", { scope: "host", key: `notifications.${name}`, value });
+            await set("relay", service.relay);
+            await sleep(QUIET);
+            await send(phone, key, "hello");
+            await sleep(QUIET);
+            assert.deepEqual(service.pushes, [], "an address alone sends nothing");
+            await set("enabled", true);
+            await send(phone, key, "hello");
+            await service.wait(shows(key));
+            await set("enabled", false);
+            const sent = service.pushes.length;
+            await send(phone, key, "hello");
+            await sleep(QUIET);
+            assert.equal(service.pushes.length, sent);
+            const file = readFileSync(join(configHome(ctx.dir), "config.host.toml"), "utf8");
+            assert.match(file, /relay = /, "the address is kept");
             phone.close();
         },
     },

@@ -533,6 +533,8 @@ pub struct DaemonState {
     pub host_id: String,
     /// Keep-awake is enabled (`daemon.keep_awake` in the host file): the Mac is held awake while sessions are live.
     pub keep_awake: bool,
+    /// The user turned notifications on (`notifications.enabled` in the host file): the iPhone and iPad ask for permission.
+    pub notifications: bool,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,
     pub sessions: usize,

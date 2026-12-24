@@ -11,7 +11,7 @@ use super::Daemon;
 use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
-        Notification, Trigger,
+        Delivery, Notification, Trigger,
         presence::Presence,
         relay::{self, Address, Answer, Push},
     },
@@ -107,11 +107,15 @@ impl Daemon {
         if devices.is_empty() {
             return;
         }
-        if self.config().relay.is_none() {
-            if !std::mem::replace(&mut lock(&self.notifier).said_no_relay, true) {
-                crate::log!("notifications: none are sent: no relay is set ([notifications] relay)");
+        match &self.config().notifications {
+            Delivery::Off => return,
+            Delivery::NoRelay => {
+                if !std::mem::replace(&mut lock(&self.notifier).said_no_relay, true) {
+                    crate::log!("notifications: none are sent: no relay is set ([notifications] relay)");
+                }
+                return;
             }
-            return;
+            Delivery::Relay(_) => {}
         }
         let Some(record) = self.records.get(key) else { return };
         let scope = match record.owner {
@@ -249,8 +253,9 @@ impl Daemon {
         let mut down = Some(DOWN_PAUSE);
         loop {
             // Read each time: it may have changed since the last try.
-            let Some(url) = self.config().relay.clone() else {
-                return false;
+            let url = match &self.config().notifications {
+                Delivery::Off | Delivery::NoRelay => return false,
+                Delivery::Relay(url) => url.clone(),
             };
             let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push).await {
                 Answer::Sent => return true,

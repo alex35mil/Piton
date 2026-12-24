@@ -2210,6 +2210,9 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
   a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
+- **Opt-in:** off until the user turns it on (`[notifications] enabled`, Settings › General › Notifications), which also
+  takes a relay's address (`relay`). The config gives one `Delivery`: off, on with no relay yet, or a relay. Off keeps the
+  address. The apps read it as `DaemonState.notifications`.
 - **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
   relay`), with where the device's app said it's reached. The relay signs it, hands it to Apple, and says what came of it;
   no daemon or app has a key, since a published Piton's can't. Each relay serves one app, has that app's key alone, and
@@ -2228,7 +2231,7 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
 - **Presence:** the session on screen while the app is in use. A phone or an iPad is in use while its scene is active; a
   Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
   when its user walks away. Told on every change and on every connection.
-- **Permission** is asked once the app first reaches its host. The device registers on every connection, and
+- **Permission** is asked once the app reaches a host with notifications turned on, or they're turned on while it's open. The device registers on every connection, and
   unregisters when permission is gone or the Mac's address changes (best effort: Apple tells the host once the app is
   gone).
 - **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens

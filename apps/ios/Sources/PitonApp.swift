@@ -101,9 +101,11 @@ struct RemoteRoot: View {
         case sessions, settings
     }
 
-    /// What decides whether the device registers for notifications again: the host reached, and the app coming back.
+    /// What decides whether the device registers for notifications again: the host reached, its notifications turned on, and
+    /// the app coming back.
     private struct Reached: Equatable {
         let host: String?
+        let notifications: Bool
         let active: Bool
     }
 
@@ -131,10 +133,14 @@ struct RemoteRoot: View {
                 @unknown default: break
                 }
             }
-            .onChange(of: Reached(host: store.daemon?.hostID, active: scenePhase == .active), initial: true) {
-                _, reached in
+            .onChange(
+                of: Reached(
+                    host: store.daemon?.hostID, notifications: store.daemon?.notifications == true,
+                    active: scenePhase == .active),
+                initial: true
+            ) { _, reached in
                 guard let host = reached.host, reached.active else { return }
-                Task { await Notifications.shared.connected(store, host: host) }
+                Task { await Notifications.shared.connected(store, host: host, notifications: reached.notifications) }
             }
             .onChange(of: store.presence.session, initial: true) { _, session in
                 guard let session else { return }

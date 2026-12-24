@@ -9,6 +9,26 @@
 pub mod presence;
 pub mod relay;
 
+/// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// The user hasn't turned notifications on.
+    Off,
+    /// Turned on, with no relay to send to yet.
+    NoRelay,
+    Relay(String),
+}
+
+impl Delivery {
+    /// Whether the user turned notifications on, for the apps to show and to ask iOS for permission.
+    pub fn turned_on(&self) -> bool {
+        match self {
+            Delivery::Off => false,
+            Delivery::NoRelay | Delivery::Relay(_) => true,
+        }
+    }
+}
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

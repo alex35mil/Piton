@@ -41,8 +41,8 @@ pub struct DaemonConfig {
     pub zones: ZonesConfig,
     /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     pub verbs: crate::session::runs::Verbs,
-    /// The relay notifications go to (`[notifications] relay`); none are sent without one.
-    pub relay: Option<String>,
+    /// Whether notifications are sent, and through which relay (`[notifications]`).
+    pub notifications: crate::notifications::Delivery,
     /// Where configuration lives: home and the global tier.
     pub paths: Paths,
 }
@@ -224,7 +224,7 @@ impl DaemonConfig {
         Self {
             socket,
             ignored_socket,
-            relay: host.notifications.relay,
+            notifications: host.notifications.delivery(),
             log: Some(
                 host.logging
                     .file

@@ -418,6 +418,7 @@ impl Daemon {
             version: crate::VERSION.to_string(),
             host_id: self.host_id.clone(),
             keep_awake,
+            notifications: self.config().notifications.turned_on(),
             awake: keep_awake && sessions > 0,
             sessions,
             logging: crate::logging::current_policy(),
