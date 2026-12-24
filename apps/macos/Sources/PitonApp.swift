@@ -10,10 +10,14 @@ import SystemConfiguration
 struct PitonApp: App {
     /// The role and the host's address, and the one connection that follows them. Owned by the app, not a window:
     /// changing the role from Settings with the main window closed reconnects too.
-    @State private var connection = Connection()
+    @State private var connection: Connection
     @NSApplicationDelegateAdaptor(Quitting.self) private var quitting
 
     init() {
+        // Made here, once, for both. A `@State` default read in `init` makes a new object at each read: the quit handler
+        // would hold another connection than the window's, and its empty unsent work would replace the window's on disk.
+        let connection = Connection()
+        _connection = State(initialValue: connection)
         Quitting.connection = connection
     }
 
