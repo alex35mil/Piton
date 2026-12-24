@@ -318,7 +318,7 @@ public struct Question: Codable, Sendable, Hashable, Identifiable {
     public let reason: String?
     /// What the sandbox refused when the command last ran (`operation path`).
     public let refusals: [String]
-    /// What the command opens, for `open`.
+    /// What the command opens, for `open`, or the presets that are off and open everything that was blocked.
     public let note: String?
     /// Where the daemon's own rendering shows it; the app keeps its own switch, starting here.
     public let runtime: CommandRuntime

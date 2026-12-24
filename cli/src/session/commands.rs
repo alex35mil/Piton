@@ -104,7 +104,7 @@ pub enum AfterFailure {
     /// Not asked: the blocks (with why each isn't asked about) and anything else the agent should know.
     Report { blocks: Vec<String>, note: Option<String> },
     /// Ask the user: the blocks, the refusals the question shows, the tag a rerun's sandbox gets, and what `open`
-    /// would do.
+    /// would do or which presets would end the question.
     Ask {
         blocks: Vec<String>,
         refusals: Vec<String>,
@@ -120,6 +120,8 @@ enum Treated {
     Asked,
     /// Not asked about, with why.
     Shown(&'static str),
+    /// A `silence` entry matches it (the user's or a preset's): listed, not asked about.
+    Silenced,
     /// A refusal programs hit and recover from: listed only when nothing else was recorded.
     Incidental,
 }
@@ -835,7 +837,7 @@ impl Commands {
                     crate::launch::sandbox::silenced(&self.policies.silence, &r.process, &r.operation, &r.target)
                         .is_some();
                 let treated = match (silenced, r.process.as_str()) {
-                    (true, _) => Treated::Shown("silenced"),
+                    (true, _) => Treated::Silenced,
                     // The gate already asked the user about this host, or a `silence` entry refused it.
                     (false, GATE_PROCESS) => Treated::Shown("refused by the network gate"),
                     (false, _) => {
@@ -854,9 +856,13 @@ impl Commands {
         // Incidental refusals are listed only when nothing else was recorded: they never explain a failure on their
         // own, but when they're all there is, the agent sees them rather than nothing.
         let only_incidental = treated.iter().all(|(_, t)| *t == Treated::Incidental);
-        // An incidental refusal often comes first (`open` writes a sysctl on its way to Launch Services): keep waiting
-        // for the one that explains the failure until the last look.
-        if only_incidental && !last {
+        // An incidental or silenced refusal often comes first (`open` writes a sysctl on its way to Launch Services,
+        // `swift build` remakes a link): keep waiting for the one that explains the failure until the last look.
+        let expected = treated.iter().all(|(_, t)| match t {
+            Treated::Incidental | Treated::Silenced => true,
+            Treated::Asked | Treated::Shown(_) => false,
+        });
+        if expected && !last {
             return AfterFailure::Wait;
         }
         let blocks: Vec<String> = treated
@@ -864,6 +870,7 @@ impl Commands {
             .filter_map(|(summary, treated)| match treated {
                 Treated::Asked => Some(summary.clone()),
                 Treated::Shown(why) => Some(format!("{summary} ({why})")),
+                Treated::Silenced => Some(format!("{summary} (silenced)")),
                 Treated::Incidental => only_incidental.then(|| format!("{summary} (incidental)")),
             })
             .collect();
@@ -882,7 +889,10 @@ impl Commands {
                 OpenCheck::Ask { note } => Some(note),
                 OpenCheck::Other => None,
             },
-            false => None,
+            false => {
+                let asked = refusals.iter().zip(&treated).filter(|(_, (_, t))| *t == Treated::Asked);
+                self.preset_note(asked.map(|(r, _)| r))
+            }
         };
         call.asked = true;
         AfterFailure::Ask {
@@ -895,6 +905,24 @@ impl Commands {
             tag: format!("{prefix}-{}", call.number),
             note,
         }
+    }
+
+    /// What the question says when presets that are off open everything it asks about: turning one on ends the question.
+    fn preset_note<'a>(&self, asked: impl Iterator<Item = &'a CallRefusal>) -> Option<String> {
+        let config = &self.policies.resolver.config;
+        let presets: std::collections::BTreeSet<&str> = asked
+            .map(|r| crate::launch::sandbox::grant::preset_opening(config, &self.paths.home, &r.operation, &r.target))
+            .collect::<Option<_>>()?;
+        let names: Vec<String> = presets.iter().map(|name| format!("`{name}`")).collect();
+        let (what, them) = match names.len() {
+            0 => return None,
+            1 => ("preset opens", "it"),
+            _ => ("presets open", "them"),
+        };
+        Some(format!(
+            "was blocked only in folders the {} {what}: add {them} to `presets` in `[sandbox]` to stop being asked",
+            names.join(" and ")
+        ))
     }
 
     fn run(&self, request: &RunRequest, runtime: Runtime) -> First {
@@ -1456,6 +1484,34 @@ mod tests {
         let (blocks, refusals, ..) = asked(after(&c, &mut calls, &req, false));
         assert_eq!(blocks, [format!("file-write-create {}", home.join("w").display())]);
         assert_eq!(refusals, blocks);
+
+        // A silenced refusal alone keeps the wait going: a real block may be recorded just after it.
+        let quiet = home.join("quiet/y").display().to_string();
+        let req = begin(&c, &mut calls, &dir, "10", "swift build");
+        calls.note("10", refusal("file-write-unlink", &quiet));
+        assert_eq!(after(&c, &mut calls, &req, false), AfterFailure::Wait);
+        calls.note(
+            "10",
+            refusal("file-write-create", &home.join("v").display().to_string()),
+        );
+        let (_, _, _, note) = asked(after(&c, &mut calls, &req, false));
+        assert_eq!(note, None, "no preset opens it");
+
+        // Everything asked about is what a preset that's off opens: the question names it.
+        c.paths.home = home.clone();
+        let log = home.join(".npm/_logs/x-debug-0.log").display().to_string();
+        let req = begin(&c, &mut calls, &dir, "11", "npm test");
+        calls.note("11", refusal("file-write-create", &log));
+        let (_, _, _, note) = asked(after(&c, &mut calls, &req, false));
+        assert!(note.is_some_and(|n| n.contains("the `node` preset opens")));
+        let req = begin(&c, &mut calls, &dir, "12", "npm test; touch ~/u");
+        calls.note("12", refusal("file-write-create", &log));
+        calls.note(
+            "12",
+            refusal("file-write-create", &home.join("u").display().to_string()),
+        );
+        let (_, _, _, note) = asked(after(&c, &mut calls, &req, false));
+        assert_eq!(note, None, "the preset alone wouldn't end the question");
     }
 
     /// A blocked `open` or `osascript` is asked about from the kernel's tagged record, with what it opens; one that

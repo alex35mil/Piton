@@ -3001,10 +3001,16 @@ denies:
    opt-in, documented as such. A preset is its name, or a table with its name and its options (`Preset` parses
    both; options merge per option across levels, nearest wins, and the preset's provenance is the file that set an
    option, else the first that lists it). No preset writes what the host executes or trusts (a unit test lists those
-   paths): `mise` writes its cache and install bookkeeping, never its installed tools or trusted configs; an install
+   paths): `mise` writes its cache, install bookkeeping, and task history, never its installed tools or trusted configs; an install
    that needs them is asked about ("Asking when the sandbox blocks"). A preset's entries (`policy::preset_grants`:
    `"write"` and `"read"` paths, `"allow"` connections, `allow_tcp_listening`) join the base layer, named after the
-   preset. A repository's committed presets apply only once the user trusts the repository ("Repository trust").
+   preset. A preset also decides the bookkeeping its tools write on every run, which would otherwise turn any failed
+   call into a question: it opens it, or, where that isn't safe, silences it (`resolve.rs`, `toolchain_silence`).
+   Silenced: SwiftPM's `security` folder (the macros trusted to run in builds) and the link to it, pnpm's record of
+   verified lockfiles and its state folder, and tsx's connection to its parent (a connect grant on a folder agents
+   write reaches any socket hard-linked into it). `node` lists pnpm's caches one by one, since its home and store also
+   hold commands the user runs; `PresetGrants::write_prefixes` opens the folder pnpm makes to test its home. Without the preset
+   they ask like any block. A repository's committed presets apply only once the user trusts the repository ("Repository trust").
    The `pi-claude-code` preset grants the pi-claude-code extension's `claude`: the folder `PI_CLAUDE_CODE_CONFIG_DIR`
    names and its `<folder>.lock`, decided like pi's agent directory (accepted from the daemon's environment or a
    file the agent can't write, else only inside the checkout; never overlapping a configuration level, the daemon's
@@ -3619,7 +3625,9 @@ refusal reaches its call, since the default deny is tagged (below): a preference
 (`file-issue-extension`, refused even with apps open), a signal to another process or a `sysctl` write (floor: only a
 host run passes them). Refusals programs hit and recover from
 (`grant::INCIDENTAL`: `open`'s and `osascript`'s `sysctl-write kern.grade_cputype` and connect to syslog's socket) never
-ask, and are listed only when nothing else was recorded. For `open` and `osascript`, the target check below then
+ask, and are listed only when nothing else was recorded. While only incidental or silenced refusals are recorded, the
+socket keeps looking until its last look, so they can't hide a real block recorded just after. When presets that are off
+open every write the question is about, its note names them (`grant::preset_opening`). For `open` and `osascript`, the target check below then
 decides. Two refusals never reach a call: `job-creation` (`launchctl submit`, `at`) and `forbidden-exec-sugid` (a
 setuid program: `ps`, `top`, `sudo`) aren't decided by the profile's default, so their records carry no message; the
 agent's `rerun` covers them. When asked, the socket sends `blocks` and `blocked`; an approved rerun's output and exit become
@@ -3721,7 +3729,7 @@ ends with the entry that makes it the user's own (`session/notice.rs`, `Quiet`):
 for a path or a host (the folder, unless that's too broad; it closes it to approved commands too, and the notice says
 so), `allow_git_control_files = false` for Git's files, and a `silence` entry for what has no path or host (a Mach
 service or a TCP listen, matched by target and optionally the process name). Presets add `silence` entries of their
-own (`SilenceSource::Preset`), a path among them for `claude`'s socket probes. Notices go to the session view
+own (`SilenceSource::Preset`), paths among them: `claude`'s socket probes and the toolchains' bookkeeping. Notices go to the session view
 and, as a `notify` record, to attached pi.nvim clients. macOS reports
 only a process's first refusal and folds repeats; refusals inside commands that still succeeded aren't surfaced.
 
