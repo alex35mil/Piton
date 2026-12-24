@@ -473,6 +473,17 @@ impl Calls {
             .map(|c| c.command.as_str())
     }
 
+    /// The user approved running the call `id` where they chose: `granted` for its command from now on (this session,
+    /// always), or only this once. Either way an earlier grant's failure is settled: this run's outcome counts.
+    pub fn approve(&mut self, id: &str, granted: bool) {
+        if let Some(call) = self.calls.get_mut(id) {
+            call.granted = match granted {
+                true => Granted::Running,
+                false => Granted::Untried,
+            };
+        }
+    }
+
     /// The user denied Piton's question about the running call `id`: a rerun the agent asks for in this run is refused.
     pub fn decline(&mut self, id: &str) {
         if let Some(call) = self.calls.get_mut(id) {
@@ -740,15 +751,13 @@ impl Commands {
         self.policies.widened_command(grants, &file)
     }
 
-    /// What the user already granted the bash command `command`: a saved entry, else their approval for this session, for
-    /// exactly this command.
+    /// What the user already granted the bash command `command`: their approval for this session, for exactly this command,
+    /// else a saved entry. The approval first: a command an entry covers is asked about only once the entry wasn't enough,
+    /// so the approval is the newer answer.
     fn granted(&self, command: &str, cwd: &Path, tag: &str) -> Saved {
-        match self.saved(command, cwd, tag) {
-            Saved::None => match self.session_grant(command, &Widen::All) {
-                Some(target) => Saved::Runs(Box::new(self.approved_runtime(tag, target, &Widen::All, Why::Session))),
-                None => Saved::None,
-            },
-            decided @ (Saved::Runs(_) | Saved::Unusable(_)) => decided,
+        match self.session_grant(command, &Widen::All) {
+            Some(target) => Saved::Runs(Box::new(self.approved_runtime(tag, target, &Widen::All, Why::Session))),
+            None => self.saved(command, cwd, tag),
         }
     }
 
@@ -2006,8 +2015,8 @@ mod tests {
         );
     }
 
-    /// A command approved for this session runs where approved without asking, for exactly that command; a saved entry
-    /// that matches still decides first, and another command runs in the session's sandbox.
+    /// A command approved for this session runs where approved without asking, for exactly that command, before a saved
+    /// entry that matches; another command runs in the session's sandbox.
     #[test]
     fn a_command_approved_for_the_session_runs_without_asking() {
         let dir = tempfile::tempdir().unwrap();
@@ -2036,11 +2045,11 @@ mod tests {
         let other = run(c.decide(&mut calls, &request(&dir, "2", "npm install left-pad", false)));
         assert!(matches!(other.runtime, Runtime::Session(_)), "only the exact command");
         start(&mut calls, "3", "cargo build", false);
-        let saved = run(c.decide(&mut calls, &request(&dir, "3", "cargo build", false)));
-        assert!(
-            matches!(saved.runtime, Runtime::Widened { by: Why::Grant(_), .. }),
-            "the saved entry decides first"
-        );
+        let approved = run(c.decide(&mut calls, &request(&dir, "3", "cargo build", false)));
+        assert_eq!(approved.runtime, Runtime::Host { by: Why::Session }, "the newer answer");
+        start(&mut calls, "4", "cargo build --release", false);
+        let saved = run(c.decide(&mut calls, &request(&dir, "4", "cargo build --release", false)));
+        assert!(matches!(saved.runtime, Runtime::Widened { by: Why::Grant(_), .. }));
     }
 
     /// A saved host entry runs its matching command on the host, without asking; a sandbox entry runs widened.
@@ -2106,6 +2115,48 @@ mod tests {
             assert!(!call(true, false), "{command}: it wasn't: asks for more");
             assert!(call(false, true), "{command}: a plain call always runs by it");
             assert!(!call(true, false), "{command}: and its failure counts");
+        }
+    }
+
+    /// The user's answer after a grant failed settles it: approved for the session, later reruns run there without asking
+    /// while that works; approved once, the grant is tried again.
+    #[test]
+    fn an_approval_after_a_failed_grant_isn_t_asked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let command = "mise run sockets";
+        let end = |calls: &mut Calls, id: &str, failed: bool| {
+            let record = json!({"toolCallId": id, "isError": failed});
+            calls.track("tool_execution_end", record.as_object().unwrap());
+        };
+        for for_session in [true, false] {
+            let mut c = commands(&dir, &[command]);
+            let mut calls = Calls::new("7-ab");
+            start(&mut calls, "1", command, true);
+            run(c.decide(&mut calls, &request(&dir, "1", command, true)));
+            end(&mut calls, "1", true);
+            start(&mut calls, "2", command, true);
+            assert_eq!(kind(&c.decide(&mut calls, &request(&dir, "2", command, true))), "ask");
+            if for_session {
+                c.allow_for_session(command, &Widen::All, Target::Host);
+            }
+            calls.approve("2", for_session);
+            end(&mut calls, "2", false);
+            for id in ["3", "4"] {
+                start(&mut calls, id, command, true);
+                let ran = run(c.decide(&mut calls, &request(&dir, id, command, true)));
+                match for_session {
+                    true => assert_eq!(ran.runtime, Runtime::Host { by: Why::Session }),
+                    false => assert!(matches!(ran.runtime, Runtime::Widened { by: Why::Grant(_), .. })),
+                }
+                end(&mut calls, id, false);
+            }
+            // The approval wasn't enough either: asked again.
+            start(&mut calls, "5", command, true);
+            run(c.decide(&mut calls, &request(&dir, "5", command, true)));
+            end(&mut calls, "5", true);
+            start(&mut calls, "6", command, true);
+            assert_eq!(kind(&c.decide(&mut calls, &request(&dir, "6", command, true))), "ask");
         }
     }
 

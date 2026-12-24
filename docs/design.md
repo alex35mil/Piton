@@ -3629,8 +3629,8 @@ anything else in `rerun`, such as a grant, is refused. The question is Piton's o
 sandbox), the refusals the kernel recorded for the call's last run, what `open` would do, the session's
 agent-writable variables, and the runtime it opens on (the hint: sandbox at `all`, or the host; both are always
 offered). Answers, each in the chosen runtime: once; this command for the session, after which later calls of exactly
-that command run there without failing or asking until the session ends (after a saved entry that matches, nothing
-saved, `by: "session"`); deny; or always for this command or an edited pattern, in this project (its source
+that command run there without failing or asking until the session ends (before a saved entry that matches, since it's
+asked only once the entry wasn't enough; nothing saved, `by: "session"`); deny; or always for this command or an edited pattern, in this project (its source
 checkout's `.piton/config.local.toml`) or everywhere (the global `config.toml`). Always appends one
 `[[sandbox.commands]]` entry, `runtime = "sandbox"` with `grant = "all"` or `runtime = "host"`, and new sessions use
 it. `session.decide` takes `{"once": runtime}`, `{"session": runtime}`, `"deny"`, or

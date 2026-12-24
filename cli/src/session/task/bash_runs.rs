@@ -195,6 +195,13 @@ impl SessionTask {
             Target::Sandbox => "in the sandbox",
             Target::Host => "on the host",
         };
+        if let crate::agent::run::Origin::BashCall { call_id, .. } = &pending.request.origin {
+            match &answer {
+                Answer::Deny(()) => {}
+                Answer::Narrowest(_) => self.calls.approve(call_id, false),
+                Answer::Session(_) | Answer::Always(_) => self.calls.approve(call_id, true),
+            }
+        }
         let decision = match answer {
             Answer::Deny(()) => {
                 crate::log!("session {key}: the user denied running a command outside the sandbox");
