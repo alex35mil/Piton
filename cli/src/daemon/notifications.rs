@@ -83,10 +83,10 @@ impl ChannelsInUse {
 pub(super) fn key_reader(
     integrations: &crate::integrations::Integrations,
     env: &crate::launch::Env,
-    global: &std::path::Path,
+    home: &std::path::Path,
 ) -> KeyReader {
     KeyReader {
-        folder: global.to_path_buf(),
+        home: home.to_path_buf(),
         fnox: match integrations.fnox.optional() {
             Ok(Some(program)) => Ok(crate::launch::fnox::Runner {
                 program: program.clone(),
@@ -236,7 +236,7 @@ impl Daemon {
         let config = self.config();
         let mut in_use = lock(&self.channels);
         if in_use.config != config.channels {
-            let reader = key_reader(&self.integrations, &self.base_env, &config.paths.global);
+            let reader = key_reader(&self.integrations, &self.base_env, &config.paths.home);
             *in_use = ChannelsInUse::new(config.channels.clone(), reader);
         }
         in_use.channels.clone()

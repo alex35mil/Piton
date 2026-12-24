@@ -37,10 +37,10 @@ pub enum KeyError {
     NotAKey(#[from] NotAKey),
 }
 
-/// Reads the keys' text. fnox runs in Piton's global configuration folder: a `fnox.toml` there applies over fnox's own
-/// global one, so the keys can be named where only Piton looks. A project's never does.
+/// Reads the keys' text. fnox runs as the daemon does for everything else, in the home folder: its global configuration
+/// applies, never a project's.
 pub struct KeyReader {
-    pub folder: PathBuf,
+    pub home: PathBuf,
     /// fnox, or why there's none.
     pub fnox: Result<Runner, String>,
 }
@@ -57,7 +57,7 @@ impl KeyReader {
                     secret: secret.clone(),
                     why: why.clone(),
                 })?;
-                let text = tokio::time::timeout(FNOX_TIMEOUT, fnox.get(secret, &self.folder))
+                let text = tokio::time::timeout(FNOX_TIMEOUT, fnox.get(secret, &self.home))
                     .await
                     .map_err(|_| KeyError::TimedOut { secret: secret.clone() })?;
                 Ok(text?)
@@ -175,7 +175,7 @@ mod tests {
 
     fn reader(fnox: Result<Runner, String>) -> KeyReader {
         KeyReader {
-            folder: std::env::temp_dir(),
+            home: std::env::temp_dir(),
             fnox,
         }
     }

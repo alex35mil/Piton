@@ -598,13 +598,11 @@ developer account:
 - **Which key:** a new key works for apps installed from a Mac (`local`: Apple's sandbox environment) or for apps from
   TestFlight and the App Store (`production`), not both. Set the ones you use. An older key that works for both goes in
   both tables. When Apple lists no topic for the app, register its bundle ID with Push Notifications on first.
-- **Keep it in your secret store,** with fnox (above): `key_secret` names a fnox secret whose value is the whole
-  text of the `.p8` file. Name it in a `fnox.toml` in Piton's own folder: only Piton looks there, and your global fnox
-  configuration still applies under it (the `op` provider here). In 1Password, attach the file to an item:
+- **Keep it in your secret store,** with fnox (above): `key_secret` names a secret of your global fnox configuration
+  whose value is the whole text of the `.p8` file. In 1Password, attach the file to an item and name it:
 
   ```toml
-  # ~/.config/piton/fnox.toml
-  [secrets]
+  # ~/.config/fnox/config.toml, under [secrets]
   PITON_LOCAL_APNS_KEY = { provider = "op", value = "op://Agent/piton-local/AuthKey_ABC1234567.p8", env = false }
   ```
 

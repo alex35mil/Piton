@@ -49,12 +49,7 @@ pub struct UsersSettings {
     pub tailscale: IntegrationTable,
     /// Piton Dev's own push key (`[development.apns]`), never the installed apps'.
     pub notifications: NotificationsTable,
-    /// Their fnox files in Piton's folder, where that key's secret may be named (never its value).
-    pub fnox: Vec<PathBuf>,
 }
-
-/// The fnox files Piton's global folder may hold.
-pub(super) const FNOX_FILES: [&str; 2] = ["fnox.toml", "fnox.local.toml"];
 
 /// Where a dev instance keeps everything.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,12 +193,6 @@ impl Instance {
         for (name, table) in [("config.host.toml", host), ("config.toml", project)] {
             let path = self.config().join(name);
             let text = toml::to_string(&table).map_err(|e| InstanceError::Config(e.to_string()))?;
-            std::fs::write(&path, text).map_err(io(&path))?;
-        }
-        for file in &users.fnox {
-            // Its text, not a link: the instance never points at the user's own files.
-            let text = std::fs::read(file).map_err(io(file))?;
-            let path = self.config().join(file.file_name().unwrap_or_default());
             std::fs::write(&path, text).map_err(io(&path))?;
         }
         Ok(())
