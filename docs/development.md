@@ -507,11 +507,12 @@ use the attempt stages, error codes, event timestamps, and collector freshness a
   asks the kernel; each such task depends on `cli:build`), never the installed `piton`, which may predate the code.
   Inside one, the Swift tasks turn off SwiftPM's and the compiler's own sandboxes (`--disable-sandbox`,
   `OTHER_SWIFT_FLAGS=-disable-sandbox`), since macOS doesn't nest sandboxes, and host-only tasks refuse.
-- `[sandbox]` in `.piton/config.toml` turns on the `swift` and `rust` presets: SwiftPM's and clang's caches, Xcode's
-  DerivedData, and cargo's registry and locks. Everything else this project needs (Xcode's preferences, Piton's logs)
-  is readable by default; the daemon's sockets and database stay closed. It's read from the source checkout, so an
-  agent can't widen its own sandbox. Without the `swift` preset, `mise run apps:build` fails at package resolution
-  ("ManifestLoading couldn't be saved"). `piton sandbox why <path> [--write]` names the rule that decides.
+- `[sandbox]` in `.piton/config.toml` turns on the `swift`, `rust`, and `node` presets: SwiftPM's and clang's caches,
+  Xcode's DerivedData, cargo's registry and locks, and npm's cache and logs (for `pi/`). Everything else this project
+  needs (Xcode's preferences, Piton's logs) is readable by default; the daemon's sockets and database stay closed. It's
+  read from the source checkout, so an agent can't widen its own sandbox. Without the `swift` preset, `mise run
+  apps:build` fails at package resolution ("ManifestLoading couldn't be saved"). `piton sandbox why <path> [--write]`
+  names the rule that decides.
 - `.piton/config.local.toml` (ignored through `/.piton/*.local.*`) holds this machine's grants, for example a
   neighbouring checkout to write (`[sandbox.filesystem]` `"~/Projects/personal/tooling/pi.nvim" = "write"`). The
   nearer file's value wins per entry. Applied to sessions started after a change.
