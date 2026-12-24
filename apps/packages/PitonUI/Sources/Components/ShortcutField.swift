@@ -5,7 +5,7 @@ import SwiftUI
 enum ShortcutFieldContent: Equatable {
     /// A shortcut: its keys as keycaps.
     case keys(KeySequence)
-    /// Recording into it: what it has until the recording is saved (its keys, or nothing), with the focus ring. What's
+    /// Recording into it: what it has until the recording ends (its keys, or nothing), with the focus ring. What's
     /// typed is the recorder's, not the field's.
     case recording(KeySequence?)
     /// No shortcut: an empty field to record one ("Record Shortcut").

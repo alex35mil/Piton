@@ -1,12 +1,12 @@
 import Foundation
 
-/// Recording a shortcut in Settings › Keyboard's bubble: what each key press does. In `commands` mode ↩ saves, Esc or
-/// ⌘W cancel, and a plain ⌫ takes back the last chord typed; every other key is the next chord (⇧⌫, ⌘⌫, and ⌘↩ are
-/// keys). In `literal` mode every key is a chord, ↩, Esc, ⌘W, and ⌫ included, and the bubble's buttons save, cancel,
-/// and take back. A sequence has at most `maxChords`.
+/// Recording a shortcut in Settings › Keyboard's bubble: what each key press does. In `commands` mode ↩, Esc, and ⌘W
+/// close the bubble, and a plain ⌫ takes back the last chord typed; every other key is the next chord (⇧⌫, ⌘⌫, and ⌘↩
+/// are keys). In `literal` mode every key is a chord, ↩, Esc, ⌘W, and ⌫ included, and the bubble closes with a click.
+/// What's recorded when it closes is what its owner sets. A sequence has at most `maxChords`.
 public struct ShortcutRecorder: Sendable, Hashable {
     public enum Mode: Sendable, Hashable {
-        /// ↩ saves, Esc and ⌘W cancel, ⌫ takes back a chord.
+        /// ↩, Esc, and ⌘W close, ⌫ takes back a chord.
         case commands
         /// Every key is recorded.
         case literal
@@ -20,12 +20,8 @@ public struct ShortcutRecorder: Sendable, Hashable {
         case deleted
         /// The sequence is full: the chord was dropped.
         case full
-        /// Save what's recorded.
-        case save
-        /// ↩ with nothing recorded: nothing to save.
-        case nothingToSave
-        /// Close without saving.
-        case cancel
+        /// Close, with what's recorded.
+        case close
     }
 
     public static let maxChords = 3
@@ -43,8 +39,7 @@ public struct ShortcutRecorder: Sendable, Hashable {
     public mutating func press(_ chord: KeyChord) -> Outcome {
         switch mode {
         case .commands:
-            if chord == KeyChord(.escape) || chord == KeyChord(.w, [.command]) { return .cancel }
-            if chord == KeyChord(.return) { return chords.isEmpty ? .nothingToSave : .save }
+            if [KeyChord(.return), KeyChord(.escape), KeyChord(.w, [.command])].contains(chord) { return .close }
             if chord == KeyChord(.delete) {
                 deleteLast()
                 return .deleted

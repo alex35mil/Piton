@@ -2623,19 +2623,21 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   raised panel a step down into it (`field.raised.background`; in Midnight, whose panels are near black, a step up), as the Environment widget's boxes in their card. A
   panel's rows, a widget's, a menu's groups, and a picker's footer are split by the fainter `color.separator`. A toggle
   in the bubble's top-right corner (`ellipsis.rectangle`) records ↩, Esc, ⌘W, and ⌫ as keys from then on, at any
-  point in a sequence. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
+  point in a sequence; the × beside it closes the bubble and keeps the shortcut as it was. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
   role's tint and the theme's shape (as the connection's status chip), over the stage's lower edge, so neither the
   keys nor the bubble move. The bubble is 360 pt wide and widens only when its footer or that message needs more; a
   line short of both edges, as a widget's, separates its footer; its outline is
   `menu.border.color`, its own fill by default. The footer has the context over the action's name on the left, and on the right
-  "Cancel Esc" first, then what the keys do ("Save ↩", "Swap ⌘↩", "Replace ⌥↩"); the bubble's controls, and the rows' × and ↺ (neutral; a changed default's ↺ says how to
-  delete it instead), show a fill under the pointer. The field keeps its shortcut until the bubble saves, and the app's shortcuts are suspended
-  meanwhile. ↩ saves, Esc and ⌘W cancel, as does a click outside, and a plain ⌫ takes back the last key (⌫ with a
+  what closes it ("Done ↩ or Esc" when that sets the keys, else "Close Esc"), then a conflict's "Swap ⌘↩" and "Replace ⌥↩"; the bubble's controls, and the rows' × and ↺ (neutral; a changed default's ↺ says how to
+  delete it instead), show a fill under the pointer. The field keeps its shortcut until the bubble closes, and the app's shortcuts are suspended
+  meanwhile. Closing the bubble sets the keys it shows: ↩, Esc, ⌘W, a click outside, the window losing focus. Only its
+  × drops them, as Apple's guidelines have it for popovers (a dismissal saves; an explicit cancel discards). Nothing is set on each press, since a sequence's first key may be another action's. With no keys, a
+  refused key, or a conflict without an answer, closing changes nothing. A plain ⌫ takes back the last key (⌫ with a
   modifier is a key; deleting a shortcut is the row's ×). A key the system or a focused field takes is refused in the bubble, saying
   why. A key another action has in that context, or a sequence one starts, turns the bubble into the question: Swap
   (⌘↩, offered with one other action, a shortcut being replaced, and no new conflict for the other action) or Replace
-  (⌥↩). Another action's key only outside the context is shadowing: the bubble notes it, and ↩ saves. While the toggle
-  is on, the footer's buttons save and close. Reset asks in a dialog when its
+  (⌥↩). Another action's key only outside the context is shadowing: the bubble notes it, and closing sets it. While the
+  toggle is on, the footer's button or a click outside closes. Reset asks in a dialog when its
   default is another action's now. A conflict in the file shows on its keys and under the winning row, with Swap
   (when the winner is a changed default) and Replace. Every operation is planned in PitonKit (`KeymapEditor`) as
   assignments (a sequence at a context, for some kinds, runs an action, nothing, or what the defaults give), each one

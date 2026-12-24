@@ -8,9 +8,10 @@ import SwiftUI
 /// Settings › Keyboard: every action on this device in one list, grouped by the context it runs in (the page's
 /// subsections), with a search over names and keys and filter chips (All, Conflicts, Changed) at the top. Each action
 /// is a row (`KeyboardRow`) of shortcut fields with one row action each; the scope switch picks whether edits go to every
-/// device's blocks or this device's. Recording a key another action has in the same context asks: Swap, Replace, or
-/// Cancel. The model is PitonKit's (`KeymapShortcuts`, `KeymapEditor`, `KeymapSearch`); edits go to the host's
-/// `config.client.toml` (`[[keyboard.shortcuts]]`) in one batch.
+/// device's blocks or this device's. Closing the recorder's bubble sets the keys it shows, unless its × cancels; a key
+/// another action has in the same context is set only by Swap or Replace. The model is PitonKit's (`KeymapShortcuts`,
+/// `KeymapEditor`, `KeymapSearch`); edits go to the host's `config.client.toml` (`[[keyboard.shortcuts]]`) in one
+/// batch.
 struct KeyboardSettings: View {
     let store: Store
     @State private var scope = Scope.allDevices
@@ -109,8 +110,8 @@ struct KeyboardSettings: View {
         }
         // An edit goes to the host: it needs the connection.
         .disabled(store.link != .connected)
-        .onChange(of: store.link) { stopRecording() }
-        .onDisappear { stopRecording() }
+        .onChange(of: store.link) { closeRecording() }
+        .onDisappear { closeRecording() }
         #if os(macOS)
             // ⌥ held turns a changed shortcut's ↺ into ×. iOS has no modifier observer: there, a swipe deletes it.
             .onModifierKeysChanged(mask: .option) { _, keys in alternate = keys.contains(.option) }
@@ -125,14 +126,14 @@ struct KeyboardSettings: View {
         // The bubble is the window's menu: refresh it as the keys and the verdict change; close recording with it.
         .onChange(of: recording) { showBubble() }
         .onChange(of: actions.menu?.id) { _, id in
-            if let recording, let shown = recording.menuID, id != shown { stopRecording(closeMenu: false) }
+            if let recording, let shown = recording.menuID, id != shown { closeRecording() }
         }
     }
 
     /// Takes the keys while a field records.
     @ViewBuilder private var recorder: some View {
         if recording != nil {
-            ChordRecorder(take: take, cancel: { stopRecording() })
+            ChordRecorder(take: take, close: { closeRecording() })
         }
     }
 
@@ -233,10 +234,10 @@ struct KeyboardSettings: View {
         case .record(let action, let target, let anchor):
             startRecording(Recording(action: action, target: target), anchor: anchor)
         case .delete(let action, let shortcut):
-            stopRecording()
+            closeRecording()
             send(action) { try editor.delete(shortcut, of: action) }
         case .reset(let action, let shortcut):
-            stopRecording()
+            closeRecording()
             reset(action, shortcut)
         case .replace(let conflict):
             send(conflict.kept.action) { try editor.replace(conflict) }
@@ -299,66 +300,96 @@ struct KeyboardSettings: View {
     // MARK: Recording
 
     private func startRecording(_ new: Recording, anchor: CGRect) {
-        problem = nil
+        closeRecording()
         if actions.menu != nil { actions.menu = nil }
         bubbleAnchor = anchor
         recording = new
         ShortcutRecording.shared.isRecording = true
     }
 
-    /// Ends recording; closes the bubble too unless it's already closing (a click outside, Esc from the modal stack).
-    private func stopRecording(closeMenu: Bool = true) {
-        if closeMenu, let id = recording?.menuID, actions.menu?.id == id { actions.menu = nil }
+    /// Ends recording, whatever ended it (a key, a button, a click outside, the window losing focus, the page going), and
+    /// sets the keys the bubble shows when they can be set and it wasn't canceled. Without a connection the edit fails, and its row says so.
+    private func closeRecording(_ closing: Closing = .plain) {
+        guard let closed = recording else { return }
+        let outcome = verdict(closed).outcome(of: closing)
+        if let id = closed.menuID, actions.menu?.id == id { actions.menu = nil }
         recording = nil
         ShortcutRecording.shared.isRecording = false
+        switch outcome {
+        case .unchanged: break
+        case .set(let sequence, let choice):
+            // The shortcut it already has: nothing to write.
+            if closed.replacing?.sequence == sequence { return }
+            send(closed.action) {
+                try editor.record(
+                    sequence, for: closed.action, in: closed.context, replacing: closed.replacing, choice: choice)
+            }
+        }
     }
 
-    /// A key while the bubble records (`ShortcutRecorder`): ↩ saves, Esc and ⌘W cancel, any other key is the next chord;
-    /// in a conflict, ⌘↩ swaps and ⌥↩ replaces. With literal on, every key is a chord.
+    /// A key while the bubble records (`ShortcutRecorder`): ↩, Esc, and ⌘W close it, any other key is the next chord; in
+    /// a conflict, ⌘↩ swaps and ⌥↩ replaces. With literal on, every key is a chord.
     private func take(_ chord: KeyChord) {
         guard var current = recording else { return }
         if case .commands = current.recorder.mode, case .conflict(_, let swapOffered) = verdict(current).kind {
             if chord == KeyChord(.return, [.command]), swapOffered {
-                commit(current, .swap)
+                closeRecording(.swap)
                 return
             }
             if chord == KeyChord(.return, [.option]) {
-                commit(current, .replace)
+                closeRecording(.replace)
                 return
             }
         }
         switch current.recorder.press(chord) {
         case .recorded, .full, .deleted:
             recording?.recorder = current.recorder
-        case .nothingToSave:
-            break
-        case .cancel:
-            stopRecording()
-        case .save:
-            current = recording ?? current
-            switch verdict(current).kind {
-            case .ready: commit(current, .save)
-            case .waiting, .refused, .conflict: break
+        case .close:
+            closeRecording()
+        }
+    }
+
+    /// How the bubble closes: with a conflict's answer or without one, or canceled.
+    enum Closing {
+        case plain, swap, replace, cancel
+    }
+
+    /// What closing the bubble does to the shortcut.
+    enum Outcome: Equatable {
+        case unchanged
+        case set(KeySequence, KeymapConflictChoice?)
+    }
+
+    /// What the keys typed would do, with what each choice records.
+    struct Verdict {
+        let kind: ShortcutVerdict
+        /// The keys typed; nil before any.
+        let sequence: KeySequence?
+        /// The other actions' bindings in a conflict.
+        let places: [KeymapPlace]
+
+        /// Keys that can be set are, unless the bubble was canceled; a conflict needs its answer.
+        func outcome(of closing: Closing) -> Outcome {
+            guard let sequence else { return .unchanged }
+            switch (kind, closing) {
+            case (.ready, .plain): return .set(sequence, nil)
+            case (.conflict, .replace): return .set(sequence, .replace(places))
+            case (.conflict(_, swap: true), .swap):
+                return places.first.map { .set(sequence, .swap($0)) } ?? .unchanged
+            case (.waiting, _), (.refused, _), (.ready, .swap), (.ready, .replace), (.ready, .cancel),
+                (.conflict, .plain), (.conflict, .cancel), (.conflict(_, swap: false), .swap):
+                return .unchanged
             }
         }
     }
 
-    /// What the bubble resolves to.
-    private enum Commit {
-        case save, swap, replace
-    }
-
-    /// What the keys typed would do, with what each choice records.
-    private struct Verdict {
-        let kind: ShortcutVerdict
-        let places: [KeymapPlace]
-    }
-
     private func verdict(_ pending: Recording) -> Verdict {
-        guard let sequence = pending.recorder.sequence else { return Verdict(kind: .waiting, places: []) }
+        guard let sequence = pending.recorder.sequence else {
+            return Verdict(kind: .waiting, sequence: nil, places: [])
+        }
         let action = pending.action
         if pending.replacing?.sequence == sequence {
-            return Verdict(kind: .ready(note: "It's this shortcut already"), places: [])
+            return Verdict(kind: .ready(note: "It's this shortcut already"), sequence: sequence, places: [])
         }
         let check = store.keymap.check(sequence, for: action, in: pending.context, scope: keymapScope)
         switch check {
@@ -371,13 +402,16 @@ struct KeyboardSettings: View {
                 } else {
                     nil
                 }
-            return Verdict(kind: .ready(note: note), places: [])
+            return Verdict(kind: .ready(note: note), sequence: sequence, places: [])
         case .systemKey(let device):
-            return Verdict(kind: .refused("\(Self.name(device)) keeps this shortcut for itself"), places: [])
+            return Verdict(
+                kind: .refused("\(Self.name(device)) keeps this shortcut for itself"), sequence: sequence, places: [])
         case .fieldKey(let use):
-            return Verdict(kind: .refused(Self.describe(use)), places: [])
+            return Verdict(kind: .refused(Self.describe(use)), sequence: sequence, places: [])
         case .outsideContext:
-            return Verdict(kind: .refused("\(action.title) doesn't work in \(pending.context.title)"), places: [])
+            return Verdict(
+                kind: .refused("\(action.title) doesn't work in \(pending.context.title)"), sequence: sequence,
+                places: [])
         case .conflicts(let places, let device):
             let names = places.map { $0.action.title }.joined(separator: ", ")
             // One short line; the buttons say what each choice does. A device is named only when the key is taken on
@@ -389,28 +423,7 @@ struct KeyboardSettings: View {
                 && pending.replacing.map {
                     editor.canSwap(sequence, for: action, in: pending.context, replacing: $0, with: places[0])
                 } == true
-            return Verdict(kind: .conflict(question, swap: swap), places: places)
-        }
-    }
-
-    private func commit(_ pending: Recording, _ choice: Commit) {
-        guard let sequence = pending.recorder.sequence else { return }
-        let verdict = verdict(pending)
-        let action = pending.action
-        let resolution: KeymapConflictChoice?
-        switch (choice, verdict.kind) {
-        case (.save, .ready): resolution = nil
-        case (.replace, .conflict): resolution = .replace(verdict.places)
-        case (.swap, .conflict(_, swap: true)): resolution = verdict.places.first.map(KeymapConflictChoice.swap)
-        case (.save, .waiting), (.save, .refused), (.save, .conflict), (.replace, .waiting), (.replace, .ready),
-            (.replace, .refused), (.swap, .waiting), (.swap, .ready), (.swap, .refused), (.swap, .conflict):
-            return
-        }
-        stopRecording()
-        if pending.replacing?.sequence == sequence { return }
-        send(action) {
-            try editor.record(
-                sequence, for: action, in: pending.context, replacing: pending.replacing, choice: resolution)
+            return Verdict(kind: .conflict(question, swap: swap), sequence: sequence, places: places)
         }
     }
 
@@ -429,10 +442,10 @@ struct KeyboardSettings: View {
         let bubble = PitonShortcutRecorder(
             title: current.action.title, context: current.context.title, chords: current.chords, verdict: verdict.kind,
             literal: literal,
-            save: { if let r = recording { commit(r, .save) } },
-            swap: { if let r = recording { commit(r, .swap) } },
-            replace: { if let r = recording { commit(r, .replace) } },
-            cancel: { stopRecording() }
+            close: { closeRecording() },
+            swap: { closeRecording(.swap) },
+            replace: { closeRecording(.replace) },
+            cancel: { closeRecording(.cancel) }
         )
         .environment(\.theme, theme)
         if let id = current.menuID, actions.menu?.id == id {
@@ -531,12 +544,13 @@ struct KeyboardSettings: View {
     }
 }
 
-/// Takes each chord pressed in its own window, and cancels when that window or the recorder loses focus. On the Mac a
-/// local event monitor sees the key before the menus and the window's key monitor, so any chord, ⌘W included, is
-/// recorded instead of acting; on iOS a focused view takes the presses (the app's shortcuts are suspended meanwhile).
+/// Takes each chord pressed in its own window, and closes the recording when that window or the recorder
+/// loses focus. On the Mac a local event monitor sees the key before the menus and the window's key monitor, so any
+/// chord, ⌘W included, is recorded instead of acting; on iOS a focused view takes the presses (the app's shortcuts are
+/// suspended meanwhile).
 private struct ChordRecorder: View {
     let take: (KeyChord) -> Void
-    let cancel: () -> Void
+    let close: () -> Void
     #if os(macOS)
         @State private var monitor: Any?
         @State private var resign: NSObjectProtocol?
@@ -556,7 +570,7 @@ private struct ChordRecorder: View {
                 .focused($focused)
                 .onAppear { focused = true }
                 .onChange(of: focused) { _, focused in
-                    if !focused { cancel() }
+                    if !focused { close() }
                 }
                 .onKeyPress { press in
                     guard let chord = KeyChord(press) else { return .ignored }
@@ -579,7 +593,7 @@ private struct ChordRecorder: View {
             resign = NotificationCenter.default.addObserver(
                 forName: NSWindow.didResignKeyNotification, object: window, queue: .main
             ) { _ in
-                MainActor.assumeIsolated { cancel() }
+                MainActor.assumeIsolated { close() }
             }
         }
 

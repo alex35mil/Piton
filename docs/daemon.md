@@ -385,7 +385,7 @@ chat everywhere else) is how contexts work: Settings > Keyboard notes it on both
 is two actions on one key in one context and device level (the later block wins), or a sequence that starts another
 (the deeper or later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
 action with Swap (the other action gets the default this key replaced) and Replace (the other action loses the key),
-and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (Esc cancels). Either
+and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (closing it without choosing changes nothing). Either
 way the result is written out, so a block needs no marker. Settings > Keyboard edits every block in one write: a
 binding you wrote is changed in its own block, and what's new goes in the last block with that context and the device
 scope it's editing (All Devices: no `device`; this device: `mac`, `iphone`, or `ipad`), appended when there's none. It
