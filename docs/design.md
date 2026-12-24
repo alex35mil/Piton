@@ -2499,12 +2499,17 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   what it does. Resolution takes the selected row's kind (`Keymap.resolve(_:on:kind:)`); a binding for one kind and
   one for every row layer by the same precedence, per key and kind.
 - **The keymap is blocks.** `Keymap.defaults` is one list of blocks in Swift; the user's `[[keyboard.shortcuts]]`
-  blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) follow it. A block
+  blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) are the same type. A block
   has an optional `context` (an array of names, matching when each is on the focus path in order; absent: the
   window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), and `bindings`
   from a key sequence to an action's name or `false` (off), or, where rows come in kinds, a table from kind to either.
   A plain name of a row action binds the kinds it has. Several keys may run one action. Conditions beyond
   context and device (Zed's expressions) will be block fields.
+- **A user's bindings of an action are its list of keys** (`Keymap.lists`): in that exact context, for that kind of
+  row, they replace the action's defaults, and the most specific device level that binds it replaces the broader ones.
+  So the file has only the user's own keys, and a default beside one is listed. A binding that can't run on the device
+  makes no list there. `false` belongs to a key, not to an action's list: it swallows the key, where a replaced default
+  is unbound and goes on to the menus and the focused view.
 - **Precedence:** of the blocks matching the focus path and this device, the deepest context wins, then the more
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
@@ -2605,9 +2610,12 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   named right after one (`opt w`); every name word must be in the title and, with key terms, one shortcut must have
   them all. Each shortcut is a field at the row's trailing edge with + to add one on the last line, and one row action
   by its state (`ShortcutState`, against `Keymap.defaults`): an untouched default × (turns it off), a turned-off
-  default an empty field and ↺, one the user added ×, a changed default (one added beside a turned-off default of the
-  same action and context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
-  Reset's tooltip names the default. A click on a field or + opens a bubble above it, centered, with an arrow pointing
+  default an empty field and ↺, one the user added ×, a changed default (a key of the user's where the action no longer
+  has a default of that context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
+  Reset's tooltip names the default. An edit (`KeymapEditor`) works out the action's whole list and writes the fewest
+  lines for it over what it inherits. With All Devices it edits the list the shown key comes from, so a one-device key
+  changes only there, and it never removes a key that isn't shown; Swap and Replace take a key only on the devices that
+  get the new one. A click on a field or + opens a bubble above it, centered, with an arrow pointing
   at it (below when there's no room above), as Raycast's recorder (`PitonShortcutRecorder`, its keys
   `ShortcutRecorder`): a stage with the keys typed as large keycaps (up to three chords in a sequence) and one line on
   what they'd do when that's worth saying; before any key, the stage cycles through examples that teach the rules, each

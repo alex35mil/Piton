@@ -12,9 +12,13 @@
 //! }
 //! ```
 //!
+//! The keys a file gives an action are its whole list where they apply: they replace the action's defaults in that
+//! context, for the block's devices, and a narrower device's list replaces a broader one's. `false` makes a key do
+//! nothing.
+//!
 //! A sequence is chords separated by spaces; a chord is modifiers and one key joined by `+` (modifiers in any order,
 //! written control, option, shift, command), the key named by its position on a US layout. A binding is an action's
-//! name or `false` (off). In a picker context whose rows come in kinds (`ROW_KINDS`), it may instead be a table from
+//! name or `false` (the key does nothing). In a picker context whose rows come in kinds (`ROW_KINDS`), it may instead be a table from
 //! kind to a name or `false`, so one key runs each kind's own action:
 //!
 //! ```toml
@@ -651,10 +655,10 @@ impl schemars::JsonSchema for Binding {
     }
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let mut choices = action_schemas();
-        choices.push(serde_json::json!({ "const": false, "description": "Turns the key off here." }));
+        choices.push(serde_json::json!({ "const": false, "description": "The key does nothing here." }));
         let action = schemars::json_schema!({ "oneOf": choices });
         schemars::json_schema!({
-            "description": "An action's name (`<context>.<verb>_<object>`, run only in that context or one inside it), `false` to turn the key off, or, in a context whose rows come in kinds (project_picker: project, folder; tracker_picker: new, started), a table from kind to an action or `false`.",
+            "description": "An action's name (`<context>.<verb>_<object>`, run only in that context or one inside it), `false` so the key does nothing, or, in a context whose rows come in kinds (project_picker: project, folder; tracker_picker: new, started), a table from kind to an action or `false`.",
             "oneOf": [
                 action,
                 {
@@ -713,8 +717,7 @@ impl ContextName {
     }
 }
 
-/// What a key does for the rows it applies to: run an action, or nothing (`false`, turning off what another layer
-/// binds).
+/// What a key does for the rows it applies to: run an action, or nothing (`false`: the key goes nowhere else either).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
     Action(ActionName),
@@ -947,7 +950,9 @@ fn check_path(path: &[ContextName]) -> Result<(), String> {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeyboardGroup {
-    /// Blocks of key bindings layered over the apps' defaults, the later block winning per key.
+    /// Blocks of key bindings. The keys you give an action are all it has in that context: they replace its defaults, so
+    /// list a default to keep it, and a block for a narrower device replaces a broader one's keys for it. On one key, the
+    /// later block wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shortcuts: Vec<KeymapBlock>,
 }
