@@ -6,6 +6,16 @@ import Foundation
     import UIKit
 #endif
 
+/// A file on this device, opened in the app that opens its kind: a daemon's file only when it runs here, so never on iOS.
+enum LocalFile {
+    @MainActor
+    static func open(_ path: String) {
+        #if os(macOS)
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        #endif
+    }
+}
+
 /// The system's default browser: what the apps' Open … Page actions hand a web page to.
 enum Browser {
     @MainActor

@@ -178,6 +178,12 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             }
             send(&mut write, &ChangedResponse::Ok).await;
         }
+        Authorized::DialogClosed { session, title } => {
+            if let Some(handle) = daemon.session(session) {
+                let _ = handle.tx.send(crate::session::SessionCmd::DialogClosed { title });
+            }
+            send(&mut write, &ChangedResponse::Ok).await;
+        }
         Authorized::Relation { session, request } => {
             // One short transaction on the state database, off the runtime.
             let answer = {
@@ -231,7 +237,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     }
 }
 
-/// What `changed` and `mcp_servers` answer: noted, whatever the daemon does with it.
+/// What `changed`, `mcp_servers`, and `dialog_closed` answer: noted, whatever the daemon does with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ChangedResponse {

@@ -4,14 +4,15 @@ import SwiftUI
 /// A session widget: a tile with a small uppercase header (a warning mark when its facts are old, a trailing note,
 /// and a mode mark when the widget has an extended form) over rows separated by hairlines. Built from `PitonTile`, so
 /// it shares the session cards' look. A widget with two modes switches on a click anywhere in its header: the mark is a
-/// chevron down while it's Default and bends into a flat line when Extended.
+/// chevron down while it's Default and bends into a flat line when Extended. While it's Default, a click anywhere else in
+/// it extends it too, except on what takes clicks itself (a link, a button); Extended, its content keeps its clicks.
 struct PitonWidget<Content: View>: View {
     let title: String
     /// The header's note: when the widget's facts are from (an age that ticks every minute), with an optional label before
     /// it (an account).
     var note: PitonWidgetNote?
-    /// Why the widget's facts are old (a failed read): a warning mark beside the title, the details in its tooltip (a tap
-    /// on touch).
+    /// What's wrong with what the widget shows (a failed read made its facts old, an MCP server doesn't work): a warning
+    /// mark beside the title, the details in its tooltip (a tap on touch).
     var problem: String?
     /// The widget's mode, when it has two: the header's chevron switches it.
     var extended: Binding<Bool>?
@@ -25,6 +26,7 @@ struct PitonWidget<Content: View>: View {
                 content()
             }
             .padding(.bottom, theme.space.xs)
+            .modifier(ExtendsOnClick(extended: extended))
         }
         .pitonTile()
     }
@@ -81,6 +83,29 @@ struct PitonWidget<Content: View>: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Whether a click on what's here is the widget's, to extend it (`ExtendsOnClick`).
+    @Entry var widgetTakesClicks = false
+}
+
+/// A Default widget's content: a click on it extends the widget. The header says so to assistive technologies.
+private struct ExtendsOnClick: ViewModifier {
+    let extended: Binding<Bool>?
+
+    func body(content: Content) -> some View {
+        let extends = extended.map { !$0.wrappedValue } ?? false
+        content
+            .contentShape(Rectangle())
+            .gesture(
+                TapGesture().onEnded {
+                    withAnimation(.snappy(duration: 0.2)) { extended?.wrappedValue = true }
+                }, including: extends ? .all : .subviews
+            )
+            .pointingCursor(extends)
+            .environment(\.widgetTakesClicks, extends)
+    }
+}
+
 /// A widget header's note: when its facts are from, with an optional label before the age (an account). Shown as
 /// `label · 2m ago`; its tooltip names the label and the time (`Updated 10:42`).
 struct PitonWidgetNote {
@@ -129,7 +154,7 @@ private struct ProblemMark: View {
             .font(theme.typography.data(.label))
             .foregroundStyle(theme.warning.fg)
             .pitonTooltip(details, tap: tap)
-            .accessibilityLabel("Out of date: \(details)")
+            .accessibilityLabel("Warning: \(details)")
     }
 }
 
@@ -162,6 +187,7 @@ struct PitonWidgetRow<Trailing: View>: View {
     var indent = false
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.theme) private var theme
+    @Environment(\.widgetTakesClicks) private var widgetTakesClicks
 
     var body: some View {
         HStack(spacing: theme.space.s + 2) {
@@ -176,7 +202,7 @@ struct PitonWidgetRow<Trailing: View>: View {
             labelView
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .tooltipWhenCut(label.full, tap: link == nil ? .toggles : .containerTaps)
+                .tooltipWhenCut(label.full, tap: link == nil && !widgetTakesClicks ? .toggles : .containerTaps)
             switch label {
             case .named:
                 // The label fills the row and ends with its name, at the trailing edge where a chip sits.
@@ -193,9 +219,12 @@ struct PitonWidgetRow<Trailing: View>: View {
         .padding(.vertical, theme.space.s)
         .frame(minHeight: theme.length("control.icon.size"))
         .contentShape(Rectangle())
-        .onTapGesture {
-            if let link { Browser.open(link) }
-        }
+        // Without a link, a click is the widget's.
+        .gesture(
+            TapGesture().onEnded {
+                if let link { Browser.open(link) }
+            }, including: link == nil ? .subviews : .all
+        )
         .pointingCursor(link != nil)
         .accessibilityAddTraits(link != nil ? .isLink : [])
     }
@@ -382,7 +411,7 @@ struct PitonTags<Tag: Identifiable>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: theme.space.s) {
+        PitonFillRow(spacing: theme.space.s) {
             ForEach(tags) { tag in
                 TagView(symbol: symbol(tag), title: title(tag), details: details(tag), tint: tint(tag))
             }
@@ -405,14 +434,17 @@ struct PitonTags<Tag: Identifiable>: View {
             }
             .font(theme.typography.content(.widget(.note)))
             .foregroundStyle(tint ?? theme.secondary)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, theme.space.xs)
             .padding(.vertical, theme.space.s)
+            // As tall as the row's tallest: symbols differ by a point or so.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             // A step into the widget's card, as a field on a panel: relative to the surface, not the page's color.
             .pitonShape(
                 .m, fill: theme.color("field.raised.background"),
                 border: theme.color("field.raised.border.color")
             )
-            .pitonTooltip(details)
+            // A click is the widget's, which extends and says it all.
+            .pitonTooltip(details, tap: .containerTaps)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title): \(details)")
         }

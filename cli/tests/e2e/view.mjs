@@ -559,6 +559,45 @@ const tests = {
         c.close();
     },
 
+    async "MCP servers: pi's report shows in the context, an action reaches pi, and a question pi dropped closes"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = (await live(c, ctx.ws, { prompt: "env" })).key;
+        await c.req("session.watch", { session: key });
+        await c.wait(() => c.model(key).items.some((i) => i.type === "tool" && i.status === "done") && c.model(key).state?.status === "idle", 20000);
+        const tool = c.model(key).items.find((i) => i.type === "tool");
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: tool.call_id })).content[0].text);
+        const act = (server, action) => c.reqRaw("session.mcp_server", { session: key, server, action });
+        assert.match((await act("chat", "sign_in")).error, /no MCP server named chat/, "none was reported");
+
+        const servers = [
+            { name: "tools", file: "/f/mcp.json", state: { kind: "connected", tools: 3 } },
+            { name: "chat", state: { kind: "needs_sign_in" } },
+        ];
+        assert.equal((await agentRequest(relay, token, { type: "mcp_servers", servers })).type, "ok");
+        const shown = await c.wait((m) => m.type === "context" && m.session === key && m.context.environment.mcp.length === 2, 10000);
+        assert.deepEqual(shown.context.environment.mcp, [
+            { name: "chat", state: { kind: "needs_sign_in", by_provider: false } },
+            { name: "tools", file: "/f/mcp.json", state: { kind: "connected", tools: 3 } },
+        ]);
+        await c.wait(() => c.model(key).items.some((i) => i.type === "notice" && i.text.includes("chat")), 10000);
+
+        assert.equal((await act("chat", "sign_in")).ok, true);
+        const dialogs = () => c.model(key).state?.dialogs ?? [];
+        await c.wait(() => dialogs().length === 1, 10000);
+        const { title } = dialogs()[0];
+        assert.equal(title, "Waiting: sign_in chat\nhttps://example.invalid/start");
+        // The command added no message, and a prompt goes through while its question waits.
+        const users = c.model(key).items.filter((i) => i.type === "user").length;
+        await c.req("session.send", { session: key, message_id: "during", text: "hello" });
+        await c.wait(() => c.model(key).items.filter((i) => i.type === "user").length === users + 1, 20000);
+        assert.equal(dialogs().length, 1);
+        assert.equal((await agentRequest(relay, token, { type: "dialog_closed", title })).type, "ok");
+        await c.wait(() => dialogs().length === 0, 10000);
+        assert.equal((await act("other", "turn_off")).ok, false);
+        assert.equal((await act("chat", "remove")).ok, false);
+        c.close();
+    },
+
     async "the widgets follow the checkout's Git: a commit shows its diff without a settled run; no diff, no Diff widget"(ctx) {
         // A real repository with an origin: the diff is measured against `origin/main`.
         const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();

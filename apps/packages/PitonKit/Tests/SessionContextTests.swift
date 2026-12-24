@@ -45,6 +45,26 @@ import Testing
             .app(device: "mac", name: "Studio"), .app(device: "iphone", name: nil), .attached,
         ])
     #expect(context.environment.fnox == .on(secrets: ["CLAUDE_CODE_OAUTH_TOKEN"]))
+    let mcp = context.environment.mcp
+    #expect(mcp.map(\.name) == ["github", "linear", "notes", "piton", "radius", "sentry", "slack"])
+    #expect(mcp[0].problem?.details == "The server didn't answer within 60 seconds. Piton keeps trying.")
+    #expect(mcp[0].problem?.fix == .reconnect && mcp[0].file != nil)
+    #expect(mcp[3].state == .connected(tools: 7) && mcp[3].problem == nil)
+    #expect(mcp[4].problem?.fix == .reconnect, "a provider's login isn't the apps' to start")
+    #expect(mcp[6].problem?.fix == .signIn)
+    let count = McpServerCount(mcp)
+    #expect(count.short == "2/6")
+    #expect(count.long == "2 of 6 connected, 1 off")
+    #expect(
+        mcp.byState == """
+            Connected: piton, sentry
+            Connecting: linear
+            Can't connect: github
+            Needs sign-in: radius, slack
+            Off: notes
+            """)
+    #expect([mcp[3]].byState == "Connected: piton", "no line for a state without servers")
+    #expect(McpServerCount([mcp[3], mcp[2]]).long == "1 connected, 1 off")
     #expect(context.problems.first?.role == "forge")
     #expect(empty.context.work == nil && empty.context.limits == nil && empty.context.problems.isEmpty)
     #expect(empty.context.environment.runtime == .host)
@@ -56,7 +76,7 @@ private func context(work: JSON = .null, diff: JSON = .null) throws -> SessionCo
         "work": work, "diff": diff,
         "environment": .object([
             "runtime": .object(["kind": .string("host")]), "clients": .array([]),
-            "fnox": .object(["state": .string("off")]),
+            "fnox": .object(["state": .string("off")]), "mcp": .array([]),
         ]),
     ]).decode(SessionContext.self)
 }

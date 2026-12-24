@@ -328,6 +328,8 @@ struct LimitsWidget: View {
 /// Sandbox or host, the clients, and fnox: three tags with their details on hover; extended, one row each.
 struct EnvironmentWidget: View {
     let environment: SessionContext.Environment
+    /// Does something to one of the session's MCP servers.
+    let act: McpServerAct
     @Binding var extended: Bool
     @Environment(\.theme) private var theme
 
@@ -340,37 +342,40 @@ struct EnvironmentWidget: View {
     }
 
     var body: some View {
-        PitonWidget(title: "Environment", extended: $extended) {
+        PitonWidget(title: "Environment", problem: problem, extended: $extended) {
             if extended {
                 // One fact per row, named, its value on the right; its items (presets, clients, secrets) as a cloud of
                 // badges under it, lined up with its label, so they read apart from the facts' names. Hairlines only
-                // between facts.
-                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-                    if index > 0 { PitonWidgetDivider() }
-                    PitonWidgetRow(group.label, symbol: .system(group.symbol)) {
-                        Text(group.value)
+                // between facts. The MCP servers come right after where it runs: they're what may need the user.
+                row(runtime)
+                if !environment.mcp.isEmpty {
+                    PitonWidgetDivider()
+                    PitonWidgetRow("MCP servers", symbol: .system(McpServerSymbols.servers)) {
+                        Text(McpServerCount(environment.mcp).long)
                             .font(theme.typography.data(.widget(.value)))
-                            .foregroundStyle(group.tint ?? theme.dim)
+                            .foregroundStyle(problem == nil ? theme.dim : theme.warning.fg)
                             .lineLimit(1)
                     }
-                    if !group.items.isEmpty {
-                        PitonFlow(spacing: theme.space.xs + 2, lineSpacing: theme.space.xs + 2) {
-                            ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
-                                PitonBadge(item.text, systemImage: item.symbol, lettering: .verbatim)
-                                    .pitonTooltip(item.details)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, theme.space.m + theme.typography.points(.body) + theme.space.s + 2)
-                        .padding(.trailing, theme.space.m)
-                        .padding(.bottom, theme.space.s)
-                    }
+                    McpServerDetails(servers: environment.mcp, act: act)
                 }
+                PitonWidgetDivider()
+                row(clients)
+                PitonWidgetDivider()
+                row(proxy)
             } else {
                 PitonTags(
                     tags: tags, symbol: \.symbol, title: \.title, details: \.details, tint: \.tint)
+                McpProblemRows(servers: environment.mcp, act: act)
             }
         }
+    }
+
+    /// The broken MCP servers, for the header's warning mark.
+    private var problem: String? {
+        let broken = environment.mcp.compactMap { server in
+            server.problem.map { "MCP server \(server.name) \($0.summary)" }
+        }
+        return broken.isEmpty ? nil : broken.joined(separator: "\n")
     }
 
     /// One fact of the extended form: its row (symbol, name, value) and its items.
@@ -389,32 +394,57 @@ struct EnvironmentWidget: View {
         var details: String?
     }
 
-    /// The extended form: where it runs and with what presets, the clients by name, and the proxy with its secrets.
-    private var groups: [Group] {
-        let runtime =
-            switch environment.runtime {
-            case .host:
-                Group(
-                    symbol: "exclamationmark.shield", label: "Host", value: "outside the sandbox",
-                    tint: theme.warning.fg)
-            case .sandbox(let profile, let presets):
-                Group(
-                    symbol: "checkmark.shield", label: "Sandbox", value: "\(profile) profile",
-                    items: presets.map { Item(text: $0) })
+    @ViewBuilder
+    private func row(_ group: Group) -> some View {
+        PitonWidgetRow(group.label, symbol: .system(group.symbol)) {
+            Text(group.value)
+                .font(theme.typography.data(.widget(.value)))
+                .foregroundStyle(group.tint ?? theme.dim)
+                .lineLimit(1)
+        }
+        if !group.items.isEmpty {
+            PitonFlow(spacing: theme.space.xs + 2, lineSpacing: theme.space.xs + 2) {
+                ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
+                    PitonBadge(item.text, systemImage: item.symbol, lettering: .verbatim)
+                        .pitonTooltip(item.details)
+                }
             }
-        let clients = Group(
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, theme.space.m + theme.typography.points(.body) + theme.space.s + 2)
+            .padding(.trailing, theme.space.m)
+            .padding(.bottom, theme.space.s)
+        }
+    }
+
+    /// Where it runs, and with what presets.
+    private var runtime: Group {
+        switch environment.runtime {
+        case .host:
+            Group(
+                symbol: "exclamationmark.shield", label: "Host", value: "outside the sandbox", tint: theme.warning.fg)
+        case .sandbox(let profile, let presets):
+            Group(
+                symbol: "checkmark.shield", label: "Sandbox", value: "\(profile) profile",
+                items: presets.map { Item(text: $0) })
+        }
+    }
+
+    /// The clients, by name.
+    private var clients: Group {
+        Group(
             symbol: "macbook.and.iphone", label: "Clients",
             value: environment.clients.isEmpty ? "none" : "\(environment.clients.count)",
             items: environment.clients.map { Item(text: $0.label, symbol: $0.symbol, details: $0.kindLabel) })
-        let proxy =
-            switch environment.fnox {
-            case .off: Group(symbol: "key", label: "Credential proxy", value: "off")
-            case .on(let secrets):
-                Group(
-                    symbol: "key.fill", label: "Credential proxy", value: "fnox",
-                    items: secrets.map { Item(text: $0) })
-            }
-        return [runtime, clients, proxy]
+    }
+
+    /// The credential proxy, with its secrets.
+    private var proxy: Group {
+        switch environment.fnox {
+        case .off: Group(symbol: "key", label: "Credential proxy", value: "off")
+        case .on(let secrets):
+            Group(
+                symbol: "key.fill", label: "Credential proxy", value: "fnox", items: secrets.map { Item(text: $0) })
+        }
     }
 
     private var tags: [Tag] {
@@ -446,7 +476,13 @@ struct EnvironmentWidget: View {
                     id: "fnox", symbol: "key.fill", title: "fnox",
                     details: secrets.isEmpty ? "Credential proxy on" : secrets.joined(separator: "\n"), tint: nil)
             }
-        return [runtime, clients, fnox]
+        guard !environment.mcp.isEmpty else { return [runtime, clients, fnox] }
+        let count = McpServerCount(environment.mcp)
+        let mcp = Tag(
+            id: "mcp", symbol: McpServerSymbols.servers, title: count.short,
+            details: "MCP servers\n\(environment.mcp.byState)",
+            tint: problem == nil ? nil : theme.warning.fg)
+        return [runtime, mcp, clients, fnox]
     }
 }
 

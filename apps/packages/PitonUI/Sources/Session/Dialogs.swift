@@ -91,9 +91,12 @@ struct QuestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel("Needs input", color: theme.accent.fg)
-            Text(dialog.title ?? "Pi is asking").font(typography.content(.headline))
+            Text(dialog.page?.title ?? dialog.title ?? "Pi is asking").font(typography.content(.headline))
             if let message = dialog.message {
                 Text(message).font(typography.content(.callout)).foregroundStyle(theme.secondary)
+            }
+            if let page = dialog.page {
+                Button("Open Link") { Browser.open(page.address) }.buttonStyle(PitonButton(.filled))
             }
             switch dialog.method {
             case .select:

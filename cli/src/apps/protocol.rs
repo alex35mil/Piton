@@ -165,6 +165,13 @@ pub enum ViewRequest {
         session: u64,
         gates: crate::session::gates::Gates,
     },
+    /// What the user does to one of a live session's MCP servers; a server is off for the session only.
+    #[serde(rename = "session.mcp_server")]
+    SessionMcpServer {
+        session: u64,
+        server: String,
+        action: crate::session::mcp_servers::Action,
+    },
     #[serde(rename = "session.set_model")]
     SessionSetModel {
         session: u64,
