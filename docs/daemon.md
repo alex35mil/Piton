@@ -389,9 +389,9 @@ run (the folder and tab actions, the prompt box's `prompt.edit_last_queued`). An
 a chord that doesn't parse, or one sequence bound twice in a block fails the file.
 
 A key bound in a context over another action's key outside it (⌘J attaching images in `prompt`, opening the floating
-chat everywhere else) is how contexts work: Settings > Keyboard notes it on both actions and asks nothing. A conflict
+chat everywhere else), or over a sequence that starts the same way, is how contexts work: Settings > Keyboard notes it on both actions and asks nothing. A conflict
 is two actions on one key in one context and device level (the later block wins), or a sequence that starts another
-(the deeper or later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
+in that context (the later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
 action with Swap (the other action gets the default this key replaced) and Replace (the other action loses the key; with
 no other key of yours, its defaults come back),
 and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (closing it without choosing changes nothing). Either

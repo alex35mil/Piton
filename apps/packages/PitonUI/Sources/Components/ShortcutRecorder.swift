@@ -5,7 +5,8 @@ import SwiftUI
 enum ShortcutVerdict: Equatable {
     /// Nothing typed yet.
     case waiting
-    /// Set when the bubble closes, with an optional plain note (another action has the key outside this context).
+    /// Set when the bubble closes, with an optional plain note (another action has the key outside this context, or in
+    /// one inside it).
     case ready(note: String?)
     /// Not bound as typed: why.
     case refused(String)
