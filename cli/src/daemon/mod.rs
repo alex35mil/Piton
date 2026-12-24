@@ -247,7 +247,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
     let channels = notifications::ChannelsInUse::new(
         config.channels.clone(),
-        notifications::key_reader(&integrations, &base_env, &config.paths.home),
+        notifications::key_reader(&integrations, &base_env, &config.paths.global),
     );
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),

@@ -18,7 +18,7 @@ use tokio::net::UnixStream;
 
 use self::{
     conversation::Conversation,
-    instance::{InstanceError, UsersSettings, io},
+    instance::{FNOX_FILES, InstanceError, UsersSettings, io},
     seed::{Checkout, Project, SeedError, State},
 };
 pub use self::{instance::Instance, seed::Seed};
@@ -96,12 +96,18 @@ pub struct Up {
 pub async fn up(mut instance: Instance, seed: &Seed) -> Result<Up, DevError> {
     refuse_sandbox()?;
     instance.check()?;
-    let global = crate::config::global(&Paths::current());
+    let paths = Paths::current();
+    let global = crate::config::global(&paths);
     let host = global.host?;
     let users = UsersSettings {
         presets: global.project?.sandbox?.presets,
         tailscale: host.integrations.tailscale.integration(),
         notifications: host.development.apns.notifications(),
+        fnox: FNOX_FILES
+            .iter()
+            .map(|name| paths.global.join(name))
+            .filter(|file| file.is_file())
+            .collect(),
     };
     stop_daemon(&instance).await?;
     instance.recreate()?;
@@ -516,6 +522,8 @@ mod tests {
     fn the_instance_s_configuration_keeps_its_daemon_in_its_folder() {
         let dir = tempfile::tempdir().unwrap();
         let instance = instance(dir.path());
+        let fnox = dir.path().join("fnox.toml");
+        std::fs::write(&fnox, "[secrets]\n").unwrap();
         // The user's presets, one with an option of its own.
         let presets = [
             Preset::Rust,
@@ -537,6 +545,7 @@ mod tests {
                         "[apns]\nteam_id = \"T\"\n[apns.local]\nkey_id = \"D\"\nkey_secret = \"S\"\n",
                     )
                     .unwrap(),
+                    fnox: vec![fnox],
                 },
             )
             .unwrap();
@@ -554,6 +563,10 @@ mod tests {
         assert!(!config.keep_awake);
         assert_eq!(config.channels.local.as_ref().unwrap().key_id, "D");
         assert_eq!(config.channels.production, None);
+        assert_eq!(
+            std::fs::read_to_string(instance.config().join("fnox.toml")).unwrap(),
+            "[secrets]\n"
+        );
         // Served to the phone as the user's own daemon is, on a port of its own.
         let tailscale = &config.integrations.tailscale;
         assert_eq!(tailscale.choice, crate::config::IntegrationChoice::Auto);

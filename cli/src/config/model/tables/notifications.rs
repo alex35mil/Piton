@@ -55,8 +55,8 @@ pub struct ApnsKeyTable {
     /// The key's ID (10 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_id: Option<String>,
-    /// The name of the fnox secret that holds the text of the key's `.p8` file, from your global fnox configuration. The
-    /// key stays in your secret store, and the daemon keeps it only in memory.
+    /// The name of the fnox secret that holds the text of the key's `.p8` file, from `fnox.toml` in this folder or your
+    /// global fnox configuration. The key stays in your secret store, and the daemon keeps it only in memory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_secret: Option<String>,
     /// Without fnox: the key's `.p8` file. Keep it in `~/.local/state/piton/apns/`, which no sandbox can read.
@@ -74,7 +74,8 @@ pub struct DevApnsTable {
     /// The key's ID (10 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_id: Option<String>,
-    /// The name of the fnox secret that holds the text of the key's `.p8` file, from your global fnox configuration.
+    /// The name of the fnox secret that holds the text of the key's `.p8` file, from `fnox.toml` in this folder or your
+    /// global fnox configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_secret: Option<String>,
     /// Without fnox: the key's `.p8` file. Keep it in `~/.local/state/piton/apns/`, which no sandbox can read.
