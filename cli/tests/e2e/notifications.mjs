@@ -41,7 +41,7 @@ async function pushService() {
     const pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" });
     const relay = await serve(
         new Relay({
-            app: { team_id: "TEAM", key_id: "KEY", topic: "com.example.app", environment: "development" },
+            app: { team_id: "TEAM", key_id: "KEY", topics: ["com.example.app"], environment: "development" },
             key: pem,
             post,
             apple: `http://127.0.0.1:${server.address().port}`,
@@ -67,7 +67,8 @@ async function pushService() {
     return service;
 }
 
-/// `options.notifications` replaces the host file's `[notifications]`: on, with the relay.
+/// `options.notifications` replaces the host file's `[notifications]`: on, with the relay. `options.hold` is how long a
+/// notification is held while the user seems to be there.
 function setup(service, options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
     const projects = join(dir, "Projects");
@@ -89,7 +90,8 @@ function setup(service, options = {}) {
     writeConfig(dir, {
         host: {
             projects: { folders: [projects] },
-            development: { socket },
+            // Long enough that nothing held is told in the other tests.
+            development: { socket, notification_hold: options.hold ?? "60s" },
             logging: { file: join(dir, "piton.log") },
             notifications: options.notifications ?? { enabled: true, relay: service.relay },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
@@ -253,7 +255,7 @@ const tests = {
         assert.deepEqual((await register(again, "phone", "aa01")).open, [key]);
         // Dealt with on the Mac after the restart: the phone's still goes.
         const mac = viewClient(ctx, "mac", "mac");
-        await mac.req("presence", { session: key });
+        await mac.req("presence", { user: { at: key } });
         await service.wait(handled(key));
         again.close();
         mac.close();
@@ -357,7 +359,7 @@ const tests = {
         await until(async () => (await register(phone, "phone", "aa01")).open.length === 1, "kept");
 
         const mac = viewClient(ctx, "mac", "mac");
-        await mac.req("presence", { session: key });
+        await mac.req("presence", { user: { at: key } });
         const back = await service.wait(handled(key));
         assert.deepEqual(back.body.aps, { "content-available": 1 });
         assert.equal(back.headers["apns-push-type"], "background");
@@ -366,7 +368,7 @@ const tests = {
         assert.deepEqual((await register(phone, "phone", "aa01")).open, []);
         // Dealt with once: nothing more goes.
         const count = service.pushes.length;
-        await mac.req("presence", { session: key });
+        await mac.req("presence", { user: { at: key } });
         await sleep(500);
         assert.equal(service.pushes.length, count);
         phone.close();
@@ -375,25 +377,52 @@ const tests = {
     async "nothing is told while the user is at that session, whatever other they're at"(ctx, service) {
         const { phone, key } = await told(ctx, service, "A");
         const mac = viewClient(ctx, "mac", "mac");
-        await mac.req("presence", { session: key });
+        await mac.req("presence", { user: { at: key } });
         let from = service.pushes.length;
         await send(mac, key, "hello");
         await sleep(QUIET);
         assert.equal(service.pushes.slice(from).filter(shows(key)).length, 0, "they're looking at it");
 
-        await mac.req("presence", { session: key + 1000 });
+        await mac.req("presence", { user: { at: key + 1000 } });
         from = service.pushes.length;
         await send(mac, key, "hello");
         await service.wait(shows(key), from);
 
         // An app that leaves isn't there any more.
-        await mac.req("presence", { session: key });
+        await mac.req("presence", { user: { at: key } });
         mac.close();
         await sleep(300);
         from = service.pushes.length;
         await send(phone, key, "hello");
         await service.wait(shows(key), from);
         phone.close();
+    },
+    "what happens while the user seems to be there is told once it's clear they weren't": {
+        options: { hold: "3s" },
+        async run(ctx, service) {
+            const { phone, key } = await told(ctx, service, "Held");
+            const mac = viewClient(ctx, "mac", "mac");
+            const here = (user) => mac.req("presence", { user });
+            const HELD = 4500;
+            /// A run that ends with the user at the session, then `then`: how many notifications came by the time it's due.
+            const after = async (then) => {
+                await here({ at: key });
+                const from = service.pushes.length;
+                await send(phone, key, "hello");
+                await sleep(QUIET);
+                assert.equal(service.pushes.slice(from).filter(shows(key)).length, 0, "held");
+                await then();
+                await sleep(HELD);
+                return service.pushes.slice(from).filter(shows(key)).length;
+            };
+            assert.equal(await after(() => here({ left: { idle_ms: 60_000 } })), 1, "no input since, whatever took the front");
+            assert.equal(await after(() => here({ left: { idle_ms: 0 } })), 0, "they left it themselves, or quit");
+            assert.equal(await after(() => here({ at: key + 1000 })), 0, "they went to another session");
+            assert.equal(await after(async () => {}), 0, "still at it");
+            assert.equal(await after(() => phone.req("session.abort", { session: key })), 0, "they acted on it");
+            assert.equal(await after(() => mac.close()), 1, "a lost connection says nothing about them");
+            phone.close();
+        },
     },
     async "a dialog is told, and opens in the app"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Asks");

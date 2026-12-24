@@ -18,8 +18,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`: each
     feature's models.
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
-    (`NotificationReply`). Permission, Apple's token, and the system's notification center are the iOS target's
-    (`apps/ios/Sources/Notifications.swift`).
+    (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
+    registering, the system's notification center). What only an app delegate hears is each app target's
+    (`apps/ios/Sources/Notifications.swift`, `apps/macos/Sources/Notifications.swift`).
   - `Code/`: what code views draw (`CodeRow`) and the cache of highlighted code (`CodeHighlights`), shared by every
     surface that shows code; its view is PitonUI's `PitonCode` component.
   - `Markdown/`: Markdown as blocks (`MarkdownDocument`), parsed by segment so a growing message parses only what

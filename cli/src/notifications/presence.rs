@@ -21,12 +21,14 @@ pub struct Presence {
 }
 
 impl Presence {
-    /// App connection `client` shows `session`, or none any more.
-    pub fn shows(&mut self, client: ClientId, session: Option<SessionKey>) {
-        match session {
+    /// App connection `client` shows `session`, or none any more. Returns the one it showed until now, when that's
+    /// another.
+    pub fn shows(&mut self, client: ClientId, session: Option<SessionKey>) -> Option<SessionKey> {
+        let before = match session {
             Some(session) => self.apps.insert(client, session),
             None => self.apps.remove(&client),
         };
+        before.filter(|before| Some(*before) != session)
     }
 
     /// An attached client sent something to `session` at `now`.
@@ -60,12 +62,13 @@ mod tests {
             presence.at(10, now) && !presence.at(11, now),
             "another session doesn't count"
         );
-        presence.shows(1, Some(11));
+        assert_eq!(presence.shows(1, Some(10)), None, "still there");
+        assert_eq!(presence.shows(1, Some(11)), Some(10));
         assert!(
             presence.at(10, now) && presence.at(11, now),
             "the other app still shows it"
         );
-        presence.shows(2, None);
+        assert_eq!(presence.shows(2, None), Some(10));
         assert!(!presence.at(10, now));
     }
 

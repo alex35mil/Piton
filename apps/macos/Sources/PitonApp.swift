@@ -11,14 +11,14 @@ struct PitonApp: App {
     /// The role and the host's address, and the one connection that follows them. Owned by the app, not a window:
     /// changing the role from Settings with the main window closed reconnects too.
     @State private var connection: Connection
-    @NSApplicationDelegateAdaptor(Quitting.self) private var quitting
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
-        // Made here, once, for both. A `@State` default read in `init` makes a new object at each read: the quit handler
+        // Made here, once, for both. A `@State` default read in `init` makes a new object at each read: the delegate
         // would hold another connection than the window's, and its empty unsent work would replace the window's on disk.
         let connection = Connection()
         _connection = State(initialValue: connection)
-        Quitting.connection = connection
+        AppDelegate.connection = connection
     }
 
     var body: some Scene {
@@ -84,8 +84,11 @@ final class Connection {
     }
     private let hostPort: Int
     private let defaults = UserDefaults.standard
-    /// Watches whether the user is at this Mac, for as long as the app runs.
-    @ObservationIgnored private var watchingUse: Task<Void, Never>?
+    /// Watches whether the user is at this Mac and what the host says, for as long as the app runs: with no window too.
+    @ObservationIgnored private var watching: Task<Void, Never>?
+    /// What notifications were last told.
+    @ObservationIgnored private var reached: DeviceNotifications.Reached?
+    @ObservationIgnored private var looking: SessionKey?
 
     init() {
         // Piton Dev is only ever its own daemon's app: nothing to ask.
@@ -97,21 +100,51 @@ final class Connection {
         hostAddress = defaults.string(forKey: "hostAddress") ?? ""
         hostPort = defaults.object(forKey: "hostPort") as? Int ?? Instance.installed.port
         connect()
-        watchingUse = Task { [weak self] in
+        watching = Task { [weak self] in
             while !Task.isCancelled {
-                // Set only when it changes: views follow the store.
-                let inUse = Self.inUse
-                if let store = self?.store, store.presence.inUse != inUse { store.presence.inUse = inUse }
+                self?.look()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    /// The app is in front and its user is there: a window left open stays in front when they walk away.
-    private static var inUse: Bool {
-        guard NSApp?.isActive == true, let any = CGEventType(rawValue: ~0) else { return false }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
-        return idle < Presence.idleLimit
+    private func look() {
+        guard let store else { return }
+        let use = Self.use
+        // Set only when it changes: views follow the store.
+        switch (store.presence.use, use) {
+        case (.active, .active), (.away, .away): break
+        case (.active, .away), (.away, .active): store.presence.use = use
+        }
+        let reached = DeviceNotifications.Reached(store, active: NSApp?.isActive == true)
+        if reached != self.reached {
+            self.reached = reached
+            Task { await DeviceNotifications.shared.reached(reached, over: store) }
+        }
+        if store.presence.session != looking {
+            looking = store.presence.session
+            if let looking { Task { await DeviceNotifications.shared.looking(at: looking) } }
+        }
+    }
+
+    /// The app quits: its user leaves whatever it shows.
+    func leave() {
+        watching?.cancel()
+        store?.presence.use = .away(since: Self.lastInput)
+    }
+
+    /// In use while the app is in front and its user is there: a window left open stays in front when they walk away.
+    private static var use: Presence.Use {
+        let input = lastInput
+        let there = NSApp?.isActive == true && -input.timeIntervalSinceNow < Presence.idleLimit
+        return there ? .active : .away(since: input)
+    }
+
+    /// The user's last keyboard or mouse input on this Mac, in any app.
+    private static var lastInput: Date {
+        guard let any = CGEventType(rawValue: ~0) else { return .distantPast }
+        return Date(
+            timeIntervalSinceNow: -CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any))
     }
 
     var roleBinding: Binding<MacRole?> {
@@ -141,7 +174,14 @@ final class Connection {
     private func connect() {
         let endpoint = endpoint
         guard store?.endpoint != endpoint else { return }
-        store?.stop()
+        // Registered again even when the new address reaches the same host.
+        reached = nil
+        if let old = store {
+            Task {
+                await DeviceNotifications.shared.left(old)
+                old.stop()
+            }
+        }
         // The Mac's own name (System Settings > General > About), so the host can tell two Macs apart. From the system
         // configuration store: no network lookups, unlike `Host.current()`.
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
@@ -149,23 +189,6 @@ final class Connection {
             Store(endpoint: $0, client: name, device: .mac, unsent: .device)
         }
         store?.start()
-    }
-}
-
-/// Quitting waits until what the host hasn't confirmed is on the device: a quit handler can't wait for a write, so the
-/// app says it'll quit later and does once it's written.
-final class Quitting: NSObject, NSApplicationDelegate {
-    @MainActor static var connection: Connection?
-
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        MainActor.assumeIsolated {
-            guard let store = Self.connection?.store else { return .terminateNow }
-            Task { @MainActor in
-                await store.flushUnsent()
-                sender.reply(toApplicationShouldTerminate: true)
-            }
-            return .terminateLater
-        }
     }
 }
 

@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 use super::nearer;
 use crate::notifications::Delivery;
 
-/// `[notifications]`: how Piton tells your iPhone and iPad that a session needs you.
+/// `[notifications]`: how Piton tells your devices, Macs included, that a session needs you.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotificationsTable {
-    /// Whether your iPhone and iPad are notified. Off unless you turn it on; they also need `relay`.
+    /// Whether your devices are notified. Off unless you turn it on; it also needs `relay`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// The address of the relay notifications are sent to, which hands them to Apple (`https://…`; plain `http` only on

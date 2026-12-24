@@ -336,7 +336,7 @@ struct IntegrationTests {
             .init(
                 device: "d1", address: .init(token: Data([1, 2]), topic: "com.example.app", environment: .development)
             ) { open = $0 })
-        phone.presence = Presence(shows: session, inUse: true)
+        phone.presence = Presence(shows: session, use: .active)
         phone.start()
         defer { phone.stop() }
         #expect(await phone.reply(to: .session(session), text: "from the phone", within: .seconds(20)) == .delivered)

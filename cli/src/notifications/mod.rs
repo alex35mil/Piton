@@ -1,11 +1,13 @@
 //! Notifications on the user's devices: what happened in a session, whether it's worth telling the user, and its text.
 //!
 //! - [`presence`]: which sessions the user is looking at, so theirs aren't sent.
+//! - [`held`]: what happened while they seemed to be, until it's clear whether they saw it.
 //! - [`relay`]: where they go: one address, which hands them to Apple.
 //!
 //! The daemon's side (the sessions' hooks, the devices, retries) is `daemon/notifications.rs`. See "Notifications" in
 //! docs/design.md.
 
+pub mod held;
 pub mod presence;
 pub mod relay;
 

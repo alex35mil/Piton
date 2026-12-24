@@ -50,7 +50,7 @@ pub use self::{
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     messages::Sent as MessageSent,
-    notifications::Attention,
+    notifications::{Attention, UserAt},
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,

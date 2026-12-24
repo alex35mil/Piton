@@ -94,5 +94,5 @@ if (import.meta.main) {
     }
     const app = relays[name] as App
     await serve(new Relay({ app, key, post: http2Post() }), PORTS[name])
-    console.log(`${name} relay: http://127.0.0.1:${PORTS[name]}, for ${app.environment} ${app.topic}`)
+    console.log(`${name} relay: http://127.0.0.1:${PORTS[name]}, for ${app.environment} ${app.topics.join(", ")}`)
 }

@@ -663,11 +663,11 @@ public final class Store {
     /// on the host too, and the next one is told again.
     private func tellPresence() {
         guard link.isConnected, let connection else { return }
-        let session = presence.session
+        let user = presence.user
         let previous = tellingPresence
         tellingPresence = Task {
             await previous?.value
-            try? await connection.present(session)
+            try? await connection.present(user)
         }
     }
 
@@ -677,6 +677,26 @@ public final class Store {
     /// leaves the screen.
     public func flushPresence() async {
         await tellingPresence?.value
+    }
+
+    /// As `flushPresence()`, for at most `limit`: a dead connection doesn't hold up a quit.
+    public func flushPresence(within limit: Duration) async {
+        let telling = tellingPresence
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var waiting: CheckedContinuation<Void, Never>? = done
+            let finish: @MainActor () -> Void = {
+                waiting?.resume()
+                waiting = nil
+            }
+            Task {
+                await telling?.value
+                finish()
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                finish()
+            }
+        }
     }
 
     /// What a message came to.

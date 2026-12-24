@@ -644,8 +644,8 @@ public actor Connection {
         try await send(.credentialsCancel)
     }
 
-    public func present(_ session: SessionKey?) async throws {
-        try await send(.presence(session))
+    public func present(_ user: Presence.User) async throws {
+        try await send(.presence(user))
     }
 
     /// Registers this device for notifications: the sessions whose notifications the user hasn't dealt with.

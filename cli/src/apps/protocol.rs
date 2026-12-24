@@ -382,13 +382,10 @@ pub enum ViewRequest {
     /// The exchange a memory entry cites: `{turn}` (`{turn, at, user, assistant}`), or `{}` for an entry the user wrote.
     #[serde(rename = "chat.memory_source")]
     ChatMemorySource { chat: crate::chat::ChatId, entry: u32 },
-    /// The live session this app shows while it's in use, or none: no notification is sent for a session the user is
-    /// looking at. Holds until the next one, or the connection ends.
+    /// Where this app's user is: what happens in a session they're looking at is held, and told only when they turn out
+    /// not to have seen it. Holds until the next one, or the connection ends.
     #[serde(rename = "presence")]
-    Presence {
-        #[serde(default)]
-        session: Option<u64>,
-    },
+    Presence { user: UserAtWire },
     /// Sends notifications to this device from now on: `device` is the app's own id for itself, `address` where Apple
     /// reaches it. Replies `{open}`: the sessions whose notifications the user hasn't dealt with; any other the device
     /// still shows can go.
@@ -524,6 +521,17 @@ pub enum SendModeWire {
     FollowUp,
 }
 
+/// Where an app's user is: `{"at": <session>}`, or `{"left": {"idle_ms": <since their last input>}}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserAtWire {
+    /// At the session the app shows while it's in use.
+    At(u64),
+    Left {
+        idle_ms: u64,
+    },
+}
+
 /// Daemon-wide state for the apps.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DaemonState {
@@ -533,7 +541,7 @@ pub struct DaemonState {
     pub host_id: String,
     /// Keep-awake is enabled (`daemon.keep_awake` in the host file): the Mac is held awake while sessions are live.
     pub keep_awake: bool,
-    /// The user turned notifications on (`notifications.enabled` in the host file): the iPhone and iPad ask for permission.
+    /// The user turned notifications on (`notifications.enabled` in the host file): each device asks for permission.
     pub notifications: bool,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,

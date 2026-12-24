@@ -648,7 +648,7 @@ pub static CATALOG: &[CatalogEntry] = &[
         Live,
         |c| json!(c.notifications.turned_on()),
     )
-    .described("Tell your iPhone and iPad when a session finishes, asks something, or fails while you're away"),
+    .described("Tell your devices when a session finishes, asks something, or fails while you're not looking at it"),
     host(
         NOTIFICATIONS_RELAY,
         at(General, "Notifications"),

@@ -74,7 +74,7 @@ final class Connection {
         guard store?.endpoint != endpoint else { return }
         if let old = store {
             Task {
-                await Notifications.shared.left(old)
+                await DeviceNotifications.shared.left(old)
                 old.stop()
             }
         }
@@ -101,14 +101,6 @@ struct RemoteRoot: View {
         case sessions, settings
     }
 
-    /// What decides whether the device registers for notifications again: the host reached, its notifications turned on, and
-    /// the app coming back.
-    private struct Reached: Equatable {
-        let host: String?
-        let notifications: Bool
-        let active: Bool
-    }
-
     var body: some View {
         layout
             // The link over every screen, the tabs and the split view alike.
@@ -122,7 +114,7 @@ struct RemoteRoot: View {
                 AppLogging.shared.record(
                     "app.phase=\(String(describing: phase)) version=\(version) build=\(build)",
                     category: "lifecycle", detail: .info)
-                store.presence.inUse = phase == .active
+                store.presence.use = phase == .active ? .active : .away(since: .now)
                 switch phase {
                 // iOS suspends the app in the background, and its connection can die unnoticed meanwhile.
                 case .active: store.wake(.foreground)
@@ -134,17 +126,14 @@ struct RemoteRoot: View {
                 }
             }
             .onChange(
-                of: Reached(
-                    host: store.daemon?.hostID, notifications: store.daemon?.notifications == true,
-                    active: scenePhase == .active),
-                initial: true
+                of: DeviceNotifications.Reached(store, active: scenePhase == .active), initial: true
             ) { _, reached in
-                guard let host = reached.host, reached.active else { return }
-                Task { await Notifications.shared.connected(store, host: host, notifications: reached.notifications) }
+                guard reached.active else { return }
+                Task { await DeviceNotifications.shared.reached(reached, over: store) }
             }
             .onChange(of: store.presence.session, initial: true) { _, session in
                 guard let session else { return }
-                Task { await Notifications.shared.looking(at: session) }
+                Task { await DeviceNotifications.shared.looking(at: session) }
             }
             // A tapped notification's session is in the Sessions tab.
             .onChange(of: store.requested, initial: true) { _, requested in

@@ -12,7 +12,7 @@ import worker from "../src/worker.ts"
 
 const key = generateKeyPairSync("ec", { namedCurve: "P-256" })
 const pem = key.privateKey.export({ type: "pkcs8", format: "pem" }).toString()
-const app: App = { team_id: "TEAM", key_id: "KEY", topic: "com.x", environment: "development" }
+const app: App = { team_id: "TEAM", key_id: "KEY", topics: ["com.x", "com.x.mac"], environment: "development" }
 const show = (body = "Done."): Push => ({
     kind: "show",
     host: "h1",
@@ -177,7 +177,7 @@ describe("the relay on a Mac", () => {
         }
     })
 
-    it("serves its own app only, and never says its key", async () => {
+    it("serves its own apps only, and never says its key", async () => {
         const posted: string[] = []
         const push = async (key: string, address: object): Promise<{ result: string; reason: string }> => {
             const post = async (url: string) => (posted.push(url), { status: 200, body: "" })
@@ -187,11 +187,12 @@ describe("the relay on a Mac", () => {
         }
         assert.deepEqual(await push(pem, { ...to, environment: "production" }), {
             result: "refused",
-            reason: "this relay serves development com.x, not production com.x",
+            reason: "this relay serves development com.x, com.x.mac, not production com.x",
         })
         assert.equal((await push(pem, { ...to, topic: "com.y" })).result, "refused")
         assert.deepEqual(await push("nope", to), { result: "refused", reason: "the relay's key can't be used" })
         assert.deepEqual(posted, [], "nothing reached Apple")
+        assert.equal((await push(pem, { ...to, topic: "com.x.mac" })).result, "sent", "one key for both apps")
     })
 })
 

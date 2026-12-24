@@ -12,7 +12,7 @@ Piton: the user's setup for running pi coding agents on macOS.
 - `apps/`: the Swift side (iOS, iPadOS, macOS). All code lives in Swift packages under `apps/packages/`; app targets
   (`apps/ios`, `apps/macos`) stay thin.
 - `relay/`: the notification relay (TypeScript): takes a daemon's notifications and hands them to Apple. Each
-  relay has one app's key: dev and local on a Mac, production as a Cloudflare Worker (`relay/README.md`).
+  relay has one key, for one Piton's iPhone and Mac apps: dev and local on a Mac, production as a Cloudflare Worker (`relay/README.md`).
 - `nvim/`: the Neovim plugin (Lua) over `piton worker`: the agent picker, tabs, worker deletion. Public API and
   integration hooks are in `nvim/README.md`; no globals or built-in keymaps. Snacks and pi.nvim are dependencies,
   not the user's dotfiles. `mise run nvim:test` loads every module and tests the UI boundaries in clean Neovim.

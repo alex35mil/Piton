@@ -18,7 +18,8 @@ public enum PushEnvironment: String, Codable, Sendable, Hashable {
             return
         }
         let text = String(decoding: provisioningProfile, as: UTF8.self)
-        let value = text.range(of: "<key>aps-environment</key>").map { text[$0.upperBound...].prefix(80) }
+        // The Mac's key has a prefix: `com.apple.developer.aps-environment`.
+        let value = text.range(of: "aps-environment</key>").map { text[$0.upperBound...].prefix(80) }
         self = value?.contains("<string>production</string>") == true ? .production : .development
     }
 }

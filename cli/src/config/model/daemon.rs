@@ -43,6 +43,8 @@ pub struct DaemonConfig {
     pub verbs: crate::session::runs::Verbs,
     /// Whether notifications are sent, and through which relay (`[notifications]`).
     pub notifications: crate::notifications::Delivery,
+    /// How long one is held while the user seems to be at its session.
+    pub notification_hold: std::time::Duration,
     /// Where configuration lives: home and the global tier.
     pub paths: Paths,
 }
@@ -225,6 +227,10 @@ impl DaemonConfig {
             socket,
             ignored_socket,
             notifications: host.notifications.delivery(),
+            notification_hold: match (build, host.development.notification_hold) {
+                (Build::Debug, Some(hold)) => hold.get(),
+                (Build::Debug, None) | (Build::Release, _) => crate::notifications::held::HOLD,
+            },
             log: Some(
                 host.logging
                     .file

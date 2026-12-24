@@ -3,7 +3,7 @@
 Hands Piton's notifications to Apple. A daemon sends every notification to one address (`[notifications] relay`),
 and the relay signs it, hands it to Apple, and says what came of it. No daemon and no app ever has a key.
 
-**One relay, one app, one key.** A relay refuses notifications for any app but its own:
+**One relay, one Piton, one key.** A relay serves a Piton's iPhone and Mac apps, and refuses any other app:
 
 | Relay | Serves | Runs | Address |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ and the relay signs it, hands it to Apple, and says what came of it. No daemon a
 - **`src/request.ts`:** the interface, `POST /v1/push`: `{to: {token, topic, environment}, push}`, answered with
   `{result: "sent" | "gone" | "busy" | "down" | "refused", reason?}`. The daemon mirrors it in
   `cli/src/notifications/relay.rs`.
-- **`src/relays.json`:** each relay's app: its bundle ID, how it's installed (`development` from a Mac, `production` from
+- **`src/relays.json`:** each relay's apps: their bundle IDs, how they're installed (`development` from a Mac, `production` from
   TestFlight or the App Store), and its key's ID. The key itself comes as `APNS_KEY`.
 - **`src/relay.ts`, `src/apns.ts`:** the relay itself and Apple's side, in web standards only, so the same code runs
   everywhere. It keeps nothing, and logs no text, token, or key.
@@ -38,8 +38,9 @@ updates it along with the daemon. Installing or updating it ends no session.
 ## Keys
 
 Apple takes a notification only when it's signed with a key of the app's developer, a `.p8` file from the Apple developer
-account. Make one per relay, limited to its app (its "topic") and to Apple's sandbox environment
-(`development`) or production. An app Apple doesn't list needs its bundle ID registered with Push Notifications on.
+account. Make one per relay, limited to its two apps (its "topics": `com.example.piton.ios` and
+`com.example.piton.macos`) and to Apple's sandbox environment (`development`) or production. Apple documents no way to add an
+app to a key later: make a new one. An app Apple doesn't list needs its bundle ID registered with Push Notifications on.
 
 Keep the keys in a secret store, never on disk. On a Mac, a fnox file of the checkout (`fnox.local.toml`, which Git
 ignores) names them, here as files attached to 1Password items:

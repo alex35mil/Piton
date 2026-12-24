@@ -12,6 +12,7 @@ use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
         Delivery, Notification, Trigger,
+        held::Held,
         presence::Presence,
         relay::{self, Address, Answer, Push},
     },
@@ -33,6 +34,15 @@ pub enum Attention {
     AttachedClientSent,
 }
 
+/// Where an app's user is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAt {
+    /// At this session: it's on screen, in use.
+    Session(SessionKey),
+    /// At none, their last input `idle` ago.
+    Left { idle: Duration },
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
     #[error("the device's push address isn't valid")]
@@ -46,6 +56,7 @@ pub enum DeviceError {
 #[derive(Default)]
 pub(super) struct Notifier {
     presence: Presence,
+    held: Held,
     /// When each session's newest notification was made (Unix ms), until the user dealt with it: one on its way that
     /// isn't this any more is dropped, or taken back.
     newest: BTreeMap<SessionKey, u64>,
@@ -76,12 +87,29 @@ impl Daemon {
         }
     }
 
-    /// App connection `client`, on `device` when it registered one, shows `session` in use, or none any more.
-    pub fn present(self: &Arc<Self>, client: ClientId, device: Option<&str>, session: Option<SessionKey>) {
-        lock(&self.notifier).presence.shows(client, session);
-        if let Some(session) = session {
-            self.dealt_with(session, device);
+    /// App connection `client`, on `device` when it registered one, says where its user is. A session that comes on
+    /// screen is dealt with, but what's held for it waits: a connection made again says so too, with nobody there.
+    pub fn present(self: &Arc<Self>, client: ClientId, device: Option<&str>, user: UserAt) {
+        let now = Instant::now();
+        let (session, input) = match user {
+            // Going to another session is input itself.
+            UserAt::Session(session) => (Some(session), Some(now)),
+            UserAt::Left { idle } => (None, now.checked_sub(idle)),
+        };
+        {
+            let mut notifier = lock(&self.notifier);
+            if let (Some(left), Some(input)) = (notifier.presence.shows(client, session), input) {
+                notifier.held.left(left, input);
+            }
         }
+        if let Some(session) = session {
+            self.take_back(session, device);
+        }
+    }
+
+    /// App connection `client` ended, which says nothing about its user.
+    pub fn app_gone(&self, client: ClientId) {
+        lock(&self.notifier).presence.shows(client, None);
     }
 
     /// Session `key`'s pi exited by itself. A logout or a restart of the Mac ends every pi a moment before the daemon,
@@ -97,12 +125,41 @@ impl Daemon {
         });
     }
 
+    /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
+    /// clear they weren't.
     fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
-        let Some(message) = event.message() else { return };
-        if lock(&self.notifier).presence.at(key, Instant::now()) {
-            crate::debug!("session {key}: no notification: the user is there");
+        if event.message().is_none() {
             return;
         }
+        let id = {
+            let mut notifier = lock(&self.notifier);
+            let now = Instant::now();
+            match notifier.presence.at(key, now) {
+                true => Some(notifier.held.hold(key, event.clone(), now)),
+                false => {
+                    notifier.held.forget(key);
+                    None
+                }
+            }
+        };
+        let Some(id) = id else { return self.tell(key, event) };
+        crate::debug!("session {key}: a notification is held: the user seems to be there");
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(daemon.config().notification_hold).await;
+            let due = {
+                let mut notifier = lock(&daemon.notifier);
+                let there = notifier.presence.at(key, Instant::now());
+                notifier.held.due(key, id, there)
+            };
+            if let Some(event) = due {
+                daemon.tell(key, &event);
+            }
+        });
+    }
+
+    fn tell(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
+        let Some(message) = event.message() else { return };
         let devices = self.notified_devices();
         if devices.is_empty() {
             return;
@@ -155,9 +212,15 @@ impl Daemon {
         self.push(devices, push);
     }
 
-    /// The user is at session `key`, or sent or answered it something, on `device` when that's known: its notification
-    /// goes from the other devices, when one was sent.
+    /// The user sent or answered session `key` something, on `device` when that's known: nothing held for it is told,
+    /// and its notification goes from the other devices.
     pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
+        lock(&self.notifier).held.forget(key);
+        self.take_back(key, device);
+    }
+
+    /// Takes session `key`'s notification back from every device but `device`, when one was sent.
+    fn take_back(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
         lock(&self.notifier).newest.remove(&key);
         let open = lock(&self.state).take_open_notification(key).unwrap_or_else(|e| {
             crate::log!("notifications: can't read session {key}'s: {e}");
