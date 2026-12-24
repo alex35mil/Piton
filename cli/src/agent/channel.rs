@@ -478,6 +478,10 @@ pub enum Request {
     /// when it's the project's tracker or forge server, the session's widgets read their facts again
     /// (`daemon/context.rs`).
     Changed { server: String },
+    /// The states of the MCP servers the pi package registered, all of them each time (`session/mcp_servers.rs`).
+    McpServers {
+        servers: Vec<crate::session::mcp_servers::McpServer>,
+    },
     /// A workflow entity started in this session (`relations.rs`): the session takes its item up.
     /// It carries the entity's workflow state, and the revision read when the entity is already started.
     WorkflowEntityStarted {
@@ -583,6 +587,7 @@ impl Request {
             Request::Lift { .. } => "lift",
             Request::Lifts {} => "lifts",
             Request::Changed { .. } => "changed",
+            Request::McpServers { .. } => "mcp_servers",
             Request::WorkflowEntityStarted { .. } => "workflow_entity_started",
             Request::WorkflowEntityChanged { .. } => "workflow_entity_changed",
             Request::WorkflowEntityWorkflow { .. } => "workflow_entity_workflow",
@@ -623,7 +628,7 @@ impl Request {
             // Not when a session approval already covers every target.
             Request::Lift { .. } => Asks::When(super::lift::LiftAnswer::OFFERED),
             Request::Lifts {} => Asks::Never,
-            Request::Changed { .. } => Asks::Never,
+            Request::Changed { .. } | Request::McpServers { .. } => Asks::Never,
             // The workflow tools report what they did; the tracker and forge stay the truth.
             Request::WorkflowEntityStarted { .. }
             | Request::WorkflowEntityChanged { .. }
@@ -688,6 +693,10 @@ pub enum Authorized {
     Changed {
         session: SessionKey,
         server: String,
+    },
+    McpServers {
+        session: SessionKey,
+        servers: Vec<crate::session::mcp_servers::McpServer>,
     },
     Relation {
         session: SessionKey,
@@ -773,6 +782,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         }),
         (Request::Lifts {}, Caller::Pi { session }) => Ok(Authorized::Lifts { session }),
         (Request::Changed { server }, Caller::Pi { session }) => Ok(Authorized::Changed { session, server }),
+        (Request::McpServers { servers }, Caller::Pi { session }) => Ok(Authorized::McpServers { session, servers }),
         (Request::Queue { op }, Caller::Pi { session }) => Ok(Authorized::Queue { session, op }),
         (Request::Chat { op }, Caller::Pi { session }) => Ok(Authorized::Chat { session, op }),
         (Request::SessionStart(request), Caller::Pi { session }) => Ok(Authorized::SessionStart {
@@ -933,6 +943,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Lift { .. }
             | Request::Lifts {}
             | Request::Changed { .. }
+            | Request::McpServers { .. }
             | Request::Queue { .. }
             | Request::Chat { .. }
             | Request::SessionStart(_)
@@ -1171,6 +1182,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"merged"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
+            r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","state":{"kind":"connected"}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1222,6 +1234,8 @@ mod tests {
                 [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
+                [true, false, false, false],
+                // Only pi's process holds its MCP connections.
                 [true, false, false, false],
             ]
         );

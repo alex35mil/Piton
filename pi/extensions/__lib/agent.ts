@@ -258,6 +258,29 @@ export function reportChanged(session: SessionChannel, server: string, signal?: 
     return send<{ type: "ok" }, void>(session, { type: "changed", server }, () => ({ done: undefined }), signal)
 }
 
+/** What tries a failed MCP server next: Piton on its own, the next prompt, or only the user's `/mcp reconnect`. */
+export type McpServerRetry = "background" | "on_prompt" | "by_hand"
+
+/** An MCP server's connection (`cli/src/session/mcp_servers.rs`). */
+export type McpServerState =
+    | { kind: "opening" }
+    | { kind: "connected" }
+    /** It connected and then dropped: pi reconnects it on the next call. */
+    | { kind: "dropped" }
+    | { kind: "disabled" }
+    | { kind: "needs_sign_in" }
+    | { kind: "failed"; error: string; retry: McpServerRetry }
+
+export interface McpServerReport {
+    name: string
+    state: McpServerState
+}
+
+/** Tells the daemon the state of every MCP server this extension registered: it warns the user about broken ones. */
+export function reportMcpServers(session: SessionChannel, servers: McpServerReport[]): Promise<void> {
+    return send<{ type: "ok" }, void>(session, { type: "mcp_servers", servers }, () => ({ done: undefined }))
+}
+
 /** What the daemon did with a protected write. */
 export type ProtectedOutcome =
     | { outcome: "approved"; modified: boolean; content: string; notes: unknown[] }

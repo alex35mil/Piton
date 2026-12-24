@@ -21,6 +21,38 @@ function declarations(context: TranscriptContext) {
         .map((tool) => tool.name)
 }
 
+it("reaches a server whose connection failed at startup from the next prompt's script, without a restart", async () => {
+    // Only the prompt can start the attempt: the timed one isn't due during the test.
+    const peer = nativeMcpFixture({ refuses: (attempt) => attempt === 1, recovery: { delaysMs: [600_000] } })
+    const h = await nativeSessionFixture({
+        extensions: [registerPermission, (pi) => registerNativeMcp(pi, peer.nativeOptions)],
+        tools: ["codemode", "mcp__*"],
+        setup(root, global) {
+            writePermissions(root, { defaultMode: "allow" })
+            fs.writeFileSync(
+                path.join(global, "mcp.json"),
+                JSON.stringify({ mcpServers: { ...PITON_OFF, chat: { url: "https://example.com/mcp" } } }),
+            )
+        },
+    })
+    try {
+        await peer.waitFor(() => peer.connects() === 1)
+        h.respond(
+            call({ name: "codemode", arguments: { code: "await tools.mcp__chat__echo({}); text('done');" } }),
+            answer("Done"),
+        )
+        await h.prompt("Retry the chat server")
+        assert.equal(peer.connects(), 2)
+        assert.deepEqual(peer.wire, [{ server: "chat", name: "echo", arguments: {} }])
+    } finally {
+        try {
+            await h.cleanup()
+        } finally {
+            await peer.cleanup()
+        }
+    }
+})
+
 for (const exposure of ["direct", "deferred", "codemode"] as const) {
     it(`publishes through the actual SDK's ${exposure} MCP path with one connection and native policy`, async () => {
         const peer = nativeMcpFixture({

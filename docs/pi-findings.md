@@ -586,6 +586,26 @@ against a live pi. What `piton mcp`'s `set` relies on while the user approves a 
 
 Re-check after a pi upgrade: `piton mcp`'s tests fake the client side.
 
+## MCP connections that fail or drop (pi 1.11.0)
+
+Read in pi 1.11.0's `dist/extensions/mcp/runtime.js` and `index.js`, 2026-12-24. What the MCP extension's recovery
+(`pi/extensions/mcp/recovery.ts`) relies on:
+
+- **Dropped or expired:** a connected server that drops is `disconnected` and reconnects on the next call to one of its
+  tools. A call that finds its server session expired (404) is retried once on a new one.
+- **First connection:** an HTTP server is tried again after 250 ms and 1 s, only on network errors, 408, 429, and 5xx
+  except 501. A timeout (60 s by default) isn't retried. Then the server is `failed`: its tools were never registered,
+  so no call reaches it, and pi doesn't try again.
+- **`/mcp`** without arguments, outside the `tui` mode, waits until the connections started with the session ended and
+  reports `<server>: <state>…` per server, error lines indented. States: `starting`, `connecting`, `connected`,
+  `disconnected`, `failed`, `disabled`, `closed`, and `needs sign-in`. Extensions get no other view of the state.
+- **`/mcp reconnect <server>`** closes the server's connection and opens a new one, waiting for an attempt that is still
+  running first. While it runs, a server without tools is a pending
+  namespace, so codemode scripts wait for it.
+
+`pi/tests/mcp-recovery.test.ts` runs pi's real extension, so it fails when `failed`, `connecting`, or the command
+change. Re-check the other states after a pi upgrade.
+
 ## Reviewer providers
 
 With pi 1.10.0 (`pi/tests/workflow-review-model.test.ts` and the SDK's `core/extensions/runner.js`):
