@@ -5,12 +5,12 @@
 // folder stands for a daemon started from a terminal with other variables.
 //
 // Usage (in cli/): cargo build && node tests/e2e/fnox-sandbox.mjs, or `mise run cli:test:host` (sandboxes don't nest).
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { attach, runSuite, setup, trust } from "./sandboxed.mjs";
+import { attach, away, runSuite, setup, trust } from "./sandboxed.mjs";
 
 const fakeFnox = resolve(import.meta.dirname, "../fixtures/fake-fnox.sh");
 const refusal = /Operation not permitted|PermissionError|EPERM|The sandbox blocked/;
@@ -78,6 +78,27 @@ const tests = {
             assert.doesNotMatch(named, /\bhi\b/, `a socket named like fnox's is closed anywhere:\n${named}`);
             const planted = await run(a, `python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("${join(ctx.elsewhere, "ffff-fnoxd.sock")}"); print("bound")'`);
             assert.match(planted, refusal, `creating one is refused:\n${planted}`);
+        } finally {
+            await a.close();
+        }
+    },
+
+    async "behind fnox, a blocked write that isn't fnox's is allowed until the turn ends"(ctx) {
+        await trust(ctx);
+        const a = await attach(ctx);
+        try {
+            const target = join(away(), "fnox-live");
+            const asked = a.waitNew(
+                (r) => r.type === "extension_ui_request" && r.method === "select" && (r.title ?? "").includes(target),
+                30000,
+            );
+            const settled = a.waitNew((r) => r.type === "agent_settled", 45000);
+            a.send({ type: "prompt", message: `write ${target}` });
+            const question = await asked;
+            assert.doesNotMatch(question.title, /fnox's/, question.title);
+            a.send({ type: "extension_ui_response", id: question.id, value: "Allow until the end of this turn" });
+            await settled;
+            assert.equal(readFileSync(target, "utf8"), "x", "pi's own write went through");
         } finally {
             await a.close();
         }
