@@ -163,6 +163,28 @@ describe("the relay on a Mac", () => {
         }
     })
 
+    it("connects to Apple again after a connection stops answering", async () => {
+        let connections = 0
+        const apple = http2.createServer()
+        apple.on("session", () => connections++)
+        // The first connection takes requests and never answers.
+        apple.on("stream", (stream: http2.ServerHttp2Stream) => {
+            stream.on("error", () => {})
+            if (connections > 1) stream.respond({ ":status": 200 }, { endStream: true })
+        })
+        await new Promise<void>((done) => apple.listen(0, "127.0.0.1", done))
+        const post = http2Post(200)
+        const url = `http://127.0.0.1:${(apple.address() as AddressInfo).port}/3/device/0aff`
+        try {
+            await assert.rejects(post(url, {}, "{}"), /timed out/)
+            assert.equal((await post(url, {}, "{}")).status, 200)
+            assert.equal(connections, 2)
+        } finally {
+            post.close()
+            apple.close()
+        }
+    })
+
     it("refuses an app it has no usable key for, naming the app and never the key", async () => {
         const relay = new Relay({ apps, secrets: { PROD_KEY: "nope" }, post: async () => ({ status: 200, body: "" }) })
         assert.deepEqual(relay.served, ["production com.x"])

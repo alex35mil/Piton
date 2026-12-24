@@ -13,16 +13,20 @@ import { REQUEST_MAX } from "./request.ts"
 export const PORT = 7359
 const TIMEOUT = 20_000
 
-/** POSTs over HTTP/2, one connection per host kept for the next. */
-export function http2Post(): Post & { close(): void } {
+/** POSTs over HTTP/2, one connection per host kept for the next while it answers within `timeout` ms. */
+export function http2Post(timeout = TIMEOUT): Post & { close(): void } {
     const sessions = new Map<string, http2.ClientHttp2Session>()
     const open = (origin: string): http2.ClientHttp2Session => {
         const kept = sessions.get(origin)
         if (kept && !kept.closed && !kept.destroyed) return kept
         const session = http2.connect(origin)
+        const drop = () => {
+            if (sessions.get(origin) === session) sessions.delete(origin)
+        }
         // A failure is each request's to report; an idle one never keeps the process.
-        session.on("error", () => sessions.delete(origin))
-        session.on("goaway", () => sessions.delete(origin))
+        session.on("error", drop)
+        session.on("goaway", drop)
+        session.on("close", drop)
         session.unref()
         sessions.set(origin, session)
         return session
@@ -30,10 +34,15 @@ export function http2Post(): Post & { close(): void } {
     const post: Post = (url, headers, body) =>
         new Promise((resolve, reject) => {
             const { origin, pathname } = new URL(url)
-            const stream = open(origin).request({ ":method": "POST", ":path": pathname, ...headers })
+            const session = open(origin)
+            const stream = session.request({ ":method": "POST", ":path": pathname, ...headers })
             let status = 0
             let text = ""
-            stream.setTimeout(TIMEOUT, () => stream.destroy(new Error("timed out")))
+            stream.setTimeout(timeout, () => {
+                stream.destroy(new Error("timed out"))
+                // The network may have changed under it, which nothing else reports: the next request connects again.
+                session.destroy()
+            })
             stream.setEncoding("utf8")
             stream.on("response", (reply) => (status = reply[":status"] ?? 0))
             stream.on("data", (chunk: string) => (text += chunk))

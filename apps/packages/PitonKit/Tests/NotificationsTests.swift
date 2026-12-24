@@ -4,7 +4,7 @@ import Testing
 @testable import PitonKit
 
 // What a push carries, what the app does with the user's response, and what the store tells the host. The payloads are
-// the daemon's (`payloads_carry_what_the_app_acts_on_and_fit` in cli/src/notifications/apns.rs).
+// the relay's (`payload` in relay/src/apns.ts, tested in relay/tests/relay.test.ts).
 
 private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNotification {
     let payload: [String: Any] = [
