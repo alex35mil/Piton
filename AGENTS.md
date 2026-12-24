@@ -68,7 +68,7 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   that session.
 - Domain modeling: sum types matched exhaustively, no wildcard arms over domain enums (enforced by clippy lints in
   `cli/Cargo.toml`), typed errors.
-- Installing or launching (`cli:install`, `relay:dev`, `relay:local`, `dev`, `dev:stop`, `dev:iphone`, `dev:ipad`, running an app), device-log collection (`logs:install`,
+- Installing or launching (`cli:install`, `relay:dev`, `relay:local`, `relay:install`, `relay:uninstall`, `relay:status`, `dev`, `dev:stop`, `dev:iphone`, `dev:ipad`, running an app), device-log collection (`logs:install`,
   `piton logging collect`), and `cli:test:host` are host-only. For any of them, ask for a host run up front with the
   reason, and never start it in the sandbox first. In a sandboxed worker, build and run the other test groups. Agents read the dedicated
   `~/.local/state/piton/logs/` directory, never its parent or the daemon socket.

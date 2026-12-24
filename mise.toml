@@ -177,7 +177,7 @@ fi
 '''
 
 [tasks."cli:install"]
-description = "Install the stable piton binary into ~/.cargo/bin and (re)load its launchd agent (host only; ends all sessions)"
+description = "Install the stable piton binary into ~/.cargo/bin and (re)load its launchd agent, and update the local relay when it's installed (host only; ends all sessions)"
 dir = "cli"
 depends = ["cli:build"]
 run = '''
@@ -187,6 +187,8 @@ cargo install --path . --locked
 # A stable code identity across rebuilds (the default ad-hoc signature changes every build), so firewall rules
 # (Little Snitch) that match on the signature keep applying. Same team as the apps.
 codesign --force --sign "Apple Development" --identifier com.alex35mil.piton.daemon "$HOME/.cargo/bin/piton"
+# Before the daemon, which may end the session that runs this.
+bash ../scripts/relay-service.sh update || echo "warning: the local relay wasn't updated (above)" >&2
 piton service install
 '''
 
@@ -497,6 +499,18 @@ run = "bash scripts/relay.sh dev"
 [tasks."relay:local"]
 description = "Run the relay of a Piton installed from this Mac, with its key from fnox (host only)"
 run = "bash scripts/relay.sh local"
+
+[tasks."relay:install"]
+description = "Keep the local relay running from login on, as its own launchd agent (host only; ends no session)"
+run = "bash scripts/relay-service.sh install"
+
+[tasks."relay:uninstall"]
+description = "Stop and remove the local relay's launchd agent (host only)"
+run = "bash scripts/relay-service.sh uninstall"
+
+[tasks."relay:status"]
+description = "Whether the installed local relay runs, and the end of its log (host only)"
+run = "bash scripts/relay-service.sh status"
 
 [tasks."relay:test"]
 description = "The relay's tests, against a stand-in for Apple"

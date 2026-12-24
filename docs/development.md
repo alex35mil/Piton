@@ -56,6 +56,7 @@ load when they read the area's files.
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
 | `mise run dev [--seed <seed>]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
 | `mise run relay:dev`, `relay:local` | A notification relay on this Mac: Piton Dev's, or an installed Piton's, each with its own key from fnox (host only; `relay/README.md`) |
+| `mise run relay:install`, `relay:status`, `relay:uninstall` | The local relay as a launchd agent, running from login on (host only; ends no session) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |

@@ -8,7 +8,7 @@ and the relay signs it, hands it to Apple, and says what came of it. No daemon a
 | Relay | Serves | Runs | Address |
 | --- | --- | --- | --- |
 | dev | Piton Dev | `mise run relay:dev` | `http://127.0.0.1:7359` |
-| local | Piton installed from a Mac | `mise run relay:local` | `http://127.0.0.1:7360` |
+| local | Piton installed from a Mac | `mise run relay:install`, once | `http://127.0.0.1:7360` |
 | production | Piton from TestFlight or the App Store | Cloudflare | not deployed yet |
 
 - **`src/request.ts`:** the interface, `POST /v1/push`: `{to: {token, topic, environment}, push}`, answered with
@@ -22,6 +22,17 @@ and the relay signs it, hands it to Apple, and says what came of it. No daemon a
   (`PITON_DEV_APNS_KEY` or `PITON_LOCAL_APNS_KEY`).
 - **`src/worker.ts`:** the production relay, a Cloudflare Worker (`wrangler.jsonc`), with its key as a Worker secret. Its `fetch` reaches Apple only once
   deployed: Apple speaks HTTP/2 only, and `wrangler dev` doesn't.
+
+## The local relay, always on
+
+`mise run relay:install` makes it a launchd agent of its own: it starts at login, beside the daemon, and again whenever it
+stops. When the key can't be read yet, as right after login, it tries again every 15 seconds. `mise run cli:install`
+updates it along with the daemon. Installing or updating it ends no session.
+
+- It runs from a copy in `~/.local/share/piton/relay`, so branches and workers don't affect it. Run `relay:install` again
+  after changing the key's entry in the fnox files.
+- `mise run relay:status` says whether it runs. Its log is `~/.local/state/piton/logs/relay/current.log`.
+- `mise run relay:uninstall` removes it. `mise run relay:local` runs it in a terminal instead.
 
 ## Keys
 

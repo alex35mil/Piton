@@ -8,6 +8,7 @@ case "${1:-}" in
   local) secret=PITON_LOCAL_APNS_KEY ;;
   *) echo "usage: scripts/relay.sh dev|local" >&2; exit 2 ;;
 esac
-APNS_KEY=$(fnox --non-interactive --if-missing error get "$secret")
+# A secret store that never answers mustn't hold up the next try.
+APNS_KEY=$(perl -e 'alarm 60; exec @ARGV or die "$ARGV[0] was not found\n"' fnox --non-interactive --if-missing error get "$secret")
 export APNS_KEY
 exec node relay/src/node.ts "$1"
