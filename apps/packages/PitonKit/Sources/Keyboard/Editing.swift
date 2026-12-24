@@ -84,8 +84,9 @@ public enum KeymapConflictChoice: Sendable, Hashable {
 }
 
 extension Keymap {
-    /// Whether `sequence` may run `action` in `context` on `devices`. Another action's binding of the same sequence only
-    /// outside the context, or only inside it, isn't asked about: that's shadowing.
+    /// Whether `sequence` may run `action` in `context` on `devices`. Another action's binding of an overlapping
+    /// sequence (the same one, or one that starts the other) outside the context, or inside it, isn't asked about:
+    /// that's shadowing.
     public func check(
         _ sequence: KeySequence, for action: AppAction, in context: KeymapContext, on devices: [ClientDevice]
     ) -> BindingCheck {
@@ -107,11 +108,9 @@ extension Keymap {
                     ? (inner.rowKinds.isEmpty ? [nil] : inner.rowKinds.map { $0 })
                     : action.rowKinds.filter { path.contains($0.context) }.map { $0 }
                 for other in kinds.flatMap({ keymap.active(on: path, kind: $0) }) {
-                    guard case .action(let otherAction) = other.binding, otherAction != action else { continue }
-                    let exact = other.sequence == sequence && other.context == context
-                    let prefix =
-                        other.sequence.extends(sequence.chords) || sequence.extends(other.sequence.chords)
-                    guard exact || prefix else { continue }
+                    guard case .action(let otherAction) = other.binding, otherAction != action,
+                        other.context == context, other.sequence.overlaps(sequence)
+                    else { continue }
                     let place = KeymapPlace(other, action: otherAction)
                     if !found.contains(place) { found.append(place) }
                     on = on ?? device
@@ -149,6 +148,18 @@ public struct KeymapEditor: Sendable {
             action: action, context: context, removing: old?.sequence, adding: sequence,
             list: old.map(Change.List.shown) ?? .scope)
         return Keymap(file: file, device: device).check(sequence, for: action, in: context, on: reach(change))
+    }
+
+    /// The shadowing `sequence` would be in on this device once recorded for `action` in `context`, in place of `old`
+    /// when given; none when it can't be recorded as it is.
+    public func shadows(
+        _ sequence: KeySequence, for action: AppAction, in context: KeymapContext, replacing old: KeymapShortcut?
+    ) -> [KeymapShadow] {
+        let change = Change(
+            action: action, context: context, removing: old?.sequence, adding: sequence,
+            list: old.map(Change.List.shown) ?? .scope)
+        guard let draft = try? simulate(change) else { return [] }
+        return KeymapShortcuts(Keymap(file: draft.wire, device: device)).shadows(of: action, sequence, at: context)
     }
 
     /// Takes a key from the action: its default is turned off, the user's goes. A one-device key deleted with All Devices
@@ -314,6 +325,13 @@ public struct KeymapEditor: Sendable {
     private func plan(_ change: Change, losses: [Loss] = [], swapping: AppAction? = nil)
         throws(KeymapEditError) -> [KeymapBlockEdit]
     {
+        try simulate(change, losses: losses, swapping: swapping).edits
+    }
+
+    /// The file with `change` made, checked on every device.
+    private func simulate(_ change: Change, losses: [Loss] = [], swapping: AppAction? = nil)
+        throws(KeymapEditError) -> KeymapDraft
+    {
         var draft = KeymapDraft(file)
         var broadest: BlockDevice? = scope.blockDevice
         for slot in change.slots {
@@ -359,7 +377,7 @@ public struct KeymapEditor: Sendable {
             if let lost { throw .notHeld(lost, change.context, device) }
         }
         try verify(draft, slots: change.slots, losses: losses, on: reached, swapping: swapping)
-        return draft.edits
+        return draft
     }
 
     private func resolve(_ conflict: KeymapConflict, gives: KeySequence?) throws(KeymapEditError) -> [KeymapBlockEdit] {

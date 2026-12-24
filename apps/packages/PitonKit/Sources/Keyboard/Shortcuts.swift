@@ -80,12 +80,13 @@ public struct KeymapPlace: Sendable, Hashable {
     }
 }
 
-/// Two actions the user's bindings put on one key where only one can run.
+/// Two actions the user's bindings put on one key in one context, where only one can run. In different contexts it's
+/// shadowing.
 public struct KeymapConflict: Sendable, Hashable {
     public enum Kind: Sendable, Hashable {
         /// One sequence, one context and device level: the later block wins.
         case sameContext
-        /// One sequence starts the other: the deeper or later one is kept, the other isn't bound.
+        /// One sequence starts the other: the later one is kept, the other isn't bound.
         case prefix
     }
 
@@ -96,8 +97,8 @@ public struct KeymapConflict: Sendable, Hashable {
     public let other: KeymapPlace
 }
 
-/// A binding in a context over another action's binding of the same sequence outside it: the deeper one runs there,
-/// the outer one everywhere else. Allowed; Settings says so on both rows.
+/// A binding in a context over another action's binding of an overlapping sequence (the same one, or one that starts the
+/// other) outside it: the deeper one runs there, the outer one everywhere else. Allowed; Settings says so on both rows.
 public struct KeymapShadow: Sendable, Hashable {
     public let inner: KeymapPlace
     public let outer: KeymapPlace
@@ -197,7 +198,16 @@ public struct KeymapShortcuts: Sendable {
             }
         }
         // Prefixes, and shadowing: on each focus path, the active bindings, per kind.
-        var shadowSeen: Set<[Int]> = []
+        // One per pair of actions: a context's kinds of row may run different ones on a key.
+        struct ShadowKey: Hashable {
+            let inner: KeySequence
+            let innerAction: AppAction
+            let context: KeymapContext
+            let outer: KeySequence
+            let outerAction: AppAction
+            let outerContext: KeymapContext
+        }
+        var shadowSeen: Set<ShadowKey> = []
         for context in KeymapContext.allCases {
             let kinds: [PickerRowKind?] = context.rowKinds.isEmpty ? [nil] : context.rowKinds.map { $0 }
             let resolved = resolvedPaths[context] ?? []
@@ -211,7 +221,8 @@ public struct KeymapShortcuts: Sendable {
                 guard
                     let kept = resolved.first(where: {
                         $0.binding.sequence == winner && meet($0.binding.scope, entry.binding.scope)
-                    }), case .action(let keptAction) = kept.binding.binding
+                    }), case .action(let keptAction) = kept.binding.binding,
+                    kept.binding.context == entry.binding.context
                 else { continue }
                 // At least one of them is the user's: defaults never clash (a test checks).
                 guard kept.binding.source != .defaults || entry.binding.source != .defaults else { continue }
@@ -226,16 +237,18 @@ public struct KeymapShortcuts: Sendable {
                 let outside = active(parent, outerKind)
                 for active in active(context, kind) where active.context == context {
                     guard case .action(let inner) = active.binding else { continue }
-                    // What the same sequence runs just outside this context.
-                    guard
-                        let outer = outside.first(where: { $0.sequence == active.sequence }),
-                        case .action(let outerAction) = outer.binding, outerAction != inner
-                    else { continue }
-                    let key = [active.sequence.hashValue, context.hashValue, outer.context.hashValue]
-                    guard shadowSeen.insert(key).inserted else { continue }
-                    shadows.append(
-                        KeymapShadow(
-                            inner: KeymapPlace(active, action: inner), outer: KeymapPlace(outer, action: outerAction)))
+                    // What the same sequence, or one that starts the other, runs just outside this context.
+                    for outer in outside where outer.sequence.overlaps(active.sequence) {
+                        guard case .action(let outerAction) = outer.binding, outerAction != inner else { continue }
+                        let key = ShadowKey(
+                            inner: active.sequence, innerAction: inner, context: context, outer: outer.sequence,
+                            outerAction: outerAction, outerContext: outer.context)
+                        guard shadowSeen.insert(key).inserted else { continue }
+                        shadows.append(
+                            KeymapShadow(
+                                inner: KeymapPlace(active, action: inner),
+                                outer: KeymapPlace(outer, action: outerAction)))
+                    }
                 }
             }
         }

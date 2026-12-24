@@ -393,14 +393,9 @@ struct KeyboardSettings: View {
         let check = editor.check(sequence, for: action, in: pending.context, replacing: pending.replacing)
         switch check {
         case .ok:
-            // Shadowing says so; nothing to resolve.
-            let outer = store.keymap.active(on: pending.context.path).first { $0.sequence == sequence }
-            let note: String? =
-                if case .action(let other)? = outer?.binding, other != action {
-                    "Outside \(pending.context.title), \(KeyEquivalents.display(sequence)) runs \(other.title)"
-                } else {
-                    nil
-                }
+            // Shadowing says so, as the field will once it's set; nothing to resolve.
+            let shadow = editor.shadows(sequence, for: action, in: pending.context, replacing: pending.replacing).first
+            let note = shadow.map { KeyboardRow.describe($0, for: action) }
             return Verdict(kind: .ready(note: note), sequence: sequence, places: [])
         case .systemKey(let device):
             return Verdict(

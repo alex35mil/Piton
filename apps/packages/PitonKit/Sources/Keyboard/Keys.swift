@@ -241,4 +241,9 @@ public struct KeySequence: Sendable, Hashable, CustomStringConvertible {
     public func extends(_ prefix: [KeyChord]) -> Bool {
         chords.count > prefix.count && Array(chords.prefix(prefix.count)) == prefix
     }
+
+    /// Whether only one of the two can run where both are bound: they're the same, or one starts the other.
+    public func overlaps(_ other: KeySequence) -> Bool {
+        self == other || extends(other.chords) || other.extends(chords)
+    }
 }

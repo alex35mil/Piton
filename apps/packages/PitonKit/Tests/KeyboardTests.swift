@@ -484,9 +484,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(matcher.press(try chord("command+p"), keymap: off, path: window) == .off)
 }
 
-/// A recording asks about another action on the same key in the same context, or a sequence one starts, on every
-/// device the scope covers; another action's key in a context outside or inside it is shadowing, recorded without
-/// asking.
+/// A recording asks about another action on the same key in the same context, or on a sequence one starts there, on
+/// every device the scope covers; either in a context outside or inside it is shadowing, recorded without asking.
 @Test func aRecordingIsCheckedForTheDevicesItCovers() throws {
     let keymap = Keymap(file: [wire(device: "mac", [("command+k", .action("app.open_command_palette"))])], device: .mac)
     func others(_ check: BindingCheck) -> [AppAction] {
@@ -520,13 +519,14 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.check(try seq("j"), for: .selectNextSession, in: .sessionList, on: ClientDevice.allCases) == .ok)
     #expect(
         keymap.check(try seq("command+k"), for: .changeModel, in: .app, on: ClientDevice.allCases) == .outsideContext)
-    // A sequence another one starts conflicts, wherever it applies.
+    // A sequence another one starts conflicts in the same context; one in a context inside is shadowing.
     #expect(
         others(keymap.check(try seq("command+n x"), for: .stopSession, in: .app, on: [.mac]))
             == [.startSession])
     let deeper = Keymap(file: [wire(["session_list"], [("command+u x", .action("app.stop_session"))])], device: .mac)
+    #expect(deeper.check(try seq("command+u"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
     #expect(
-        others(deeper.check(try seq("command+u"), for: .startSession, in: .app, on: ClientDevice.allCases)) == [
+        others(deeper.check(try seq("command+u"), for: .selectNextSession, in: .sessionList, on: [.mac])) == [
             .stopSession
         ])
     // A key the window has, recorded in the session list: shadowing, no question.

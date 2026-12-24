@@ -2556,9 +2556,10 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   a key that moves, edits, or closes may go to an action that gives it back when it can't run), or a sequence that's
   both bound and the prefix of another active binding isn't bound. Settings says which of them it is.
 - **Conflicts and shadowing** (`KeymapShortcuts`): a conflict is two actions on one sequence in one context and device
-  level, at least one the user's (the later block wins), or a sequence that starts another (the deeper or later one
-  is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
-  binding in a context over another action's sequence outside it is shadowing, which is what contexts are for (the
+  level, at least one the user's (the later block wins), or a sequence that starts another in the same context (the
+  later one is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
+  binding in a context over another action's outside it, on the same sequence or one that starts the other (⇧⌘K in the
+  pickers and `⇧⌘K A` in the window), is shadowing: the deeper one runs there, the outer one everywhere else, which is what contexts are for (the
   floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
   default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
   checks every path and kind).
@@ -2642,9 +2643,10 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   × drops them, as Apple's guidelines have it for popovers (a dismissal saves; an explicit cancel discards). Nothing is set on each press, since a sequence's first key may be another action's. With no keys, a
   refused key, or a conflict without an answer, closing changes nothing. A plain ⌫ takes back the last key (⌫ with a
   modifier is a key; deleting a shortcut is the row's ×). A key the system or a focused field takes is refused in the bubble, saying
-  why. A key another action has in that context, or a sequence one starts, turns the bubble into the question: Swap
+  why. A key another action has in that context, or a sequence that starts with one there (or the other way round), turns the bubble into the question: Swap
   (⌘↩, offered with one other action, a shortcut being replaced, and no new conflict for the other action) or Replace
-  (⌥↩). Another action's key only outside the context is shadowing: the bubble notes it, and closing sets it. While the
+  (⌥↩). Another action's key only outside the context, or in one inside it, is shadowing: the bubble
+  notes it as the field will, and closing sets it. While the
   toggle is on, the footer's button or a click outside closes. Reset asks in a dialog when its
   default is another action's now. A conflict in the file shows on its keys and under the winning row, with Swap
   (when the winner is a changed default) and Replace. Every operation is planned in PitonKit (`KeymapEditor`) as

@@ -108,6 +108,28 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
     #expect(chat.first?.outer.action == .switchSession)
 }
 
+/// Sequences that start the same way in different contexts are shadowing too: the deeper one runs there, the outer one
+/// everywhere else.
+@Test func aSequenceOverAnotherContextsKeyIsShadowing() throws {
+    // ⇧⌘K shows the menu in pickers (a default); a sequence it starts, in the window.
+    let outer = Keymap(file: [wire([("shift+command+k a", .action("app.stop_session"))])], device: .mac)
+    let shortcuts = KeymapShortcuts(outer)
+    #expect(shortcuts.conflicts.isEmpty)
+    let shadow = try #require(shortcuts.shadows(of: .stopSession, try seq("shift+command+k a"), at: .app).first)
+    #expect(shadow.inner.action == .showPickerMenu && shadow.inner.context == .picker)
+    #expect(shortcuts.shadows(of: .showPickerMenu, try seq("shift+command+k"), at: .picker) == [shadow])
+    #expect(shortcuts.shortcuts(for: .stopSession).allSatisfy { $0.issues.isEmpty })
+    #expect(outer.resolve(try seq("shift+command+k a"), on: [.app]) == .action(.stopSession))
+    #expect(outer.resolve(try seq("shift+command+k"), on: [.app, .picker]) == .action(.showPickerMenu))
+    // The other way round: a sequence in the session list over the window's ⌘N.
+    let inner = KeymapShortcuts(
+        Keymap(file: [wire(["session_list"], [("command+n x", .action("app.stop_session"))])], device: .mac))
+    #expect(inner.conflicts.isEmpty)
+    #expect(
+        inner.shadows(of: .stopSession, try seq("command+n x"), at: .sessionList).map(\.outer.action) == [.startSession]
+    )
+}
+
 /// No two defaults conflict, on any device.
 @Test func theDefaultsHaveNoConflicts() {
     for device in ClientDevice.allCases {

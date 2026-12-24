@@ -232,6 +232,7 @@ private func reset(
     let tab = try record("tab", for: .openTrackerPromptInNewWorker, in: [], .replace)
     #expect(keys(tab, .selectNextTab, .mac) == ["right"])
     #expect(lines(tab) == ["tracker_picker tab = tracker_picker.open_prompt_in_new_worker"])
+    // A sequence that starts with another action's key in the same context is asked about.
     let prefix = try record("command+n x", for: .stopSession, replacing: "shift+command+delete", in: [], .replace)
     #expect(lines(prefix).sorted() == ["command+n = false", "command+n x = app.stop_session"])
 }
@@ -532,6 +533,54 @@ private func reset(
     let path = KeymapContext.projectPicker.path
     #expect(keymap.resolve(try seq("return"), on: path, kind: .folder) == .off)
     #expect(keymap.resolve(try seq("return"), on: path, kind: .project) == .action(.chooseProject))
+}
+
+/// A key, or a sequence that starts with it, over another action's in a context inside is recorded without a question,
+/// and the note is known before it's written; in one context it's a conflict.
+@Test func aSequenceOverAnotherContextsKeyIsRecorded() throws {
+    let editor = KeymapEditor(file: [], scope: .allDevices, device: .mac)
+    for text in ["shift+command+k", "shift+command+k a"] {
+        let sequence = try seq(text)
+        #expect(editor.check(sequence, for: .stopSession, in: .app, replacing: nil) == .ok, "\(text)")
+        let shadows = editor.shadows(sequence, for: .stopSession, in: .app, replacing: nil)
+        #expect(shadows.map(\.inner.action) == [.showPickerMenu], "\(text)")
+        let edits = try editor.record(sequence, for: .stopSession, in: .app, replacing: nil, choice: nil)
+        let written = Keymap(file: apply(edits, to: []), device: .mac)
+        #expect(written.resolve(sequence, on: [.app]) == .action(.stopSession), "\(text)")
+        #expect(
+            written.resolve(try seq("shift+command+k"), on: [.app, .picker]) == .action(.showPickerMenu), "\(text)")
+        #expect(KeymapShortcuts(written).conflicts.isEmpty, "\(text)")
+    }
+    // Inside another context, over the window's.
+    let inner = try seq("command+n x")
+    #expect(editor.check(inner, for: .stopSession, in: .sessionList, replacing: nil) == .ok)
+    #expect(
+        editor.shadows(inner, for: .stopSession, in: .sessionList, replacing: nil).map(\.outer.action)
+            == [.startSession])
+    // In the window's own context, ⌘N is asked about.
+    guard case .conflicts(let places, _) = editor.check(inner, for: .stopSession, in: .app, replacing: nil) else {
+        Issue.record("no conflict")
+        return
+    }
+    #expect(places.map(\.action) == [.startSession])
+}
+
+/// Two kinds of row run different actions on one key over the pickers' own: each action has its note.
+@Test func eachRowActionOnAKeyHasItsShadowing() throws {
+    let key = try seq("command+k")
+    let first = try KeymapEditor(file: [], scope: .allDevices, device: .mac)
+        .record(key, for: .startItemSession, in: .trackerPicker, replacing: nil, choice: nil)
+    let editor = KeymapEditor(file: apply(first, to: []), scope: .allDevices, device: .mac)
+    #expect(editor.check(key, for: .switchToItemSession, in: .trackerPicker, replacing: nil) == .ok)
+    let shadows = editor.shadows(key, for: .switchToItemSession, in: .trackerPicker, replacing: nil)
+    #expect(shadows.map(\.outer.action) == [.showPickerActions])
+    let second = try editor.record(key, for: .switchToItemSession, in: .trackerPicker, replacing: nil, choice: nil)
+    let shortcuts = KeymapShortcuts(Keymap(file: apply(second, to: editor.file), device: .mac))
+    for action in [AppAction.startItemSession, .switchToItemSession] {
+        #expect(
+            shortcuts.shadows(of: action, key, at: .trackerPicker).map(\.outer.action) == [.showPickerActions],
+            "\(action)")
+    }
 }
 
 /// The request carries every block edit, by index or the last.
