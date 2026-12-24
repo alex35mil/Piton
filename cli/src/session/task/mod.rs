@@ -630,6 +630,10 @@ impl SessionTask {
                 self.context.facts = *facts;
                 self.publish_context();
             }
+            SessionCmd::McpServers(servers) => {
+                let changes = self.view.set_mcp_servers(&servers);
+                self.broadcast(changes);
+            }
             SessionCmd::ContextLimits(limits) => {
                 self.context.limits = limits;
                 self.publish_context();

@@ -2,7 +2,10 @@
 import {
     createMcpExtension,
     type ExtensionAPI,
+    type ExtensionCommandContext,
+    type ExtensionContext,
     type McpExtensionOptions,
+    type RegisteredCommand,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent"
 
@@ -16,26 +19,64 @@ import {
     type McpToolDecorators,
     type McpToolMetadata,
 } from "../__lib/mcp.js"
+import { channel, reportMcpServers } from "../__lib/agent.js"
 import { LIFT_GRANTED_EVENT, type LiftGranted } from "../__lib/lift.js"
 import { changeReporter } from "./changes.js"
+import { createMcpRecovery, type McpRecoveryOptions, type McpServerPlace } from "./recovery.js"
 
 export default function (pi: ExtensionAPI) {
     return registerNativeMcp(pi)
 }
 
-export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOptions, "loadConfig"> = {}) {
+export type NativeMcpOptions = Omit<McpExtensionOptions, "loadConfig"> & {
+    /** For tests: the schedule, and where the states go instead of the daemon. */
+    recovery?: Partial<Pick<McpRecoveryOptions, "delaysMs" | "promptIntervalMs" | "report">>
+}
+
+export function registerNativeMcp(pi: ExtensionAPI, { recovery: recoveryOptions, ...options }: NativeMcpOptions = {}) {
     const catalog = new Map<string, McpToolMetadata>()
-    const ownedServers = new Set<string>()
+    const ownedServers = new Map<string, McpServerPlace>()
     let autoEnableCodemode: boolean | undefined
     const publish = () => pi.events.emit(MCP_TOOL_CATALOG_EVENT, new Map(catalog))
     // The session's UI, for notices outside a hook (a lift granted on pi's stream).
     let notify: ((message: string) => void) | undefined
+    let sessionContext: ExtensionContext | undefined
+    // pi's own `/mcp`, which recovery runs.
+    let mcpCommand: RegisteredCommand["handler"] | undefined
+
+    /** Runs pi's `/mcp` outside a user's command, returning what it reports instead of showing it. */
+    const runMcpCommand = async (args: string): Promise<string> => {
+        if (!mcpCommand || !sessionContext) throw new Error("The session's /mcp command isn't available")
+        const notices: string[] = []
+        const ui = Object.create(sessionContext.ui, {
+            notify: { value: (text: string) => void notices.push(text) },
+        })
+        // Never "tui", where `/mcp` opens its manager instead of reporting.
+        const context = Object.create(sessionContext, { ui: { value: ui }, mode: { value: "rpc" } })
+        await mcpCommand(args, context as ExtensionCommandContext)
+        return notices.join("\n")
+    }
+
+    const recovery = createMcpRecovery({
+        runCommand: runMcpCommand,
+        servers: () => ownedServers,
+        onRecovered: (server) => {
+            if (sessionContext?.hasUI) sessionContext.ui.notify(`Reconnected to MCP server "${server}".`, "info")
+        },
+        report: (servers) => {
+            const session = channel()
+            // A failed report changes nothing for the session.
+            if (session.kind === "session") reportMcpServers(session, servers).catch(() => {})
+        },
+        ...recoveryOptions,
+    })
 
     pi.on("session_start", (_event, ctx) => {
+        sessionContext = ctx
         notify = ctx.hasUI ? (message) => ctx.ui.notify(message, "warning") : undefined
         catalog.clear()
         publish()
-        for (const name of ownedServers) pi.unregisterMcpServer(name)
+        for (const name of ownedServers.keys()) pi.unregisterMcpServer(name)
         ownedServers.clear()
         const configured = readMcpConfiguration(ctx.cwd, ctx.isProjectTrusted())
         autoEnableCodemode = configured.autoEnableCodemode
@@ -47,9 +88,14 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
             if (typeof config.command === "string") pi.registerMcpServer(name, { ...config, command: config.command })
             else if (typeof config.url === "string") pi.registerMcpServer(name, { ...config, url: config.url })
             else throw new Error(`MCP registration ${JSON.stringify(name)} needs command or url`)
-            ownedServers.add(name)
+            ownedServers.set(name, typeof config.command === "string" ? "local" : "remote")
         }
+        // Also with no server left: the report then clears what the conversation says about one turned off since.
+        recovery.start()
     })
+
+    // A prompt may need the server now. A script that calls its tools waits for the attempt, so the prompt doesn't.
+    pi.on("before_agent_start", () => recovery.checkNow())
 
     // A live lift widened pi's sandbox (#408) for a block in a process pi started: a stdio server is pi's child and kept
     // the sandbox it started with, so the servers this extension registered start again to inherit the grant. Others are
@@ -69,6 +115,7 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
             pi.registerMcpServer(server.name, config)
             restarted.push(server.name)
         }
+        if (restarted.length > 0) recovery.start()
         if (others.length > 0)
             notify?.(
                 `pi's sandbox was widened. ${others.join(", ")} started before it: restart with /mcp reconnect <name> to use it.`,
@@ -77,6 +124,8 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
     })
 
     pi.on("session_shutdown", () => {
+        recovery.stop()
+        sessionContext = undefined
         catalog.clear()
         publish()
         disposeLifts()
@@ -123,6 +172,11 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
         pi.registerTool(definition)
     }
 
+    const registerCommand: ExtensionAPI["registerCommand"] = (name, command) => {
+        if (name === "mcp") mcpCommand = command.handler
+        pi.registerCommand(name, command)
+    }
+
     return createMcpExtension({
         ...options,
         // The adapter owns file discovery. Native Pi consumes extension registrations only.
@@ -130,7 +184,14 @@ export function registerNativeMcp(pi: ExtensionAPI, options: Omit<McpExtensionOp
     })(
         new Proxy(pi, {
             get(target, property, receiver) {
-                return property === "registerTool" ? registerTool : Reflect.get(target, property, receiver)
+                switch (property) {
+                    case "registerTool":
+                        return registerTool
+                    case "registerCommand":
+                        return registerCommand
+                    default:
+                        return Reflect.get(target, property, receiver)
+                }
             },
         }),
     )

@@ -11,7 +11,6 @@ import {
     type ExtensionAPI,
     type ExtensionToolContext,
     type McpServerConfig,
-    type McpExtensionOptions,
     type RegisteredMcpServer,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent"
@@ -20,7 +19,7 @@ import { createInMemoryTransportPair, type InMemoryTransport } from "@earendil-w
 
 import { MCP_TOOL_CATALOG_EVENT, type McpToolCatalog } from "../extensions/__lib/mcp.ts"
 import { resetGlobalSettings, writeGlobalSetting } from "./host-runtime.ts"
-import { registerNativeMcp } from "../extensions/mcp/index.ts"
+import { registerNativeMcp, type NativeMcpOptions } from "../extensions/mcp/index.ts"
 
 type Hook = (event: any, ctx: ExtensionToolContext) => any
 
@@ -32,6 +31,11 @@ export function nativeMcpFixture(
         tools?: Tool[]
         result?: CallToolResult
         projectTrusted?: boolean
+        /** Whether the server can't be reached on this attempt to connect, counted from 1. */
+        refuses?: (attempt: number) => boolean
+        /** Holds the server's answer to `initialize`; a rejection drops the connection instead. */
+        opening?: () => Promise<void>
+        recovery?: NativeMcpOptions["recovery"]
     } = {},
 ) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "native-mcp-"))
@@ -144,25 +148,33 @@ export function nativeMcpFixture(
             order.push(`tool:${tool.name}`)
         },
     } as unknown as ExtensionAPI
-    const nativeOptions: Omit<McpExtensionOptions, "loadConfig"> = {
+    const nativeOptions: NativeMcpOptions = {
         logPath: path.join(root, "mcp.log"),
+        recovery: options.recovery,
         createTransport(entry) {
             connects++
+            if (options.refuses?.(connects)) throw new Error("fixture: unreachable")
             const { client, server } = createInMemoryTransportPair()
             peers.set(entry.name, server)
             server.onClose(() => {
                 closes++
             })
-            server.onMessage((message) => {
+            server.onMessage(async (message) => {
                 if (!("id" in message) || !("method" in message)) return
                 let result: unknown
-                if (message.method === "initialize")
+                if (message.method === "initialize") {
+                    try {
+                        await options.opening?.()
+                    } catch {
+                        await server.close()
+                        return
+                    }
                     result = {
                         protocolVersion: "2025-11-25",
                         capabilities: { tools: { listChanged: true } },
                         serverInfo: { name: "fixture", version: "1" },
                     }
-                else if (message.method === "tools/list") result = { tools: offered }
+                } else if (message.method === "tools/list") result = { tools: offered }
                 else if (message.method === "tools/call") {
                     const params = message.params as { name: string; arguments: Record<string, unknown> }
                     wire.push({ server: entry.name, name: params.name, arguments: structuredClone(params.arguments) })

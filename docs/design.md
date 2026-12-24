@@ -2225,8 +2225,8 @@ Each section is one page (`PitonPage`) on the base surface: its title and a line
 faint caption and its advanced settings folded at the bottom of the same panel. A row (`PitonSettingRow`) has two columns:
 a label with an optional description, the setting's warning, and a pending restart under it; and, centered on them, a
 control, a value, or an arrow at the trailing edge, then the setting's scope in a fixed last column: one icon that opens a menu of where the value
-applies (`SettingReach`). A host or project setting is Shared (two cards, the file dotfiles keep) or Local (one, the
-`.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
+applies (`SettingReach`). A host or project setting is Shared (a filled card, the file dotfiles keep) or Local (an outlined one,
+the `.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
 values other devices set, each removable. A setting no file sets has nothing to move: a dot in place of the button, whose tooltip says so. Keyboard edits its whole keymap for
 all devices or this one. While a file sets a number, its row has Reset. A setting that's a number or a word (a chat's
 context budget: a number of tokens, or the model's window) has a segmented control that chooses which, with the number
@@ -2499,12 +2499,17 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   what it does. Resolution takes the selected row's kind (`Keymap.resolve(_:on:kind:)`); a binding for one kind and
   one for every row layer by the same precedence, per key and kind.
 - **The keymap is blocks.** `Keymap.defaults` is one list of blocks in Swift; the user's `[[keyboard.shortcuts]]`
-  blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) follow it. A block
+  blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) are the same type. A block
   has an optional `context` (an array of names, matching when each is on the focus path in order; absent: the
   window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), and `bindings`
   from a key sequence to an action's name or `false` (off), or, where rows come in kinds, a table from kind to either.
   A plain name of a row action binds the kinds it has. Several keys may run one action. Conditions beyond
   context and device (Zed's expressions) will be block fields.
+- **A user's bindings of an action are its list of keys** (`Keymap.lists`): in that exact context, for that kind of
+  row, they replace the action's defaults, and the most specific device level that binds it replaces the broader ones.
+  So the file has only the user's own keys, and a default beside one is listed. A binding that can't run on the device
+  makes no list there. `false` belongs to a key, not to an action's list: it swallows the key, where a replaced default
+  is unbound and goes on to the menus and the focused view.
 - **Precedence:** of the blocks matching the focus path and this device, the deepest context wins, then the more
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
@@ -2605,9 +2610,12 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   named right after one (`opt w`); every name word must be in the title and, with key terms, one shortcut must have
   them all. Each shortcut is a field at the row's trailing edge with + to add one on the last line, and one row action
   by its state (`ShortcutState`, against `Keymap.defaults`): an untouched default × (turns it off), a turned-off
-  default an empty field and ↺, one the user added ×, a changed default (one added beside a turned-off default of the
-  same action and context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
-  Reset's tooltip names the default. A click on a field or + opens a bubble above it, centered, with an arrow pointing
+  default an empty field and ↺, one the user added ×, a changed default (a key of the user's where the action no longer
+  has a default of that context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
+  Reset's tooltip names the default. An edit (`KeymapEditor`) works out the action's whole list and writes the fewest
+  lines for it over what it inherits. With All Devices it edits the list the shown key comes from, so a one-device key
+  changes only there, and it never removes a key that isn't shown; Swap and Replace take a key only on the devices that
+  get the new one. A click on a field or + opens a bubble above it, centered, with an arrow pointing
   at it (below when there's no room above), as Raycast's recorder (`PitonShortcutRecorder`, its keys
   `ShortcutRecorder`): a stage with the keys typed as large keycaps (up to three chords in a sequence) and one line on
   what they'd do when that's worth saying; before any key, the stage cycles through examples that teach the rules, each
@@ -3314,6 +3322,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
+| `mcp_servers` | pi | no | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
@@ -3659,6 +3668,13 @@ refused when none does or the app is one the sandbox could have written; a file 
 as a path or a `file:` URL (decoded to its path), is refused, since macOS would run it unsandboxed. These checks
 guard both runtimes. A sandboxed rerun opens every Mach service and launching apps (`grant::all`), so an approved
 `open` opens.
+
+**MCP servers that don't work.** The pi package's MCP extension reads its servers' states from pi and tries the failed
+ones again (`pi/extensions/mcp/README.md`, "Recovery"). It sends every state as `mcp_servers` when they changed: opening,
+connected, dropped, disabled, needing a sign-in, or failed with the error and what tries it next (Piton, the next prompt,
+or only the user). The session view shows one warning per server that failed or needs a sign-in
+(`session/mcp_servers.rs`), changed in place: when Piton stops trying, and to a note when the server connects or is
+turned off. A warning follows the conversation through rebuilds, after the startup notice; a note doesn't.
 
 **Blocks with nothing to rerun** (an MCP server, an extension, pi itself). Every deny Piton emits carries
 `(with message "piton-<tag>")`: `<session>-<random>` for pi's sandbox, `<session>-<random>-<n>` for a call's. A

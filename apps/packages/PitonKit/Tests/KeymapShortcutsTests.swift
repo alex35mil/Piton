@@ -19,7 +19,7 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
 }
 
 /// Each shortcut's state against the defaults: untouched, turned off (by `false`, or taken by another action in the
-/// same context), added, or changed from a turned-off default (paired in order).
+/// same context), added, or changed from a default the action no longer has (paired in order).
 @Test func shortcutStatesFollowTheDefaults() throws {
     let none = KeymapShortcuts(Keymap(file: [], device: .mac))
     #expect(states(none, .startSession) == ["command+n untouched"])
@@ -29,22 +29,24 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
     #expect(states(off, .startSession) == ["command+n off"])
     let reset = try #require(off.shortcuts(for: .startSession).first)
     #expect(reset.rowAction(alternate: false) == .reset(try seq("command+n")))
-    // Changed: the default off, another key added in the same context.
-    let changed = KeymapShortcuts(
-        Keymap(file: [wire([("command+n", .off), ("option+n", .action("app.start_session"))])], device: .mac))
+    // Changed: another key in the same context, without the default.
+    let changed = KeymapShortcuts(Keymap(file: [wire([("option+n", .action("app.start_session"))])], device: .mac))
     #expect(states(changed, .startSession) == ["option+n changed from command+n"])
     let shortcut = try #require(changed.shortcuts(for: .startSession).first)
     #expect(shortcut.rowAction(alternate: false) == .reset(try seq("command+n")))
     #expect(shortcut.rowAction(alternate: true) == .delete)
-    // Added beside an untouched default.
-    let added = KeymapShortcuts(Keymap(file: [wire([("option+n", .action("app.start_session"))])], device: .mac))
+    // Added beside the default, which the file lists.
+    let added = KeymapShortcuts(
+        Keymap(
+            file: [wire([("command+n", .action("app.start_session")), ("option+n", .action("app.start_session"))])],
+            device: .mac))
     #expect(states(added, .startSession) == ["command+n untouched", "option+n added"])
     // Taken by another action in the same context: turned off on its own row, the other one's added; not a conflict.
     let taken = KeymapShortcuts(
         Keymap(file: [wire([("command+n", .action("app.start_session_from_tracker"))])], device: .mac))
     #expect(states(taken, .startSession) == ["command+n off"])
     #expect(taken.takenBy(.startSession, try seq("command+n"), at: .app) == .startSessionFromTracker)
-    #expect(states(taken, .startSessionFromTracker) == ["control+n untouched", "command+n added"])
+    #expect(states(taken, .startSessionFromTracker) == ["command+n changed from control+n"])
     #expect(taken.conflicts.isEmpty)
     // Deeper contexts are the action's too.
     let deeper = KeymapShortcuts(

@@ -2,7 +2,8 @@
 //! of block edits: each changes bindings in the block it writes for one context and device (the last block with exactly
 //! that context and device, or a new one at the end), or in a block it names by index (a binding the user wrote,
 //! edited where it is). Every edit applies to one parsed document, written once: a batch lands whole or not at all.
-//! Every other block, comment, and key stays as written. A block's
+//! Every other block, comment, and key stays as written. A removed binding takes the comment on it (above it, or after it
+//! before a comma). A block whose last binding a batch removes goes too, unless it has a comment of its own. A block's
 //! `bindings` may be an inline table or a sub-table (`[keyboard.shortcuts.bindings]`). An inline table Settings writes
 //! to is laid out one binding per line (TOML 1.1), keeping the comments already between its lines:
 //!
@@ -64,18 +65,62 @@ pub fn edit_keymap(paths: &Paths, edits: &[BlockEdit]) -> Result<(), EditError> 
     write_document(
         &path,
         &mut |doc: &mut DocumentMut| {
-            let mut changed = false;
+            let mut changed = Vec::new();
             for edit in edits {
-                changed |= apply(doc, edit, &path)?;
+                changed.extend(apply(doc, edit, &path)?);
             }
-            Ok(changed)
+            // After every edit: they name blocks by their index in the file the app read.
+            remove_emptied(doc, &changed);
+            Ok(!changed.is_empty())
         },
         &|text, path| super::file::WriteLevel::Client.validate_text(text, path),
     )
 }
 
-/// One block edit on a parsed document; whether anything changed.
-fn apply(doc: &mut DocumentMut, edit: &BlockEdit, path: &Path) -> Result<bool, EditError> {
+/// Removes the blocks at `indices` that have no binding left and no comment, and `keyboard` when nothing else is in it.
+fn remove_emptied(doc: &mut DocumentMut, indices: &[usize]) {
+    let Some(keyboard) = doc.get_mut("keyboard").and_then(Item::as_table_mut) else {
+        return;
+    };
+    let Some(blocks) = keyboard.get_mut("shortcuts").and_then(Item::as_array_of_tables_mut) else {
+        return;
+    };
+    for index in (0..blocks.len()).rev().filter(|index| indices.contains(index)) {
+        if !blocks.get(index).is_some_and(is_empty_without_comments) {
+            continue;
+        }
+        // The block after it takes its gap, so a file never starts with the blank line that was between them.
+        let gap = blocks.get(index).and_then(|block| block.decor().prefix().cloned());
+        blocks.remove(index);
+        if let (Some(gap), Some(next)) = (gap, blocks.get_mut(index))
+            && raw_text(next.decor().prefix()).trim().is_empty()
+        {
+            next.decor_mut().set_prefix(gap);
+        }
+    }
+    if blocks.is_empty() {
+        keyboard.remove("shortcuts");
+        if keyboard.is_empty() && keyboard.is_implicit() {
+            doc.remove("keyboard");
+        }
+    }
+}
+
+/// Whether a block binds nothing and has no comment left (one on a removed binding went with it). Its context and device never have a `#`, so any is a comment's.
+fn is_empty_without_comments(block: &Table) -> bool {
+    let bindings = block.get("bindings");
+    let empty = bindings.is_none_or(|item| item.as_table_like().is_some_and(|bindings| bindings.is_empty()));
+    // What's around a table's header isn't in its own text: the block's, and a `bindings` sub-table's.
+    let headers = [Some(block), bindings.and_then(Item::as_table)];
+    let around = headers.into_iter().flatten().flat_map(|table| {
+        let decor = table.decor();
+        [raw_text(decor.prefix()), raw_text(decor.suffix())]
+    });
+    empty && !around.chain([block.to_string()]).any(|text| text.contains('#'))
+}
+
+/// One block edit on a parsed document; the index of the block it changed, if any.
+fn apply(doc: &mut DocumentMut, edit: &BlockEdit, path: &Path) -> Result<Option<usize>, EditError> {
     let BlockEdit {
         context,
         device,
@@ -124,7 +169,7 @@ fn apply(doc: &mut DocumentMut, edit: &BlockEdit, path: &Path) -> Result<bool, E
         None => {
             // Nothing to remove from a block that doesn't exist.
             if changes.iter().all(|change| change.value == BindingEdit::Remove) {
-                return Ok(false);
+                return Ok(None);
             }
             blocks.push(new_block(context, device));
             blocks.len() - 1
@@ -135,7 +180,7 @@ fn apply(doc: &mut DocumentMut, edit: &BlockEdit, path: &Path) -> Result<bool, E
     for change in changes {
         changed |= set(block, change, path)?;
     }
-    Ok(changed)
+    Ok(changed.then_some(index))
 }
 
 /// Whether `block` has exactly this context and device.
@@ -250,11 +295,13 @@ fn set(block: &mut Table, change: &BindingChange, path: &Path) -> Result<bool, E
 }
 
 /// Lays out an inline bindings table one binding per line, each followed by a comma, and `}` on its own line; an
-/// empty one is `{}`. What a binding already on its own line has above it, and every comment, stay as written.
+/// empty one is `{}`, or keeps only its comments. What a binding already on its own line has above it, and every comment, stay as written.
 fn one_binding_per_line(table: &mut InlineTable) {
     if table.is_empty() {
         table.set_trailing_comma(false);
-        table.set_trailing("");
+        if !raw_text(Some(table.trailing())).contains('#') {
+            table.set_trailing("");
+        }
         return;
     }
     // A comment after a value, before its comma (the last binding's, when the table had no trailing comma), moves
@@ -618,15 +665,14 @@ context = [\"session_list\"]
         )
         .unwrap();
         let parsed: ClientFile = toml::from_str(&file(&paths)).unwrap();
-        assert_eq!(parsed.keyboard.shortcuts.len(), 2);
-        assert!(parsed.keyboard.shortcuts[0].bindings.is_empty());
-        assert_eq!(parsed.keyboard.shortcuts[1].device, Some(BlockDevice::Mac));
+        assert_eq!(parsed.keyboard.shortcuts.len(), 1, "the user's had nothing else");
+        assert_eq!(parsed.keyboard.shortcuts[0].device, Some(BlockDevice::Mac));
         // A later edit that fails leaves the earlier ones unwritten.
         let now = file(&paths);
         let refused = edit_keymap(
             &paths,
             &[
-                block(BlockTarget::At(0), None, vec![change("y", OFF)]),
+                block(BlockTarget::At(0), Some(BlockDevice::Mac), vec![change("y", OFF)]),
                 block(BlockTarget::At(7), None, vec![change("z", OFF)]),
             ],
         );
@@ -703,7 +749,7 @@ context = [\"session_list\"]
              \x20   \"option+shift+command+n\" = false,\n\
              }\n"
         );
-        // Removing every binding leaves an empty table.
+        // Removing every binding removes the block.
         edit(
             &paths,
             &[],
@@ -716,7 +762,69 @@ context = [\"session_list\"]
             ],
         )
         .unwrap();
-        assert_eq!(file(&paths), "[[keyboard.shortcuts]]\nbindings = {}\n");
+        assert_eq!(file(&paths), "");
+    }
+
+    #[test]
+    fn a_block_goes_with_its_last_binding_unless_it_has_a_comment() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let remove = |index, context: &[ContextName]| {
+            edit(
+                &paths,
+                context,
+                None,
+                BlockTarget::At(index),
+                &[change("x", BindingEdit::Remove)],
+            )
+            .unwrap();
+        };
+        let kept = "[[keyboard.shortcuts]]\nbindings = { j = \"app.select_next_session\" }\n";
+        // The first of two: the other starts the file.
+        write(
+            &paths,
+            &format!(
+                "[[keyboard.shortcuts]]\ncontext = [\"session_list\"]\nbindings = {{ x = \"app.stop_session\" }}\n\n{kept}"
+            ),
+        );
+        remove(0, &list());
+        assert_eq!(file(&paths), kept);
+        // The only one, after another table.
+        write(
+            &paths,
+            "[appearance]\ntheme = \"neon\"\n\n[[keyboard.shortcuts]]\nbindings = { x = \"app.stop_session\" }\n",
+        );
+        remove(0, &[]);
+        assert_eq!(file(&paths), "[appearance]\ntheme = \"neon\"\n");
+        // A comment on the binding is the binding's: it goes with it, and the block too.
+        for bindings in [
+            "bindings = {\n    # easier to reach\n    x = \"app.stop_session\",\n}\n",
+            "bindings = { x = \"app.stop_session\" # easier to reach\n}\n",
+            "[keyboard.shortcuts.bindings]\n# easier to reach\nx = \"app.stop_session\"\n",
+        ] {
+            write(&paths, &format!("[[keyboard.shortcuts]]\n{bindings}"));
+            remove(0, &[]);
+            assert_eq!(file(&paths), "", "{bindings}");
+        }
+        // One of the block's own (around its header, its context, or its bindings) keeps it. So does an edit that doesn't
+        // touch it.
+        for block in [
+            "# mine\n[[keyboard.shortcuts]]\nbindings = { x = \"app.stop_session\" }\n",
+            "[[keyboard.shortcuts]] # mine\nbindings = { x = \"app.stop_session\" }\n",
+            "[[keyboard.shortcuts]]\nbindings = { x = \"app.stop_session\" } # mine\n",
+            "[[keyboard.shortcuts]]\nbindings = {\n    x = \"app.stop_session\",\n    # mine\n}\n",
+            "[[keyboard.shortcuts]]\n# mine\n[keyboard.shortcuts.bindings]\nx = \"app.stop_session\"\n",
+        ] {
+            write(&paths, &format!("{block}\n[[keyboard.shortcuts]]\nbindings = {{}}\n"));
+            remove(0, &[]);
+            let text = file(&paths);
+            assert!(
+                text.contains("# mine") && !text.contains("stop_session"),
+                "{block}\n=>\n{text}"
+            );
+            let parsed: ClientFile = toml::from_str(&text).unwrap();
+            assert_eq!(parsed.keyboard.shortcuts.len(), 2, "{text}");
+        }
     }
 
     #[test]

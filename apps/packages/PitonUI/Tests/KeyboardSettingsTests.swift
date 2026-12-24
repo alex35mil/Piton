@@ -30,8 +30,8 @@ struct KeyboardSettingsTests {
 
     @Test func aConflictNeedsItsAnswer() throws {
         // ⌘P is the command palette's by default.
-        let check = Keymap(file: [], device: .mac).check(
-            KeySequence([KeyChord(.p, [.command])]), for: .startSession, in: .app, scope: .allDevices)
+        let check = KeymapEditor(file: [], scope: .allDevices, device: .mac).check(
+            KeySequence([KeyChord(.p, [.command])]), for: .startSession, in: .app, replacing: nil)
         guard case .conflicts(let places, _) = check else {
             Issue.record("no conflict: \(check)")
             return
