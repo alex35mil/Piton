@@ -636,7 +636,7 @@ const tests = {
         const scope = { kind: "app" };
         const { chat } = await c.req("chat.open", { scope });
         await say(c, chat, scope, "remember solarized", "a");
-        assert.ok(existsSync(join(ctx.data, "piton/chat/.git")), "the Assistant runs in Piton's data folder");
+        assert.ok(existsSync(join(ctx.dir, "chat/.git")), "the Assistant runs beside the moved state folder");
         // Settings' model list belongs to no project: what this chat can use, with the global profiles.
         const profile = { scope: "project", key: "models.profiles", entry: "e2e", file: "shared" };
         const models = { model: { provider: "faux", id: "faux-2" }, thinking: "low" };

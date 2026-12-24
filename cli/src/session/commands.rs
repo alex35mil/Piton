@@ -5,7 +5,8 @@
 //! (`tool_execution_start`) with exactly that command, once per call; a rerun only when that call's arguments asked for
 //! it (`rerun`, hinting the side the question opens on). It decides where it runs (a per-command entry it matched itself, or, once the user
 //! approves, `all` in the sandbox or the host), the shell and its prefix (pi's settings files), and the environment
-//! (the session's launch environment).
+//! (the session's launch environment). A rerun of a command the user already granted runs by that grant, and asks only
+//! once the grant wasn't enough.
 
 use std::{
     collections::HashMap,
@@ -48,6 +49,20 @@ pub struct BashCall {
     /// The user denied running this command outside the sandbox in this run (Piton's question about it, or the last run
     /// of the same command that this rerun follows).
     pub declined: bool,
+    /// What the user's grant for it (a saved entry, or an approval for the session) came to.
+    pub granted: Granted,
+}
+
+/// What a user's grant for a call's command came to: whether a rerun of it still has the grant to try.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Granted {
+    /// It hasn't run by one, or it did and succeeded.
+    #[default]
+    Untried,
+    /// It runs by one now.
+    Running,
+    /// It failed although it ran by one: a rerun asks the user for more.
+    Failed,
 }
 
 /// The process name a gate refusal is recorded under.
@@ -364,16 +379,16 @@ impl Calls {
                     .and_then(|a| a.get("rerun"))
                     .and_then(|r| serde_json::from_value::<crate::agent::Rerun>(r.clone()).ok());
                 // A rerun shows what the last run of the same command was refused, and keeps the user's denial of
-                // Piton's question about it.
-                let (refusals, declined) = match rerun {
+                // Piton's question about it, and whether the user's grant for it was enough.
+                let (refusals, declined, granted) = match rerun {
                     Some(_) => self
                         .ended
                         .iter()
                         .rev()
                         .find(|(_, call)| call.command == command)
-                        .map(|(_, call)| (call.refusals.clone(), call.declined))
+                        .map(|(_, call)| (call.refusals.clone(), call.declined, call.granted))
                         .unwrap_or_default(),
-                    None => (Vec::new(), false),
+                    None => (Vec::new(), false, Granted::Untried),
                 };
                 self.next += 1;
                 let number = self.next;
@@ -387,13 +402,20 @@ impl Calls {
                         number,
                         asked: false,
                         declined,
+                        granted,
                     },
                 );
             }
             "tool_execution_end" => {
                 if let Some(id) = id()
-                    && let Some(call) = self.calls.remove(&id)
+                    && let Some(mut call) = self.calls.remove(&id)
                 {
+                    let failed = record.get("isError").and_then(Value::as_bool) == Some(true);
+                    call.granted = match (call.granted, failed) {
+                        (Granted::Running, true) => Granted::Failed,
+                        (Granted::Running, false) => Granted::Untried,
+                        (kept @ (Granted::Untried | Granted::Failed), _) => kept,
+                    };
                     self.end(id, call);
                 }
             }
@@ -449,6 +471,17 @@ impl Calls {
             .get(id)
             .or_else(|| self.ended.iter().rev().find(|(i, _)| i == id).map(|(_, c)| c))
             .map(|c| c.command.as_str())
+    }
+
+    /// The user approved running the call `id` where they chose: `granted` for its command from now on (this session,
+    /// always), or only this once. Either way an earlier grant's failure is settled: this run's outcome counts.
+    pub fn approve(&mut self, id: &str, granted: bool) {
+        if let Some(call) = self.calls.get_mut(id) {
+            call.granted = match granted {
+                true => Granted::Running,
+                false => Granted::Untried,
+            };
+        }
     }
 
     /// The user denied Piton's question about the running call `id`: a rerun the agent asks for in this run is refused.
@@ -615,6 +648,15 @@ impl Commands {
                 }
                 Some(called) if called == *asked => {
                     use crate::agent::open::{self, OpenCheck};
+                    // The user granted this command already: the grant runs it, as it would without `rerun`. Asked for
+                    // more only once it failed that way.
+                    match (call.granted, self.granted(command, &request.cwd, &tag)) {
+                        (Granted::Untried | Granted::Running, Saved::Runs(runtime)) => {
+                            call.granted = Granted::Running;
+                            return self.run(request, *runtime);
+                        }
+                        (Granted::Failed, Saved::Runs(_)) | (_, Saved::Unusable(_) | Saved::None) => {}
+                    }
                     let refusals = call.refusals.iter().map(CallRefusal::summary).collect();
                     let nodes = match crate::agent::analyze(command, Some(&request.cwd)) {
                         Ok(analysis) => analysis.commands,
@@ -639,14 +681,13 @@ impl Commands {
                 Some(_) => not_run("the rerun isn't the one the call asked for".into()),
                 None => not_run("the call didn't ask for a rerun (`rerun`)".into()),
             },
-            None => match self.saved(command, &request.cwd, &tag) {
-                Saved::Runs(runtime) => self.run(request, *runtime),
+            None => match self.granted(command, &request.cwd, &tag) {
+                Saved::Runs(runtime) => {
+                    call.granted = Granted::Running;
+                    self.run(request, *runtime)
+                }
                 Saved::Unusable(reason) => not_run(reason),
-                // Not a saved entry's: the user's approval for this session, for exactly this command.
-                Saved::None => match self.session_grant(command, &Widen::All) {
-                    Some(target) => self.run(request, self.approved_runtime(&tag, target, &Widen::All, Why::Session)),
-                    None => self.run(request, Runtime::Session(tagged(&self.policies.session, &tag))),
-                },
+                Saved::None => self.run(request, Runtime::Session(tagged(&self.policies.session, &tag))),
             },
         }
     }
@@ -708,6 +749,16 @@ impl Commands {
             .scope_file(PersistScope::Project)
             .ok_or_else(|| "this project has no configuration file to widen with".to_string())?;
         self.policies.widened_command(grants, &file)
+    }
+
+    /// What the user already granted the bash command `command`: their approval for this session, for exactly this command,
+    /// else a saved entry. The approval first: a command an entry covers is asked about only once the entry wasn't enough,
+    /// so the approval is the newer answer.
+    fn granted(&self, command: &str, cwd: &Path, tag: &str) -> Saved {
+        match self.session_grant(command, &Widen::All) {
+            Some(target) => Saved::Runs(Box::new(self.approved_runtime(tag, target, &Widen::All, Why::Session))),
+            None => self.saved(command, cwd, tag),
+        }
     }
 
     /// What a saved `[[sandbox.commands]]` entry says for `command`: where it runs (tagged `tag`), or why the entry
@@ -1964,8 +2015,8 @@ mod tests {
         );
     }
 
-    /// A command approved for this session runs where approved without asking, for exactly that command; a saved entry
-    /// that matches still decides first, and another command runs in the session's sandbox.
+    /// A command approved for this session runs where approved without asking, for exactly that command, before a saved
+    /// entry that matches; another command runs in the session's sandbox.
     #[test]
     fn a_command_approved_for_the_session_runs_without_asking() {
         let dir = tempfile::tempdir().unwrap();
@@ -1994,11 +2045,11 @@ mod tests {
         let other = run(c.decide(&mut calls, &request(&dir, "2", "npm install left-pad", false)));
         assert!(matches!(other.runtime, Runtime::Session(_)), "only the exact command");
         start(&mut calls, "3", "cargo build", false);
-        let saved = run(c.decide(&mut calls, &request(&dir, "3", "cargo build", false)));
-        assert!(
-            matches!(saved.runtime, Runtime::Widened { by: Why::Grant(_), .. }),
-            "the saved entry decides first"
-        );
+        let approved = run(c.decide(&mut calls, &request(&dir, "3", "cargo build", false)));
+        assert_eq!(approved.runtime, Runtime::Host { by: Why::Session }, "the newer answer");
+        start(&mut calls, "4", "cargo build --release", false);
+        let saved = run(c.decide(&mut calls, &request(&dir, "4", "cargo build --release", false)));
+        assert!(matches!(saved.runtime, Runtime::Widened { by: Why::Grant(_), .. }));
     }
 
     /// A saved host entry runs its matching command on the host, without asking; a sandbox entry runs widened.
@@ -2030,6 +2081,83 @@ mod tests {
         start(&mut calls, "2", "log show > ~/.zshrc", false);
         let redirected = run(c.decide(&mut calls, &request(&dir, "2", "log show > ~/.zshrc", false)));
         assert!(matches!(redirected.runtime, Runtime::Session(_)));
+    }
+
+    /// A rerun of a command the user granted (a saved entry, or for this session) runs by the grant, without asking. It
+    /// asks once the command failed that way, and not again after a run that wasn't by the grant.
+    #[test]
+    fn a_granted_command_s_rerun_asks_only_after_the_grant_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let mut c = commands(&dir, &["mise run sockets"]);
+        c.allow_for_session("npm install", &Widen::All, Target::Sandbox);
+        for command in ["mise run sockets", "npm install"] {
+            let mut calls = Calls::new("7-ab");
+            let mut next = 0;
+            // Starts `command`, decides it, and ends it: whether it ran by the grant.
+            let mut call = |rerun: bool, failed: bool| {
+                next += 1;
+                let id = next.to_string();
+                start(&mut calls, &id, command, rerun);
+                let by_grant = match c.decide(&mut calls, &request(&dir, &id, command, rerun)) {
+                    First::Ask { .. } => false,
+                    decided @ First::Decided(_) => match run(decided).runtime {
+                        Runtime::Widened { by, .. } => matches!(by, Why::Grant(_) | Why::Session),
+                        Runtime::Session(_) | Runtime::Host { .. } => panic!("{command}: not by its grant"),
+                    },
+                };
+                let end = json!({"toolCallId": id, "isError": failed});
+                calls.track("tool_execution_end", end.as_object().unwrap());
+                by_grant
+            };
+            assert!(call(true, false), "{command}: never tried: the grant runs it");
+            assert!(call(true, true), "{command}: it was enough last time");
+            assert!(!call(true, false), "{command}: it wasn't: asks for more");
+            assert!(call(false, true), "{command}: a plain call always runs by it");
+            assert!(!call(true, false), "{command}: and its failure counts");
+        }
+    }
+
+    /// The user's answer after a grant failed settles it: approved for the session, later reruns run there without asking
+    /// while that works; approved once, the grant is tried again.
+    #[test]
+    fn an_approval_after_a_failed_grant_isn_t_asked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let command = "mise run sockets";
+        let end = |calls: &mut Calls, id: &str, failed: bool| {
+            let record = json!({"toolCallId": id, "isError": failed});
+            calls.track("tool_execution_end", record.as_object().unwrap());
+        };
+        for for_session in [true, false] {
+            let mut c = commands(&dir, &[command]);
+            let mut calls = Calls::new("7-ab");
+            start(&mut calls, "1", command, true);
+            run(c.decide(&mut calls, &request(&dir, "1", command, true)));
+            end(&mut calls, "1", true);
+            start(&mut calls, "2", command, true);
+            assert_eq!(kind(&c.decide(&mut calls, &request(&dir, "2", command, true))), "ask");
+            if for_session {
+                c.allow_for_session(command, &Widen::All, Target::Host);
+            }
+            calls.approve("2", for_session);
+            end(&mut calls, "2", false);
+            for id in ["3", "4"] {
+                start(&mut calls, id, command, true);
+                let ran = run(c.decide(&mut calls, &request(&dir, id, command, true)));
+                match for_session {
+                    true => assert_eq!(ran.runtime, Runtime::Host { by: Why::Session }),
+                    false => assert!(matches!(ran.runtime, Runtime::Widened { by: Why::Grant(_), .. })),
+                }
+                end(&mut calls, id, false);
+            }
+            // The approval wasn't enough either: asked again.
+            start(&mut calls, "5", command, true);
+            run(c.decide(&mut calls, &request(&dir, "5", command, true)));
+            end(&mut calls, "5", true);
+            start(&mut calls, "6", command, true);
+            assert_eq!(kind(&c.decide(&mut calls, &request(&dir, "6", command, true))), "ask");
+        }
     }
 
     #[test]

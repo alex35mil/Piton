@@ -52,7 +52,13 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   can answer. Each run measures only the phases the reason concerns (`--phase`). Don't ask or wait for the user: say in
   one line why it runs, that it's taking the screen, and for how long, then run it (`docs/development.md`, "Measuring
   the conversation").
-- `apps/Piton.xcodeproj` and `apps/*/Info.plist` are generated from `apps/project.yml` by XcodeGen. Never edit or
+- To run or show a branch's app, use the dev instance, never `cli:install` or `apps:mac`: `mise run dev` runs the
+  checkout's daemon and Piton Dev beside the installed Piton and ends no session of it. Asked to run it, do it all: write
+  a seed for the change in the worker's `.piton/.local/`, check it with `cli/target/debug/piton dev check <seed>`, then ask
+  for one host run of `mise run dev --seed <seed>` (and of `dev:iphone` or `dev:ipad` when a change to the app should be
+  seen there). The user approves that run and types no commands
+  (`docs/development.md`, "Testing a branch beside your Piton").
+- `apps/Piton.xcodeproj` and `apps/*/*Info.plist` are generated from `apps/project.yml` by XcodeGen. Never edit or
   commit them; Info.plist keys go in the target's `info.properties`.
 - Piton must not change how pi works: the daemon runs `pi --mode rpc` as the user would and never touches pi's
   settings, agent directory, session files, or extensions, except to write a change to a protected file (pi's agent
@@ -60,7 +66,7 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   that session.
 - Domain modeling: sum types matched exhaustively, no wildcard arms over domain enums (enforced by clippy lints in
   `cli/Cargo.toml`), typed errors.
-- Installing or launching (`cli:install`, running an app), device-log collection (`logs:install`,
+- Installing or launching (`cli:install`, `dev`, `dev:stop`, `dev:iphone`, `dev:ipad`, running an app), device-log collection (`logs:install`,
   `piton logging collect`), and `cli:test:host` are host-only. For any of them, ask for a host run up front with the
   reason, and never start it in the sandbox first. In a sandboxed worker, build and run the other test groups. Agents read the dedicated
   `~/.local/state/piton/logs/` directory, never its parent or the daemon socket.

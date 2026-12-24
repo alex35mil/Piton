@@ -9,12 +9,6 @@ public enum Endpoint: Sendable, Hashable, Codable {
     /// The tailnet WebSocket (`ws://<mac>:7357`), for the phone and other devices.
     case remote(url: URL)
 
-    /// The daemon's socket. Fixed: the daemon's `development.socket` setting is an override for tests and development, and a daemon
-    /// using another socket runs without the Mac app (docs/daemon.md).
-    public static var defaultLocal: Endpoint {
-        .local(socket: NSHomeDirectory() + "/.local/state/piton/piton.sock")
-    }
-
     func transport(diagnosticID: String) async throws -> any Transport {
         switch self {
         case .local(let socket): try UnixSocketTransport(path: socket)

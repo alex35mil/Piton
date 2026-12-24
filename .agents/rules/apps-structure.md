@@ -10,7 +10,8 @@ All app code lives in two Swift packages: PitonKit (models, the daemon connectio
 same folder name in each package. Swift packages pick up subfolders, so `apps/Package.swift` doesn't list them.
 
 - **PitonKit:**
-  - `Connection/`: the daemon connection and its transports, JSON, request generations.
+  - `Connection/`: the daemon connection and its transports, JSON, request generations, and which Piton the
+    app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Chats`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.

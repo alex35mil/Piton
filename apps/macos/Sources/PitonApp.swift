@@ -10,10 +10,14 @@ import SystemConfiguration
 struct PitonApp: App {
     /// The role and the host's address, and the one connection that follows them. Owned by the app, not a window:
     /// changing the role from Settings with the main window closed reconnects too.
-    @State private var connection = Connection()
+    @State private var connection: Connection
     @NSApplicationDelegateAdaptor(Quitting.self) private var quitting
 
     init() {
+        // Made here, once, for both. A `@State` default read in `init` makes a new object at each read: the quit handler
+        // would hold another connection than the window's, and its empty unsent work would replace the window's on disk.
+        let connection = Connection()
+        _connection = State(initialValue: connection)
         Quitting.connection = connection
     }
 
@@ -53,7 +57,13 @@ struct PitonApp: App {
                 SetUpPrompt()
             }
         } label: {
-            Image(systemName: connection.store?.daemon?.awake == true ? "cup.and.saucer.fill" : "cup.and.saucer")
+            // Piton Dev's differs, so the two apps' items can be told apart.
+            switch Instance.current {
+            case .installed:
+                Image(systemName: connection.store?.daemon?.awake == true ? "cup.and.saucer.fill" : "cup.and.saucer")
+            case .dev:
+                Image(systemName: "hammer")
+            }
         }
         .menuBarExtraStyle(.window)
     }
@@ -76,9 +86,14 @@ final class Connection {
     private let defaults = UserDefaults.standard
 
     init() {
-        role = defaults.string(forKey: MacRole.defaultsKey).flatMap(MacRole.init(rawValue:))
+        // Piton Dev is only ever its own daemon's app: nothing to ask.
+        role =
+            switch Instance.current {
+            case .installed: defaults.string(forKey: MacRole.defaultsKey).flatMap(MacRole.init(rawValue:))
+            case .dev: .host
+            }
         hostAddress = defaults.string(forKey: "hostAddress") ?? ""
-        hostPort = defaults.object(forKey: "hostPort") as? Int ?? 7357
+        hostPort = defaults.object(forKey: "hostPort") as? Int ?? Instance.installed.port
         connect()
     }
 
@@ -99,7 +114,7 @@ final class Connection {
     /// Where the app connects: this Mac's daemon (host), another host (client), or nowhere yet.
     private var endpoint: Endpoint? {
         switch role {
-        case .host: .defaultLocal
+        case .host: Instance.current.endpoint()
         case .client:
             hostAddress.isEmpty ? nil : URL(string: "ws://\(hostAddress):\(hostPort)").map { .remote(url: $0) }
         case nil: nil
@@ -114,7 +129,7 @@ final class Connection {
         // configuration store: no network lookups, unlike `Host.current()`.
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
         store = endpoint.map {
-            Store(endpoint: $0, client: name, device: .mac, unsent: .directory(UnsentStorage.device))
+            Store(endpoint: $0, client: name, device: .mac, unsent: .device)
         }
         store?.start()
     }

@@ -208,6 +208,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     // The launchd marker describes this process, not pi's: a piton run inside a session (tests, the CLI) would
     // otherwise think it's the service and stop writing to stderr.
     base_env.remove("PITON_SERVICE");
+    crate::dev::keep_sessions(&mut base_env);
     // What pi will be launched with: if it's missing here, sessions fail to start.
     let pi = config.pi.command.first().map(String::as_str).unwrap_or("pi");
     let pi_found = match launch::resolve_program(pi, &base_env) {

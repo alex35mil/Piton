@@ -981,7 +981,8 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
 - **Always closed:** protected files (`.piton/`, `.pi/`, except the lock pi takes to read `.pi/settings.json`), every
   configuration level, pi's agent directory except its runtime state, the files fnox loads, what their symlinks point
   to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. Also the
-  daemon's state folder (except `logs/` for reading and `agent.sock`), and the daemon's control socket.
+  daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, and the state
+  folder of a development daemon running beside it.
 - **Closed to commands:** pi's credentials in its agent directory, `auth.json` (provider logins) and `mcp-auth.json`
   (MCP OAuth tokens), for reading and writing, in every sandbox a command runs in: bash calls, `!` commands, runs
   from pi's process, the environment tools at launch (`mise env`), and Git on a source checkout. pi's own process
@@ -1429,6 +1430,9 @@ A saved host entry runs its command on the host without asking, so whatever the 
 runs (a script, a Makefile, a package script, a `mise` task) or into a file that sets its environment runs on the host
 too, and no question shows the variables first. Claude Code's docs say the same about `excludedCommands`. Prefer a
 sandbox entry, narrowed if you can, and save a host entry only for a command whose files the agent can't change.
+
+The agent can ask for more than the sandbox gives before trying, but a command you already granted, here or for this
+session, runs by that grant instead of asking you. You're asked only once it failed that way.
 
 A matching command runs where its entry says from the start, matched as `[tools.permissions]` rules match (every part
 of a compound command must match the same entry; a command that writes a file with `>` gets none). Your

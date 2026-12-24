@@ -13,8 +13,8 @@ use super::{
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
     /// Unix socket of the daemon. Its folder is the state folder the sandbox closes. Moving it is for tests and
-    /// development, in debug builds only ([`Build`]): the Mac app always connects to the default
-    /// (`Endpoint.defaultLocal` in PitonKit), so a daemon on another socket runs without it.
+    /// development, in debug builds only ([`Build`]): the Mac app connects only to the default, and Piton Dev only to
+    /// the dev instance's (`Instance` in PitonKit), so a daemon on any other socket runs without an app.
     pub socket: PathBuf,
     /// A `development.socket` the host file sets that this build ignores: release builds always use the default.
     pub ignored_socket: Option<PathBuf>,
@@ -187,6 +187,22 @@ pub fn default_socket(home: &Path) -> PathBuf {
     home.join(".local/state/piton/piton.sock")
 }
 
+/// The dev instance's folder (`crate::dev`): a branch's daemon beside the installed one.
+pub fn dev_root(home: &Path) -> PathBuf {
+    home.join(".local/state/piton-dev")
+}
+
+/// The dev instance's state folder, inside its folder `root`.
+pub fn dev_state_dir(root: &Path) -> PathBuf {
+    root.join("state")
+}
+
+/// Every instance's state folder on this host, the installed daemon's and the dev one's. Each holds a control socket
+/// that starts host sessions, so every sandbox closes them all, whichever daemon starts it.
+pub fn instance_state_dirs(home: &Path) -> [PathBuf; 2] {
+    [home.join(".local/state/piton"), dev_state_dir(&dev_root(home))]
+}
+
 impl DaemonConfig {
     /// The defaults, overridden by the host file, for this build.
     pub fn new(host: &HostFile, paths: Paths) -> Self {
@@ -312,6 +328,21 @@ impl DaemonConfig {
         self.state_dir().join(crate::agent::FILE)
     }
 
+    /// The folder the Assistant runs in: Piton's own, outside the state folder the sandbox closes. With the default
+    /// socket, `$XDG_DATA_HOME/piton/chat` of the daemon's environment `env`, else `~/.local/share/piton/chat`. A moved
+    /// socket (debug builds only) takes it along, as `chat` beside the state folder, so another daemon never works in
+    /// the installed one's.
+    pub fn app_chat_folder(&self, env: &crate::launch::Env) -> PathBuf {
+        if self.socket != default_socket(&self.paths.home) {
+            return self.state_dir().with_file_name("chat");
+        }
+        env.get("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| self.paths.home.join(".local/share"))
+            .join("piton/chat")
+    }
+
     /// What the daemon log and `piton config check` say when this build ignores the host file's `socket`.
     pub fn ignored_socket_note(&self) -> Option<String> {
         self.ignored_socket.as_ref().map(|ignored| {
@@ -327,6 +358,28 @@ impl DaemonConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_chat_runs_in_piton_s_data_folder_or_beside_a_moved_state_folder() {
+        let config = |text: &str| {
+            let paths = Paths {
+                home: "/h".into(),
+                global: "/h/.config/piton".into(),
+            };
+            DaemonConfig::for_build(&toml::from_str(text).unwrap(), paths, Build::Debug)
+        };
+        let env = |vars: &[(&str, &str)]| -> crate::launch::Env {
+            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        let default = config("");
+        let shared = PathBuf::from("/h/.local/share/piton/chat");
+        assert_eq!(default.app_chat_folder(&env(&[])), shared);
+        assert_eq!(default.app_chat_folder(&env(&[("XDG_DATA_HOME", "relative")])), shared);
+        let data = env(&[("XDG_DATA_HOME", "/d")]);
+        assert_eq!(default.app_chat_folder(&data), PathBuf::from("/d/piton/chat"));
+        let moved = config("[development]\nsocket = \"/x/state/piton.sock\"\n");
+        assert_eq!(moved.app_chat_folder(&data), PathBuf::from("/x/chat"));
+    }
 
     /// A moved socket moves the state folder the sandbox closes: only a debug build (the tests') may do it.
     #[test]

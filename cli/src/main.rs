@@ -5,6 +5,7 @@ mod code;
 mod commands;
 mod config;
 mod daemon;
+mod dev;
 mod integrations;
 mod launch;
 mod logging;

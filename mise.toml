@@ -62,10 +62,12 @@ run = "npx --prefix {{config_root}}/pi tsx {{config_root}}/pi/workflows/metrics/
 
 # The piton binary (Rust): daemon and CLI
 
+# On the host the debug binary is signed: one code identity across builds and workers, so a firewall (Little Snitch)
+# doesn't take every build for a new program.
 [tasks."cli:build"]
-description = "Build the piton daemon and CLI (debug)"
+description = "Build the piton daemon and CLI (debug), signed on the host when this Mac can sign"
 dir = "cli"
-run = "cargo build"
+run = ["cargo build", "bash ../scripts/sign-debug.sh target/debug/piton"]
 
 [tasks."cli:test"]
 description = "Every CLI test group this environment can run; lists the ones it skipped"
@@ -124,6 +126,7 @@ node tests/e2e/sandbox.mjs
 node tests/e2e/fnox-sandbox.mjs
 node tests/e2e/chats.mjs
 node tests/e2e/messages.mjs
+node tests/e2e/dev.mjs
 '''
 
 # Formatting uses a pinned nightly rustfmt: the import rules in cli/rustfmt.toml are unstable options. Builds, tests,
@@ -185,6 +188,68 @@ cargo install --path . --locked
 codesign --force --sign "Apple Development" --identifier com.alex35mil.piton.daemon "$HOME/.cargo/bin/piton"
 piton service install
 '''
+
+# The dev instance: this checkout's daemon and Mac app beside the installed Piton, which they never touch
+# (docs/development.md, "Testing a branch beside your Piton"). Host only: the daemon starts sandboxes, and the app opens.
+
+[tasks.dev]
+description = "Run this checkout's daemon and Piton Dev beside the installed Piton, replacing the last dev run (host only)"
+depends = ["cli:build", "apps:generate"]
+usage = '''
+flag "--seed <seed>" help="What it starts with: a name in cli/seeds, or a seed file's path from the repository root"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+piton="{{config_root}}/cli/target/debug/piton"
+[ "$("$piton" sandbox inside)" != true ] || { echo "error: the dev instance is host-only (\`piton dev check <seed>\` works here)" >&2; exit 1; }
+seed=()
+if [ -n "${usage_seed:-}" ]; then
+  seed=(--seed "$usage_seed")
+  "$piton" dev check "$usage_seed"
+fi
+# Its output only when it fails: a worker's build folder is a clone, and Xcode warns about each file of the original's.
+log=apps/.build/dev-app.log
+mkdir -p apps/.build
+echo "building Piton Dev (log: $log)"
+xcodebuild -project apps/Piton.xcodeproj -scheme 'Piton Dev macOS' -configuration Debug \
+  -derivedDataPath apps/.build/xcode -allowProvisioningUpdates -quiet build >"$log" 2>&1 || {
+  grep -v 'Stale file' "$log" | tail -60 >&2
+  echo "error: Piton Dev didn't build; the whole log is $log" >&2
+  exit 1
+}
+# The app first: it keeps its unsent work in the folder the new instance replaces.
+bash scripts/quit-dev-app.sh
+"$piton" dev up ${seed[@]+"${seed[@]}"}
+app="apps/.build/xcode/Build/Products/Debug/Piton Dev.app"
+# An incremental build leaves the bundle's date as it was, so macOS would keep showing an icon that has changed.
+touch "$app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+open "$app"
+'''
+
+[tasks."dev:stop"]
+description = "Quit Piton Dev and stop its daemon (host only)"
+depends = ["cli:build"]
+run = '''
+set -eu
+piton="{{config_root}}/cli/target/debug/piton"
+[ "$("$piton" sandbox inside)" != true ] || { echo "error: the dev instance is host-only" >&2; exit 1; }
+bash scripts/quit-dev-app.sh
+"$piton" dev stop
+'''
+
+[tasks."dev:iphone"]
+description = "Install Piton Dev on $PITON_IPHONE, beside Piton: it reaches whatever `mise run dev` runs (host only)"
+dir = "apps"
+depends = ["apps:generate", "cli:build"]
+run = 'bash scripts/install-device.sh "${PITON_IPHONE:-}" PITON_IPHONE "{{config_root}}/cli/target/debug/piton" dev'
+
+[tasks."dev:ipad"]
+description = "Install Piton Dev on $PITON_IPAD, beside Piton (host only)"
+dir = "apps"
+depends = ["apps:generate", "cli:build"]
+run = 'bash scripts/install-device.sh "${PITON_IPAD:-}" PITON_IPAD "{{config_root}}/cli/target/debug/piton" dev'
 
 # Apps (Swift)
 

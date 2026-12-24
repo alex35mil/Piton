@@ -1,0 +1,22 @@
+# One long conversation, to scroll and page through, and a short one to switch to: both under the project's stopped fold.
+
+[[projects]]
+name = "app"
+files = { "README.md" = "# App\n", ".piton/config.toml" = "" }
+
+[[projects.sessions]]
+title = "Long conversation"
+worker = "long"
+minutes_ago = 1
+turns = [
+    { user = "Walk me through the parser.", assistant = "## The parser\n\nIt reads one token at a time:\n\n```rust\nfn next(&mut self) -> Option<Token> {\n    self.tokens.next()\n}\n```\n\n1. It skips whitespace.\n2. It matches the longest token.\n3. It reports where it stopped.", repeat = 150 },
+    { user = "Run the tests", tool = { command = "cargo test", output = "running 12 tests\n............\ntest result: ok. 12 passed" }, assistant = "All 12 tests pass.", repeat = 150 },
+]
+
+[[projects.sessions]]
+title = "Short conversation"
+worker = "short"
+minutes_ago = 10
+turns = [
+    { user = "Hi", assistant = "Hello! What are we working on?" },
+]

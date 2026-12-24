@@ -12,7 +12,8 @@ every new file.
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `messages` (messages between agents: recipients, delivery state, batches,
-  the loop limit, and a child's events).
+  the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
+  starts with, in `cli/seeds/`).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`.

@@ -12,7 +12,8 @@
 //! 5. every configuration level, and what its entries link to, is read-only; protected files are read-only; so are
 //!    Git's hooks and configuration in the launch's checkouts;
 //! 6. the daemon's state folder is closed (reads, writes, connects) except its logs and the agent socket, and its
-//!    control socket can't be connected to, wherever it is.
+//!    control socket can't be connected to, wherever it is. The other instance's state folder (the installed daemon's or
+//!    the dev one's) is closed too.
 //!
 //! Seatbelt compares real paths, so each rule also gets its real-path form. A deny's follows every symlink: it closes
 //! what a link points to as well. An allow's follows only links no sandboxed session of the project can replace
@@ -856,7 +857,12 @@ fn build(
         );
     }
 
-    // 6. The daemon.
+    // 6. The daemon. The other instance's first: its control socket starts host sessions as well.
+    for other in crate::config::instance_state_dirs(facts.home) {
+        if other != facts.state_dir {
+            rules.push(Effect::Deny, &all, subpath(&other), piton(PitonArea::StateFolder));
+        }
+    }
     rules.push(
         Effect::Deny,
         &all,
@@ -1784,6 +1790,12 @@ fn closed_reason(dir: &Path, config: &LaunchConfig, facts: &Facts, denied: &[Pat
     if overlaps(&canonical_target(facts.state_dir)) {
         return Some("it overlaps the daemon's state folder".into());
     }
+    if crate::config::instance_state_dirs(facts.home)
+        .iter()
+        .any(|other| overlaps(&canonical_target(other)))
+    {
+        return Some("it overlaps another Piton daemon's state folder".into());
+    }
     if let Some(deny) = denied.iter().map(|d| canonical_target(d)).find(|d| overlaps(d)) {
         return Some(format!("it overlaps the denied path {}", deny.display()));
     }
@@ -1967,6 +1979,26 @@ mod tests {
 
     fn allowed(p: &Policy, path: &Path, access: Access) -> bool {
         p.decide(path, access).allowed
+    }
+
+    /// Whichever daemon starts a sandbox, both daemons' state folders are closed, but its own agent socket and logs.
+    #[test]
+    fn every_instance_s_state_folder_is_closed() {
+        let mut f = fixture("[sandbox.network.unix_socket_connections]\n\"~/\" = \"allow\"\n", "");
+        let [installed, dev] = crate::config::instance_state_dirs(&f.home);
+        std::fs::create_dir_all(dev.join("logs")).unwrap();
+        for (own, other) in [(&installed, &dev), (&dev, &installed)] {
+            f.state = own.clone();
+            let p = policy(&f);
+            for closed in [own, other] {
+                assert!(!allowed(&p, &closed.join("piton.sock"), Access::Connect));
+                assert!(!allowed(&p, &closed.join("piton.db"), Access::Read));
+                assert!(!allowed(&p, &closed.join("piton.db"), Access::Write));
+            }
+            assert!(allowed(&p, &own.join("agent.sock"), Access::Connect));
+            assert!(!allowed(&p, &other.join("agent.sock"), Access::Connect));
+            assert!(allowed(&p, &own.join("logs/daemon/current.log"), Access::Read));
+        }
     }
 
     /// With no configuration: read everything but credentials, write the workspace and temp, nothing else.

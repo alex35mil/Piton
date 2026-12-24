@@ -110,17 +110,6 @@ impl From<crate::state::StateError> for ChatRequestError {
     }
 }
 
-/// The folder the Assistant runs in: Piton's own, outside the state folder the sandbox closes (`$XDG_DATA_HOME/piton/chat`,
-/// else `~/.local/share/piton/chat`). A Git checkout of its own, as every session's workspace is.
-pub fn app_chat_folder(home: &Path, env: &crate::launch::Env) -> PathBuf {
-    let data = env
-        .get("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home.join(".local/share"));
-    data.join("piton/chat")
-}
-
 /// How much of each side of a memory entry's source exchange the apps get.
 const SOURCE_CHARS: usize = 2_000;
 
@@ -621,7 +610,7 @@ impl Daemon {
         use crate::launch::SessionRuntime;
         match scope {
             ChatScope::App => {
-                let folder = app_chat_folder(&self.config().paths.home, &self.base_env);
+                let folder = self.config().app_chat_folder(&self.base_env);
                 let ready = {
                     let folder = folder.clone();
                     tokio::task::spawn_blocking(move || ensure_app_folder(&folder)).await
@@ -1213,26 +1202,6 @@ fn ensure_app_folder(folder: &Path) -> std::result::Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_app_chat_runs_in_piton_s_data_folder() {
-        let home = Path::new("/h");
-        let env = |vars: &[(&str, &str)]| -> crate::launch::Env {
-            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
-        };
-        assert_eq!(
-            app_chat_folder(home, &env(&[])),
-            PathBuf::from("/h/.local/share/piton/chat")
-        );
-        assert_eq!(
-            app_chat_folder(home, &env(&[("XDG_DATA_HOME", "/d")])),
-            PathBuf::from("/d/piton/chat")
-        );
-        assert_eq!(
-            app_chat_folder(home, &env(&[("XDG_DATA_HOME", "relative")])),
-            PathBuf::from("/h/.local/share/piton/chat")
-        );
-    }
 
     #[test]
     fn the_app_folder_becomes_a_checkout_once() {

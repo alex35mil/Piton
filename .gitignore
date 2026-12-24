@@ -9,7 +9,9 @@ node_modules/
 # Xcode / XcodeGen (apps/; the project and Info.plist files are generated from apps/project.yml)
 *.xcodeproj
 /apps/ios/Info.plist
+/apps/ios/Dev-Info.plist
 /apps/macos/Info.plist
+/apps/macos/Dev-Info.plist
 *.xcworkspace
 xcuserdata/
 DerivedData/

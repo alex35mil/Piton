@@ -1,0 +1,27 @@
+# Running sessions on the scripted model: what a prompt makes it do is listed at the top of
+# cli/tests/fixtures/faux-extension.ts.
+
+[[projects]]
+name = "app"
+files = { "README.md" = "# App\n", ".piton/config.toml" = "" }
+
+[[projects.sessions]]
+title = "Working"
+live = "bash sleep 900"
+
+[[projects.sessions]]
+title = "Waiting for an answer"
+live = "ask"
+
+[[projects.sessions]]
+title = "Idle in a worker"
+worker = "idle"
+live = "hello"
+
+[[projects.sessions]]
+title = "Stopped"
+worker = "stopped"
+minutes_ago = 20
+turns = [
+    { user = "Hi", assistant = "Hello!" },
+]

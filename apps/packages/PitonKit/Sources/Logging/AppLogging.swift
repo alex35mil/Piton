@@ -44,7 +44,7 @@ public final class AppLogging: @unchecked Sendable {
                 ProcessInfo.processInfo.environment["PITON_LOGS_DIR"].map {
                     URL(fileURLWithPath: $0, isDirectory: true)
                 }
-                ?? URL.homeDirectory.appendingPathComponent(".local/state/piton/logs", isDirectory: true)
+                ?? Instance.current.logs()
             self.init(directory: root.appendingPathComponent("macos"), source: .host)
         #endif
     }

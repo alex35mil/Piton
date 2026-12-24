@@ -1,0 +1,53 @@
+# A full session list: two projects with running threads and sessions, and stopped sessions under their fold.
+# The empty configuration makes each project one that's set up, so its chat doesn't offer Set Up Piton.
+
+[[projects]]
+name = "app"
+files = { "README.md" = "# App\n", "src/main.rs" = "fn main() {\n    println!(\"hello\");\n}\n", ".piton/config.toml" = "" }
+
+[[projects.sessions]]
+title = "Discuss the release"
+repeat = 3
+live = "What's left before the release?"
+
+[[projects.sessions]]
+title = "Speed up the parser"
+worker = "parser"
+repeat = 6
+live = "Speed up the parser"
+
+[[projects.sessions]]
+title = "Fix the login redirect"
+worker = "fix-login"
+minutes_ago = 30
+turns = [
+    { user = "The login redirect loses the query string. Fix it.", tool = { command = "rg redirect src", output = "src/main.rs:2: redirect(path)" }, assistant = "The redirect now keeps the query string." },
+]
+
+[[projects.sessions]]
+title = "Add dark mode"
+worker = "dark-mode"
+minutes_ago = 90
+repeat = 20
+turns = [
+    { user = "Add dark mode", tool = { command = "npm test", output = "1 failing", failed = true }, assistant = "Dark mode is in, but one test fails." },
+]
+
+[[projects]]
+name = "website"
+files = { "index.html" = "<h1>Website</h1>\n", ".piton/config.toml" = "" }
+
+[[projects.sessions]]
+title = "Draft the landing page"
+worker = "landing"
+repeat = 4
+live = "Draft a landing page"
+
+[[projects.sessions]]
+title = "Fix the footer"
+worker = "footer"
+minutes_ago = 60
+repeat = 8
+turns = [
+    { user = "The footer overlaps the text", assistant = "Fixed: it has a margin now." },
+]
