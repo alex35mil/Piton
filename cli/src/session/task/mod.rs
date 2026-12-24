@@ -638,6 +638,7 @@ impl SessionTask {
                 self.context.facts = *facts;
                 self.publish_context();
             }
+            SessionCmd::UserRequest(request) => self.runs.request = request,
             SessionCmd::McpServers(servers) => {
                 let changes = self.view.set_mcp_servers(&servers);
                 self.broadcast(changes);

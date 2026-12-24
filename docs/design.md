@@ -2171,6 +2171,7 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
 | Trigger | Text | Sent |
 | --- | --- | --- |
 | A dialog shows | what it asks | always |
+| A run settled that said why it needs the user | what for, its headline, and its context (or the reply) | always |
 | A run settled, its reply closing with a question | that paragraph, then the reply | always |
 | A run settled otherwise | the reply | the user sent something it answered |
 | A run failed, retries exhausted | the error's first line | always |
@@ -2180,6 +2181,12 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   project and the item's reference.
 - **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
   something. The first prompt says who sent it (`session::SentBy`), and a message from the user makes the run theirs.
+- **Why it needs the user** (`needs_user` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
+  {reason, headline, context?}` (`decision`, `approval`, `blocked`, `review`), and the workflow where the work waits: a
+  Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
+  told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
+  workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
+  approves nothing. A question with choices is #338's.
 - **Never sent:** a run the user aborted, a session they stopped, a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
@@ -2196,7 +2203,7 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
 - **Privacy:** the text passes Apple's servers. The log never has a notification's text, a device's token, or a key.
 - **Piton Dev** has its own key (`[development.apns]`), so a branch under test can't notify the installed app.
 
-Not yet: agents saying why they need the user, and the apps' side (registering, replying, presence).
+Not yet: the apps' side (registering, replying, presence).
 
 ### Keep-awake
 

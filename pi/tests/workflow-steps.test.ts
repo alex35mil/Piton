@@ -17,6 +17,7 @@ import {
 } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
 import { setSessionGates } from "../extensions/__lib/agent.ts"
+import { setWaitReporter, type UserWait, waitForUser } from "../workflows/extensions/__lib/user-wait.ts"
 import { acceptPlanTasks } from "../workflows/extensions/__lib/plan-task-acceptance.ts"
 import { loadProjectConfig, prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { shipTask } from "../workflows/extensions/deliverable/ship.ts"
@@ -964,7 +965,13 @@ describe("workflow step tools", () => {
             try {
                 const merged = { pullRequest: pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" }) }
                 setSessionGates({ plan: false, submit: false, ship: false })
+                // "Ship it" passed the gate in the run that found it waiting: nothing waits any more.
+                let waiting: UserWait | undefined
+                setWaitReporter(async (wait) => void (waiting = wait))
+                await waitForUser("ship")
                 const finish = await shipTask(f.root, { entityDir: f.entityDir, reads: merged }, tools)
+                setWaitReporter(undefined)
+                assert.equal(waiting, undefined)
                 assert.ok(finish.state === "ready" && finish.then?.includes("session's gates shipped it"))
                 // A retry of the same step records nothing more.
                 await shipTask(f.root, { entityDir: f.entityDir, reads: merged }, tools)

@@ -63,7 +63,8 @@ import {
 } from "./phase.js"
 import { GitHubPhaseInputSchema, GitHubPhaseInputValidator, githubPhaseFacts } from "./tracker/github/phase-evidence.js"
 import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trackerItem } from "./tracker-fields.js"
-import { decideGate, labelMark } from "./gate.js"
+import { decideGate, type GateOutcome, labelMark } from "./gate.js"
+import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
 import { sessionGates } from "../../../extensions/__lib/agent.js"
 import {
@@ -289,6 +290,16 @@ export const IntegrationContextValidator = compile(IntegrationContextSchema)
 
 export type IntegrationContextInput = Static<typeof IntegrationContextSchema>
 
+/** Tells the user's devices about a gate that waits for them. One that doesn't says nothing. */
+async function tellGate(wait: UserWait, outcome: GateOutcome): Promise<void> {
+    switch (outcome.gate) {
+        case "awaitApproval":
+            return waitForUser(wait)
+        case "continue":
+            return
+    }
+}
+
 export default function (pi: ExtensionAPI): void {
     const toolsApi = workflowTools(pi, "integrations")
     registerWorkflowPublication(pi)
@@ -310,6 +321,7 @@ export default function (pi: ExtensionAPI): void {
             const result = await publishPlan(ctx.cwd, parse(PublishPlanValidator, params), tools, {
                 projectTrusted: ctx.isProjectTrusted(),
             })
+            if (result.state === "ready" && result.facts?.gate) await tellGate("plan", result.facts.gate)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -321,6 +333,7 @@ export default function (pi: ExtensionAPI): void {
         parameters: SetActivitySchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const result = await setActivity(ctx.cwd, parse(SetActivityValidator, params), tools)
+            if (result.state === "ready") await goOn()
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -388,6 +401,7 @@ export default function (pi: ExtensionAPI): void {
                 root,
                 projectConfig,
             })
+            await goOn()
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -594,6 +608,7 @@ export default function (pi: ExtensionAPI): void {
                     break
             }
             const result = decideGate(input.gate, await sessionGates(), labelMark(tracker, input.gate, input.current))
+            await tellGate(input.gate, result)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -610,6 +625,7 @@ export default function (pi: ExtensionAPI): void {
             // Checks the directory is an entity's; any entity delivers something.
             await readWorkflowEntity(ctx.cwd, input.entityDir)
             const result = decideGate(input.gate, await sessionGates(), { kind: "unconfigured" })
+            await tellGate(input.gate, result)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })

@@ -216,6 +216,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::NeedsUser { session, op } => {
+            send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
+        }
         Authorized::MessageSend { session, request } => {
             // The state database and the records: off the runtime. Once stored, it's delivered whatever the connection.
             let answer = {

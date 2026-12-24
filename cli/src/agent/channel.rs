@@ -570,6 +570,8 @@ pub enum Request {
     SessionStartPermission(super::session_starts::PermissionRequest),
     /// The agent sends a message to its parent or a child, or answers a question it got (`messages.rs`).
     MessageSend(super::messages::MessageSend),
+    /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
+    NeedsUser { op: super::user_request::UserRequestOp },
 }
 
 impl Request {
@@ -605,6 +607,7 @@ impl Request {
             Request::SessionStart(_) => "session_start",
             Request::SessionStartPermission(_) => "session_start_permission",
             Request::MessageSend(_) => "message_send",
+            Request::NeedsUser { .. } => "needs_user",
         }
     }
 
@@ -653,6 +656,8 @@ impl Request {
             }),
             // The daemon decides who receives it; the recipient's own gates and permissions decide what it does.
             Request::MessageSend(_) => Asks::Never,
+            // The user hears it; it approves nothing.
+            Request::NeedsUser { .. } => Asks::Never,
         }
     }
 }
@@ -717,6 +722,10 @@ pub enum Authorized {
     MessageSend {
         session: SessionKey,
         request: super::messages::MessageSend,
+    },
+    NeedsUser {
+        session: SessionKey,
+        op: super::user_request::UserRequestOp,
     },
 }
 
@@ -794,6 +803,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             ask: super::session_starts::StartAsk::Permission { reason: request.reason },
         }),
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
+        (Request::NeedsUser { op }, Caller::Pi { session }) => Ok(Authorized::NeedsUser { session, op }),
         (
             Request::WorkflowEntityStarted {
                 directory,
@@ -949,6 +959,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionStart(_)
             | Request::SessionStartPermission(_)
             | Request::MessageSend(_)
+            | Request::NeedsUser { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::WorkflowEntityStarted { .. }

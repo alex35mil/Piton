@@ -42,6 +42,7 @@ const renderEntityProviderBody = (ctx: { cwd: string }, input: Parameters<typeof
 import { verifyMarkdownProjection } from "../workflows/extensions/integrations/publication/projection.ts"
 import { initializeEntity, initializeLocalTask } from "../workflows/extensions/init/entity.ts"
 import { relations, setSessionGates } from "../extensions/__lib/agent.ts"
+import { setWaitReporter, type UserWait } from "../workflows/extensions/__lib/user-wait.ts"
 import { type EntityStatus, readEntityStatus, startEntity } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
 import { linearPriorityNumber } from "../workflows/extensions/integrations/records.ts"
@@ -1719,10 +1720,13 @@ describe("workflow integration configuration", () => {
                             withToolExecution({ cwd } as ExtensionContext),
                         )
                 ).details
-            // Today's behavior: both wait.
+            const waits: (UserWait | undefined)[] = []
+            setWaitReporter(async (wait) => void waits.push(wait))
+            // Today's behavior: both wait, and the user hears it.
             for (const dir of [work, epic])
                 for (const gate of ["submit", "ship"] as const)
                     assert.deepEqual(await inspect(dir, gate), { gate: "awaitApproval", by: "session" })
+            assert.deepEqual(waits.splice(0), ["submit", "ship", "submit", "ship"])
             // "Ship on your own": each gate follows its own mode.
             setSessionGates({ plan: false, submit: false, ship: true })
             for (const dir of [work, epic]) {
@@ -1730,10 +1734,13 @@ describe("workflow integration configuration", () => {
                 assert.deepEqual(await inspect(dir, "ship"), { gate: "awaitApproval", by: "session" })
             }
             setSessionGates({ plan: false, submit: false, ship: false })
+            waits.length = 0
             for (const dir of [work, epic])
                 assert.deepEqual(await inspect(dir, "ship"), { gate: "continue", by: "session" })
+            assert.deepEqual(waits, [], "a gate that doesn't wait says nothing")
         } finally {
             setSessionGates(undefined)
+            setWaitReporter(undefined)
             fs.rmSync(cwd, { recursive: true, force: true })
         }
     })

@@ -14,7 +14,7 @@ pub mod presence;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome};
+use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome, user_request::UserRequest};
 
 /// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
 const BODY_MAX: usize = 1_000;
@@ -87,6 +87,8 @@ pub struct RunEnd {
     pub error: Option<String>,
     /// Whether the user sent something the run answered, not only another agent.
     pub by_user: bool,
+    /// Why it stopped for the user, when it said so.
+    pub request: Option<UserRequest>,
 }
 
 /// What the user can do from a notification.
@@ -149,6 +151,12 @@ impl RunEnd {
             }
             Outcome::Done => {
                 let reply = plain(&self.reply);
+                if let Some(request) = &self.request {
+                    return Some(Message {
+                        body: cut(&asks(request, &reply)),
+                        action: Action::Reply,
+                    });
+                }
                 match (closing_question(&reply), self.by_user) {
                     (Some(question), _) if question == reply => reply,
                     // The question first: it's why the agent stopped.
@@ -181,6 +189,17 @@ pub struct Notification {
     /// The project, and the work item's reference.
     pub subtitle: String,
     pub message: Message,
+}
+
+/// What a request says: what for, its headline, and its context, or without one the reply.
+fn asks(request: &UserRequest, reply: &str) -> String {
+    let context = request.context.as_deref().map(plain).filter(|c| !c.is_empty());
+    let more = context.as_deref().unwrap_or(reply);
+    let headline = format!("{}: {}", request.reason.label(), request.headline.trim());
+    match more.is_empty() {
+        true => headline,
+        false => format!("{headline}\n\n{more}"),
+    }
 }
 
 /// The last paragraph of `reply`, when it asks something.
@@ -268,6 +287,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::session::user_request::UserRequestReason;
 
     fn end(outcome: Outcome, reply: &str, by_user: bool) -> Event {
         Event::Settled(RunEnd {
@@ -275,6 +295,7 @@ mod tests {
             reply: reply.into(),
             error: Some("overloaded\nrequest 12".into()),
             by_user,
+            request: None,
         })
     }
 
@@ -313,6 +334,32 @@ mod tests {
             None,
             "a question it answered itself isn't its close"
         );
+    }
+
+    #[test]
+    fn a_request_is_told_with_its_context_whoever_started_the_run() {
+        let ended = |outcome, context: Option<&str>| {
+            Event::Settled(RunEnd {
+                outcome,
+                reply: "The plan has **three** parts.".into(),
+                error: None,
+                by_user: false,
+                request: Some(UserRequest {
+                    reason: UserRequestReason::Approval,
+                    headline: "Plan ready".into(),
+                    context: context.map(str::to_string),
+                }),
+            })
+        };
+        assert_eq!(
+            body(&ended(Outcome::Done, Some("Adds a `table`."))).as_deref(),
+            Some("Your approval: Plan ready\n\nAdds a table.")
+        );
+        assert_eq!(
+            body(&ended(Outcome::Done, None)).as_deref(),
+            Some("Your approval: Plan ready\n\nThe plan has three parts.")
+        );
+        assert_eq!(body(&ended(Outcome::Aborted, None)), None, "the user stopped it");
     }
 
     #[test]

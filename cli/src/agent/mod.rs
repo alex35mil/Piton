@@ -23,6 +23,7 @@
 //! - [`session_starts`]: sessions a chat's agent starts for the user: `[sessions.permissions]`, the user's question,
 //!   and the start.
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
+//! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
 //!   by the user as a protected write.
 
@@ -46,6 +47,7 @@ mod relations;
 pub mod run;
 pub mod session_starts;
 mod socket;
+mod user_request;
 pub mod workers;
 mod write;
 

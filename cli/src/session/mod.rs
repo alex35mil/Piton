@@ -31,6 +31,7 @@ pub mod started_by;
 mod task;
 mod tool_call;
 mod tool_view;
+pub mod user_request;
 mod view;
 
 use std::{
@@ -280,6 +281,8 @@ pub enum SessionCmd {
     ContextFacts(Box<context::Facts>),
     /// pi's extension reported its MCP servers' states: the conversation warns about broken ones.
     McpServers(Vec<mcp_servers::McpServer>),
+    /// Why the run ends needing the user, or that it doesn't after all.
+    UserRequest(Option<user_request::UserRequest>),
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
     /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.

@@ -258,6 +258,44 @@ export function reportChanged(session: SessionChannel, server: string, signal?: 
     return send<{ type: "ok" }, void>(session, { type: "changed", server }, () => ({ done: undefined }), signal)
 }
 
+/** What the user is needed for (`cli/src/session/user_request.rs`). */
+export const USER_REQUEST_REASONS = ["decision", "approval", "blocked", "review"] as const
+
+/** Why the run ends needing the user. */
+export interface UserRequest {
+    reason: (typeof USER_REQUEST_REASONS)[number]
+    headline: string
+    context?: string
+}
+
+type UserRequestLine = { type: "noted" } | { type: "ended" }
+
+function userRequest(session: SessionChannel, op: { kind: string }, signal?: AbortSignal): Promise<void> {
+    return send<UserRequestLine, void>(
+        session,
+        { type: "needs_user", op },
+        (line) => {
+            switch (line.type) {
+                case "noted":
+                    return { done: undefined }
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
+/** The user hears `request` when the run ends; it replaces an earlier one. Nothing is asked and nothing waits. */
+export function openUserRequest(session: SessionChannel, request: UserRequest, signal?: AbortSignal): Promise<void> {
+    return userRequest(session, { kind: "open", request } as { kind: string }, signal)
+}
+
+/** The run goes on: it no longer needs the user. */
+export function withdrawUserRequest(session: SessionChannel, signal?: AbortSignal): Promise<void> {
+    return userRequest(session, { kind: "withdraw" }, signal)
+}
+
 /** What tries a failed MCP server next: Piton on its own, the next prompt, or only the user's `/mcp reconnect`. */
 export type McpServerRetry = "background" | "on_prompt" | "by_hand"
 

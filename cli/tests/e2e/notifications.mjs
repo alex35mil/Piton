@@ -133,7 +133,48 @@ async function told(ctx, service, title) {
     return { phone, key, push };
 }
 
+/// One request on the daemon's agent socket, through the faux extension's relay (it comes from pi's process).
+function agentRequest(relay, token, request) {
+    return new Promise((resolve, reject) => {
+        const sock = net.connect(relay);
+        let buf = "";
+        sock.on("data", (chunk) => (buf += chunk));
+        sock.on("end", () => resolve(JSON.parse(buf)));
+        sock.on("error", reject);
+        sock.write(JSON.stringify({ token, request }) + "\n");
+    });
+}
+
 const tests = {
+    async "a run that says why it needs the user is told so, unless it goes on"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { key, error } = await liveSession(phone, ctx.ws, { title: "Needs", prompt: "env" });
+        assert.ok(key, error);
+        await service.wait(shows(key));
+        const { items } = await phone.req("conversation.history", { session: key, before: 1000, limit: 50 });
+        const call = items.find((i) => i.type === "tool");
+        const output = await phone.req("session.tool_output", { session: key, call_id: call.call_id });
+        const { token, relay } = JSON.parse(output.content[0].text);
+        const says = (op) => agentRequest(relay, token, { type: "needs_user", op });
+        const request = { reason: "blocked", headline: "No push key", context: "Create one at Apple." };
+
+        let from = service.pushes.length;
+        await send(phone, key, "slow 60");
+        await sleep(400);
+        assert.deepEqual(await says({ kind: "open", request }), { type: "noted" });
+        const told = await service.wait(shows(key), from);
+        assert.equal(told.body.aps.alert.body, "Blocked: No push key\n\nCreate one at Apple.");
+
+        from = service.pushes.length;
+        await send(phone, key, "slow 60");
+        await sleep(400);
+        await says({ kind: "open", request });
+        await says({ kind: "withdraw" });
+        const plain = await service.wait(shows(key), from);
+        assert.doesNotMatch(plain.body.aps.alert.body, /No push key/);
+        phone.close();
+    },
     async "a finished run is told with its reply, and answering it elsewhere takes it back"(ctx, service) {
         const { phone, key, push } = await told(ctx, service, "Fix the login");
         const { alert, category } = push.body.aps;

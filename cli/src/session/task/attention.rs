@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     daemon::Attention,
     notifications::{Dialog, Event, RunEnd},
+    session::user_request::UserRequest,
 };
 
 /// How long a settled run waits before it's told. A message handed over as the run settles starts the next one a moment
@@ -15,6 +16,8 @@ const SETTLE_GRACE: Duration = Duration::from_secs(1);
 pub(super) struct Runs {
     /// Whether the user sent something they answer, not only another agent.
     by_user: bool,
+    /// Why the run going on ends needing the user, when it said so.
+    pub(super) request: Option<UserRequest>,
     /// The one that settled, and when it's told unless another starts first.
     settled: Option<(Instant, view::EndedRun)>,
 }
@@ -27,15 +30,17 @@ impl Runs {
 }
 
 impl SessionTask {
-    /// The user sent something: the run that answers it is theirs.
+    /// The user sent something: the run that answers it is theirs, and what they were needed for is answered.
     pub(super) fn run_by_user(&mut self) {
         self.runs.by_user = true;
+        self.runs.request = None;
     }
 
-    /// Follows pi's record `kind`: a run that starts continues the one that just settled.
+    /// Follows pi's record `kind`: a run that starts continues the one that just settled, so that one isn't told, and
+    /// what it needed goes. (A retry starts the agent again with nothing settled: its request stays.)
     pub(super) fn follow_runs(&mut self, kind: &str) {
-        if kind == "agent_start" {
-            self.runs.settled = None;
+        if kind == "agent_start" && self.runs.settled.take().is_some() {
+            self.runs.request = None;
         }
         if let Some(ended) = self.view.take_ended() {
             self.runs.settled = Some((Instant::now() + SETTLE_GRACE, ended));
@@ -52,6 +57,7 @@ impl SessionTask {
             reply: ended.closing.reply,
             error: ended.closing.error,
             by_user: std::mem::take(&mut self.runs.by_user),
+            request: self.runs.request.take(),
         };
         self.tell(Attention::Happened(Event::Settled(end)));
     }
