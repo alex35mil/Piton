@@ -197,7 +197,7 @@ struct KeyboardRow: View {
         let target: KeyboardSettings.Recording.Target =
             shortcut.map { .replace($0) } ?? .add(action.context)
         let active = recording.map { $0.action == action && $0.target == target } ?? false
-        // While recording, the field keeps what it has: the bubble holds what's typed until it's saved.
+        // While recording, the field keeps what it has: the bubble holds what's typed until it closes.
         let current = shortcut.flatMap { $0.binding == nil ? nil : $0.sequence }
         let content: ShortcutFieldContent =
             if active {

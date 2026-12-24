@@ -5,7 +5,7 @@ import SwiftUI
 enum ShortcutVerdict: Equatable {
     /// Nothing typed yet.
     case waiting
-    /// Fine to save, with an optional plain note (another action has the key outside this context).
+    /// Set when the bubble closes, with an optional plain note (another action has the key outside this context).
     case ready(note: String?)
     /// Not bound as typed: why.
     case refused(String)
@@ -18,20 +18,23 @@ enum ShortcutVerdict: Equatable {
 /// examples that teach the rules ("Press ⌘ K / for a single key": a combination, a sequence, ⌫). One line under the
 /// keys says what they'd do when that's worth saying. The footer has the context over the action on the left, then the
 /// toggle that records ↩, Esc, ⌘W, and ⌫ as keys (`ellipsis.rectangle`, at any point in a sequence), and what the keys
-/// do now: Close Esc, Save ↩, or Swap ⌘↩ and Replace ⌥↩. ⌫ takes back the last key. Its controls show a fill under
-/// the pointer. The keys themselves are its
-/// owner's (`ShortcutRecorder` in PitonKit); the bubble shows the state and reports clicks.
+/// do now: Done ↩ or Esc when closing sets them, else Close Esc, with Swap ⌘↩ and Replace ⌥↩.
+/// ⌫ takes back the last key. The × in the corner closes it without setting them. Its controls show a fill under the
+/// pointer. The keys themselves are its owner's (`ShortcutRecorder` in PitonKit); the bubble shows the state and
+/// reports clicks.
 struct PitonShortcutRecorder: View {
     /// The action it records for, and the context it applies in: the footer's left.
     let title: String
     let context: String
     let chords: [KeyChord]
     let verdict: ShortcutVerdict
-    /// ↩, Esc, ⌘W, and ⌫ are recorded as keys: the buttons save and cancel.
+    /// ↩, Esc, ⌘W, and ⌫ are recorded as keys: a click closes.
     @Binding var literal: Bool
-    let save: () -> Void
+    /// Closes the bubble; its owner sets the keys when they're `ready`.
+    let close: () -> Void
     let swap: () -> Void
     let replace: () -> Void
+    /// Closes the bubble and keeps the shortcut as it was.
     let cancel: () -> Void
     @Environment(\.theme) private var theme
     /// Where its field's middle is, from its leading edge: the arrow points there.
@@ -97,9 +100,12 @@ struct PitonShortcutRecorder: View {
         }
         // In the corner, outside the stage the examples redraw: its tooltip stays while they change.
         .overlay(alignment: .topTrailing) {
-            RecorderLiteralToggle(literal: $literal)
-                .padding(theme.space.s)
-                .padding(.top, side == .below ? Self.arrow.height : 0)
+            HStack(spacing: theme.space.xs) {
+                RecorderLiteralToggle(literal: $literal)
+                RecorderCancel(run: cancel)
+            }
+            .padding(theme.space.s)
+            .padding(.top, side == .below ? Self.arrow.height : 0)
         }
         .frame(width: max(Self.width, footerWidth, messageWidth))
         .padding(side == .above ? .bottom : .top, Self.arrow.height)
@@ -146,7 +152,7 @@ struct PitonShortcutRecorder: View {
 
     // MARK: Footer
 
-    /// Where the shortcut applies over the action it's for, then Cancel and what the keys do now.
+    /// Where the shortcut applies over the action it's for, then what closes the bubble and what the keys do now.
     private var footer: some View {
         HStack(spacing: theme.space.m) {
             VStack(alignment: .leading, spacing: 1) {
@@ -167,26 +173,26 @@ struct PitonShortcutRecorder: View {
         }
     }
 
-    /// Cancel first, always; then what the keys would do: Save, or Swap and Replace. While ↩ and Esc are recorded,
-    /// they're buttons without keys.
+    /// What closes the bubble: Done when that sets the keys, Close when it changes nothing; then a conflict's Swap and
+    /// Replace. While ↩ and Esc are recorded, they're buttons without keys.
     @ViewBuilder private var actions: some View {
-        RecorderAction(title: "Cancel", key: hint("Esc"), run: cancel)
         switch verdict {
-        case .conflict(_, let swapOffered):
-            if swapOffered {
-                RecorderAction(title: "Swap", key: hint("⌘↩"), run: swap)
-            }
-            RecorderAction(title: "Replace", key: hint("⌥↩"), run: replace)
         case .ready:
-            RecorderAction(title: "Save", key: hint("↩"), run: save)
+            RecorderAction(title: "Done", keys: hint("↩", "Esc"), run: close)
         case .waiting, .refused:
-            EmptyView()
+            RecorderAction(title: "Close", keys: hint("Esc"), run: close)
+        case .conflict(_, let swapOffered):
+            RecorderAction(title: "Close", keys: hint("Esc"), run: close)
+            if swapOffered {
+                RecorderAction(title: "Swap", keys: hint("⌘↩"), run: swap)
+            }
+            RecorderAction(title: "Replace", keys: hint("⌥↩"), run: replace)
         }
     }
 
-    /// An action's key, unless ↩ and Esc are being recorded (then nothing but a click runs it).
-    private func hint(_ key: String) -> String? {
-        literal ? nil : key
+    /// An action's keys, unless ↩ and Esc are being recorded (then nothing but a click runs it).
+    private func hint(_ keys: String...) -> [String] {
+        literal ? [] : keys
     }
 }
 
@@ -287,11 +293,11 @@ private struct RecorderKeycaps: View {
     }
 }
 
-/// An action in the footer: its words, then its key in a small keycap ("Close Esc").
+/// An action in the footer: its words, then each key that runs it in a small keycap ("Close Esc", "Done ↩ or Esc").
 private struct RecorderAction: View {
     let title: String
-    /// Its key as words in a keycap ("Esc", "⌘↩").
-    let key: String?
+    /// Its keys, each as words in a keycap ("Esc", "⌘↩"); none while they're being recorded.
+    let keys: [String]
     let run: () -> Void
     @Environment(\.theme) private var theme
 
@@ -304,7 +310,12 @@ private struct RecorderAction: View {
                     .font(theme.typography.content(.settings(.detail)))
                     .foregroundStyle(hovered ? theme.text : theme.secondary)
                     .lineLimit(1)
-                if let key {
+                ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
+                    if index > 0 {
+                        Text("or")
+                            .font(theme.typography.content(.settings(.caption)))
+                            .foregroundStyle(theme.dim)
+                    }
                     Text(key)
                         .font(theme.typography.data(.caption))
                         .foregroundStyle(theme.color("keycap.text.color"))
@@ -331,19 +342,49 @@ private struct RecorderAction: View {
     }
 }
 
-/// The footer's toggle for recording ↩, Esc, ⌘W, and ⌫ as keys: an icon, filled while on, with a hover fill.
+/// The corner's toggle for recording ↩, Esc, ⌘W, and ⌫ as keys: filled while on.
 private struct RecorderLiteralToggle: View {
     @Binding var literal: Bool
+
+    var body: some View {
+        RecorderCornerButton(symbol: literal ? "ellipsis.rectangle.fill" : "ellipsis.rectangle", on: literal) {
+            literal.toggle()
+        }
+        .pitonTooltip(
+            literal
+                ? "↩, Esc, ⌘W, and ⌫ are recorded as keys. Click to use them to close and take back again."
+                : "Record ↩, Esc, ⌘W, and ⌫ as keys",
+            tap: .containerTaps
+        )
+        .accessibilityLabel("Record ↩ and Esc as keys")
+        .accessibilityAddTraits(literal ? .isSelected : [])
+    }
+}
+
+/// The corner's ×: closes the bubble without setting the keys. The only way out that drops them, so it has no key.
+private struct RecorderCancel: View {
+    let run: () -> Void
+
+    var body: some View {
+        RecorderCornerButton(symbol: "xmark", action: run)
+            .pitonTooltip("Cancel and keep the shortcut as it was", tap: .containerTaps)
+            .accessibilityLabel("Cancel")
+    }
+}
+
+/// An icon button in the bubble's corner, with a hover fill; in the accent while what it toggles is on.
+private struct RecorderCornerButton: View {
+    let symbol: String
+    var on = false
+    let action: () -> Void
     @State private var hovered = false
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Button {
-            literal.toggle()
-        } label: {
-            Image(systemName: literal ? "ellipsis.rectangle.fill" : "ellipsis.rectangle")
+        Button(action: action) {
+            Image(systemName: symbol)
                 .font(.system(size: theme.typography.points(.settings(.text))))
-                .foregroundStyle(literal ? theme.accent.fg : hovered ? theme.text : theme.secondary)
+                .foregroundStyle(on ? theme.accent.fg : hovered ? theme.text : theme.secondary)
                 .frame(width: 28, height: 26)
                 .background(
                     PitonShape(.s, in: theme).fill(hovered ? theme.color("row.hover.background") : .clear)
@@ -354,13 +395,5 @@ private struct RecorderLiteralToggle: View {
         #if os(macOS)
             .onHover { hovered = $0 }
         #endif
-        .pitonTooltip(
-            literal
-                ? "↩, Esc, ⌘W, and ⌫ are recorded as keys. Click to use them to save, close, and take back again."
-                : "Record ↩, Esc, ⌘W, and ⌫ as keys",
-            tap: .containerTaps
-        )
-        .accessibilityLabel("Record ↩ and Esc as keys")
-        .accessibilityAddTraits(literal ? .isSelected : [])
     }
 }

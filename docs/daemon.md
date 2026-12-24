@@ -394,7 +394,7 @@ is two actions on one key in one context and device level (the later block wins)
 (the deeper or later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
 action with Swap (the other action gets the default this key replaced) and Replace (the other action loses the key; with
 no other key of yours, its defaults come back),
-and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (Esc cancels). Either
+and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (closing it without choosing changes nothing). Either
 way the result is written out, so a block needs no marker.
 
 Settings > Keyboard writes the fewest lines that give an action its keys: one for a changed default; the default and the
