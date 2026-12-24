@@ -141,8 +141,8 @@ struct SettingReachMenu: View {
         }
     }
 
-    /// Where a value applies, by its symbol: two cards for the shared file, one for the local one, each device's own; a
-    /// dot while nothing sets it, as on most rows.
+    /// Where a value applies, by its symbol: a filled card for the shared file, an outlined one for the local one, each
+    /// device's own; a dot while nothing sets it, as on most rows.
     static func symbol(_ source: SettingReach.Source) -> PitonSymbol {
         .system(systemImage(source))
     }
@@ -150,7 +150,7 @@ struct SettingReachMenu: View {
     static func systemImage(_ source: SettingReach.Source) -> String {
         switch source {
         case .unset: "circle.fill"
-        case .file(.shared): "rectangle.portrait.on.rectangle.portrait.fill"
+        case .file(.shared): "inset.filled.rectangle.portrait"
         case .file(.local): "rectangle.portrait"
         case .section(.default): "macbook.and.iphone"
         case .section(.mac): "desktopcomputer"
@@ -289,9 +289,9 @@ extension SettingRowScope where Icon == EntryReachMenu {
     }
 }
 
-/// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (two cards) or
-/// Local (one), and a menu to move the entry to the other file. `move` is nil when it can't move (the other file has
-/// the same entry).
+/// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (a filled card)
+/// or Local (an outlined one), and a menu to move the entry to the other file. `move` is nil when it can't move (the
+/// other file has the same entry).
 struct EntryReachMenu: View {
     let title: String
     let placement: SettingPlacement
