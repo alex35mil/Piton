@@ -763,14 +763,14 @@ impl Profile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "toml::Value", into = "toml::Value")]
 pub enum Preset {
-    /// mise's cache and install bookkeeping, never its installed tools (installs ask, #241). Each toolchain preset
+    /// mise's cache, install bookkeeping, and task history, never its installed tools (installs ask, #241). Each toolchain preset
     /// grants that toolchain's caches and state, which host builds reuse; the folders are in `launch/sandbox/policy.rs`.
     Mise,
     /// Cargo's registry and git checkouts and rustup's downloads, never `~/.cargo/bin` or installed toolchains.
     Rust,
-    /// npm, pnpm, bun, and Yarn caches.
+    /// npm, pnpm, bun, and Yarn caches, never pnpm's global commands or what `npx` and `pnpm dlx` installed to run again.
     Node,
-    /// SwiftPM's caches, clang's module cache, and Xcode's DerivedData.
+    /// SwiftPM's caches, clang's module cache, and Xcode's DerivedData, never SwiftPM's trusted macros or configuration.
     Swift,
     /// What the pi-claude-code extension's `claude` writes: the config folder `PI_CLAUDE_CODE_CONFIG_DIR` names (never
     /// the interactive Claude Code's, which loads hooks and plugins), and its log cache; the extension's local relay;
@@ -811,7 +811,7 @@ impl ClaudeLogin {
 }
 
 impl Preset {
-    #[cfg(test)]
+    /// Every preset, with its default options.
     pub const ALL: [Preset; 5] = [
         Preset::Mise,
         Preset::Rust,
@@ -829,7 +829,7 @@ impl Preset {
         ListChoice {
             choice: Choice::described(
                 "mise",
-                "mise's cache and install bookkeeping, never its installed tools",
+                "mise's cache, install bookkeeping, and task history, never its installed tools",
             ),
             options: &[],
         },

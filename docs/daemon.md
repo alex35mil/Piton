@@ -275,16 +275,16 @@ iphone  = ["work", "limits"]
 
 [[keyboard.shortcuts]]                    # no context: anywhere in the window
 bindings = {
-    "command+k" = "app.open_command_palette",
-    "command+p" = false,
-    "control+command+n" = "app.start_session",
-    "option+j" = "app.select_next_session",
+    "command+k" = "app.open_command_palette",            # instead of its default, ⌘P
+    "command+n" = "app.start_session",                   # its default, listed to keep it,
+    "control+command+n" = "app.start_session",           # beside another key
+    "command+j" = false,                                 # does nothing
 }
 
 [[keyboard.shortcuts]]
 device = "ipad"                           # mac, mobile, iphone, ipad; absent: every device
 bindings = {
-    "shift+command+n" = "app.start_session",
+    "shift+command+n" = "app.start_session",             # the iPad's only key for it
 }
 
 [[keyboard.shortcuts]]
@@ -312,13 +312,21 @@ The Limits widget shows only the windows reported for the current provider and a
 `openai-codex` report shows just Weekly. With ChatGPT sign-in on `openai`, [the response we checked](pi-findings.md#chatgpt-subscription-windows-pi-1100)
 had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](https://chatgpt.com/settings/usage) instead.
 
-`[[keyboard.shortcuts]]` blocks layer over the apps' defaults. Each has an optional `context` (absent: the window), an
-optional `device`, and `bindings` from a key sequence to an action, or `false` to turn the sequence off there; any
+Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
+optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
 inside that, `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, and `command_palette`, and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
+
+**The keys you give an action are all it has in that context.** They replace its defaults there, so to keep a default
+beside your key, list both. This is per context (Stop Session on `x` in `session_list` still has ⇧⌘⌫ in the window), per
+kind of row in the pickers whose rows come in kinds, and per device: keys in a `mac` block replace the defaults on the
+Mac only, and your own keys for every device there too (`iphone` and `ipad` over `mobile` over no `device`). A key a device
+can't use replaces nothing on it. An action you don't bind keeps its defaults, less any key you give another action or
+turn off. `false` is only for a key that should do nothing: it goes neither to a menu nor to the focused field. A
+default you replaced does go on to them, so it needs no `false`.
 
 On the Mac you may bind any key. A shortcut macOS or another app holds (⌘Tab, Spotlight, Mission Control, a
 launcher's hotkey) never reaches the app, so Settings can't record it and a binding on it doesn't fire; turn it off in
@@ -384,14 +392,21 @@ run (the folder and tab actions, the prompt box's `prompt.edit_last_queued`). An
 a chord that doesn't parse, or one sequence bound twice in a block fails the file.
 
 A key bound in a context over another action's key outside it (⌘J attaching images in `prompt`, opening the floating
-chat everywhere else) is how contexts work: Settings > Keyboard notes it on both actions and asks nothing. A conflict
+chat everywhere else), or over a sequence that starts the same way, is how contexts work: Settings > Keyboard notes it on both actions and asks nothing. A conflict
 is two actions on one key in one context and device level (the later block wins), or a sequence that starts another
-(the deeper or later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
-action with Swap (the other action gets the default this key replaced) and Replace (the other action loses the key),
-and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (Esc cancels). Either
-way the result is written out, so a block needs no marker. Settings > Keyboard edits every block in one write: a
-binding you wrote is changed in its own block, and what's new goes in the last block with that context and the device
-scope it's editing (All Devices: no `device`; this device: `mac`, `iphone`, or `ipad`), appended when there's none. It
+in that context (the later one is kept, the other isn't bound). Settings shows conflicts on the keys, under the winning
+action with Swap (the other action gets the default this key replaced) and Replace (the other action loses the key; with
+no other key of yours, its defaults come back),
+and under its Conflicts filter. Recording a key another action has in that context offers the same in the recorder's bubble (closing it without choosing changes nothing). Either
+way the result is written out, so a block needs no marker.
+
+Settings > Keyboard writes the fewest lines that give an action its keys: one for a changed default; the default and the
+new key when you add one; none when it's back to its defaults; `false` only for a default you delete without another key,
+or one that starts the same way as a key you record with Replace (⌘N and `command+n x`). It drops a `false` its action no longer needs. All
+edits land in one write. A binding that's already right stays in its block, and what's new goes in the last block with
+that context and the device scope it's editing (All Devices: no `device`; this device: `mac`, `iphone`, or `ipad`),
+appended when there's none. A binding that goes takes the comment you wrote on it, and a block whose last binding goes is removed too, unless it has a comment of its own. With All Devices, a key that comes from one device's block is changed there, and the keys
+other devices have stay; adding a key adds it for every device. It
 writes `bindings` one per line, as above (a TOML 1.1 multi-line inline table), and lays out a one-line
 `bindings = { … }` that way the first time it changes it. A `[keyboard.shortcuts.bindings]` sub-table stays a sub-table; `docs/design.md`
 ("Keyboard and actions") has the defaults and the rules.
@@ -1260,8 +1275,18 @@ A preset is its name, or a table with its name and options (`{ name = "pi-claude
 nearer file's options win one by one. Settings lists a row per preset and file, each option a select that writes only
 that file's entry (Not Set leaves it to the other file or the default). No
 preset lets the sandbox write what the host runs or trusts (installed tools, `~/.cargo/bin`, rustup's toolchains,
-mise's trusted configs). The `mise` preset writes mise's cache and its install bookkeeping; `mise install` itself is
-asked about when the sandbox blocks it (below), or granted per command.
+mise's trusted configs, the Swift macros you trust). The `mise` preset writes mise's cache, its install bookkeeping, and
+its task history; `mise install` itself is asked about when the sandbox blocks it (below), or granted per command. The
+`node` preset writes the package managers' caches, not what your own shell runs again later: packages `npx` and `pnpm dlx`
+install, pnpm's global commands, and the pnpm corepack downloads. Commands that write those are asked about. Agents
+share pnpm's store with you, so one could tamper with a package your next install uses. Run `pnpm install` in a project
+once yourself first, and again when its pinned pnpm changes: agents can't create pnpm's store or download pnpm through
+corepack. A project on pnpm's global virtual store asks on install.
+
+A preset also decides the bookkeeping its tools write on every run, so a call that fails for its own reasons isn't asked
+about over it. Most of it is opened. What isn't safe to open stays blocked and silenced: SwiftPM's `security` folder and
+the link to it (`swift`), and for `node`, pnpm's record of verified lockfiles, its state folder, and tsx's connection to
+its parent process, without which `tsx watch` misses changes to imported files.
 
 Git over SSH in `standard`: ssh reads `~/.ssh/config`, `known_hosts`, and the public keys, and asks your SSH agent to
 sign, never reading a private key. Every key loaded in the agent works for every host, not just the Git host. To
@@ -1377,7 +1402,8 @@ answered it.
 
 Some blocks aren't asked about, only listed for the agent: credential reads (ssh opens your private keys on every SSH
 Git command and recovers), what the floor protects (signals to other processes and `sysctl` writes included: only a
-host run passes them), and silenced paths. A few refusals programs always hit and recover from (`open`'s CPU-type
+host run passes them), and silenced paths. When a preset you haven't turned on opens everything that was blocked, the
+question names it. A few refusals programs always hit and recover from (`open`'s CPU-type
 `sysctl` write) are only logged. After you deny a question about a command, the agent can't ask again for the same
 command in that turn.
 

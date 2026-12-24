@@ -293,6 +293,15 @@ public struct Dialog: Codable, Sendable, Hashable, Identifiable {
     /// Set when the core recognized the dialog as a file review: it's shown as one, with its diff from
     /// `session.file_review`.
     public let review: FileReview?
+
+    /// The web page the dialog is about, when its title's last line is an address (a sign-in's page), and the title
+    /// without it.
+    public var page: (title: String, address: String)? {
+        guard let title, let last = title.split(separator: "\n").last, last.hasPrefix("https://"),
+            URL(string: String(last)) != nil
+        else { return nil }
+        return (title.dropLast(last.count).trimmingCharacters(in: .whitespacesAndNewlines), String(last))
+    }
 }
 
 /// A question Piton asks, typed. Today one kind: the block question for a command.
@@ -318,7 +327,7 @@ public struct Question: Codable, Sendable, Hashable, Identifiable {
     public let reason: String?
     /// What the sandbox refused when the command last ran (`operation path`).
     public let refusals: [String]
-    /// What the command opens, for `open`.
+    /// What the command opens, for `open`, or the presets that are off and open everything that was blocked.
     public let note: String?
     /// Where the daemon's own rendering shows it; the app keeps its own switch, starting here.
     public let runtime: CommandRuntime

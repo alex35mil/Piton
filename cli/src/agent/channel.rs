@@ -482,6 +482,9 @@ pub enum Request {
     McpServers {
         servers: Vec<crate::session::mcp_servers::McpServer>,
     },
+    /// pi closed its pending dialog with this title without an answer (a sign-in the browser completed): pi tells its
+    /// clients nothing, so the session would keep asking.
+    DialogClosed { title: String },
     /// A workflow entity started in this session (`relations.rs`): the session takes its item up.
     /// It carries the entity's workflow state, and the revision read when the entity is already started.
     WorkflowEntityStarted {
@@ -591,6 +594,7 @@ impl Request {
             Request::Lifts {} => "lifts",
             Request::Changed { .. } => "changed",
             Request::McpServers { .. } => "mcp_servers",
+            Request::DialogClosed { .. } => "dialog_closed",
             Request::WorkflowEntityStarted { .. } => "workflow_entity_started",
             Request::WorkflowEntityChanged { .. } => "workflow_entity_changed",
             Request::WorkflowEntityWorkflow { .. } => "workflow_entity_workflow",
@@ -632,7 +636,7 @@ impl Request {
             // Not when a session approval already covers every target.
             Request::Lift { .. } => Asks::When(super::lift::LiftAnswer::OFFERED),
             Request::Lifts {} => Asks::Never,
-            Request::Changed { .. } | Request::McpServers { .. } => Asks::Never,
+            Request::Changed { .. } | Request::McpServers { .. } | Request::DialogClosed { .. } => Asks::Never,
             // The workflow tools report what they did; the tracker and forge stay the truth.
             Request::WorkflowEntityStarted { .. }
             | Request::WorkflowEntityChanged { .. }
@@ -703,6 +707,10 @@ pub enum Authorized {
     McpServers {
         session: SessionKey,
         servers: Vec<crate::session::mcp_servers::McpServer>,
+    },
+    DialogClosed {
+        session: SessionKey,
+        title: String,
     },
     Relation {
         session: SessionKey,
@@ -793,6 +801,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::Lifts {}, Caller::Pi { session }) => Ok(Authorized::Lifts { session }),
         (Request::Changed { server }, Caller::Pi { session }) => Ok(Authorized::Changed { session, server }),
         (Request::McpServers { servers }, Caller::Pi { session }) => Ok(Authorized::McpServers { session, servers }),
+        (Request::DialogClosed { title }, Caller::Pi { session }) => Ok(Authorized::DialogClosed { session, title }),
         (Request::Queue { op }, Caller::Pi { session }) => Ok(Authorized::Queue { session, op }),
         (Request::Chat { op }, Caller::Pi { session }) => Ok(Authorized::Chat { session, op }),
         (Request::SessionStart(request), Caller::Pi { session }) => Ok(Authorized::SessionStart {
@@ -955,6 +964,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Lifts {}
             | Request::Changed { .. }
             | Request::McpServers { .. }
+            | Request::DialogClosed { .. }
             | Request::Queue { .. }
             | Request::Chat { .. }
             | Request::SessionStart(_)
@@ -1194,7 +1204,8 @@ mod tests {
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"merged"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
-            r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","state":{"kind":"connected"}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
+            r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","file":"/f","state":{"kind":"connected","tools":3}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
+            r#"{"token":"t","request":{"type":"dialog_closed","title":"Waiting"}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1247,7 +1258,8 @@ mod tests {
                 [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
-                // Only pi's process holds its MCP connections.
+                // Only pi's process holds its MCP connections and shows its dialogs.
+                [true, false, false, false],
                 [true, false, false, false],
             ]
         );

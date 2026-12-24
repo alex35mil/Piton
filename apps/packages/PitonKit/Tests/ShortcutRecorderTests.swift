@@ -3,11 +3,11 @@ import Testing
 
 @testable import PitonKit
 
-/// ↩ saves, Esc or ⌘W cancel, ⌫ takes back the last chord; at most three chords; in literal mode every key is
+/// ↩, Esc, and ⌘W close and keep what's recorded, ⌫ takes back the last chord; at most three chords; in literal mode every key is
 /// recorded.
-@Test func theRecorderSavesCancelsAndRecords() throws {
+@Test func theRecorderRecordsAndCloses() throws {
     var recorder = ShortcutRecorder()
-    #expect(recorder.press(KeyChord(.return)) == .nothingToSave)
+    #expect(recorder.press(KeyChord(.return)) == .close)
     #expect(recorder.press(KeyChord(.delete)) == .deleted, "nothing to take back")
     #expect(recorder.sequence == nil)
     #expect(recorder.press(KeyChord(.w, [.option])) == .recorded)
@@ -17,9 +17,10 @@ import Testing
     // ⌫ takes back the last chord.
     #expect(recorder.press(KeyChord(.delete)) == .deleted)
     #expect(recorder.sequence == KeySequence([KeyChord(.w, [.option]), KeyChord(.w)]))
-    #expect(recorder.press(KeyChord(.return)) == .save)
-    #expect(recorder.press(KeyChord(.escape)) == .cancel)
-    #expect(recorder.press(KeyChord(.w, [.command])) == .cancel)
+    #expect(recorder.press(KeyChord(.return)) == .close)
+    #expect(recorder.press(KeyChord(.escape)) == .close)
+    #expect(recorder.press(KeyChord(.w, [.command])) == .close)
+    #expect(recorder.sequence == KeySequence([KeyChord(.w, [.option]), KeyChord(.w)]), "closing keeps the keys")
     // ⌫ with a modifier, ⌘↩, and ⇧Esc are keys.
     recorder.clear()
     #expect(recorder.press(KeyChord(.delete, [.shift])) == .recorded)

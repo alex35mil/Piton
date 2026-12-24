@@ -1492,6 +1492,7 @@ arrive out of request order.
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
+| `session.mcp_server {session, server, action}` | `{}` once pi took it; `action` is `reconnect`, `sign_in`, `turn_off`, or `turn_on` (for the session only). The `context` line says how it ended. Refused for a session that isn't live and a server it didn't report |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -1849,13 +1850,24 @@ widget with nothing to show is left out.
   at about 98% (16k reserve): yellow at 800k, red with about 84k left. The limits default to 70 and 90. A changed
   the widgets' `zones` applies at once: live sessions re-zone their window, watched ones get their limits again. Zones by model
   or by tokens are for later.
-- **Environment:** three tags, Sandbox (profile and presets on hover) or Host, the clients (each by the name its app
-  sends, and attached RPC clients), and fnox (the secrets this session's proxy uses). Extended shows a named row per fact
+- **Environment:** a tag each, in this order but with the MCP servers second, for Sandbox (profile and presets on hover) or Host, the clients (each by the name its app
+  sends, and attached RPC clients), fnox (the secrets this session's proxy uses), and the MCP servers (how many, their
+  names by state on hover; none before pi's first report), each as wide as its content. Extended shows a named row per fact
   (the sandbox and its profile, the clients and their count, the proxy), each fact's items under it as a wrapping cloud
   of badges (`PitonFlow`): the presets, each client by name with its kind's symbol (the kind in its tooltip), each
   secret the proxy injects.
+- **MCP servers** (`McpServers.swift` in both packages; states from "MCP servers that don't work" below): a server that
+  is off isn't counted, and one that dropped is, as connected. While one can't connect or needs a sign-in, the header has
+  the warning mark, the tag reads `2/3` in the warning color, and the default form gets a row for each, with
+  Reconnect or Sign In; more than three are two rows and `+ N more`, which never stands for one. Extended lists every server as a chip, by name so the order never changes:
+  a warning symbol in a broken one's, a dashed outline for one that's off. Under them, a box for each broken server says
+  why in plain words (the daemon's; pi's own text is the tooltip) and has Reconnect or Sign In beside Turn Off. A click
+  on a chip opens its menu: the same actions, Turn On, and its file, which is on the daemon's Mac: Open `mcp.json` in an app
+  on that Mac, Copy File Path in any other (iOS, a Mac that's a client of another). Turn Off lasts for the session and changes no file.
 
-A click anywhere on a widget's header switches its mode; its mark is a flat chevron (about 41°, flatter than SF Symbols'
+A click anywhere on a widget's header switches its mode, and while it's Default a click anywhere else in it extends it,
+its tags included, except on what takes clicks itself (a link, a button). Extended, only the header switches it back. The
+header's mark is a flat chevron (about 41°, flatter than SF Symbols'
 `chevron.down`) that bends into a flat line when Extended. A widget whose extended form would show nothing more (a Work widget without a plan,
 checks, children, or History to add; a Diff widget without files or a footer; `SessionWidget.extends(in:)`) has no
 chevron and its header switches nothing. Tooltips are Piton's, drawn over the window and never taking a click: a bubble
@@ -2274,8 +2286,8 @@ Each section is one page (`PitonPage`) on the base surface: its title and a line
 faint caption and its advanced settings folded at the bottom of the same panel. A row (`PitonSettingRow`) has two columns:
 a label with an optional description, the setting's warning, and a pending restart under it; and, centered on them, a
 control, a value, or an arrow at the trailing edge, then the setting's scope in a fixed last column: one icon that opens a menu of where the value
-applies (`SettingReach`). A host or project setting is Shared (two cards, the file dotfiles keep) or Local (one, the
-`.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
+applies (`SettingReach`). A host or project setting is Shared (a filled card, the file dotfiles keep) or Local (an outlined one,
+the `.local` file); a client setting applies to all devices or to one of this device's sections, and the menu lists the
 values other devices set, each removable. A setting no file sets has nothing to move: a dot in place of the button, whose tooltip says so. Keyboard edits its whole keymap for
 all devices or this one. While a file sets a number, its row has Reset. A setting that's a number or a word (a chat's
 context budget: a number of tokens, or the model's window) has a segmented control that chooses which, with the number
@@ -2548,12 +2560,17 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   what it does. Resolution takes the selected row's kind (`Keymap.resolve(_:on:kind:)`); a binding for one kind and
   one for every row layer by the same precedence, per key and kind.
 - **The keymap is blocks.** `Keymap.defaults` is one list of blocks in Swift; the user's `[[keyboard.shortcuts]]`
-  blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) follow it. A block
+  blocks in `config.client.toml` (all devices', sent in `daemon.state`, cached for offline start) are the same type. A block
   has an optional `context` (an array of names, matching when each is on the focus path in order; absent: the
   window), an optional `device` (`mac`, `mobile`, `iphone`, `ipad`), and `bindings`
   from a key sequence to an action's name or `false` (off), or, where rows come in kinds, a table from kind to either.
   A plain name of a row action binds the kinds it has. Several keys may run one action. Conditions beyond
   context and device (Zed's expressions) will be block fields.
+- **A user's bindings of an action are its list of keys** (`Keymap.lists`): in that exact context, for that kind of
+  row, they replace the action's defaults, and the most specific device level that binds it replaces the broader ones.
+  So the file has only the user's own keys, and a default beside one is listed. A binding that can't run on the device
+  makes no list there. `false` belongs to a key, not to an action's list: it swallows the key, where a replaced default
+  is unbound and goes on to the menus and the focused view.
 - **Precedence:** of the blocks matching the focus path and this device, the deepest context wins, then the more
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
@@ -2600,9 +2617,10 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   a key that moves, edits, or closes may go to an action that gives it back when it can't run), or a sequence that's
   both bound and the prefix of another active binding isn't bound. Settings says which of them it is.
 - **Conflicts and shadowing** (`KeymapShortcuts`): a conflict is two actions on one sequence in one context and device
-  level, at least one the user's (the later block wins), or a sequence that starts another (the deeper or later one
-  is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
-  binding in a context over another action's sequence outside it is shadowing, which is what contexts are for (the
+  level, at least one the user's (the later block wins), or a sequence that starts another in the same context (the
+  later one is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
+  binding in a context over another action's outside it, on the same sequence or one that starts the other (⇧⌘K in the
+  pickers and `⇧⌘K A` in the window), is shadowing: the deeper one runs there, the outer one everywhere else, which is what contexts are for (the
   floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
   default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
   checks every path and kind).
@@ -2654,9 +2672,12 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   named right after one (`opt w`); every name word must be in the title and, with key terms, one shortcut must have
   them all. Each shortcut is a field at the row's trailing edge with + to add one on the last line, and one row action
   by its state (`ShortcutState`, against `Keymap.defaults`): an untouched default × (turns it off), a turned-off
-  default an empty field and ↺, one the user added ×, a changed default (one added beside a turned-off default of the
-  same action and context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
-  Reset's tooltip names the default. A click on a field or + opens a bubble above it, centered, with an arrow pointing
+  default an empty field and ↺, one the user added ×, a changed default (a key of the user's where the action no longer
+  has a default of that context, paired in order) ↺, which ⌥ held turns into × on the Mac and a swipe gives on touch.
+  Reset's tooltip names the default. An edit (`KeymapEditor`) works out the action's whole list and writes the fewest
+  lines for it over what it inherits. With All Devices it edits the list the shown key comes from, so a one-device key
+  changes only there, and it never removes a key that isn't shown; Swap and Replace take a key only on the devices that
+  get the new one. A click on a field or + opens a bubble above it, centered, with an arrow pointing
   at it (below when there's no room above), as Raycast's recorder (`PitonShortcutRecorder`, its keys
   `ShortcutRecorder`): a stage with the keys typed as large keycaps (up to three chords in a sequence) and one line on
   what they'd do when that's worth saying; before any key, the stage cycles through examples that teach the rules, each
@@ -2672,19 +2693,22 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   raised panel a step down into it (`field.raised.background`; in Midnight, whose panels are near black, a step up), as the Environment widget's boxes in their card. A
   panel's rows, a widget's, a menu's groups, and a picker's footer are split by the fainter `color.separator`. A toggle
   in the bubble's top-right corner (`ellipsis.rectangle`) records ↩, Esc, ⌘W, and ⌫ as keys from then on, at any
-  point in a sequence. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
+  point in a sequence; the × beside it closes the bubble and keeps the shortcut as it was. What the keys would do (a refusal, a conflict, a shadowing note) is a centered chip in its
   role's tint and the theme's shape (as the connection's status chip), over the stage's lower edge, so neither the
   keys nor the bubble move. The bubble is 360 pt wide and widens only when its footer or that message needs more; a
   line short of both edges, as a widget's, separates its footer; its outline is
   `menu.border.color`, its own fill by default. The footer has the context over the action's name on the left, and on the right
-  "Cancel Esc" first, then what the keys do ("Save ↩", "Swap ⌘↩", "Replace ⌥↩"); the bubble's controls, and the rows' × and ↺ (neutral; a changed default's ↺ says how to
-  delete it instead), show a fill under the pointer. The field keeps its shortcut until the bubble saves, and the app's shortcuts are suspended
-  meanwhile. ↩ saves, Esc and ⌘W cancel, as does a click outside, and a plain ⌫ takes back the last key (⌫ with a
+  what closes it ("Done ↩ or Esc" when that sets the keys, else "Close Esc"), then a conflict's "Swap ⌘↩" and "Replace ⌥↩"; the bubble's controls, and the rows' × and ↺ (neutral; a changed default's ↺ says how to
+  delete it instead), show a fill under the pointer. The field keeps its shortcut until the bubble closes, and the app's shortcuts are suspended
+  meanwhile. Closing the bubble sets the keys it shows: ↩, Esc, ⌘W, a click outside, the window losing focus. Only its
+  × drops them, as Apple's guidelines have it for popovers (a dismissal saves; an explicit cancel discards). Nothing is set on each press, since a sequence's first key may be another action's. With no keys, a
+  refused key, or a conflict without an answer, closing changes nothing. A plain ⌫ takes back the last key (⌫ with a
   modifier is a key; deleting a shortcut is the row's ×). A key the system or a focused field takes is refused in the bubble, saying
-  why. A key another action has in that context, or a sequence one starts, turns the bubble into the question: Swap
+  why. A key another action has in that context, or a sequence that starts with one there (or the other way round), turns the bubble into the question: Swap
   (⌘↩, offered with one other action, a shortcut being replaced, and no new conflict for the other action) or Replace
-  (⌥↩). Another action's key only outside the context is shadowing: the bubble notes it, and ↩ saves. While the toggle
-  is on, the footer's buttons save and close. Reset asks in a dialog when its
+  (⌥↩). Another action's key only outside the context, or in one inside it, is shadowing: the bubble
+  notes it as the field will, and closing sets it. While the
+  toggle is on, the footer's button or a click outside closes. Reset asks in a dialog when its
   default is another action's now. A conflict in the file shows on its keys and under the winning row, with Swap
   (when the winner is a changed default) and Replace. Every operation is planned in PitonKit (`KeymapEditor`) as
   assignments (a sequence at a context, for some kinds, runs an action, nothing, or what the defaults give), each one
@@ -3042,10 +3066,16 @@ denies:
    opt-in, documented as such. A preset is its name, or a table with its name and its options (`Preset` parses
    both; options merge per option across levels, nearest wins, and the preset's provenance is the file that set an
    option, else the first that lists it). No preset writes what the host executes or trusts (a unit test lists those
-   paths): `mise` writes its cache and install bookkeeping, never its installed tools or trusted configs; an install
+   paths): `mise` writes its cache, install bookkeeping, and task history, never its installed tools or trusted configs; an install
    that needs them is asked about ("Asking when the sandbox blocks"). A preset's entries (`policy::preset_grants`:
    `"write"` and `"read"` paths, `"allow"` connections, `allow_tcp_listening`) join the base layer, named after the
-   preset. A repository's committed presets apply only once the user trusts the repository ("Repository trust").
+   preset. A preset also decides the bookkeeping its tools write on every run, which would otherwise turn any failed
+   call into a question: it opens it, or, where that isn't safe, silences it (`resolve.rs`, `toolchain_silence`).
+   Silenced: SwiftPM's `security` folder (the macros trusted to run in builds) and the link to it, pnpm's record of
+   verified lockfiles and its state folder, and tsx's connection to its parent (a connect grant on a folder agents
+   write reaches any socket hard-linked into it). `node` lists pnpm's caches one by one, since its home and store also
+   hold commands the user runs; `PresetGrants::write_prefixes` opens the folder pnpm makes to test its home. Without the preset
+   they ask like any block. A repository's committed presets apply only once the user trusts the repository ("Repository trust").
    The `pi-claude-code` preset grants the pi-claude-code extension's `claude`: the folder `PI_CLAUDE_CODE_CONFIG_DIR`
    names and its `<folder>.lock`, decided like pi's agent directory (accepted from the daemon's environment or a
    file the agent can't write, else only inside the checkout; never overlapping a configuration level, the daemon's
@@ -3363,7 +3393,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
-| `mcp_servers` | pi | no | — |
+| `mcp_servers`, `dialog_closed` | pi | no | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
@@ -3660,7 +3690,9 @@ refusal reaches its call, since the default deny is tagged (below): a preference
 (`file-issue-extension`, refused even with apps open), a signal to another process or a `sysctl` write (floor: only a
 host run passes them). Refusals programs hit and recover from
 (`grant::INCIDENTAL`: `open`'s and `osascript`'s `sysctl-write kern.grade_cputype` and connect to syslog's socket) never
-ask, and are listed only when nothing else was recorded. For `open` and `osascript`, the target check below then
+ask, and are listed only when nothing else was recorded. While only incidental or silenced refusals are recorded, the
+socket keeps looking until its last look, so they can't hide a real block recorded just after. When presets that are off
+open every write the question is about, its note names them (`grant::preset_opening`). For `open` and `osascript`, the target check below then
 decides. Two refusals never reach a call: `job-creation` (`launchctl submit`, `at`) and `forbidden-exec-sugid` (a
 setuid program: `ps`, `top`, `sudo`) aren't decided by the profile's default, so their records carry no message; the
 agent's `rerun` covers them. When asked, the socket sends `blocks` and `blocked`; an approved rerun's output and exit become
@@ -3715,7 +3747,20 @@ ones again (`pi/extensions/mcp/README.md`, "Recovery"). It sends every state as 
 connected, dropped, disabled, needing a sign-in, or failed with the error and what tries it next (Piton, the next prompt,
 or only the user). The session view shows one warning per server that failed or needs a sign-in
 (`session/mcp_servers.rs`), changed in place: when Piton stops trying, and to a note when the server connects or is
-turned off. A warning follows the conversation through rebuilds, after the startup notice; a note doesn't.
+turned off. A warning follows the conversation through rebuilds, after the startup notice; a note doesn't. The Environment
+widget shows every server.
+
+What the user does to a server there (`session.mcp_server`) goes to pi as a `prompt` with the extension's own command,
+`/piton-mcp <action> <server>`, as `/piton-messages` does. The command only starts the action, since pi answers a
+command's `prompt` when its handler ends and the session's next prompts wait for that answer; its end shows in the
+states, which the extension reads again when an action starts and ends and after the user's own `/mcp`.
+
+**Signing in to an MCP server.** pi's `/mcp login` outside a terminal announces the page's address in a notice and asks for
+the address the browser is redirected to. The apps show the question only, so the extension puts the page's address on
+the last line of its title, and the apps show an address there as an Open Link button. When the browser reaches pi's
+listener on the Mac, or the sign-in fails, pi drops the question without telling its clients: the extension sends
+`dialog_closed` with its title, and the daemon closes pi's dialog of that title. A server whose `auth` names a pi
+provider can't be signed in to this way: its box and warning say to run `pi auth login <provider>`.
 
 **Blocks with nothing to rerun** (an MCP server, an extension, pi itself). Every deny Piton emits carries
 `(with message "piton-<tag>")`: `<session>-<random>` for pi's sandbox, `<session>-<random>-<n>` for a call's. A
@@ -3762,7 +3807,7 @@ ends with the entry that makes it the user's own (`session/notice.rs`, `Quiet`):
 for a path or a host (the folder, unless that's too broad; it closes it to approved commands too, and the notice says
 so), `allow_git_control_files = false` for Git's files, and a `silence` entry for what has no path or host (a Mach
 service or a TCP listen, matched by target and optionally the process name). Presets add `silence` entries of their
-own (`SilenceSource::Preset`), a path among them for `claude`'s socket probes. Notices go to the session view
+own (`SilenceSource::Preset`), paths among them: `claude`'s socket probes and the toolchains' bookkeeping. Notices go to the session view
 and, as a `notify` record, to attached pi.nvim clients. macOS reports
 only a process's first refusal and folds repeats; refusals inside commands that still succeeded aren't surfaced.
 

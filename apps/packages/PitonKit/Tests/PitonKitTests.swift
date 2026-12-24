@@ -23,6 +23,19 @@ private let decoder = JSONDecoder()
     #expect(protocolVersion == 1)
 }
 
+/// A sign-in's question carries its page's address as its title's last line: the apps show a button instead.
+@Test func aDialogsPageIsSplitFromItsTitle() throws {
+    func dialog(_ title: String) throws -> Dialog {
+        try JSON.object(["id": .string("d"), "method": .string("input"), "title": .string(title)])
+            .decode(Dialog.self)
+    }
+    let page = try dialog("Waiting for sign-in.\nhttps://auth.example/start?state=1").page
+    #expect(page?.title == "Waiting for sign-in.")
+    #expect(page?.address == "https://auth.example/start?state=1")
+    #expect(try dialog("See https://example.com for more").page == nil)
+    #expect(try dialog("Your name?").page == nil)
+}
+
 @Test func decodesSnapshots() throws {
     let empty = try decoder.decode(Incoming.self, from: fixture("snapshot-empty.json"))
     guard case .snapshot(let e) = empty else {

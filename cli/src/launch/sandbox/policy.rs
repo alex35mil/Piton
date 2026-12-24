@@ -424,6 +424,8 @@ pub fn switch_base<T>(
 pub struct PresetGrants {
     /// `"write"` filesystem entries.
     pub write: Vec<&'static str>,
+    /// Writes to every path that starts with one of these (`<dir>/name-` covers `<dir>/name-x` and what's in it).
+    pub write_prefixes: Vec<&'static str>,
     /// `"read"` filesystem entries.
     pub read: Vec<&'static str>,
     /// `"allow"` connection entries.
@@ -463,6 +465,8 @@ pub fn preset_grants(preset: &Preset) -> PresetGrants {
             "~/Library/Caches/mise",
             "~/.local/state/mise/incomplete-installs",
             "~/.local/state/mise/tracked-configs",
+            // What `mise tasks history` shows: names, arguments, times, and results.
+            "~/.local/state/mise/task-history",
         ]),
         Preset::Rust => writes(&[
             "~/.cargo/registry",
@@ -473,23 +477,56 @@ pub fn preset_grants(preset: &Preset) -> PresetGrants {
             "~/.cargo/.package-cache",
             "~/.cargo/.package-cache-mutate",
             "~/.cargo/.global-cache",
+            // SQLite's journal for it: without it, cargo builds but records no crate use.
+            "~/.cargo/.global-cache-journal",
         ]),
-        Preset::Node => writes(&[
-            "~/.npm",
-            "~/Library/pnpm",
-            "~/.local/share/pnpm",
-            "~/Library/Caches/pnpm",
-            "~/.bun/install/cache",
-            "~/Library/Caches/Yarn",
-        ]),
+        // Only the caches, never what the user's own shell runs again later: what `npx` and `pnpm dlx` installed
+        // (`~/.npm/_npx`, `~/Library/Caches/pnpm/dlx`), pnpm's global commands (its home's `bin` and `global`, whose
+        // code is in the store's `links`), and the pnpm corepack downloaded (`~/.cache/node/corepack`).
+        // pnpm's home is `~/Library/pnpm`, or `$XDG_DATA_HOME/pnpm`. Its store's version is `v10` for pnpm 10, `v11`
+        // for 11 and 12.
+        Preset::Node => PresetGrants {
+            write: vec![
+                "~/.npm/_cacache",
+                "~/.npm/_logs",
+                "~/.npm/_update-notifier-last-checked",
+                "~/Library/pnpm/store/v10/files",
+                "~/Library/pnpm/store/v10/index",
+                "~/Library/pnpm/store/v10/projects",
+                "~/Library/pnpm/store/v11/files",
+                "~/Library/pnpm/store/v11/projects",
+                "~/Library/pnpm/store/v11/dir-clone-cache",
+                "~/.local/share/pnpm/store/v10/files",
+                "~/.local/share/pnpm/store/v10/index",
+                "~/.local/share/pnpm/store/v10/projects",
+                "~/.local/share/pnpm/store/v11/files",
+                "~/.local/share/pnpm/store/v11/projects",
+                "~/.local/share/pnpm/store/v11/dir-clone-cache",
+                "~/Library/Caches/pnpm/v12",
+                "~/.bun/install/cache",
+                "~/Library/Caches/Yarn",
+            ],
+            write_prefixes: vec![
+                // The folder pnpm makes to test whether it can link from its home; refused, it uses another store.
+                "~/Library/pnpm/_tmp_",
+                "~/.local/share/pnpm/_tmp_",
+                // SQLite's database and its `-wal` and `-shm`.
+                "~/Library/pnpm/store/v11/index.db",
+                "~/.local/share/pnpm/store/v11/index.db",
+                "~/Library/Caches/pnpm/metadata",
+            ],
+            ..PresetGrants::default()
+        },
+        // Never `~/Library/org.swift.swiftpm`: the macros the user trusts to run in builds, package fingerprints, and
+        // mirrors. SwiftPM fetches and builds without writing it (`resolve.rs` silences its `security` folder).
         Preset::Swift => writes(&[
             "~/Library/Caches/org.swift.swiftpm",
-            "~/Library/org.swift.swiftpm",
             "~/.cache/clang/ModuleCache",
             "~/Library/Developer/Xcode/DerivedData",
         ]),
         Preset::PiClaudeCode(options) => PresetGrants {
             write: vec![CLAUDE_CODE_CACHE],
+            write_prefixes: Vec::new(),
             // The extension's relay listens on 127.0.0.1 at a random port in pi's process (listening can't be limited to
             // loopback: every address), and `claude` connects to it; it reaches Anthropic from pi's process.
             connections: vec![NetworkTarget::LocalAnyPort],
@@ -548,7 +585,7 @@ mod tests {
                     assert!(grants.connections.is_empty(), "{}", preset.name());
                 }
             }
-            let paths = grants.write.iter().chain(&grants.read);
+            let paths = grants.write.iter().chain(&grants.write_prefixes).chain(&grants.read);
             assert!(paths.into_iter().all(|p| p.starts_with("~/")));
         }
     }
@@ -583,6 +620,21 @@ mod tests {
             "~/.cargo/bin",
             "~/.rustup/toolchains",
             "~/.config/mise",
+            "~/Library/org.swift.swiftpm/security",
+            "~/Library/org.swift.swiftpm/configuration",
+            "~/.swiftpm",
+            "~/.config/swiftpm",
+            "~/.npm/_npx",
+            "~/Library/pnpm/bin",
+            "~/Library/pnpm/global",
+            "~/Library/pnpm/store/v10/links",
+            "~/Library/pnpm/store/v11/links",
+            "~/.local/share/pnpm/bin",
+            "~/.local/share/pnpm/global",
+            "~/.local/share/pnpm/store/v10/links",
+            "~/.local/share/pnpm/store/v11/links",
+            "~/Library/Caches/pnpm/dlx",
+            "~/.cache/node/corepack",
         ];
         let covers = |grant: &str, path: &str| Path::new(path).starts_with(grant) || Path::new(grant).starts_with(path);
         for preset in &Preset::ALL {
@@ -592,6 +644,15 @@ mod tests {
                     assert!(
                         !covers(grant, path),
                         "{} grants {grant}, which covers {path}",
+                        preset.name()
+                    );
+                }
+            }
+            for prefix in &grants.write_prefixes {
+                for path in host_runs {
+                    assert!(
+                        !path.starts_with(prefix) && !Path::new(prefix).starts_with(path),
+                        "{} grants {prefix}*, which covers {path}",
                         preset.name()
                     );
                 }

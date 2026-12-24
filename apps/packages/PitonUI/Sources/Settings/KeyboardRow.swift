@@ -146,11 +146,12 @@ struct KeyboardRow: View {
 
     /// Shadowing in plain words, from `action`'s side.
     static func describe(_ shadow: KeymapShadow, for action: AppAction) -> String {
-        let keys = KeyEquivalents.display(shadow.inner.sequence)
+        let place = shadow.inner.context.title
         if shadow.inner.action == action {
-            return "Outside \(shadow.inner.context.title), \(keys) runs \(shadow.outer.action.title)"
+            return
+                "Outside \(place), \(KeyEquivalents.display(shadow.outer.sequence)) runs \(shadow.outer.action.title)"
         }
-        return "In \(shadow.inner.context.title), \(keys) runs \(shadow.inner.action.title) instead"
+        return "In \(place), \(KeyEquivalents.display(shadow.inner.sequence)) runs \(shadow.inner.action.title) instead"
     }
 
     // MARK: Lines
@@ -197,7 +198,7 @@ struct KeyboardRow: View {
         let target: KeyboardSettings.Recording.Target =
             shortcut.map { .replace($0) } ?? .add(action.context)
         let active = recording.map { $0.action == action && $0.target == target } ?? false
-        // While recording, the field keeps what it has: the bubble holds what's typed until it's saved.
+        // While recording, the field keeps what it has: the bubble holds what's typed until it closes.
         let current = shortcut.flatMap { $0.binding == nil ? nil : $0.sequence }
         let content: ShortcutFieldContent =
             if active {
@@ -221,7 +222,6 @@ struct KeyboardRow: View {
             let wins = conflict.kept.action == action
             return .conflict(
                 "Also \(other.action.title)'s"
-                    + (other.context == shortcut.context ? "" : " (\(other.context.title))")
                     + (wins ? ": this one wins" : ": that one wins"))
         }
         if let issue = shortcut.issues.first { return .issue(KeyboardSettings.describe(issue)) }
@@ -300,10 +300,9 @@ struct KeyboardRow: View {
     private func conflictNote(_ conflict: KeymapConflict, _ list: [KeymapShortcut]) -> some View {
         let keys = KeyEquivalents.display(conflict.kept.sequence)
         let other = conflict.other
-        let whereText = other.context == conflict.kept.context ? "here" : "in \(other.context.title)"
         let text: String =
             switch conflict.kind {
-            case .sameContext: "\(keys) is also \(other.action.title)'s \(whereText); this one wins"
+            case .sameContext: "\(keys) is also \(other.action.title)'s here; this one wins"
             case .prefix:
                 "\(keys) and \(KeyEquivalents.display(other.sequence)) (\(other.action.title)) start the same way; "
                     + "\(other.action.title)'s isn't bound"

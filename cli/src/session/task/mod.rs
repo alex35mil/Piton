@@ -208,6 +208,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             environment: crate::session::context::Environment {
                 runtime: spec.context_runtime.clone(),
                 clients: Vec::new(),
+                mcp: Vec::new(),
                 fnox: match &spec.proxy {
                     Some(proxy) => crate::session::context::Fnox::On {
                         secrets: proxy.secrets().into_iter().map(str::to_string).collect(),
@@ -642,7 +643,10 @@ impl SessionTask {
             SessionCmd::McpServers(servers) => {
                 let changes = self.view.set_mcp_servers(&servers);
                 self.broadcast(changes);
+                self.context.environment.mcp = super::mcp_servers::shown(&servers);
+                self.publish_context();
             }
+            SessionCmd::DialogClosed { title } => self.pi_dialog_closed(&title),
             SessionCmd::ContextLimits(limits) => {
                 self.context.limits = limits;
                 self.publish_context();

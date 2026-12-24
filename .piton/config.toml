@@ -1,5 +1,5 @@
 [sandbox]
-presets = ["swift", "rust"]
+presets = ["swift", "rust", "node"]
 
 [workers.clone]
 skipped_paths = ["apps/.build/index-build"]

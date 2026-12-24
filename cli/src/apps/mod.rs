@@ -528,6 +528,14 @@ fn handle(
             let daemon = daemon.clone();
             route(async move { daemon.set_gates(session, gates).await })
         }
+        ViewRequest::SessionMcpServer {
+            session,
+            server,
+            action,
+        } => {
+            crate::log!("view client {watcher}: session {session}: {action:?} MCP server {server}");
+            view_command(find(session), watcher, ViewCommand::McpServer { server, action })
+        }
         ViewRequest::SessionSetModel { session, model } => {
             crate::log!("view client {watcher}: session {session} uses {}", model.pattern());
             view_command(find(session), watcher, ViewCommand::SetModel(model))

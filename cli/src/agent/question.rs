@@ -88,7 +88,7 @@ pub struct Question {
     pub asker: Asker,
     /// The refusals the kernel recorded for the call's last run (`operation path`), as context.
     pub refusals: Vec<String>,
-    /// What the command opens, for `open`.
+    /// What the command opens, for `open`, or the presets that are off and open everything that was blocked.
     pub note: Option<String>,
     /// The session's environment variables set by files the agent could write: shown on the host side.
     pub writable_vars: Vec<WritableVars>,

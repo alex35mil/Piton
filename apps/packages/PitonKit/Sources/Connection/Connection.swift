@@ -483,6 +483,11 @@ public actor Connection {
         try await send(.sessionSetGates(session, gates))
     }
 
+    /// Does something to one of a live session's MCP servers. The reply says pi took it; the context says how it ended.
+    public func mcpServer(_ session: SessionKey, _ server: String, _ action: McpServerAction) async throws {
+        try await send(.sessionMcpServer(session, server: server, action))
+    }
+
     public func delete(_ session: SessionKey) async throws {
         try await send(.sessionDelete(session))
     }

@@ -430,7 +430,7 @@
           "choices": [
             {
               "name": "mise",
-              "description": "mise's cache and install bookkeeping, never its installed tools"
+              "description": "mise's cache, install bookkeeping, and task history, never its installed tools"
             },
             {
               "name": "rust",

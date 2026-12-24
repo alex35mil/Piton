@@ -65,6 +65,7 @@ public enum Request: Sendable, Hashable {
     case sessionChoose(SessionKey, ModelChoice)
     /// Which workflow gates wait for the user in a session, live or stopped.
     case sessionSetGates(SessionKey, Gates)
+    case sessionMcpServer(SessionKey, server: String, McpServerAction)
     /// Deletes a session for good: its record and pi's file.
     case sessionDelete(SessionKey)
     /// Deletes a project's pi session file that no record has.
@@ -144,7 +145,7 @@ public enum Request: Sendable, Hashable {
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
-            .sessionChoose, .sessionSetGates,
+            .sessionChoose, .sessionSetGates, .sessionMcpServer,
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
@@ -334,6 +335,11 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.set_gates")
             session(key)
             fields["gates"] = gates.json
+        case .sessionMcpServer(let key, let server, let action):
+            fields["type"] = .string("session.mcp_server")
+            session(key)
+            fields["server"] = .string(server)
+            fields["action"] = .string(action.rawValue)
         case .sessionDelete(let key):
             fields["type"] = .string("session.delete")
             session(key)

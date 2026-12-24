@@ -394,6 +394,26 @@ Verified on the host, macOS 27.0.1, with `piton sandbox-exec` (#241's spike):
   Piton's package, the GitHub MCP server, pi-claude-code's `claude`, dozens of bash calls) left no other refusal from a
   session's processes that the tagged default would surface; `claude`'s only one was `forbidden-exec-sugid`. Ordinary
   commands (`git`, `node`, `python3`, `cargo`, `npm`, `swift`, `xcrun`, `gh`, `mise env`) produced none.
+- Build tools' bookkeeping (#461; npm 11.19.0, cargo 1.99.0, mise 2026.12.12, 2026-12-24), each run with it refused:
+  - npm: `npm run` exits 0 with `~/.npm` closed (its logs and update timestamp ignore their errors); `npm pack` fails.
+    With only `_cacache`, `_logs`, and `_update-notifier-last-checked` writable, `npm install` succeeds, and an `npx`
+    that has to install its package fails (it installs in `_npx` and runs it from there again later).
+  - pnpm 10.33.4 and 12.30.1, in a sandbox with only its caches writable: `add` and `install --frozen-lockfile` succeed
+    with the user's store, and the user can install in the same project afterwards; `dlx` fails. pnpm first makes
+    `_tmp_…` in its home to test linking: refused, it tries every parent folder of the project and uses a
+    `.pnpm-store` there. A project installed from another store fails `pnpm add` (`ERR_PNPM_UNEXPECTED_STORE`) until
+    `pnpm install`. `add -g` puts commands in the home's `bin`, whose code is in the store's `links`.
+    Both save `pnpm-state.json` in `~/.local/state/pnpm` on macOS when `XDG_STATE_HOME` is unset (pnpm 10's
+    documentation says `~/.pnpm-state`; its code and a run say otherwise), and pnpm 10 in `$XDG_STATE_HOME/pnpm` when
+    it's set.
+  - corepack: with no `~/.cache/node/corepack` and no way to create it, any `pnpm` command fails.
+  - mise: `mise run` succeeds without its `task-history` (`failed to record run`, at debug level).
+  - cargo: with `.global-cache-journal` refused, builds succeed but record no crate use.
+  - SwiftPM: each build removes and remakes the `security` link in `$XDG_CONFIG_HOME/swiftpm` (else `~/.swiftpm`), and
+    succeeds when it can't. With all of `~/Library/org.swift.swiftpm` read-only, fetching a new package and building it
+    succeed; no fingerprint is saved.
+  - tsx: a connection in `$TMPDIR/tsx-<uid>/` is refused (`EPERM`). Tests and exit codes are unaffected; the connection
+    carries `tsx watch`'s dependencies and signal notices.
 - Repeats in a burst fold: 200 refused writes in one process, to one path or to 200, logged one event. Separate
   processes each get theirs, and the kernel folds repeats into `N duplicate reports for ...`. Refusals a second or
   more apart are each reported, to the same path or new ones (#342).
@@ -600,8 +620,13 @@ Read in pi 1.11.0's `dist/extensions/mcp/runtime.js` and `index.js`, 2026-12-24.
   reports `<server>: <state>…` per server, error lines indented. States: `starting`, `connecting`, `connected`,
   `disconnected`, `failed`, `disabled`, `closed`, and `needs sign-in`. Extensions get no other view of the state.
 - **`/mcp reconnect <server>`** closes the server's connection and opens a new one, waiting for an attempt that is still
-  running first. While it runs, a server without tools is a pending
-  namespace, so codemode scripts wait for it.
+  running first. While it runs, a server without tools is a pending namespace, so codemode scripts wait for it.
+- **`/mcp login <server>`** over RPC sends the page's address in a `notify`, opens the browser itself (`open`, which a
+  sandbox blocks), and asks for the redirected address with an `input` dialog. When its listener on 127.0.0.1 gets the
+  redirect, it aborts the dialog, which RPC mode resolves without a record. A failure is a notice, `Sign-in failed: …`.
+  It refuses a server with `auth`. `/login` exists only in the terminal interface.
+- **An extension command's `prompt`** is answered when its handler ends, so a handler that waits holds up the prompts
+  sent after it.
 
 `pi/tests/mcp-recovery.test.ts` runs pi's real extension, so it fails when `failed`, `connecting`, or the command
 change. Re-check the other states after a pi upgrade.

@@ -1411,6 +1411,11 @@ public final class Store {
         try await require().setGates(session, gates)
     }
 
+    /// Reconnects, signs in to, or turns off or on one of a session's MCP servers. Throws when pi didn't take it.
+    public func mcpServer(_ session: SessionKey, _ server: String, _ action: McpServerAction) async throws {
+        try await require().mcpServer(session, server, action)
+    }
+
     /// Lists a chat in History again; throws when it failed.
     public func restoreChat(_ chat: ChatID) async throws {
         try await require().restoreChat(chat)
