@@ -1342,6 +1342,15 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Your Apple developer team"),
     host(
+        "notifications.apns.fnox_folder",
+        at(Integrations, "Push Notifications"),
+        "fnox Folder",
+        Text,
+        Live,
+        null,
+    )
+    .described("Where fnox finds the key secrets: a folder with fnox files, such as a project"),
+    host(
         "notifications.apns.local.key_id",
         at(Integrations, "Push Notifications"),
         "Local Key ID",

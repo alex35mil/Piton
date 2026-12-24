@@ -37,10 +37,8 @@ pub enum KeyError {
     NotAKey(#[from] NotAKey),
 }
 
-/// Reads the keys' text. fnox runs as the daemon does for everything else, in the home folder: its global configuration
-/// applies, never a project's.
+/// Reads the keys' text.
 pub struct KeyReader {
-    pub home: PathBuf,
     /// fnox, or why there's none.
     pub fnox: Result<Runner, String>,
 }
@@ -52,12 +50,12 @@ impl KeyReader {
                 path: path.clone(),
                 source,
             }),
-            KeySource::Fnox { secret } => {
+            KeySource::Fnox { secret, folder } => {
                 let fnox = self.fnox.as_ref().map_err(|why| KeyError::NoFnox {
                     secret: secret.clone(),
                     why: why.clone(),
                 })?;
-                let text = tokio::time::timeout(FNOX_TIMEOUT, fnox.get(secret, &self.home))
+                let text = tokio::time::timeout(FNOX_TIMEOUT, fnox.get(secret, folder))
                     .await
                     .map_err(|_| KeyError::TimedOut { secret: secret.clone() })?;
                 Ok(text?)
@@ -174,10 +172,7 @@ mod tests {
     use super::*;
 
     fn reader(fnox: Result<Runner, String>) -> KeyReader {
-        KeyReader {
-            home: std::env::temp_dir(),
-            fnox,
-        }
+        KeyReader { fnox }
     }
 
     /// An `fnox` that prints its last argument's "value", or refuses it.
@@ -203,7 +198,10 @@ mod tests {
     #[tokio::test]
     async fn keys_come_from_fnox_or_a_file_and_failures_name_the_secret_only() {
         let dir = tempfile::tempdir().unwrap();
-        let fnox = |secret: &str| KeySource::Fnox { secret: secret.into() };
+        let fnox = |secret: &str| KeySource::Fnox {
+            secret: secret.into(),
+            folder: dir.path().into(),
+        };
         let with = reader(Ok(fake(dir.path())));
         assert_eq!(with.read(&fnox("KEY")).await.unwrap(), "one\ntwo");
         let missing = with.read(&fnox("OTHER")).await.unwrap_err().to_string();
@@ -224,7 +222,10 @@ mod tests {
         let key = Key {
             team_id: "T".into(),
             key_id: "K".into(),
-            source: KeySource::Fnox { secret: "KEY".into() },
+            source: KeySource::Fnox {
+                secret: "KEY".into(),
+                folder: dir.path().into(),
+            },
         };
         let service = Service::new(Environment::Production, Some(&key), None);
         assert!(service.client(&reader(Ok(fake(dir.path())))).await.is_none());

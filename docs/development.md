@@ -142,7 +142,8 @@ daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits 
   integrations found on your `PATH` (mise, fnox). Of `~/.config/piton`, each start takes only the `[sandbox] presets`,
   which your pi packages need (pi-claude-code runs `claude` in every session, whatever its model), and whether and how
   Tailscale is run. From the host file it also takes Piton Dev's own push key (`[development.apns]`), never the ones in
-  `[notifications.apns]`: a branch can notify Piton Dev and not your Piton. Make that key for
+  `[notifications.apns]`: a branch can notify Piton Dev and not your Piton. The key's secret is read through this
+  checkout's fnox files (`fnox.local.toml`, which Git ignores). Make that key for
   `com.alex35mil.piton.ios.dev` alone.
 - **The rest of its configuration is Piton's defaults,** so permission questions appear as they do for a new user. Two exceptions let
   seeded sessions run without asking: the scripted model's own tools (`faux_*`) and `sleep` in bash.

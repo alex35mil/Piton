@@ -74,9 +74,10 @@ pub struct Key {
 /// Where the key itself is: the text of Apple's `.p8` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeySource {
-    /// A secret fnox resolves (1Password, the keychain): never on disk.
+    /// A secret fnox resolves in `folder`, whose fnox files name it (1Password, the keychain): never on disk.
     Fnox {
         secret: String,
+        folder: PathBuf,
     },
     File {
         path: PathBuf,
@@ -86,7 +87,7 @@ pub enum KeySource {
 impl std::fmt::Display for KeySource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KeySource::Fnox { secret } => write!(f, "fnox's secret {secret}"),
+            KeySource::Fnox { secret, .. } => write!(f, "fnox's secret {secret}"),
             KeySource::File { path } => write!(f, "{}", path.display()),
         }
     }
@@ -310,7 +311,10 @@ mod tests {
         Key {
             team_id: "TEAM".into(),
             key_id: "KEY".into(),
-            source: KeySource::Fnox { secret: "APNS".into() },
+            source: KeySource::Fnox {
+                secret: "APNS".into(),
+                folder: "/p".into(),
+            },
         }
     }
 

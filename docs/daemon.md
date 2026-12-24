@@ -218,6 +218,7 @@ retry = "10s"             # while Tailscale isn't up, try again this often
 
 [notifications.apns]      # notifications on your iPhone and iPad (below)
 team_id = "ABCDE12345"
+fnox_folder = "~/Projects/app"          # whose fnox files name the keys' secrets; unset: only your global fnox config
 [notifications.apns.local]              # apps installed from a Mac
 key_id = "ABC1234567"
 key_secret = "PITON_LOCAL_APNS_KEY"      # the fnox secret with the key; without fnox, key_file = its .p8 file
@@ -598,11 +599,12 @@ developer account:
 - **Which key:** a new key works for apps installed from a Mac (`local`: Apple's sandbox environment) or for apps from
   TestFlight and the App Store (`production`), not both. Set the ones you use. An older key that works for both goes in
   both tables. When Apple lists no topic for the app, register its bundle ID with Push Notifications on first.
-- **Keep it in your secret store,** with fnox (above): `key_secret` names a secret of your global fnox configuration
-  whose value is the whole text of the `.p8` file. In 1Password, attach the file to an item and name it:
+- **Keep it in your secret store,** with fnox (above): `key_secret` names a fnox secret whose value is the whole
+  text of the `.p8` file. `fnox_folder` is the folder whose fnox files define it, such as a project's `fnox.local.toml`;
+  your global fnox configuration applies there too (the `op` provider here). In 1Password, attach the file to an item:
 
   ```toml
-  # ~/.config/fnox/config.toml, under [secrets]
+  # under [secrets]
   PITON_LOCAL_APNS_KEY = { provider = "op", value = "op://Agent/piton-local/AuthKey_ABC1234567.p8", env = false }
   ```
 
@@ -611,7 +613,7 @@ developer account:
 - **Without fnox,** `key_file` names the `.p8` file. Keep it in `~/.local/state/piton/apns/`, readable by you alone
   (`chmod 600`): every sandbox is closed to that folder.
 - **Piton Dev** takes a key of its own, `[development.apns]`, best limited to `com.alex35mil.piton.ios.dev` and
-  development.
+  development. Its secret is read in the checkout `mise run dev` runs in.
 - Changes apply at once. A key that can't be read, and an app with no key, are named in the daemon's log.
 - The text of a notification (titles, replies, what a dialog asks) passes through Apple's servers.
 

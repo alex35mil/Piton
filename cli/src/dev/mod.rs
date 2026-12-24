@@ -101,7 +101,7 @@ pub async fn up(mut instance: Instance, seed: &Seed) -> Result<Up, DevError> {
     let users = UsersSettings {
         presets: global.project?.sandbox?.presets,
         tailscale: host.integrations.tailscale.integration(),
-        notifications: host.development.apns.notifications(),
+        notifications: host.development.apns.notifications(&checkout().join("..")),
     };
     stop_daemon(&instance).await?;
     instance.recreate()?;

@@ -80,13 +80,8 @@ impl ChannelsInUse {
 }
 
 /// How the push keys are read: fnox as the daemon runs it, with the login shell's environment.
-pub(super) fn key_reader(
-    integrations: &crate::integrations::Integrations,
-    env: &crate::launch::Env,
-    home: &std::path::Path,
-) -> KeyReader {
+pub(super) fn key_reader(integrations: &crate::integrations::Integrations, env: &crate::launch::Env) -> KeyReader {
     KeyReader {
-        home: home.to_path_buf(),
         fnox: match integrations.fnox.optional() {
             Ok(Some(program)) => Ok(crate::launch::fnox::Runner {
                 program: program.clone(),
@@ -236,7 +231,7 @@ impl Daemon {
         let config = self.config();
         let mut in_use = lock(&self.channels);
         if in_use.config != config.channels {
-            let reader = key_reader(&self.integrations, &self.base_env, &config.paths.home);
+            let reader = key_reader(&self.integrations, &self.base_env);
             *in_use = ChannelsInUse::new(config.channels.clone(), reader);
         }
         in_use.channels.clone()
