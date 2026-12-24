@@ -1,4 +1,4 @@
-//! The session's agent, or its workflow, says why it stops for the user (`needs_user`), or that it goes on after all.
+//! The session's agent, or its workflow, says why it stops for the user (`user_request`), or that it goes on after all.
 //! Nothing is asked and nothing waits: the user hears it when the run settles (`session/user_request.rs`).
 
 use serde::{Deserialize, Serialize};

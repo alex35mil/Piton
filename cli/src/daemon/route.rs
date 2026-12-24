@@ -225,8 +225,14 @@ enum AfterEnd {
 pub enum Caller {
     Apps,
     Cli,
-    Chat { chat: crate::chat::ChatId },
-    Agent { starter: session::Starter },
+    /// `started_by`: who had the chat run, for a session it creates.
+    Chat {
+        chat: crate::chat::ChatId,
+        started_by: session::StartedBy,
+    },
+    Agent {
+        starter: session::Starter,
+    },
 }
 
 impl Caller {
@@ -234,14 +240,15 @@ impl Caller {
     fn owner(self) -> session::Owner {
         match self {
             Caller::Apps | Caller::Cli | Caller::Agent { .. } => session::Owner::Standalone,
-            Caller::Chat { chat } => session::Owner::Chat { chat },
+            Caller::Chat { chat, .. } => session::Owner::Chat { chat },
         }
     }
 
     /// Who started a session this caller creates.
     fn started_by(self) -> session::StartedBy {
         match self {
-            Caller::Apps | Caller::Cli | Caller::Chat { .. } => session::StartedBy::User,
+            Caller::Apps | Caller::Cli => session::StartedBy::User,
+            Caller::Chat { started_by, .. } => started_by,
             Caller::Agent { starter } => starter.into(),
         }
     }
@@ -724,12 +731,19 @@ impl Daemon {
     ) -> Result<crate::chat::ChatId> {
         match prompt {
             FirstPrompt::Given(draft) => {
-                self.start_in_parent_chat(project, item, draft.text.clone(), None, None)
+                self.start_in_parent_chat(project, item, draft.text.clone(), None, None, session::StartedBy::User)
                     .await
             }
             FirstPrompt::Saved(draft) => {
                 let chat = self
-                    .start_in_parent_chat(project, item, draft.text.clone(), Some(draft.key.clone()), None)
+                    .start_in_parent_chat(
+                        project,
+                        item,
+                        draft.text.clone(),
+                        Some(draft.key.clone()),
+                        None,
+                        session::StartedBy::User,
+                    )
                     .await?;
                 match self.drafts.get(&draft.key).map(|kept| kept.target) {
                     Some(DraftTarget::NewSession { .. }) => self.drop_draft(&draft.key)?,
@@ -1904,10 +1918,7 @@ impl Daemon {
                 text,
                 images,
                 mode: session::SendMode::Prompt,
-                from: match record.started_by {
-                    session::StartedBy::User => session::SentBy::User,
-                    session::StartedBy::Chat { .. } | session::StartedBy::Session { .. } => session::SentBy::Agent,
-                },
+                from: record.started_by.into(),
             },
         )
         .await

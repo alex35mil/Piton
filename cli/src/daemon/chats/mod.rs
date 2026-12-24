@@ -453,11 +453,13 @@ impl Daemon {
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
-        self.chat_send_first(id, message_id, text, mode, draft, None).await
+        self.chat_send_first(id, message_id, text, mode, draft, None, session::StartedBy::User)
+            .await
     }
 
     /// [`Daemon::chat_send`], with the models a session this message creates launches with (an agent's start of a
-    /// parent; `None` is the project's defaults). A chat that has a session keeps its own.
+    /// parent; `None` is the project's defaults), and who sends it (`by`). A chat that has a session keeps its own.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn chat_send_first(
         self: &Arc<Self>,
         id: ChatId,
@@ -466,6 +468,7 @@ impl Daemon {
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
+        by: session::StartedBy,
     ) -> Result<Value> {
         let chat = self.in_use(self.chat(id)?)?;
         let record = chat.session.and_then(|key| self.records.get(key));
@@ -474,7 +477,14 @@ impl Daemon {
             Some(record) if record.workspace().is_some() => {
                 match record.placement.lifecycle() {
                     Some(Lifecycle::Stopped { .. }) => {
-                        self.resume_session(record.key, Caller::Chat { chat: id }).await?
+                        self.resume_session(
+                            record.key,
+                            Caller::Chat {
+                                chat: id,
+                                started_by: by,
+                            },
+                        )
+                        .await?
                     }
                     Some(Lifecycle::Live { .. } | Lifecycle::Creating { .. } | Lifecycle::Failed { .. }) | None => {}
                 }
@@ -482,7 +492,7 @@ impl Daemon {
             }
             // None yet, or its worker was deleted: a new one.
             Some(_) | None => {
-                return self.start_chat_session(&chat, text, draft, first).await;
+                return self.start_chat_session(&chat, text, draft, first, by).await;
             }
         };
         let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
@@ -504,7 +514,7 @@ impl Daemon {
                 text,
                 images,
                 mode,
-                from: session::SentBy::User,
+                from: by.into(),
             },
             reply,
         };
@@ -551,6 +561,7 @@ impl Daemon {
         text: String,
         draft: Option<session::DraftKey>,
         choice: Option<crate::pi::models::ModelChoice>,
+        started_by: session::StartedBy,
     ) -> Result<Value> {
         let (project, checkout, runtime, item) = self.chat_placement(&chat.scope).await?;
         let choice = choice.unwrap_or_else(|| self.chat_models(chat));
@@ -563,7 +574,10 @@ impl Daemon {
             // A chat's session follows its chat's gates, read live (`facts`): its own are never used.
             gates: None,
         };
-        let caller = Caller::Chat { chat: chat.id };
+        let caller = Caller::Chat {
+            chat: chat.id,
+            started_by,
+        };
         let new_session_draft = draft.and_then(|key| self.drafts.get(&key)).filter(|d| match d.target {
             session::DraftTarget::NewSession { .. } => true,
             session::DraftTarget::Session { .. } => false,
@@ -666,7 +680,14 @@ impl Daemon {
             // resumes, so it's resumed here to clear it.
             None => match chat.session.and_then(|key| self.records.get(key)) {
                 Some(record) if record.workspace().is_some() && matches!(decision, Decision::Rotate(_)) => {
-                    self.resume_session(record.key, Caller::Chat { chat: id }).await?;
+                    self.resume_session(
+                        record.key,
+                        Caller::Chat {
+                            chat: id,
+                            started_by: session::StartedBy::User,
+                        },
+                    )
+                    .await?;
                     self.await_live(record.key).await.map_err(|e| RouteError::WrongState {
                         state: "chat",
                         message: e.to_string(),

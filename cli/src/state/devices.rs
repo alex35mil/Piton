@@ -1,10 +1,11 @@
 //! The user's devices that take notifications (`devices`): each by the id its app made for itself, with where to reach
-//! it.
+//! it; and the notifications they show that the user hasn't dealt with (`open_notifications`), kept so a restart
+//! neither forgets to take one back nor has a device drop one nobody saw.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::{StateError, db::State, sqlite};
-use crate::notifications::apns::Address;
+use crate::{notifications::apns::Address, session::SessionKey};
 
 /// A device that takes notifications.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,42 @@ impl State {
             .collect()
     }
 
+    /// A device shows `session`'s notification made at `at`.
+    pub fn put_open_notification(&self, session: SessionKey, at: u64) -> Result<(), StateError> {
+        self.conn()
+            .execute(
+                "INSERT INTO open_notifications (session, at) VALUES (?1, ?2) \
+                 ON CONFLICT (session) DO UPDATE SET at = max(at, ?2)",
+                params![session as i64, at as i64],
+            )
+            .map(|_| ())
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// The user dealt with `session`: when its notification was made, if a device shows one.
+    pub fn take_open_notification(&self, session: SessionKey) -> Result<Option<u64>, StateError> {
+        self.conn()
+            .query_row(
+                "DELETE FROM open_notifications WHERE session = ?1 RETURNING at",
+                params![session as i64],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map(|at| at.map(|at| at as u64))
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
+    /// The sessions whose notification the user hasn't dealt with.
+    pub fn open_notifications(&self) -> Result<Vec<SessionKey>, StateError> {
+        self.conn()
+            .prepare("SELECT session FROM open_notifications ORDER BY session")
+            .and_then(|mut s| {
+                s.query_map([], |row| row.get::<_, i64>(0).map(|key| key as SessionKey))
+                    .and_then(Iterator::collect)
+            })
+            .map_err(|source| sqlite(self.path(), source))
+    }
+
     fn device_encoding(&self, id: &str, e: serde_json::Error) -> StateError {
         StateError::Encoding {
             path: self.path().to_path_buf(),
@@ -73,6 +110,22 @@ impl State {
 mod tests {
     use super::*;
     use crate::notifications::apns::Environment;
+
+    #[test]
+    fn open_notifications_outlive_the_daemon_until_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("piton.db");
+        let state = State::open(&path).unwrap();
+        state.put_open_notification(7, 100).unwrap();
+        state.put_open_notification(7, 90).unwrap();
+        state.put_open_notification(8, 50).unwrap();
+        drop(state);
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.open_notifications().unwrap(), [7, 8]);
+        assert_eq!(state.take_open_notification(7).unwrap(), Some(100), "the newest");
+        assert_eq!(state.take_open_notification(7).unwrap(), None);
+        assert_eq!(state.open_notifications().unwrap(), [8]);
+    }
 
     #[test]
     fn devices_are_put_replaced_and_removed() {

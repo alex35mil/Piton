@@ -2180,8 +2180,9 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
 - **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
   project and the item's reference.
 - **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
-  something. The first prompt says who sent it (`session::SentBy`), and a message from the user makes the run theirs.
-- **Why it needs the user** (`needs_user` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
+  something. An Epic's or a parent Task's chat it started counts too. The first prompt says who sent it
+  (`session::SentBy`), and a message from the user makes the run theirs.
+- **Why it needs the user** (`user_request` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
   {reason, headline, context?}` (`decision`, `approval`, `blocked`, `review`), and the workflow where the work waits: a
   Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
   told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
@@ -2194,7 +2195,8 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   connection ends), or that a `piton attach` client sent something in the last 2 minutes. Being in another session
   doesn't count.
 - **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
-  silent push that takes the notification back. Best effort: iOS may delay or drop silent pushes, so
+  silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
+  a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
 - **Apple's push service** (`apns.rs`), straight from this Mac with no relay: HTTP/2, with a token this host signs with the
   user's key (`[notifications.apns]`) and renews every 50 minutes. A session's newest notification replaces its last. The
@@ -2933,7 +2935,8 @@ entity's pull requests, a part's order and title, last-known state and checks), 
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
-the user's devices that take notifications, each by its app's own id, with its push address). Rows
+the user's devices that take notifications, each by its app's own id, with its push address) with `open_notifications` (the
+sessions whose notification the user hasn't dealt with). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a

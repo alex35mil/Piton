@@ -21,7 +21,7 @@ const BODY_MAX: usize = 1_000;
 
 /// What happened in a session that the user may hear about.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
+pub enum Trigger {
     /// A dialog shows, waiting for the user.
     Asked(Dialog),
     /// A run settled with nothing queued to start the next.
@@ -112,11 +112,11 @@ pub struct Message {
     pub action: Action,
 }
 
-impl Event {
+impl Trigger {
     /// What the user is told, or `None` when it isn't worth it.
     pub fn message(&self) -> Option<Message> {
         match self {
-            Event::Asked(dialog) => Some(Message {
+            Trigger::Asked(dialog) => Some(Message {
                 body: cut(&dialog.text),
                 action: match dialog.kind {
                     DialogKind::Confirm => Action::Confirm {
@@ -128,8 +128,8 @@ impl Event {
                     DialogKind::InApp => Action::Open,
                 },
             }),
-            Event::Settled(end) => end.message(),
-            Event::Exited => Some(Message {
+            Trigger::Settled(end) => end.message(),
+            Trigger::Exited => Some(Message {
                 body: "pi exited".into(),
                 action: Action::Open,
             }),
@@ -289,8 +289,8 @@ mod tests {
     use super::*;
     use crate::session::user_request::UserRequestReason;
 
-    fn end(outcome: Outcome, reply: &str, by_user: bool) -> Event {
-        Event::Settled(RunEnd {
+    fn end(outcome: Outcome, reply: &str, by_user: bool) -> Trigger {
+        Trigger::Settled(RunEnd {
             outcome,
             reply: reply.into(),
             error: Some("overloaded\nrequest 12".into()),
@@ -299,7 +299,7 @@ mod tests {
         })
     }
 
-    fn body(event: &Event) -> Option<String> {
+    fn body(event: &Trigger) -> Option<String> {
         event.message().map(|m| m.body)
     }
 
@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn a_request_is_told_with_its_context_whoever_started_the_run() {
         let ended = |outcome, context: Option<&str>| {
-            Event::Settled(RunEnd {
+            Trigger::Settled(RunEnd {
                 outcome,
                 reply: "The plan has **three** parts.".into(),
                 error: None,
@@ -369,13 +369,13 @@ mod tests {
             (failed.body.as_str(), failed.action),
             ("Failed: overloaded", Action::Reply)
         );
-        let exited = Event::Exited.message().unwrap();
+        let exited = Trigger::Exited.message().unwrap();
         assert_eq!((exited.body.as_str(), exited.action), ("pi exited", Action::Open));
     }
 
     #[test]
     fn dialogs_say_what_they_ask_and_how_they_are_answered() {
-        let asked = |record: Value| Event::Asked(Dialog::of_record(&record).unwrap()).message().unwrap();
+        let asked = |record: Value| Trigger::Asked(Dialog::of_record(&record).unwrap()).message().unwrap();
         let confirm = asked(json!({"id": "d1", "method": "confirm", "title": "Delete it?", "message": "3 files"}));
         assert_eq!(confirm.body, "Delete it?\n3 files");
         assert_eq!(confirm.action, Action::Confirm { dialog: "d1".into() });

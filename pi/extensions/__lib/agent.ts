@@ -273,7 +273,7 @@ type UserRequestLine = { type: "noted" } | { type: "ended" }
 function userRequest(session: SessionChannel, op: { kind: string }, signal?: AbortSignal): Promise<void> {
     return send<UserRequestLine, void>(
         session,
-        { type: "needs_user", op },
+        { type: "user_request", op },
         (line) => {
             switch (line.type) {
                 case "noted":

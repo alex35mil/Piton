@@ -216,7 +216,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
-        Authorized::NeedsUser { session, op } => {
+        Authorized::UserRequest { session, op } => {
             send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
         }
         Authorized::MessageSend { session, request } => {

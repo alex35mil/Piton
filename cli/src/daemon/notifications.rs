@@ -11,9 +11,9 @@ use super::Daemon;
 use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
-        Event, Notification,
+        Notification, Trigger,
         apns::{Address, Answer, Push},
-        channel::{Channels, ChannelsConfig},
+        channel::{Channels, ChannelsConfig, Sending},
         presence::Presence,
     },
     session::{self, ClientId, Owner, SessionKey, lock},
@@ -29,7 +29,7 @@ const DOWN_PAUSE: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attention {
     /// Something the user may want to hear about.
-    Happened(Event),
+    Happened(Trigger),
     /// An attached client sent the session something: its user is there.
     AttachedClientSent,
 }
@@ -42,22 +42,24 @@ pub enum DeviceError {
     State(#[from] StateError),
 }
 
-/// Who is where, and which sessions have a notification the user hasn't dealt with.
+/// Who is where, and each session's newest notification. The ones a device shows are the state database's
+/// (`state/devices.rs`), so a restart keeps them.
 #[derive(Default)]
 pub(super) struct Notifier {
     presence: Presence,
-    /// When each session's newest notification was made (Unix ms), until the user dealt with it.
-    open: BTreeMap<SessionKey, u64>,
+    /// When each session's newest notification was made (Unix ms), until the user dealt with it: one on its way that
+    /// isn't this any more is dropped, or taken back.
+    newest: BTreeMap<SessionKey, u64>,
 }
 
 impl Notifier {
     /// A notification for `session` at `now`: its time, later than any the session had.
-    fn opened(&mut self, session: SessionKey, now: u64) -> u64 {
-        let at = match self.open.get(&session) {
+    fn made(&mut self, session: SessionKey, now: u64) -> u64 {
+        let at = match self.newest.get(&session) {
             Some(last) => now.max(last + 1),
             None => now,
         };
-        self.open.insert(session, at);
+        self.newest.insert(session, at);
         at
     }
 }
@@ -104,12 +106,12 @@ impl Daemon {
             tokio::time::sleep(window).await;
             // Resumed meanwhile: nothing to tell.
             if !daemon.shutting_down() && daemon.session(key).is_none() {
-                daemon.notify(key, &Event::Exited);
+                daemon.notify(key, &Trigger::Exited);
             }
         });
     }
 
-    fn notify(self: &Arc<Self>, key: SessionKey, event: &Event) {
+    fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
         let Some(message) = event.message() else { return };
         if lock(&self.notifier).presence.at(key, Instant::now()) {
             crate::debug!("session {key}: no notification: the user is there");
@@ -144,8 +146,7 @@ impl Daemon {
             .into_iter()
             .flatten()
             .collect();
-        let at = lock(&self.notifier).opened(key, session::now_ms());
-        crate::log!("session {key}: notifying {} device(s)", devices.len());
+        let at = lock(&self.notifier).made(key, session::now_ms());
         let push = Push::Show(Box::new(Notification {
             host: self.host_id.clone(),
             session: key,
@@ -159,11 +160,14 @@ impl Daemon {
     }
 
     /// The user is at session `key`, or sent or answered it something, on `device` when that's known: its notification
-    /// goes from the other devices.
+    /// goes from the other devices, when one was sent.
     pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
-        let Some(at) = lock(&self.notifier).open.remove(&key) else {
-            return;
-        };
+        lock(&self.notifier).newest.remove(&key);
+        let open = lock(&self.state).take_open_notification(key).unwrap_or_else(|e| {
+            crate::log!("notifications: can't read session {key}'s: {e}");
+            None
+        });
+        let Some(at) = open else { return };
         let mut devices = self.notified_devices();
         // Its app removes its own.
         devices.retain(|d| Some(d.id.as_str()) != device);
@@ -188,8 +192,9 @@ impl Daemon {
         if !address.valid() || id.is_empty() || id.len() > 100 {
             return Err(DeviceError::Address);
         }
-        lock(&self.state).put_device(&NotifiedDevice { id, address }, session::now_ms())?;
-        Ok(lock(&self.notifier).open.keys().copied().collect())
+        let state = lock(&self.state);
+        state.put_device(&NotifiedDevice { id, address }, session::now_ms())?;
+        Ok(state.open_notifications()?)
     }
 
     /// A device takes no more notifications.
@@ -237,39 +242,75 @@ impl Daemon {
         });
     }
 
+    /// Apple took `device`'s notification for `session` made at `at`. Dealt with while it was on its way: it's taken back.
+    fn shown(&self, session: SessionKey, at: u64) -> Option<Push> {
+        // The notifier is held over the write, so dealing with the session comes before or after both.
+        let notifier = lock(&self.notifier);
+        if !notifier.newest.contains_key(&session) {
+            return Some(Push::Handled {
+                host: self.host_id.clone(),
+                session,
+                at,
+            });
+        }
+        if let Err(e) = lock(&self.state).put_open_notification(session, at) {
+            crate::log!("notifications: can't keep session {session}'s: {e}");
+        }
+        crate::log!("session {session}: a device was notified");
+        None
+    }
+
     async fn deliver(&self, channels: &Channels, device: &NotifiedDevice, push: &Push) {
+        if !self.send(channels, device, push).await {
+            return;
+        }
+        let back = match push {
+            Push::Show(n) => self.shown(n.session, n.at),
+            Push::Handled { .. } => None,
+        };
+        if let Some(back) = back {
+            self.send(channels, device, &back).await;
+        }
+    }
+
+    /// Sends `push`, trying again as its answers say. Whether Apple took it.
+    async fn send(&self, channels: &Channels, device: &NotifiedDevice, push: &Push) -> bool {
         let mut busy = BUSY_PAUSES.into_iter();
         let mut down = Some(DOWN_PAUSE);
         loop {
-            let (reason, pause) = match channels.send(&device.address, push).await {
-                Answer::Sent => return,
+            let answer = match channels.send(&device.address, push).await {
+                Sending::Answered(answer) => answer,
+                Sending::Off => return false,
+            };
+            let (reason, pause) = match answer {
+                Answer::Sent => return true,
                 Answer::Gone { reason } => {
                     crate::log!("notifications: forgetting a device: {reason}");
                     if let Err(e) = self.unregister_device(&device.id) {
                         crate::log!("notifications: can't forget it: {e}");
                     }
-                    return;
+                    return false;
                 }
                 Answer::Refused { reason } => {
                     crate::log!("notifications: not sent: {reason}");
-                    return;
+                    return false;
                 }
                 Answer::Busy { reason } => (reason, busy.next()),
                 Answer::Down { reason } => (reason, down.take()),
             };
             let Some(pause) = pause else {
                 crate::log!("notifications: gave up: {reason}");
-                return;
+                return false;
             };
             crate::log!("notifications: trying again in {}s: {reason}", pause.as_secs());
             tokio::time::sleep(pause).await;
             let wanted = match push {
                 // Replaced by a newer one, or dealt with.
-                Push::Show(n) => lock(&self.notifier).open.get(&n.session) == Some(&n.at),
+                Push::Show(n) => lock(&self.notifier).newest.get(&n.session) == Some(&n.at),
                 Push::Handled { .. } => true,
             };
             if !wanted {
-                return;
+                return false;
             }
         }
     }
@@ -282,9 +323,9 @@ mod tests {
     #[test]
     fn each_notification_of_a_session_is_later_than_the_last() {
         let mut notifier = Notifier::default();
-        assert_eq!(notifier.opened(1, 100), 100);
-        assert_eq!(notifier.opened(1, 100), 101, "in the same millisecond");
-        assert_eq!(notifier.opened(1, 90), 102, "the clock went back");
-        assert_eq!(notifier.opened(2, 90), 90);
+        assert_eq!(notifier.made(1, 100), 100);
+        assert_eq!(notifier.made(1, 100), 101, "in the same millisecond");
+        assert_eq!(notifier.made(1, 90), 102, "the clock went back");
+        assert_eq!(notifier.made(2, 90), 90);
     }
 }

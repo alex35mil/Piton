@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     daemon::Attention,
-    notifications::{Dialog, Event, RunEnd},
+    notifications::{Dialog, RunEnd, Trigger},
     session::user_request::UserRequest,
 };
 
@@ -59,13 +59,13 @@ impl SessionTask {
             by_user: std::mem::take(&mut self.runs.by_user),
             request: self.runs.request.take(),
         };
-        self.tell(Attention::Happened(Event::Settled(end)));
+        self.tell(Attention::Happened(Trigger::Settled(end)));
     }
 
     /// `record` shows a dialog, when it's one.
     pub(super) fn tell_asked(&self, record: &Value) {
         if let Some(dialog) = Dialog::of_record(record) {
-            self.tell(Attention::Happened(Event::Asked(dialog)));
+            self.tell(Attention::Happened(Trigger::Asked(dialog)));
         }
     }
 

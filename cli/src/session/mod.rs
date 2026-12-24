@@ -124,8 +124,18 @@ pub enum WatchFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentBy {
     User,
-    /// An agent's first prompt for a session it started.
+    /// An agent's first prompt for a session or a parent's chat it started.
     Agent,
+}
+
+impl From<StartedBy> for SentBy {
+    /// Whose first prompt a session has.
+    fn from(started_by: StartedBy) -> Self {
+        match started_by {
+            StartedBy::User => SentBy::User,
+            StartedBy::Chat { .. } | StartedBy::Session { .. } => SentBy::Agent,
+        }
+    }
 }
 
 /// A command from a native client, turned into pi RPC by the session task.

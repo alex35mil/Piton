@@ -544,6 +544,7 @@ impl Daemon {
                         planned.choice,
                         models,
                         planned.gates,
+                        planned.starter.into(),
                     )
                     .await?;
                 // A chat that started it is its parent when it's a manager and its item has no parent of its own
@@ -628,6 +629,7 @@ impl Daemon {
     /// An Epic's or a parent Task's item: its chat starts with the first prompt. A chat with no session yet takes the
     /// chosen gates as its own, `choice` for its first session, and `models` from then on; one already in use keeps its
     /// own.
+    #[allow(clippy::too_many_arguments)]
     async fn start_parent(
         self: &Arc<Self>,
         project: &Path,
@@ -636,6 +638,7 @@ impl Daemon {
         choice: ModelChoice,
         models: ChatModels,
         gates: session::gates::Gates,
+        by: session::StartedBy,
     ) -> Result<ChatId, StartRefusal> {
         let scope = ChatScope::Parent {
             source: project.to_path_buf(),
@@ -653,7 +656,7 @@ impl Daemon {
             }
         };
         let first = unused.then_some(choice);
-        let chat = self.start_in_parent_chat(project, item, text, None, first).await?;
+        let chat = self.start_in_parent_chat(project, item, text, None, first, by).await?;
         if unused && let Err(e) = lock(&self.state).set_chat_gates(chat, gates) {
             crate::log!("chat {chat}: can't keep the gates it was started with: {e}");
         }
