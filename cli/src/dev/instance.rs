@@ -15,6 +15,8 @@ const MARKER: &str = ".piton-dev";
 /// The port Piton Dev on a phone or an iPad reaches the daemon on: PitonKit's `Instance` has the same. The installed
 /// daemon's default is 7357.
 pub(super) const PORT: u16 = 7358;
+/// The relay its notifications go to: the one `mise run relay:dev` runs on this Mac (`PORTS` in relay/src/node.ts).
+const RELAY: &str = "http://127.0.0.1:7359";
 /// The longest Unix socket path macOS takes, in bytes.
 const SOCKET_MAX: usize = 103;
 
@@ -176,6 +178,7 @@ impl Instance {
             "development": { "socket": text(&self.socket()) },
             "pi": { "package": text(package), "args": ["-e", text(model)] },
             "integrations": { "tailscale": tailscale },
+            "notifications": { "relay": RELAY },
         });
         // pi writes its session files outside its agent directory here. Permissions are Piton's defaults, but for the
         // scripted model's own tools and `sleep`, so a seed's live session reaches the state it was written for.

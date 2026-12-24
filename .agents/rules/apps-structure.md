@@ -13,10 +13,13 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Connection/`: the daemon connection and its transports, JSON, request generations, and which Piton the
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
-    `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Chats`). They mirror the daemon's
+    `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Chats`, `Notifications`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`: each
     feature's models.
+  - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
+    (`NotificationReply`). Permission, Apple's token, and the system's notification center are the iOS target's
+    (`apps/ios/Sources/Notifications.swift`).
   - `Code/`: what code views draw (`CodeRow`) and the cache of highlighted code (`CodeHighlights`), shared by every
     surface that shows code; its view is PitonUI's `PitonCode` component.
   - `Markdown/`: Markdown as blocks (`MarkdownDocument`), parsed by segment so a growing message parses only what

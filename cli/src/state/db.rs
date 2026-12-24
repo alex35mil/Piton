@@ -119,6 +119,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 19: the model and thinking level a session runs with, as its pi last reported them (JSON
     // `pi::models::SessionModel`; NULL until it reported one): every launch passes it.
     "ALTER TABLE sessions ADD COLUMN model TEXT;",
+    // 20: the user's devices that take notifications (`state/devices.rs`): each by its app's own id, with where to reach
+    // it (JSON `notifications::relay::Address`); and the sessions whose notification the user hasn't dealt with, with when
+    // the newest was made (Unix ms).
+    "CREATE TABLE devices (id TEXT PRIMARY KEY, address TEXT NOT NULL, registered_at INTEGER NOT NULL); \
+     CREATE TABLE open_notifications (session INTEGER PRIMARY KEY, at INTEGER NOT NULL);",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

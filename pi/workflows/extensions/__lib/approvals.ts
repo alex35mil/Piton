@@ -4,6 +4,7 @@ import * as path from "node:path"
 import { type Gates, sessionGates } from "../../../extensions/__lib/agent.js"
 import type { Approval, Gate } from "./domain.js"
 import { readEntity, saveEntity } from "./entity.js"
+import { goOn } from "./user-wait.js"
 
 // Who passed each of an entity's gates: the user, or the session's gates (not waiting, chosen by whoever started the
 // session). Kept on the entity's record so a resume, a review, or the user can tell that a merge happened unasked. The
@@ -25,10 +26,11 @@ export function approver(gate: Gate, gates: Gates): Approval["by"] {
 
 /**
  * Records that the entity in `directory` passed `gate` now, and by whom, from the session's gates as they are now.
- * Returns who, for the reply to name.
+ * Returns who, for the reply to name. The work no longer waits for the user there.
  */
 export async function recordApproval(directory: string, gate: Gate, at: Date = new Date()): Promise<Approval["by"]> {
     const by = approver(gate, await sessionGates())
+    await goOn()
     const entity = await readEntity(directory)
     const approvals = withApproval(entity.status.approvals, { gate, by, at: at.toISOString() })
     if (approvals.length !== (entity.status.approvals?.length ?? 0))

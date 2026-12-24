@@ -26,6 +26,7 @@ export const GROUPS = {
     "apps:test:unit": "none",
     "apps:test:e2e": "sockets",
     "nvim:test": "none",
+    "relay:test": "none",
 };
 
 /// What each need is, how to check it here, and where a group with that need runs when this place doesn't meet it.

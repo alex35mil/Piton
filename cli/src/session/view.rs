@@ -472,6 +472,20 @@ struct SeenUser {
     message_id: Option<String>,
 }
 
+/// The agent's last message of a run, as far as its end is told: its text, and the error it ended with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Closing {
+    pub reply: String,
+    pub error: Option<String>,
+}
+
+/// A run that settled: how, and with what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedRun {
+    pub outcome: Outcome,
+    pub closing: Closing,
+}
+
 /// A run line this view added: put back after a rebuild where its run ended.
 struct RunLine {
     /// Unix milliseconds when the run settled, comparable with messages' timestamps.
@@ -612,6 +626,9 @@ pub struct View {
     seen_users: Vec<SeenUser>,
     /// Native clients' sends on their way into the view.
     arrivals: Arrivals,
+    /// The agent's last message in the run so far, and the run that just settled, until the session takes it.
+    closing: Closing,
+    ended: Option<EndedRun>,
     run_lines: Vec<RunLine>,
     /// Lines of runs that settled while a rebuild held the records.
     held_lines: Vec<RunLine>,
@@ -710,11 +727,18 @@ impl View {
             run: Run::Idle,
             seen_users: Vec::new(),
             arrivals: Arrivals::default(),
+            closing: Closing::default(),
+            ended: None,
             run_lines: Vec::new(),
             held_lines: Vec::new(),
             compactions: Compactions::default(),
             clock: wall_clock,
         }
+    }
+
+    /// The run that settled since this was last asked.
+    pub fn take_ended(&mut self) -> Option<EndedRun> {
+        self.ended.take()
     }
 
     /// The pairs the next runs' verbs are picked from.
@@ -1460,6 +1484,10 @@ impl View {
                 if message.get("role").and_then(Value::as_str) == Some("assistant") {
                     self.run
                         .message_stopped(Stop::of(message.get("stopReason").and_then(Value::as_str)));
+                    self.closing = Closing {
+                        reply: text_of(message.get("content").unwrap_or(&Value::Null)),
+                        error: str_field(message, "errorMessage"),
+                    };
                 }
             }
             // A message the queue handed pi starts: it's delivered, and says how it was queued.
@@ -1482,7 +1510,12 @@ impl View {
             "agent_settled" => {
                 self.arrivals.settled();
                 let aborted = record.get("aborted").and_then(Value::as_bool) == Some(true);
+                let closing = std::mem::take(&mut self.closing);
                 let settled = self.run.settle(aborted, std::time::Instant::now())?;
+                self.ended = Some(EndedRun {
+                    outcome: settled.outcome,
+                    closing,
+                });
                 return Some(RunLine {
                     ended_at: i64::try_from(super::now_ms()).unwrap_or(i64::MAX),
                     outcome: settled.outcome,

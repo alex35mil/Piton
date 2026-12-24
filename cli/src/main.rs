@@ -11,6 +11,7 @@ mod launch;
 mod logging;
 mod mcp;
 mod messages;
+mod notifications;
 mod pi;
 mod project;
 mod relations;

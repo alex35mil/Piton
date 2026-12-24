@@ -1,0 +1,169 @@
+// Apple's push service (APNs): one POST per notification, over HTTP/2, authorized by a token signed with the app's key.
+// The rules are Apple's ("Sending notification requests to APNs", "Establishing a token-based connection to APNs",
+// "Handling notification responses from APNs"). Only web standards here: it runs in a Cloudflare Worker and in Node.
+
+import type { Answer, Environment, Push } from "./request.ts"
+
+/** How long a provider token is used, in seconds: Apple refuses one older than an hour, or a new one within 20 minutes. */
+const TOKEN_LIFE = 50 * 60
+/** How long an undelivered notification is worth keeping for a device that's off, in seconds. */
+const EXPIRY = 60 * 60
+/** Apple's limit on a payload, in bytes. */
+export const PAYLOAD_MAX = 4096
+
+export const APPLE: Record<Environment, string> = {
+    development: "https://api.sandbox.push.apple.com",
+    production: "https://api.push.apple.com",
+}
+
+/** One POST over HTTP/2: `fetch` in a Worker, `node:http2` in Node, whose `fetch` speaks only HTTP/1.1. */
+export type Post = (
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+) => Promise<{ status: number; body: string }>
+
+const base64url = (bytes: Uint8Array): string =>
+    btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "")
+const encoder = new TextEncoder()
+const part = (value: unknown): string => base64url(encoder.encode(JSON.stringify(value)))
+
+/** Signs requests with one key, the text of Apple's `.p8` file. */
+export class Signer {
+    private readonly teamId: string
+    private readonly keyId: string
+    private readonly pem: string
+    private key: Promise<CryptoKey> | undefined
+    private token: { text: string; at: number } | undefined
+
+    constructor(teamId: string, keyId: string, pem: string) {
+        this.teamId = teamId
+        this.keyId = keyId
+        this.pem = pem
+    }
+
+    private import(): Promise<CryptoKey> {
+        // Between its two marks, whatever a secret store did to its line breaks.
+        const body = /-----BEGIN PRIVATE KEY-----([^-]+)-----END PRIVATE KEY-----/.exec(this.pem)?.[1]
+        if (!body) return Promise.reject(new Error("not an Apple push key"))
+        const der = Uint8Array.from(atob(body.replace(/\s+/g, "")), (c) => c.charCodeAt(0))
+        return crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
+    }
+
+    /** The provider token at `now` (Unix seconds): the one in use until it's {@link TOKEN_LIFE} old. */
+    async bearer(now: number): Promise<string> {
+        if (this.token && now - this.token.at < TOKEN_LIFE) return this.token.text
+        this.key ??= this.import()
+        const signed = `${part({ alg: "ES256", kid: this.keyId })}.${part({ iss: this.teamId, iat: now })}`
+        const signature = await crypto.subtle.sign(
+            { name: "ECDSA", hash: "SHA-256" },
+            await this.key,
+            encoder.encode(signed),
+        )
+        const text = `${signed}.${base64url(new Uint8Array(signature))}`
+        this.token = { text, at: now }
+        return text
+    }
+}
+
+function shown(push: Extract<Push, { kind: "show" }>, body: string): string {
+    return JSON.stringify({
+        aps: {
+            alert: { title: push.title, subtitle: push.subtitle, body },
+            sound: "default",
+            // The app registered each kind of action's buttons under its name.
+            category: push.action.kind,
+            "thread-id": `session-${push.session}`,
+        },
+        piton: {
+            kind: "show",
+            host: push.host,
+            session: push.session,
+            chat: push.chat,
+            at: push.at,
+            action: push.action,
+        },
+    })
+}
+
+/** The request's body, within Apple's limit: a text too long in bytes gives way. */
+export function payload(push: Push): string {
+    switch (push.kind) {
+        case "handled":
+            return JSON.stringify({ aps: { "content-available": 1 }, piton: push })
+        case "show": {
+            // By characters, never through one: some are several units long.
+            const body = Array.from(push.body)
+            const size = (length: number): number =>
+                encoder.encode(shown(push, body.slice(0, length).join(""))).byteLength
+            if (size(body.length) <= PAYLOAD_MAX) return shown(push, push.body)
+            let [fits, over] = [0, body.length]
+            while (over - fits > 1) {
+                const middle = Math.floor((fits + over) / 2)
+                if (size(middle) <= PAYLOAD_MAX) fits = middle
+                else over = middle
+            }
+            return shown(push, body.slice(0, fits).join(""))
+        }
+    }
+}
+
+function headers(push: Push, topic: string, bearer: string, now: number): Record<string, string> {
+    const common = {
+        authorization: `bearer ${bearer}`,
+        "apns-topic": topic,
+        "apns-expiration": String(now + EXPIRY),
+    }
+    switch (push.kind) {
+        case "show":
+            return {
+                ...common,
+                "apns-push-type": "alert",
+                "apns-priority": "10",
+                // A session's newest notification replaces the one before it.
+                "apns-collapse-id": `session-${push.session}`,
+            }
+        case "handled":
+            // Apple refuses a background push with another priority.
+            return { ...common, "apns-push-type": "background", "apns-priority": "5" }
+    }
+}
+
+/** What Apple's `status` and reply come to. */
+export function answer(status: number, body: string): Answer {
+    if (status === 200) return { result: "sent" }
+    let said = ""
+    try {
+        said = String((JSON.parse(body) as { reason?: unknown }).reason ?? "")
+    } catch {
+        // Not Apple's JSON: the status says enough.
+    }
+    const reason = said ? `${said} (HTTP ${status})` : `HTTP ${status}`
+    if (status === 410 || (status === 400 && (said === "BadDeviceToken" || said === "DeviceTokenNotForTopic")))
+        return { result: "gone", reason }
+    if (status === 429) return { result: "busy", reason }
+    if (status >= 500) return { result: "down", reason }
+    return { result: "refused", reason }
+}
+
+/** Sends `push` to the device with `token`, through Apple's service at `apple`. */
+export async function send(
+    post: Post,
+    signer: Signer,
+    apple: string,
+    to: { token: string; topic: string },
+    push: Push,
+    now: number = Math.floor(Date.now() / 1000),
+): Promise<Answer> {
+    const bearer = await signer.bearer(now)
+    try {
+        const reply = await post(`${apple}/3/device/${to.token}`, headers(push, to.topic, bearer, now), payload(push))
+        return answer(reply.status, reply.body)
+    } catch {
+        // Never the error's text: it may name the URL, which has the device's token.
+        return { result: "busy", reason: "Apple can't be reached" }
+    }
+}

@@ -453,9 +453,12 @@ impl Daemon {
     ) -> Result<(), String> {
         if stopped {
             crate::log!("chat {chat}: resuming its session {key} to take its messages");
-            self.resume_session(key, Caller::Chat { chat })
-                .await
-                .map_err(|e| e.to_string())?;
+            // Resuming creates nothing: who started it stays as recorded.
+            let caller = Caller::Chat {
+                chat,
+                started_by: session::StartedBy::User,
+            };
+            self.resume_session(key, caller).await.map_err(|e| e.to_string())?;
         }
         let handle = self.await_live(key).await.map_err(|e| e.to_string())?;
         if matches!(handle.snapshot().status, SessionStatus::Idle) {

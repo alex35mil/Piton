@@ -156,6 +156,21 @@ export async function reviewPassPrompt(
     }
 }
 
+/** Whether the round a pass just ran ends its review cycle: approved, or the one verification a blocked review gets. */
+export function reviewCycleEnds(pass: RoundPass, signoff: ReviewSignoff): boolean {
+    switch (signoff) {
+        case "approved":
+            return true
+        case "blocked":
+            switch (pass.kind) {
+                case "review":
+                    return false
+                case "verification":
+                    return true
+            }
+    }
+}
+
 const AFTER_BLOCKED_REVIEW =
     "Next: fix the blocking findings you accept. Record each finding you reject or that needs the user's decision with record_review_response. Then call this review tool again; it runs the verification pass. Apply a note only when it's clearly worth it."
 const AFTER_NOTES = "The review cycle is finished. Notes need no response and no further review."

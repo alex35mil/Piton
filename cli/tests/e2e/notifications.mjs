@@ -1,0 +1,440 @@
+// End-to-end tests of notifications: the debug daemon with real pi (the faux model), the relay as it runs on a Mac
+// (`relay/src/`), and a stand-in for Apple over HTTP/2. Usage (in cli/): cargo build && node tests/e2e/notifications.mjs, or `mise run cli:test`.
+import { execFileSync, spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import http2 from "node:http2";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import assert from "node:assert/strict";
+
+import { http2Post, serve } from "../../../relay/src/node.ts";
+import { Relay } from "../../../relay/src/relay.ts";
+import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const piton = join(root, "target/debug/piton");
+const ext = join(root, "tests/fixtures/faux-extension.ts");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/// Longer than a settled run waits before it's told, and a push takes.
+const QUIET = 2500;
+
+/// Apple's service, which keeps each push and answers with `answers[token]` or 200, and the relay in front of it, with a
+/// key for the app installed from a Mac only.
+async function pushService() {
+    const service = { pushes: [], answers: {} };
+    const server = http2.createServer();
+    server.on("stream", (stream, headers) => {
+        let body = "";
+        stream.on("data", (chunk) => (body += chunk));
+        stream.on("end", () => {
+            const token = headers[":path"].split("/").at(-1);
+            service.pushes.push({ token, headers, body: JSON.parse(body) });
+            const { status, reason } = service.answers[token] ?? { status: 200 };
+            stream.respond({ ":status": status });
+            stream.end(reason ? JSON.stringify({ reason }) : "");
+        });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const post = http2Post();
+    const pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" });
+    const relay = await serve(
+        new Relay({
+            app: { team_id: "TEAM", key_id: "KEY", topic: "com.example.app", environment: "development" },
+            key: pem,
+            post,
+            apple: `http://127.0.0.1:${server.address().port}`,
+        }),
+        0,
+    );
+    service.relay = `http://127.0.0.1:${relay.address().port}`;
+    service.close = () => {
+        post.close();
+        server.close();
+        relay.close();
+        relay.closeAllConnections();
+    };
+    /// The first push from the `from`th on that `pred` holds for.
+    service.wait = async (pred, from = 0) => {
+        for (let i = 0; i < 300; i++) {
+            const hit = service.pushes.slice(from).find(pred);
+            if (hit) return hit;
+            await sleep(50);
+        }
+        throw new Error(`no such push; got ${JSON.stringify(service.pushes.slice(from).map((p) => p.body))}`);
+    };
+    return service;
+}
+
+function setup(service, options = {}) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
+    const projects = join(dir, "Projects");
+    const ws = join(projects, "ws");
+    const agent = join(dir, "agent");
+    mkdirSync(join(dir, "state"), { recursive: true });
+    mkdirSync(agent);
+    // With an origin, so an Epic's chat can have its worker.
+    const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
+    const origin = join(dir, "origin.git");
+    git("init", "-q", "--bare", "-b", "main", origin);
+    git("init", "-q", "-b", "main", ws);
+    git("-C", ws, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+    git("-C", ws, "remote", "add", "origin", origin);
+    git("-C", ws, "push", "-q", "-u", "origin", "main");
+    git("-C", ws, "remote", "set-head", "origin", "main");
+    writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
+    const socket = join(dir, "state/piton.sock");
+    writeConfig(dir, {
+        host: {
+            projects: { folders: [projects] },
+            development: { socket },
+            logging: { file: join(dir, "piton.log") },
+            ...(options.relay === false ? {} : { notifications: { relay: service.relay } }),
+            pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
+            integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
+        },
+        // What an agent starts runs like the rest here: on the host, without asking.
+        project: { sessions: { defaults: { runtime: "host" }, permissions: { start_session: "allow" } } },
+    });
+    return { dir, ws, socket, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40" }) };
+}
+
+async function startDaemon(ctx) {
+    const daemon = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    daemon.stderr.on("data", (c) => (err += c));
+    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
+    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
+    daemon.exited = new Promise((r) => daemon.on("exit", r));
+    daemon.err = () => err;
+    return daemon;
+}
+
+function viewClient(ctx, name, device) {
+    const sock = net.connect(ctx.socket);
+    const replies = new Map();
+    let buf = "";
+    let n = 0;
+    sock.on("data", (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+            const msg = JSON.parse(buf.slice(0, nl));
+            buf = buf.slice(nl + 1);
+            if (msg.type === "reply") replies.get(msg.id)?.(msg);
+        }
+    });
+    sock.write(JSON.stringify({ protocol: "view", version: 1, client: name, device }) + "\n");
+    const c = {
+        reqRaw: (type, args = {}) =>
+            new Promise((res) => {
+                const id = `${name}-${++n}`;
+                replies.set(id, res);
+                sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+            }),
+        req: async (type, args) => {
+            const reply = await c.reqRaw(type, args);
+            if (!reply.ok) throw new Error(`${type}: ${reply.error}`);
+            return reply.data;
+        },
+        close: () => sock.end(),
+    };
+    return c;
+}
+
+const address = (token) => ({ token, topic: "com.example.app", environment: "development" });
+const register = (c, device, token) => c.req("devices.register", { device, address: address(token) });
+let messages = 0;
+const send = (c, session, text) => c.req("session.send", { session, message_id: `m${++messages}`, text });
+const shows = (session) => (p) => p.body.piton.kind === "show" && p.body.piton.session === session;
+const handled = (session) => (p) => p.body.piton.kind === "handled" && p.body.piton.session === session;
+
+/// A live session whose first run was told, and the phone that heard it.
+async function told(ctx, service, title) {
+    const phone = viewClient(ctx, "phone", "iphone");
+    await register(phone, "phone", "aa01");
+    const { key, error } = await liveSession(phone, ctx.ws, { title });
+    assert.ok(key, error);
+    const push = await service.wait(shows(key));
+    return { phone, key, push };
+}
+
+/// One request on the daemon's agent socket, through the faux extension's relay (it comes from pi's process).
+function agentRequest(relay, token, request) {
+    return new Promise((resolve, reject) => {
+        const sock = net.connect(relay);
+        let buf = "";
+        sock.on("data", (chunk) => (buf += chunk));
+        sock.on("end", () => resolve(JSON.parse(buf)));
+        sock.on("error", reject);
+        sock.write(JSON.stringify({ token, request }) + "\n");
+    });
+}
+
+/// Requests as session `key`'s pi, whose first prompt was `env`.
+async function asPi(c, key) {
+    const { items } = await c.req("conversation.history", { session: key, before: 1000, limit: 50 });
+    const call = items.find((i) => i.type === "tool");
+    const output = await c.req("session.tool_output", { session: key, call_id: call.call_id });
+    const { token, relay } = JSON.parse(output.content[0].text);
+    return (request) => agentRequest(relay, token, request);
+}
+
+/// Waits until `check` returns something.
+async function until(check, what) {
+    for (let i = 0; i < 600; i++) {
+        const hit = await check();
+        if (hit) return hit;
+        await sleep(50);
+    }
+    throw new Error(`never: ${what}`);
+}
+
+const tests = {
+    async "what an agent starts finishes quietly, an Epic in its chat too, until the user writes to it"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { key, error } = await liveSession(phone, ctx.ws, { title: "Starter", prompt: "env" });
+        assert.ok(key, error);
+        await service.wait(shows(key));
+        const pi = await asPi(phone, key);
+        const from = service.pushes.length;
+        const idle = async (session) => {
+            const entry = await until(async () => {
+                const found = await session();
+                return found?.state === "live" && found.status === "idle" ? found : undefined;
+            }, "idle");
+            await sleep(QUIET);
+            return entry;
+        };
+
+        const task = await pi({ type: "session_start", work: { kind: "prompt", text: "hello", title: "Task" } });
+        assert.equal(task.type, "session_started", JSON.stringify(task));
+        const taskKey = task.started.session.key;
+        await idle(async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === taskKey));
+
+        const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
+        const recorded = await pi({
+            type: "workflow_entity_started",
+            directory: join(ctx.ws, ".piton/.local/epics/40-e"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+        const scope = { kind: "parent", source: ctx.ws, item };
+        const epic = async () => (await phone.req("chat.open", { scope })).session;
+        // Its chat's first session, then the same chat again.
+        for (const start of ["new", "in use"]) {
+            const started = await pi({ type: "session_start", work: { kind: "item", item: "#40" } });
+            assert.equal(started.type, "session_started", `${start}: ${JSON.stringify(started)}`);
+            assert.equal(started.started.kind, "chat", start);
+            await idle(epic);
+            assert.deepEqual(service.pushes.slice(from).map((p) => p.body.aps.alert), [], start);
+        }
+
+        const { chat } = await phone.req("chat.open", { scope });
+        await phone.req("chat.send", { chat, message_id: "mine", text: "how is it going" });
+        const told = await service.wait(shows((await epic()).key), from);
+        assert.equal(told.body.piton.chat, chat);
+        assert.equal(told.body.aps.alert.title, "Epic 40");
+        phone.close();
+    },
+    async "a restart keeps what the user hasn't dealt with"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "Waiting");
+        await until(async () => (await register(phone, "phone", "aa01")).open.length === 1, "kept");
+        phone.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        ctx.daemon = await startDaemon(ctx);
+        const again = viewClient(ctx, "phone", "iphone");
+        assert.deepEqual((await register(again, "phone", "aa01")).open, [key]);
+        // Dealt with on the Mac after the restart: the phone's still goes.
+        const mac = viewClient(ctx, "mac", "mac");
+        await mac.req("presence", { session: key });
+        await service.wait(handled(key));
+        again.close();
+        mac.close();
+    },
+    "without a relay nothing is sent, and the log says so once": {
+        options: { relay: false },
+        async run(ctx) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const { key, error } = await liveSession(phone, ctx.ws, { title: "No relay" });
+            assert.ok(key, error);
+            await sleep(QUIET);
+            await send(phone, key, "hello");
+            await sleep(QUIET);
+            const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:"));
+            assert.equal(said.length, 1, said.join("\n"));
+            assert.match(said[0], /no relay is set/);
+            phone.close();
+        },
+    },
+    async "what the relay refuses isn't told as sent"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        const testflight = { ...address("cc03"), environment: "production" };
+        await phone.req("devices.register", { device: "phone", address: testflight });
+        const { key, error } = await liveSession(phone, ctx.ws, { title: "No key" });
+        assert.ok(key, error);
+        await sleep(QUIET);
+        assert.equal(service.pushes.length, 0);
+        const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:") || line.includes("notified"));
+        assert.equal(said.length, 1, said.join("\n"));
+        assert.match(said[0], /not sent: this relay serves development com\.example\.app, not production/);
+        assert.deepEqual((await phone.req("devices.register", { device: "phone", address: testflight })).open, []);
+        phone.close();
+    },
+    async "a run that says why it needs the user is told so, unless it goes on"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { key, error } = await liveSession(phone, ctx.ws, { title: "Needs", prompt: "env" });
+        assert.ok(key, error);
+        await service.wait(shows(key));
+        const pi = await asPi(phone, key);
+        const says = (op) => pi({ type: "user_request", op });
+        const request = { reason: "blocked", headline: "No push key", context: "Create one at Apple." };
+
+        let from = service.pushes.length;
+        await send(phone, key, "slow 60");
+        await sleep(400);
+        assert.deepEqual(await says({ kind: "open", request }), { type: "noted" });
+        const told = await service.wait(shows(key), from);
+        assert.equal(told.body.aps.alert.body, "Blocked: No push key\n\nCreate one at Apple.");
+
+        from = service.pushes.length;
+        await send(phone, key, "slow 60");
+        await sleep(400);
+        await says({ kind: "open", request });
+        await says({ kind: "withdraw" });
+        const plain = await service.wait(shows(key), from);
+        assert.doesNotMatch(plain.body.aps.alert.body, /No push key/);
+        phone.close();
+    },
+    async "a finished run is told with its reply, and answering it elsewhere takes it back"(ctx, service) {
+        const { phone, key, push } = await told(ctx, service, "Fix the login");
+        const { alert, category } = push.body.aps;
+        assert.equal(alert.title, "Fix the login");
+        assert.equal(alert.subtitle, "ws");
+        assert.ok(alert.body.length > 0);
+        assert.equal(category, "reply");
+        assert.equal(push.token, "aa01");
+        assert.equal(push.headers["apns-topic"], "com.example.app");
+        assert.equal(push.headers["apns-push-type"], "alert");
+        assert.equal(push.headers["apns-collapse-id"], `session-${key}`);
+        assert.match(push.headers.authorization, /^Bearer .+\..+\..+$/i);
+        // Kept once Apple's answer is in, a moment after the service has the push.
+        await until(async () => (await register(phone, "phone", "aa01")).open.length === 1, "kept");
+
+        const mac = viewClient(ctx, "mac", "mac");
+        await mac.req("presence", { session: key });
+        const back = await service.wait(handled(key));
+        assert.deepEqual(back.body.aps, { "content-available": 1 });
+        assert.equal(back.headers["apns-push-type"], "background");
+        assert.equal(back.headers["apns-priority"], "5");
+        assert.equal(back.body.piton.at, push.body.piton.at);
+        assert.deepEqual((await register(phone, "phone", "aa01")).open, []);
+        // Dealt with once: nothing more goes.
+        const count = service.pushes.length;
+        await mac.req("presence", { session: key });
+        await sleep(500);
+        assert.equal(service.pushes.length, count);
+        phone.close();
+        mac.close();
+    },
+    async "nothing is told while the user is at that session, whatever other they're at"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "A");
+        const mac = viewClient(ctx, "mac", "mac");
+        await mac.req("presence", { session: key });
+        let from = service.pushes.length;
+        await send(mac, key, "hello");
+        await sleep(QUIET);
+        assert.equal(service.pushes.slice(from).filter(shows(key)).length, 0, "they're looking at it");
+
+        await mac.req("presence", { session: key + 1000 });
+        from = service.pushes.length;
+        await send(mac, key, "hello");
+        await service.wait(shows(key), from);
+
+        // An app that leaves isn't there any more.
+        await mac.req("presence", { session: key });
+        mac.close();
+        await sleep(300);
+        from = service.pushes.length;
+        await send(phone, key, "hello");
+        await service.wait(shows(key), from);
+        phone.close();
+    },
+    async "a dialog is told, and opens in the app"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "Asks");
+        const from = service.pushes.length;
+        await send(phone, key, "ask");
+        const push = await service.wait(shows(key), from);
+        assert.equal(push.body.aps.category, "open");
+        assert.ok(push.body.aps.alert.body.length > 0);
+        phone.close();
+    },
+    async "pi exiting by itself is told"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "Exits");
+        const from = service.pushes.length;
+        const pid = Number(/launched pid (\d+)/.exec(ctx.daemon.err())[1]);
+        process.kill(pid, "SIGKILL");
+        const push = await service.wait(shows(key), from);
+        assert.equal(push.body.aps.alert.body, "pi exited");
+        phone.close();
+    },
+    async "stopping a session or a run isn't told"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "Stops");
+        const from = service.pushes.length;
+        await send(phone, key, "slow 400");
+        await sleep(500);
+        await phone.req("session.abort", { session: key });
+        await sleep(QUIET);
+        await phone.req("session.stop", { session: key });
+        await sleep(QUIET);
+        assert.deepEqual(service.pushes.slice(from).filter(shows(key)), []);
+        phone.close();
+    },
+    async "a device Apple no longer knows is forgotten"(ctx, service) {
+        service.answers.bb02 = { status: 410, reason: "Unregistered" };
+        const tablet = viewClient(ctx, "tablet", "ipad");
+        await register(tablet, "tablet", "bb02");
+        const { phone, key } = await told(ctx, service, "Gone");
+        await service.wait((p) => p.token === "bb02");
+        await sleep(200);
+        const from = service.pushes.length;
+        await send(phone, key, "hello");
+        await service.wait(shows(key), from);
+        await sleep(300);
+        assert.deepEqual(service.pushes.slice(from).filter((p) => p.token === "bb02"), []);
+        const bad = await tablet.reqRaw("devices.register", { device: "x", address: address("../etc") });
+        assert.equal(bad.ok, false);
+        phone.close();
+        tablet.close();
+    },
+};
+
+const only = process.argv.slice(2);
+let failed = 0;
+for (const [name, test] of Object.entries(tests)) {
+    if (only.length && !only.some((o) => name.includes(o))) continue;
+    // A test is a function, or `{ options, run }` when its setup differs.
+    const { options, run } = typeof test === "function" ? { run: test } : test;
+    const service = await pushService();
+    const ctx = setup(service, options);
+    ctx.daemon = await startDaemon(ctx);
+    try {
+        await run(ctx, service);
+        console.log(`ok   ${name}`);
+    } catch (e) {
+        failed++;
+        console.log(`FAIL ${name}\n     ${e.stack}\n     daemon: ${ctx.daemon.err().slice(-1500)}`);
+    } finally {
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        service.close();
+    }
+}
+process.exit(failed ? 1 : 0);

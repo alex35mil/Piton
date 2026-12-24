@@ -1332,6 +1332,15 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.integrations.fnox.command),
     )
     .described(INTEGRATION_COMMAND),
+    host(
+        "notifications.relay",
+        at(Integrations, "Notifications"),
+        "Relay",
+        Text,
+        Live,
+        null,
+    )
+    .described("Address your iPhone's and iPad's notifications are sent to"),
     // Live: `piton mcp` reads the file on each write.
     host(
         "mcp_server.allow_configuration_changes",
@@ -2369,6 +2378,8 @@ mod tests {
                     .clone();
                     json!(unset != json!(true))
                 }
+                // An address, as its file checks.
+                Text if entry.key == "notifications.relay" => json!("https://relay.example.com"),
                 Text => json!("/x"),
                 ValueType::CommandLine => json!("/x --name 'two words'"),
                 // `workers.clone.skipped_paths` takes relative paths.

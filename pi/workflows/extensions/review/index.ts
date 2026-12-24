@@ -24,6 +24,7 @@ import {
 } from "../__lib/entity.js"
 import { assertParentTasksParse, listsParentTasks, type Parent, parentPlan, readParent } from "../__lib/parent.js"
 import * as Git from "../../../extensions/__lib/git.js"
+import { waitForUser } from "../__lib/user-wait.js"
 import { assertArtifactPersistencePrepared, readProjectPolicies as readPolicies } from "../__lib/project-config.js"
 import {
     CANDIDATE_FILE,
@@ -62,6 +63,7 @@ import {
     chooseReviewPass,
     NO_PASS_PROMPT,
     type PassPrompt,
+    reviewCycleEnds,
     reviewPassNotice,
     reviewPassPrompt,
     reviewPassRecord,
@@ -276,6 +278,17 @@ export const RecordReviewResponseSchema = Type.Object(
 export const RecordReviewResponseValidator = compile(RecordReviewResponseSchema)
 type RecordReviewResponseParams = Static<typeof RecordReviewResponseSchema>
 
+/**
+ * Whether a reviewed plan waits for the user's acceptance whatever the gates say: one that lists a parent's Tasks, an
+ * Epic's or a parent Task's. A plain Task's plan waits at its gate instead, which `publish_plan` decides.
+ */
+export function planNeedsAcceptance(entityDir: string): boolean {
+    return (["epic", "parentTask"] as const).some((kind) => {
+        const plan = path.join(entityDir, parentPlan(kind).file)
+        return fs.existsSync(plan) && listsParentTasks(fs.readFileSync(plan, "utf8"), kind)
+    })
+}
+
 interface ParentContext {
     parent: Parent
     content: string
@@ -392,6 +405,8 @@ export default function (pi: ExtensionAPI) {
                     throw new Error(failedGate ? `${message}\n\n${formatFailedReviewPause(failedGate)}` : message)
                 })
 
+                if (phase === "plan" && reviewCycleEnds(pass, report.signoff) && planNeedsAcceptance(entityDir))
+                    await waitForUser("plan")
                 const notice = [passLine(pass), reviewPassNotice(pass, report.signoff, report.findings.length)]
                     .filter((part) => part !== undefined)
                     .join("\n\n")

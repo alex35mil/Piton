@@ -2,6 +2,7 @@
 //! the network gate, lifts, the view). Its handlers are split by job, one child module each.
 
 mod asking;
+mod attention;
 mod bash_runs;
 mod clients;
 mod context;
@@ -221,6 +222,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         queue_sent: None,
         settles: spec.settles,
         restoring: None,
+        runs: attention::Runs::default(),
     };
     tokio::spawn(task.run(
         child,
@@ -351,6 +353,8 @@ struct SessionTask {
     /// The model pi is being set to after it replaced its conversation (`Internal::SetModel`, then
     /// `Internal::SetThinking`): until that's done, it's already the session's model, whatever pi's state says.
     restoring: Option<Restoring>,
+    /// The runs since the user last heard how one ended (`attention.rs`).
+    runs: attention::Runs,
 }
 
 struct Watcher {
@@ -465,6 +469,7 @@ impl SessionTask {
         loop {
             let stop_deadline = self.stopping.as_ref().map(|s| s.deadline);
             let question_deadline = self.questions.deadline();
+            let settled_deadline = self.runs.deadline();
             // A question waiting behind a dialog of pi's with a timeout shows when that dialog expires.
             let pi_dialog_expiry = match self.questions.is_waiting() {
                 true => self.replay.pi_dialog_expiry(),
@@ -500,6 +505,9 @@ impl SessionTask {
                 _ = sleep_until(question_deadline.unwrap_or_else(Instant::now)), if question_deadline.is_some() => {
                     let ended = self.questions.expire(Instant::now());
                     self.after_ended(ended);
+                }
+                _ = sleep_until(settled_deadline.unwrap_or_else(Instant::now)), if settled_deadline.is_some() => {
+                    self.tell_settled();
                 }
                 _ = sleep_until(pi_dialog_expiry.unwrap_or_else(Instant::now)), if pi_dialog_expiry.is_some() => {
                     self.ask_next();
@@ -631,6 +639,7 @@ impl SessionTask {
                 self.context.facts = *facts;
                 self.publish_context();
             }
+            SessionCmd::UserRequest(request) => self.runs.request = request,
             SessionCmd::McpServers(servers) => {
                 let changes = self.view.set_mcp_servers(&servers);
                 self.broadcast(changes);

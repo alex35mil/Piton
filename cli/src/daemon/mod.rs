@@ -17,6 +17,7 @@ mod drafts;
 mod limits;
 mod messages;
 mod models;
+mod notifications;
 mod projects;
 mod protocol;
 mod refusals;
@@ -49,6 +50,7 @@ pub use self::{
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     messages::Sent as MessageSent,
+    notifications::Attention,
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -137,6 +139,10 @@ pub struct Daemon {
     session_starts: session_starts::Grants,
     /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
     mailbox: Mutex<messages::Mailbox>,
+    /// Where the user is, and the notifications they haven't dealt with (`notifications`).
+    notifier: Mutex<notifications::Notifier>,
+    /// The connections to the relay notifications go to.
+    relay: reqwest::Client,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -265,6 +271,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         context_reads: Mutex::new(context::Reads::default()),
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
+        notifier: Mutex::new(notifications::Notifier::default()),
+        relay: crate::notifications::relay::client(),
     });
     daemon.load_sessions()?;
     daemon.resume_restored();
@@ -797,6 +805,15 @@ impl Daemon {
                     if let Some(daemon) = daemon.upgrade() {
                         // Off the session's task: it reads the state database and the records.
                         tokio::spawn(async move { daemon.messages_status(key, status) });
+                    }
+                })
+            },
+            attention: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, attention| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        // Off the session's task: it reads the state database and the records.
+                        tokio::spawn(async move { daemon.attention(key, attention) });
                     }
                 })
             },

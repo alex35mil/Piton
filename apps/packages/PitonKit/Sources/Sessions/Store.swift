@@ -98,6 +98,14 @@ public final class Store {
     /// following its end has none. Not observed: the conversation reads it as it opens, and writes it as it scrolls. Kept
     /// with the view its item is of, so a spot from before pi started again is never looked for among new ids.
     @ObservationIgnored public var readingSpots: [SessionKey: SavedSpot] = [:]
+    /// Whether the user is looking at a session here: told to the host on every change and connection (`Notifications/`).
+    public var presence = Presence() {
+        didSet { if presence.session != oldValue.session { tellPresence() } }
+    }
+    /// A session to show, asked from outside the window (a tapped notification): the window shows it and clears it.
+    public var requested: NotificationReply.ShownSession?
+    /// This device's registration for notifications, repeated on every connection; nil when it takes none.
+    @ObservationIgnored private var registration: PushRegistration?
     /// Why a session's watch failed, by key: its conversation shows it instead of waiting for a snapshot. Cleared when
     /// the session is watched again, a model for it comes, or no screen shows it any more.
     public private(set) var watchFailures: [SessionKey: String] = [:]
@@ -367,6 +375,9 @@ public final class Store {
             let waiters = readyWaiters
             readyWaiters.removeAll()
             for waiter in waiters.values { waiter.resume(returning: connection) }
+            // The device first: what the user looks at here isn't taken back here.
+            register(over: connection)
+            tellPresence()
             deliverOutbox()
         case .offline, .connecting, .unresponsive, .retrying:
             break
@@ -607,18 +618,138 @@ public final class Store {
         return document
     }
 
+    // MARK: Notifications
+
+    /// A device's registration, and what hears which sessions' notifications are still open.
+    public struct PushRegistration {
+        public let device: String
+        public let address: PushAddress
+        public let open: @MainActor (_ sessions: Set<SessionKey>) -> Void
+
+        public init(
+            device: String, address: PushAddress, open: @escaping @MainActor (_ sessions: Set<SessionKey>) -> Void
+        ) {
+            self.device = device
+            self.address = address
+            self.open = open
+        }
+    }
+
+    /// Takes notifications on this device from now on, on every connection.
+    public func takeNotifications(_ registration: PushRegistration) {
+        self.registration = registration
+        if link.isConnected, let connection { register(over: connection) }
+    }
+
+    /// Takes no more notifications on this device. Best effort: without a connection, Apple tells the host once the app
+    /// is gone.
+    public func dropNotifications(device: String) async {
+        registration = nil
+        try? await connection?.unregister(device: device)
+    }
+
+    private func register(over connection: Connection) {
+        guard let registration else { return }
+        Task { [diagnostics] in
+            do {
+                registration.open(try await connection.register(device: registration.device, registration.address))
+            } catch {
+                diagnostics.record("notifications.register_failed error=\(Diagnostics.failure(error))", detail: .info)
+            }
+        }
+    }
+
+    /// Tells the host which session the user is looking at, in the order it changed. A connection that drops loses it
+    /// on the host too, and the next one is told again.
+    private func tellPresence() {
+        guard link.isConnected, let connection else { return }
+        let session = presence.session
+        let previous = tellingPresence
+        tellingPresence = Task {
+            await previous?.value
+            try? await connection.present(session)
+        }
+    }
+
+    @ObservationIgnored private var tellingPresence: Task<Void, Never>?
+
+    /// Returns once the host has the last presence, or the connection lost it: iOS suspends the app soon after it
+    /// leaves the screen.
+    public func flushPresence() async {
+        await tellingPresence?.value
+    }
+
+    /// What a message came to.
+    public enum Sent: Sendable, Equatable {
+        case delivered
+        case refused(String)
+        /// Not confirmed in time: it stays in the outbox and goes when it can.
+        case waiting
+    }
+
+    /// Sends a reply from a notification, and waits up to `limit` for the host to take it. The app may have been started
+    /// for it, with no session list yet, so the notification says where it goes.
+    public func reply(
+        to session: NotificationReply.ShownSession, text: String, within limit: Duration
+    ) async -> Sent {
+        let route: Outgoing.Route =
+            switch session {
+            case .session: .session
+            case .chat(let chat, _): .chat(chat)
+            }
+        let id = send(session.key, text: text, mode: .followUp, route: route)
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {
+            guard let message = outbox.first(where: { $0.id == id }) else { return .delivered }
+            switch message.state {
+            case .failed(let reason): return .refused(reason)
+            case .sending: try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        return .waiting
+    }
+
+    /// Answers a dialog from a notification, once connected within `limit`. Never kept for later: the question may be
+    /// gone by then.
+    public func reply(
+        to session: NotificationReply.ShownSession, dialog: String, _ answer: DialogAnswer, within limit: Duration
+    ) async -> Sent {
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {
+            guard link.isConnected, let connection else {
+                try? await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            do {
+                try await connection.answer(session.key, dialog: dialog, with: answer)
+                return .delivered
+            } catch Connection.RequestError.refused(let reason) {
+                return .refused(reason)
+            } catch {
+                // Lost: sent again, the host refuses a second answer.
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        return .waiting
+    }
+
+    // MARK: Sending
+
     /// Sends a message. It waits in the outbox until the daemon confirms it. When the connection drops before the
     /// reply, the message may or may not have reached pi: it's sent again with the same id after reconnecting, and the
     /// daemon passes it on only if it hadn't.
     ///
     /// Sending ends the session's draft, on the host and here: a save of the box's text the host hasn't confirmed yet is
     /// dropped, so it can't bring the sent text back as the draft after a reconnect.
+    /// `route` is worked out from the session list unless given.
+    @discardableResult
     public func send(
         _ session: SessionKey, text: String, mode: SendMode = .prompt, draft: String? = nil, images: [String] = [],
-        at: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)
-    ) {
+        at: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000), route: Outgoing.Route? = nil
+    ) -> Outgoing.ID {
         let message = Outgoing(
-            id: UUID().uuidString, session: session, route: route(of: session), text: text, mode: mode, draft: draft,
+            id: UUID().uuidString, session: session, route: route ?? self.route(of: session), text: text, mode: mode,
+            draft: draft,
             images: images, at: Int64(clamping: at), place: place(of: session))
         unsentWork.send(message, at: at)
         diagnostics.record(
@@ -629,6 +760,7 @@ public final class Store {
             await written.value
             self?.deliverOutbox()
         }
+        return message.id
     }
 
     /// Where a message sent to `session` now lands: the queue while the agent works, or while an earlier message is on

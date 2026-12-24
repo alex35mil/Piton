@@ -54,7 +54,7 @@ Neovide/pi.nvim ── stdio, raw pi RPC ── piton attach ──┐
                                                      ├─ Unix socket ──────────┐
 Piton.app (macOS menu bar) ────────────────────────────┘                        ├─ piton daemon ── pi --mode rpc (× N)
 iPhone / iPad ─────────── WebSocket over the tailnet ─────────────────────────┘        │
-                                                                                       ├─ APNs (direct)
+                                                                                       ├─ the relay ── APNs
                                                                                        ├─ Telegram (optional)
                                                                                        └─ piton-sleepd (XPC)
 ```
@@ -2052,7 +2052,8 @@ of one pi is still answering waits for that answer, a repeat of an accepted one 
 pi again, and a refused one is forgotten so a retry tries again. Abort and dialog answers need no id: aborting twice
 is harmless and a second answer is already refused.
 
-A view client counts as a session client (writer rule). Not yet: devices/presence.
+A view client counts as a session client (writer rule). Watching a session says nothing about its user: `presence` does
+("Notifications").
 An app opens the sessions it creates from its own reply; asking the apps to open a session something else created
 (an agent, the CLI) is #427's.
 
@@ -2165,7 +2166,8 @@ Every connection starts with a hello declaring its protocol:
   - `session.send {id, message_id, text, images?, mode: prompt|steer|follow_up}`, `session.abort {id}`,
     `session.answer {id, requestId, value|confirmed|cancelled}`, `session.decide {id, question, answer}` (a Piton
     question's typed answer);
-  - `workspaces.tree`; later `devices.register {apnsToken}`, `presence {id?, foreground}`.
+  - `workspaces.tree`; `presence {session?}`, `devices.register {device, address}`, `devices.unregister {device}`
+    ("Notifications").
 
   Commands map to pi RPC commands, so pi sees the same thing whichever client sent it.
 
@@ -2175,20 +2177,67 @@ tests (see `docs/development.md`).
 
 ### Notifications
 
-Attention is derived from the event stream:
+The daemon tells the user's iPhone and iPad what happens in a session while they're elsewhere (`cli/src/notifications/`,
+`daemon/notifications.rs`). It decides what's sent and its text; the devices only show it.
 
-| Trigger | Notification |
-| --- | --- |
-| `agent_settled` | finished, with the first line of the last reply |
-| dialog `extension_ui_request` | needs input, with the dialog title |
-| run failure, retries exhausted | failed |
-| pi exited unexpectedly | exited |
+| Trigger | Text | Sent |
+| --- | --- | --- |
+| A dialog shows | what it asks | always |
+| A run settled that said why it needs the user | what for, its headline, and its context (or the reply) | always |
+| A run settled, its reply closing with a question | that paragraph, then the reply | always |
+| A run settled otherwise | the reply | the user sent something it answered |
+| A run failed, retries exhausted | the error's first line | always |
+| pi exited by itself | "pi exited" | always |
 
-- Channels are pluggable: APNs first (direct from the Mac, no relay; needs an Apple developer account), Telegram
-  optional.
-- iOS notifications offer an inline reply that sends a follow-up or answers a dialog without opening the app.
-- A notification is skipped when the session has an active client: a `piton attach` connection that sent recently, or a
-  Swift client in the foreground on that session.
+- **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
+  project and the item's reference.
+- **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
+  something. An Epic's or a parent Task's chat it started counts too. The first prompt says who sent it
+  (`session::SentBy`), and a message from the user makes the run theirs.
+- **Why it needs the user** (`user_request` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
+  {reason, headline, context?}` (`decision`, `approval`, `blocked`, `review`), and the workflow where the work waits: a
+  Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
+  told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
+  workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
+  approves nothing. A question with choices is #338's.
+- **Never sent:** a run the user aborted, a session they stopped, a restart, a shutdown.
+- **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
+- **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
+- **The user is there:** nothing is sent for a session an app shows (`presence`, until the app says otherwise or its
+  connection ends), or that a `piton attach` client sent something in the last 2 minutes. Being in another session
+  doesn't count.
+- **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
+  silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
+  a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
+  `devices.register` also answers with the sessions still open, and the app removes the rest.
+- **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
+  relay`), with where the device's app said it's reached. The relay signs it, hands it to Apple, and says what came of it;
+  no daemon or app has a key, since a published Piton's can't. Each relay serves one app, has that app's key alone, and
+  refuses the others: Piton Dev's and an installed Piton's run on a Mac (`mise run relay:dev`, `relay:local`),
+  production's is a Cloudflare Worker. All have one interface.
+- **Apple's side,** in the relay: HTTP/2, with a token signed with the app's key and renewed every 50
+  minutes. A session's newest notification replaces its last.
+- **Trying again** is the daemon's: when the relay or Apple can't be reached or limits it, after 2, 10, and
+  60 s, a 5xx once after 15 minutes, while the notification is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
+- **Privacy:** the text passes the relay and Apple; encrypting it for the device comes before Piton is published
+  (#882). No log has a notification's text, a device's token, or a key.
+- **Piton Dev's** daemon sends to the dev relay on this Mac.
+
+**The apps' side** (PitonKit's `Notifications/`, `apps/ios/Sources/Notifications.swift`):
+
+- **Presence:** the session on screen while the app is in use. A phone or an iPad is in use while its scene is active; a
+  Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
+  when its user walks away. Told on every change and on every connection.
+- **Permission** is asked once the app first reaches its host. The device registers on every connection, and
+  unregisters when permission is gone or the Mac's address changes (best effort: Apple tells the host once the app is
+  gone).
+- **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens
+  the app. All need the device unlocked: a reply such as "ship it" approves a merge.
+- **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
+  view. A message goes through the outbox, so one the Mac can't take yet goes when the app opens, and a notification
+  says it's waiting. (Piton Dev keeps no outbox on a device, and says it wasn't sent.) A dialog's answer is never kept: the
+  question may be gone.
+- **Another host's** notifications, from before the address changed, do nothing but say so.
 
 ### Keep-awake
 
@@ -2915,7 +2964,9 @@ page; and, from migration 7, its workflow state as opaque JSON and that state's 
 entity's pull requests, a part's order and title, last-known state and checks), `state_changes` (every kept change,
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), and `workers` (each worker
-the daemon created: path, source, item, base branch; the only record of a worker's item and base). Rows
+the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
+the user's devices that take notifications, each by its app's own id, with its push address) with `open_notifications` (the
+sessions whose notification the user hasn't dealt with). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a

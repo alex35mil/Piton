@@ -13,7 +13,8 @@ every new file.
   requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
-  starts with, in `cli/seeds/`).
+  starts with, in `cli/seeds/`), `notifications` (what the user's devices are told: what happened and its text, who is
+  looking at which session, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`.
@@ -37,7 +38,9 @@ every new file.
   `agent/session_starts.rs` (the requests and the user's question). Messages between agents: `messages/` (the model;
   `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
-  (the table).
+  (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
+  `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
+  needs the user), `state/devices.rs` (the table).
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.

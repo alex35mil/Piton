@@ -31,6 +31,7 @@ pub mod started_by;
 mod task;
 mod tool_call;
 mod tool_view;
+pub mod user_request;
 mod view;
 
 use std::{
@@ -119,6 +120,24 @@ pub enum WatchFrom {
     Resume { view: ViewId, seq: u64, limit: usize },
 }
 
+/// Whose message a send is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SentBy {
+    User,
+    /// An agent's first prompt for a session or a parent's chat it started.
+    Agent,
+}
+
+impl From<StartedBy> for SentBy {
+    /// Whose first prompt a session has.
+    fn from(started_by: StartedBy) -> Self {
+        match started_by {
+            StartedBy::User => SentBy::User,
+            StartedBy::Chat { .. } | StartedBy::Session { .. } => SentBy::Agent,
+        }
+    }
+}
+
 /// A command from a native client, turned into pi RPC by the session task.
 #[derive(Debug, Clone)]
 pub enum ViewCommand {
@@ -129,6 +148,7 @@ pub enum ViewCommand {
         /// pi's `images` for the message (its draft's, read by the caller): `{type: "image", data, mimeType}`.
         images: Vec<Value>,
         mode: SendMode,
+        from: SentBy,
     },
     Abort,
     Answer {
@@ -276,6 +296,8 @@ pub enum SessionCmd {
     ContextFacts(Box<context::Facts>),
     /// pi's extension reported its MCP servers' states: the conversation warns about broken ones.
     McpServers(Vec<mcp_servers::McpServer>),
+    /// Why the run ends needing the user, or that it doesn't after all.
+    UserRequest(Option<user_request::UserRequest>),
     /// pi closed its pending dialog with this title without an answer.
     DialogClosed {
         title: String,
@@ -590,6 +612,8 @@ pub struct Hooks {
     pub settled: Box<dyn Fn(SessionKey, Settled) + Send + Sync>,
     /// The session's status changed: a child waiting for the user tells its parent (`daemon/messages.rs`).
     pub status: Box<dyn Fn(SessionKey, SessionStatus) + Send + Sync>,
+    /// What the user may want to hear about: a dialog shows, a run settled.
+    pub attention: Box<dyn Fn(SessionKey, crate::daemon::Attention) + Send + Sync>,
     /// Messages between agents: the batch to hand pi now, arrivals, and the user's sends.
     pub messages: Box<dyn Fn(SessionKey, MessagesHook) -> Option<crate::messages::Batch> + Send + Sync>,
 }

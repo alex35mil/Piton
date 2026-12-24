@@ -97,9 +97,10 @@ pub async fn up(mut instance: Instance, seed: &Seed) -> Result<Up, DevError> {
     refuse_sandbox()?;
     instance.check()?;
     let global = crate::config::global(&Paths::current());
+    let host = global.host?;
     let users = UsersSettings {
         presets: global.project?.sandbox?.presets,
-        tailscale: global.host?.integrations.tailscale.integration(),
+        tailscale: host.integrations.tailscale.integration(),
     };
     stop_daemon(&instance).await?;
     instance.recreate()?;
@@ -546,6 +547,7 @@ mod tests {
         assert_eq!(config.pi.package.as_deref(), Some(Path::new("/c/pi")));
         assert_eq!(config.pi.args, ["-e", "/c/faux.ts"]);
         assert!(!config.keep_awake);
+        assert_eq!(config.relay.as_deref(), Some("http://127.0.0.1:7359"));
         // Served to the phone as the user's own daemon is, on a port of its own.
         let tailscale = &config.integrations.tailscale;
         assert_eq!(tailscale.choice, crate::config::IntegrationChoice::Auto);

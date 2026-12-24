@@ -40,10 +40,17 @@ targetTemplates:
         product: PitonKit
       - package: Piton
         product: PitonUI
+    entitlements:
+      path: ios/Piton.entitlements
+      properties:
+        # Notifications. Distribution signing (TestFlight) makes it production.
+        aps-environment: development
     info:
       properties:
         CFBundleDisplayName: $(PRODUCT_NAME)
         UILaunchScreen: {}
+        # A silent push takes back a notification dealt with on another device.
+        UIBackgroundModes: [remote-notification]
         UIApplicationSupportsIndirectInputEvents: true
         # All orientations (iPad multitasking requires them unless the app is full screen only).
         UISupportedInterfaceOrientations:

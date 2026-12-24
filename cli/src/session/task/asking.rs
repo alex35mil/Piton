@@ -7,6 +7,7 @@ impl SessionTask {
     /// One of the session's questions as a dialog: to every client like a dialog of pi's, and kept for replay until
     /// it's answered, as the session's own (it never holds the slot against itself).
     pub(super) fn show_dialog(&mut self, record: Value) {
+        self.tell_asked(&record);
         let Value::Object(map) = record else { return };
         let line: Arc<str> = Value::Object(map.clone()).to_string().into();
         self.replay

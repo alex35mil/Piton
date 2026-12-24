@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     duration::{ConfigDuration, Timeout},
-    tables::nearer,
+    tables::{nearer, notifications::NotificationsTable},
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -33,6 +33,9 @@ pub struct HostFile {
     /// The external programs piton runs, each used only when enabled and available.
     #[serde(default, skip_serializing_if = "IntegrationsTable::is_empty")]
     pub integrations: IntegrationsTable,
+    /// How Piton tells your iPhone and iPad that a session needs you.
+    #[serde(default, skip_serializing_if = "NotificationsTable::is_empty")]
+    pub notifications: NotificationsTable,
     /// What Piton's MCP server (`piton mcp`) may do outside a Piton session.
     #[serde(default, skip_serializing_if = "McpServerTable::is_empty")]
     pub mcp_server: McpServerTable,
@@ -357,6 +360,7 @@ impl HostFile {
         if self.pi.command.as_ref().is_some_and(Vec::is_empty) {
             return Err("pi.command must not be empty".into());
         }
+        self.notifications.check()?;
         for (name, integration) in [
             ("mise", &self.integrations.mise),
             ("fnox", &self.integrations.fnox),
@@ -433,6 +437,7 @@ impl HostFile {
         );
         nearer(&mut self.development.socket, n.development.socket);
         nearer(&mut self.development.session_analysis, n.development.session_analysis);
+        self.notifications.merge(n.notifications);
     }
 }
 
