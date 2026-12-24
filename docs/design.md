@@ -2199,7 +2199,8 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
 - **Apple's push service** (`apns.rs`), straight from this Mac with no relay: HTTP/2, with a token this host signs with the
-  user's key (`[notifications.apns]`) and renews every 50 minutes. A session's newest notification replaces its last. The
+  user's key (`[notifications.apns]`) and renews every 50 minutes. The key is a secret fnox resolves (or a file): read at
+  the first push, then only in memory. A session's newest notification replaces its last. The
   network's failures and 429 are tried again after 2, 10, and 60 s, a 5xx once after 15 minutes, while the notification
   is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
 - **Privacy:** the text passes Apple's servers. The log never has a notification's text, a device's token, or a key.

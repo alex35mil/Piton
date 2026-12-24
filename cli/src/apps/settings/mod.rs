@@ -1342,41 +1342,59 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Your Apple developer team"),
     host(
-        "notifications.apns.development.key_id",
+        "notifications.apns.local.key_id",
         at(Integrations, "Push Notifications"),
-        "Development Key ID",
+        "Local Key ID",
         Text,
         Live,
         null,
     )
     .described("The push key for apps installed from a Mac"),
     host(
-        "notifications.apns.development.key_file",
+        "notifications.apns.local.key_secret",
         at(Integrations, "Push Notifications"),
-        "Development Key File",
+        "Local Key Secret",
         Text,
         Live,
         null,
     )
-    .described("Its .p8 file, on this Mac"),
+    .described("The fnox secret that holds it"),
+    host(
+        "notifications.apns.local.key_file",
+        at(Integrations, "Push Notifications"),
+        "Local Key File",
+        Text,
+        Live,
+        null,
+    )
+    .described("Without fnox: its .p8 file, on this Mac"),
     host(
         "notifications.apns.production.key_id",
         at(Integrations, "Push Notifications"),
-        "TestFlight Key ID",
+        "Production Key ID",
         Text,
         Live,
         null,
     )
-    .described("The push key for apps installed from TestFlight"),
+    .described("The push key for apps from TestFlight or the App Store"),
+    host(
+        "notifications.apns.production.key_secret",
+        at(Integrations, "Push Notifications"),
+        "Production Key Secret",
+        Text,
+        Live,
+        null,
+    )
+    .described("The fnox secret that holds it"),
     host(
         "notifications.apns.production.key_file",
         at(Integrations, "Push Notifications"),
-        "TestFlight Key File",
+        "Production Key File",
         Text,
         Live,
         null,
     )
-    .described("Its .p8 file, on this Mac"),
+    .described("Without fnox: its .p8 file, on this Mac"),
     // Live: `piton mcp` reads the file on each write.
     host(
         "mcp_server.allow_configuration_changes",

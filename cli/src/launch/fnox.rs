@@ -265,10 +265,18 @@ impl Proxy {
     /// `fnox --non-interactive get <secret>`. An unresolved secret is an error with fnox's message, never an empty
     /// value.
     pub async fn get(&self, secret: &str, workspace: &Path) -> Result<String, FnoxError> {
+        self.runner().get(secret, workspace).await
+    }
+}
+
+impl Runner {
+    /// The value of `secret`, as fnox resolves it in `folder`. An unresolved secret is an error with fnox's message,
+    /// never an empty value.
+    pub async fn get(&self, secret: &str, folder: &Path) -> Result<String, FnoxError> {
         let out = Command::new(&self.program.program)
             .args(&self.program.args)
             .args(["--non-interactive", "--if-missing", "error", "get", secret])
-            .current_dir(workspace)
+            .current_dir(folder)
             .env_clear()
             .envs(&self.env)
             .stdin(std::process::Stdio::null())

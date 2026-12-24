@@ -73,7 +73,7 @@ function setup(service) {
             projects: { folders: [projects] },
             development: { socket, apns_url: service.url },
             logging: { file: join(dir, "piton.log") },
-            notifications: { apns: { team_id: "TEAM", development: { key_id: "KEY", key_file: key } } },
+            notifications: { apns: { team_id: "TEAM", local: { key_id: "KEY", key_file: key } } },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
         },
@@ -252,7 +252,7 @@ const tests = {
         assert.equal(service.pushes.length, 0);
         const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:") || line.includes("notified"));
         assert.equal(said.length, 1, said.join("\n"));
-        assert.match(said[0], /no production key/);
+        assert.match(said[0], /TestFlight or the App Store have no key/);
         assert.deepEqual((await phone.req("devices.register", { device: "phone", address: testflight })).open, []);
         phone.close();
     },

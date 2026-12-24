@@ -13,7 +13,7 @@ use crate::{
     notifications::{
         Notification, Trigger,
         apns::{Address, Answer, Push},
-        channel::{Channels, ChannelsConfig, Sending},
+        channel::{Channels, ChannelsConfig, KeyReader, Sending},
         presence::Presence,
     },
     session::{self, ClientId, Owner, SessionKey, lock},
@@ -71,11 +71,30 @@ pub(super) struct ChannelsInUse {
 }
 
 impl ChannelsInUse {
-    pub(super) fn new(config: ChannelsConfig) -> Self {
+    pub(super) fn new(config: ChannelsConfig, reader: KeyReader) -> Self {
         Self {
-            channels: Arc::new(Channels::new(&config)),
+            channels: Arc::new(Channels::new(&config, reader)),
             config,
         }
+    }
+}
+
+/// How the push keys are read: fnox as the daemon runs it, with the login shell's environment.
+pub(super) fn key_reader(
+    integrations: &crate::integrations::Integrations,
+    env: &crate::launch::Env,
+    home: &std::path::Path,
+) -> KeyReader {
+    KeyReader {
+        home: home.to_path_buf(),
+        fnox: match integrations.fnox.optional() {
+            Ok(Some(program)) => Ok(crate::launch::fnox::Runner {
+                program: program.clone(),
+                env: env.clone(),
+            }),
+            Ok(None) => Err("isn't installed, or is off ([integrations.fnox])".into()),
+            Err(unavailable) => Err(format!("can't be used: {unavailable}")),
+        },
     }
 }
 
@@ -217,7 +236,8 @@ impl Daemon {
         let config = self.config();
         let mut in_use = lock(&self.channels);
         if in_use.config != config.channels {
-            *in_use = ChannelsInUse::new(config.channels.clone());
+            let reader = key_reader(&self.integrations, &self.base_env, &config.paths.home);
+            *in_use = ChannelsInUse::new(config.channels.clone(), reader);
         }
         in_use.channels.clone()
     }
@@ -228,18 +248,11 @@ impl Daemon {
             return;
         }
         let daemon = self.clone();
-        tokio::spawn(async move {
-            let channels = {
-                let daemon = daemon.clone();
-                // Reads the key files when the settings changed.
-                tokio::task::spawn_blocking(move || daemon.channels()).await
-            };
-            let Ok(channels) = channels else { return };
-            for device in devices {
-                let (daemon, channels, push) = (daemon.clone(), channels.clone(), push.clone());
-                tokio::spawn(async move { daemon.deliver(&channels, &device, &push).await });
-            }
-        });
+        let channels = self.channels();
+        for device in devices {
+            let (daemon, channels, push) = (daemon.clone(), channels.clone(), push.clone());
+            tokio::spawn(async move { daemon.deliver(&channels, &device, &push).await });
+        }
     }
 
     /// Apple took `device`'s notification for `session` made at `at`. Dealt with while it was on its way: it's taken back.

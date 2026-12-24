@@ -409,6 +409,8 @@ impl HostFile {
     /// Values that are only wrong together, checked once the local file is folded in: each bar's warning must be
     /// below its danger (the defaults filling what neither file sets).
     pub fn check_merged(&self) -> Result<(), String> {
+        self.notifications.check_merged()?;
+        self.development.apns.check_merged()?;
         let zones = super::daemon::ZonesConfig::new(&self.workspace.widgets);
         for (name, zones) in [("context", zones.context), ("limits", zones.limits)] {
             if zones.warning >= zones.danger {

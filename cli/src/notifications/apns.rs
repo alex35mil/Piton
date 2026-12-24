@@ -34,13 +34,6 @@ pub enum Environment {
 }
 
 impl Environment {
-    pub fn name(self) -> &'static str {
-        match self {
-            Environment::Development => "development",
-            Environment::Production => "production",
-        }
-    }
-
     fn url(self) -> &'static str {
         match self {
             Environment::Development => "https://api.sandbox.push.apple.com",
@@ -75,17 +68,34 @@ impl Address {
 pub struct Key {
     pub team_id: String,
     pub key_id: String,
-    /// Apple's `.p8` file.
-    pub file: PathBuf,
+    pub source: KeySource,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum KeyError {
-    #[error("can't read the key {}: {source}", path.display())]
-    Read { path: PathBuf, source: std::io::Error },
-    #[error("{} isn't an Apple push key (.p8)", path.display())]
-    Format { path: PathBuf },
+/// Where the key itself is: the text of Apple's `.p8` file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeySource {
+    /// A secret fnox resolves (1Password, the keychain): never on disk.
+    Fnox {
+        secret: String,
+    },
+    File {
+        path: PathBuf,
+    },
 }
+
+impl std::fmt::Display for KeySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeySource::Fnox { secret } => write!(f, "fnox's secret {secret}"),
+            KeySource::File { path } => write!(f, "{}", path.display()),
+        }
+    }
+}
+
+/// The key's text isn't an Apple push key. Never says the text.
+#[derive(Debug, thiserror::Error)]
+#[error("{0} isn't an Apple push key (.p8)")]
+pub struct NotAKey(pub KeySource);
 
 /// What goes to a device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,16 +142,17 @@ pub struct Client {
 }
 
 impl Client {
-    /// `url` replaces Apple's service (tests); plain `http` there speaks HTTP/2 without TLS.
-    pub fn new(key: &Key, environment: Environment, url: Option<&str>) -> Result<Self, KeyError> {
-        let pem = std::fs::read_to_string(&key.file).map_err(|source| KeyError::Read {
-            path: key.file.clone(),
-            source,
-        })?;
-        let format = || KeyError::Format { path: key.file.clone() };
-        let body: String = pem.lines().filter(|line| !line.starts_with("-----")).collect();
+    /// `pem` is the key's text. `url` replaces Apple's service (tests); plain `http` there speaks HTTP/2 without TLS.
+    pub fn new(key: &Key, pem: &str, environment: Environment, url: Option<&str>) -> Result<Self, NotAKey> {
+        let format = || NotAKey(key.source.clone());
+        // Between its two marks, whatever a secret store did to its line breaks.
+        let body = pem
+            .split_once("-----BEGIN PRIVATE KEY-----")
+            .and_then(|(_, rest)| rest.split_once("-----END PRIVATE KEY-----"))
+            .map(|(body, _)| body.split_whitespace().collect::<String>())
+            .ok_or_else(format)?;
         let der = base64::engine::general_purpose::STANDARD
-            .decode(body.trim())
+            .decode(body)
             .map_err(|_| format())?;
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der).map_err(|_| format())?;
         let http = reqwest::Client::builder().timeout(TIMEOUT).no_proxy();
@@ -295,33 +306,36 @@ mod tests {
     use super::*;
     use crate::notifications::Message;
 
-    /// A client with a key file as Apple gives it, and the key's public half.
-    fn client() -> (Client, Vec<u8>, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
+    fn key() -> Key {
+        Key {
+            team_id: "TEAM".into(),
+            key_id: "KEY".into(),
+            source: KeySource::Fnox { secret: "APNS".into() },
+        }
+    }
+
+    /// A key's text as Apple gives it, its lines joined by `newline`.
+    fn pem(newline: &str) -> String {
         let der = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new()).unwrap();
-        let file = dir.path().join("AuthKey_K.p8");
         let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
         let lines: Vec<&str> = body
             .as_bytes()
             .chunks(64)
             .map(|c| std::str::from_utf8(c).unwrap())
             .collect();
-        std::fs::write(
-            &file,
-            format!(
-                "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
-                lines.join("\n")
-            ),
-        )
-        .unwrap();
-        let key = Key {
-            team_id: "TEAM".into(),
-            key_id: "KEY".into(),
-            file,
-        };
-        let client = Client::new(&key, Environment::Development, None).unwrap();
+        [
+            "-----BEGIN PRIVATE KEY-----",
+            &lines.join(newline),
+            "-----END PRIVATE KEY-----",
+        ]
+        .join(newline)
+    }
+
+    /// A client, and its key's public half.
+    fn client() -> (Client, Vec<u8>) {
+        let client = Client::new(&key(), &pem("\n"), Environment::Development, None).unwrap();
         let public = client.pair.public_key().as_ref().to_vec();
-        (client, public, dir)
+        (client, public)
     }
 
     fn notification(body: &str) -> Notification {
@@ -341,7 +355,7 @@ mod tests {
 
     #[test]
     fn the_provider_token_is_signed_and_renewed_before_apple_refuses_it() {
-        let (client, public, _dir) = client();
+        let (client, public) = client();
         let token = client.token(1_000);
         let (signed, signature) = token.rsplit_once('.').unwrap();
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &public)
@@ -358,18 +372,19 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_no_key_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut key = Key {
-            team_id: "T".into(),
-            key_id: "K".into(),
-            file: dir.path().join("none.p8"),
-        };
-        let new = |key: &Key| Client::new(key, Environment::Production, None).err().unwrap();
-        assert!(matches!(new(&key), KeyError::Read { .. }));
-        key.file = dir.path().join("bad.p8");
-        std::fs::write(&key.file, "hello").unwrap();
-        assert!(matches!(new(&key), KeyError::Format { .. }));
+    fn a_key_is_read_whatever_its_line_breaks_became_and_other_text_is_refused() {
+        let new = |pem: &str| Client::new(&key(), pem, Environment::Production, None);
+        for newline in ["\n", "\r\n", " "] {
+            assert!(new(&pem(newline)).is_ok(), "{newline:?}");
+        }
+        for text in [
+            "",
+            "hello",
+            "-----BEGIN PRIVATE KEY-----\naGk=\n-----END PRIVATE KEY-----",
+        ] {
+            let refused = new(text).err().unwrap().to_string();
+            assert_eq!(refused, "fnox's secret APNS isn't an Apple push key (.p8)");
+        }
     }
 
     #[test]

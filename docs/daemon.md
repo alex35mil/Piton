@@ -218,12 +218,12 @@ retry = "10s"             # while Tailscale isn't up, try again this often
 
 [notifications.apns]      # notifications on your iPhone and iPad (below)
 team_id = "ABCDE12345"
-[notifications.apns.development]        # apps installed from a Mac
+[notifications.apns.local]              # apps installed from a Mac
 key_id = "ABC1234567"
-key_file = "~/.local/state/piton/apns/AuthKey_ABC1234567.p8"
-[notifications.apns.production]         # apps from TestFlight
+key_secret = "PITON_LOCAL_APNS_KEY"      # the fnox secret with the key; without fnox, key_file = its .p8 file
+[notifications.apns.production]         # apps from TestFlight or the App Store
 key_id = "DEF1234567"
-key_file = "~/.local/state/piton/apns/AuthKey_DEF1234567.p8"
+key_secret = "PITON_PRODUCTION_APNS_KEY"
 
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
@@ -236,7 +236,7 @@ apns_url = "http://127.0.0.1:1"             # debug builds only, for tests: push
 [development.apns]        # Piton Dev's own push key, for `mise run dev` (development.md)
 team_id = "ABCDE12345"
 key_id = "GHI1234567"
-key_file = "~/.local/state/piton/apns/AuthKey_GHI1234567.p8"
+key_secret = "PITON_DEV_APNS_KEY"
 ```
 
 **Run verbs** (`[workspace.runs.verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
@@ -595,10 +595,21 @@ developer account:
 
 - **A key is a small `.p8` file** you download once, with a 10-character key ID. Your team ID is in the account's
   membership details.
-- **Which key:** a new key works for apps installed from a Mac (Apple calls that sandbox, or development) or for apps
-  from TestFlight (production), not both. Set the ones you use. An older key that works for both goes in both tables.
-- **Where to keep it:** `~/.local/state/piton/apns/`, readable by you alone (`chmod 600`). Every sandbox is closed to
-  that folder, so no agent can read it.
+- **Which key:** a new key works for apps installed from a Mac (`local`: Apple's sandbox environment) or for apps from
+  TestFlight and the App Store (`production`), not both. Set the ones you use. An older key that works for both goes in
+  both tables. When Apple lists no topic for the app, register its bundle ID with Push Notifications on first.
+- **Keep it in your secret store,** with fnox (above): `key_secret` names a secret of your global fnox configuration
+  whose value is the whole text of the `.p8` file. In 1Password, attach the file to an item and name it:
+
+  ```toml
+  # ~/.config/fnox/config.toml, under [secrets]
+  PITON_LOCAL_APNS_KEY = { provider = "op", value = "op://Agent/piton-local/AuthKey_ABC1234567.p8", env = false }
+  ```
+
+  It needs no proxy rule: no agent uses it. The daemon asks fnox for it at the first notification and keeps it in memory
+  only. One that can't be read then is tried again at the next notification.
+- **Without fnox,** `key_file` names the `.p8` file. Keep it in `~/.local/state/piton/apns/`, readable by you alone
+  (`chmod 600`): every sandbox is closed to that folder.
 - **Piton Dev** takes a key of its own, `[development.apns]`, best limited to `com.alex35mil.piton.ios.dev` and
   development.
 - Changes apply at once. A key that can't be read, and an app with no key, are named in the daemon's log.

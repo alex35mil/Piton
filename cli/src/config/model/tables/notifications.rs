@@ -3,9 +3,9 @@
 //! ```toml
 //! [notifications.apns]
 //! team_id = "ABCDE12345"
-//! [notifications.apns.development]   # apps installed from a Mac
+//! [notifications.apns.local]         # apps installed from a Mac
 //! key_id = "ABC1234567"
-//! key_file = "~/.local/state/piton/apns/AuthKey_ABC1234567.p8"
+//! key_secret = "PITON_LOCAL_APNS_KEY"  # fnox's secret with the key, or `key_file` with its path
 //! ```
 //!
 //! `[development.apns]` is Piton Dev's own key: `mise run dev` gives it to the dev daemon, and never these.
@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use super::nearer;
 use crate::{
     config::model::paths::expand_home,
-    notifications::{apns::Key, channel::ChannelsConfig},
+    notifications::{
+        apns::{Key, KeySource},
+        channel::ChannelsConfig,
+    },
 };
 
 /// `[notifications]`.
@@ -37,22 +40,26 @@ pub struct ApnsTable {
     /// Your Apple developer team's ID (10 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_id: Option<String>,
-    /// The key for apps installed from a Mac.
+    /// The key for apps installed from a Mac: one for Apple's sandbox environment.
     #[serde(default, skip_serializing_if = "ApnsKeyTable::is_empty")]
-    pub development: ApnsKeyTable,
-    /// The key for apps installed from TestFlight.
+    pub local: ApnsKeyTable,
+    /// The key for apps from TestFlight or the App Store: one for Apple's production environment.
     #[serde(default, skip_serializing_if = "ApnsKeyTable::is_empty")]
     pub production: ApnsKeyTable,
 }
 
-/// One push key from your Apple developer account.
+/// One push key from your Apple developer account: its ID, and where the key itself is (`key_secret` or `key_file`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApnsKeyTable {
     /// The key's ID (10 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_id: Option<String>,
-    /// The key's `.p8` file. Keep it in `~/.local/state/piton/apns/`, which no sandbox can read.
+    /// The name of the fnox secret that holds the text of the key's `.p8` file, from your global fnox configuration. The
+    /// key stays in your secret store, and the daemon keeps it only in memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_secret: Option<String>,
+    /// Without fnox: the key's `.p8` file. Keep it in `~/.local/state/piton/apns/`, which no sandbox can read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
 }
@@ -67,7 +74,10 @@ pub struct DevApnsTable {
     /// The key's ID (10 characters).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_id: Option<String>,
-    /// The key's `.p8` file. Keep it in `~/.local/state/piton/apns/`, which no sandbox can read.
+    /// The name of the fnox secret that holds the text of the key's `.p8` file, from your global fnox configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_secret: Option<String>,
+    /// Without fnox: the key's `.p8` file. Keep it in `~/.local/state/piton/apns/`, which no sandbox can read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
 }
@@ -86,8 +96,14 @@ is_empty!(NotificationsTable, ApnsTable, ApnsKeyTable, DevApnsTable);
 impl NotificationsTable {
     pub fn merge(&mut self, n: Self) {
         nearer(&mut self.apns.team_id, n.apns.team_id);
-        self.apns.development.merge(n.apns.development);
+        self.apns.local.merge(n.apns.local);
         self.apns.production.merge(n.apns.production);
+    }
+
+    /// Keys with two places to read them from.
+    pub fn check_merged(&self) -> Result<(), String> {
+        self.apns.local.check("notifications.apns.local")?;
+        self.apns.production.check("notifications.apns.production")
     }
 
     /// The channels these keys open; `url` replaces Apple's service. A key that lacks a part opens none.
@@ -96,11 +112,17 @@ impl NotificationsTable {
             Some(Key {
                 team_id: self.apns.team_id.clone()?,
                 key_id: table.key_id.clone()?,
-                file: expand_home(table.key_file.as_ref()?, home),
+                source: match (&table.key_secret, &table.key_file) {
+                    (Some(secret), _) => KeySource::Fnox { secret: secret.clone() },
+                    (None, Some(file)) => KeySource::File {
+                        path: expand_home(file, home),
+                    },
+                    (None, None) => return None,
+                },
             })
         };
         ChannelsConfig {
-            development: key(&self.apns.development),
+            local: key(&self.apns.local),
             production: key(&self.apns.production),
             url,
         }
@@ -110,7 +132,15 @@ impl NotificationsTable {
 impl ApnsKeyTable {
     fn merge(&mut self, n: Self) {
         nearer(&mut self.key_id, n.key_id);
+        nearer(&mut self.key_secret, n.key_secret);
         nearer(&mut self.key_file, n.key_file);
+    }
+
+    fn check(&self, table: &str) -> Result<(), String> {
+        match (&self.key_secret, &self.key_file) {
+            (Some(_), Some(_)) => Err(format!("{table}: set key_secret or key_file, not both")),
+            (Some(_), None) | (None, Some(_)) | (None, None) => Ok(()),
+        }
     }
 }
 
@@ -118,18 +148,28 @@ impl DevApnsTable {
     pub fn merge(&mut self, n: Self) {
         nearer(&mut self.team_id, n.team_id);
         nearer(&mut self.key_id, n.key_id);
+        nearer(&mut self.key_secret, n.key_secret);
         nearer(&mut self.key_file, n.key_file);
     }
 
-    /// The dev instance's own `[notifications]`: this key alone.
+    pub fn check_merged(&self) -> Result<(), String> {
+        self.key().check("development.apns")
+    }
+
+    fn key(&self) -> ApnsKeyTable {
+        ApnsKeyTable {
+            key_id: self.key_id.clone(),
+            key_secret: self.key_secret.clone(),
+            key_file: self.key_file.clone(),
+        }
+    }
+
+    /// The dev instance's own `[notifications]`: this key alone. Piton Dev is only ever installed from a Mac.
     pub fn notifications(&self) -> NotificationsTable {
         NotificationsTable {
             apns: ApnsTable {
                 team_id: self.team_id.clone(),
-                development: ApnsKeyTable {
-                    key_id: self.key_id.clone(),
-                    key_file: self.key_file.clone(),
-                },
+                local: self.key(),
                 production: ApnsKeyTable::default(),
             },
         }
@@ -140,29 +180,50 @@ impl DevApnsTable {
 mod tests {
     use super::*;
 
+    fn table(text: &str) -> NotificationsTable {
+        toml::from_str(text).unwrap()
+    }
+
     #[test]
     fn a_key_works_once_its_parts_are_there_from_either_file() {
-        let mut table: NotificationsTable =
-            toml::from_str("[apns]\nteam_id = \"T\"\n[apns.development]\nkey_id = \"K\"\n").unwrap();
-        assert_eq!(table.channels(Path::new("/h"), None), ChannelsConfig::default());
-        table.merge(toml::from_str("[apns.development]\nkey_file = \"~/k.p8\"\n").unwrap());
-        let channels = table.channels(Path::new("/h"), None);
-        assert_eq!(
-            channels.development,
+        let mut keys = table("[apns]\nteam_id = \"T\"\n[apns.local]\nkey_id = \"K\"\n");
+        assert_eq!(keys.channels(Path::new("/h"), None), ChannelsConfig::default());
+        keys.merge(table(
+            "[apns.local]\nkey_secret = \"APNS\"\n[apns.production]\nkey_id = \"P\"\nkey_file = \"~/k.p8\"\n",
+        ));
+        let channels = keys.channels(Path::new("/h"), None);
+        let key = |key_id: &str, source| {
             Some(Key {
                 team_id: "T".into(),
-                key_id: "K".into(),
-                file: "/h/k.p8".into()
+                key_id: key_id.into(),
+                source,
             })
+        };
+        assert_eq!(channels.local, key("K", KeySource::Fnox { secret: "APNS".into() }));
+        assert_eq!(
+            channels.production,
+            key("P", KeySource::File { path: "/h/k.p8".into() })
         );
-        assert_eq!(channels.production, None);
+    }
+
+    #[test]
+    fn a_key_has_one_place() {
+        let both = table("[apns.production]\nkey_secret = \"A\"\nkey_file = \"/k\"\n");
+        assert!(
+            both.check_merged()
+                .unwrap_err()
+                .contains("notifications.apns.production")
+        );
+        assert_eq!(NotificationsTable::default().check_merged(), Ok(()));
+        let dev: DevApnsTable = toml::from_str("key_secret = \"A\"\nkey_file = \"/k\"\n").unwrap();
+        assert!(dev.check_merged().is_err());
     }
 
     #[test]
     fn piton_dev_gets_its_own_key_only() {
-        let dev: DevApnsTable = toml::from_str("team_id = \"T\"\nkey_id = \"D\"\nkey_file = \"/k\"\n").unwrap();
+        let dev: DevApnsTable = toml::from_str("team_id = \"T\"\nkey_id = \"D\"\nkey_secret = \"S\"\n").unwrap();
         let table = dev.notifications();
-        assert_eq!(table.apns.development.key_id.as_deref(), Some("D"));
+        assert_eq!(table.apns.local.key_secret.as_deref(), Some("S"));
         assert!(table.apns.production.is_empty());
         assert!(DevApnsTable::default().notifications().is_empty());
     }

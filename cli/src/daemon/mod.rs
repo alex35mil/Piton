@@ -245,7 +245,10 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     crate::log!("state: {} (host {host_id})", config.state_db().display());
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
-    let channels = notifications::ChannelsInUse::new(config.channels.clone());
+    let channels = notifications::ChannelsInUse::new(
+        config.channels.clone(),
+        notifications::key_reader(&integrations, &base_env, &config.paths.home),
+    );
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
