@@ -8,7 +8,9 @@ use std::{
 
 use serde_json::json;
 
-use crate::config::{IntegrationTable, Paths, Preset, dev_root, dev_state_dir, home};
+use crate::config::{
+    IntegrationTable, Paths, Preset, dev_root, dev_state_dir, home, tables::notifications::NotificationsTable,
+};
 
 /// Marks a folder as a dev instance's: only a marked folder is ever deleted.
 const MARKER: &str = ".piton-dev";
@@ -45,6 +47,8 @@ pub struct UsersSettings {
     pub presets: Vec<Preset>,
     /// Whether Tailscale is used, and how it's run.
     pub tailscale: IntegrationTable,
+    /// Piton Dev's own push key (`[development.apns]`), never the installed apps'.
+    pub notifications: NotificationsTable,
 }
 
 /// Where a dev instance keeps everything.
@@ -176,6 +180,7 @@ impl Instance {
             "development": { "socket": text(&self.socket()) },
             "pi": { "package": text(package), "args": ["-e", text(model)] },
             "integrations": { "tailscale": tailscale },
+            "notifications": users.notifications,
         });
         // pi writes its session files outside its agent directory here. Permissions are Piton's defaults, but for the
         // scripted model's own tools and `sleep`, so a seed's live session reaches the state it was written for.

@@ -504,6 +504,7 @@ impl Daemon {
                 text,
                 images,
                 mode,
+                from: session::SentBy::User,
             },
             reply,
         };

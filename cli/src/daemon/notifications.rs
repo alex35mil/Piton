@@ -1,0 +1,290 @@
+//! The daemon's side of notifications (`crate::notifications`): what the sessions report, whether the user is there to
+//! see it, the devices it goes to, and trying again.
+
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use super::Daemon;
+use crate::{
+    chat::{ChatId, ChatScope},
+    notifications::{
+        Event, Notification,
+        apns::{Address, Answer, Push},
+        channel::{Channels, ChannelsConfig},
+        presence::Presence,
+    },
+    session::{self, ClientId, Owner, SessionKey, lock},
+    state::{NotifiedDevice, StateError},
+};
+
+/// The pauses before each new try of a push the network or Apple's limits held up.
+const BUSY_PAUSES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(60)];
+/// The pause after Apple's own failure, before the one new try: what Apple asks for.
+const DOWN_PAUSE: Duration = Duration::from_secs(15 * 60);
+
+/// What a session tells the daemon for notifications.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attention {
+    /// Something the user may want to hear about.
+    Happened(Event),
+    /// An attached client sent the session something: its user is there.
+    AttachedClientSent,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DeviceError {
+    #[error("the device's push address isn't valid")]
+    Address,
+    #[error(transparent)]
+    State(#[from] StateError),
+}
+
+/// Who is where, and which sessions have a notification the user hasn't dealt with.
+#[derive(Default)]
+pub(super) struct Notifier {
+    presence: Presence,
+    /// When each session's newest notification was made (Unix ms), until the user dealt with it.
+    open: BTreeMap<SessionKey, u64>,
+}
+
+impl Notifier {
+    /// A notification for `session` at `now`: its time, later than any the session had.
+    fn opened(&mut self, session: SessionKey, now: u64) -> u64 {
+        let at = match self.open.get(&session) {
+            Some(last) => now.max(last + 1),
+            None => now,
+        };
+        self.open.insert(session, at);
+        at
+    }
+}
+
+/// The channels in use and the settings they were made from: made again when those change.
+pub(super) struct ChannelsInUse {
+    config: ChannelsConfig,
+    channels: Arc<Channels>,
+}
+
+impl ChannelsInUse {
+    pub(super) fn new(config: ChannelsConfig) -> Self {
+        Self {
+            channels: Arc::new(Channels::new(&config)),
+            config,
+        }
+    }
+}
+
+impl Daemon {
+    pub(super) fn attention(self: &Arc<Self>, key: SessionKey, attention: Attention) {
+        match attention {
+            Attention::Happened(event) => self.notify(key, &event),
+            Attention::AttachedClientSent => {
+                lock(&self.notifier).presence.sent(key, Instant::now());
+                self.dealt_with(key, None);
+            }
+        }
+    }
+
+    /// App connection `client`, on `device` when it registered one, shows `session` in use, or none any more.
+    pub fn present(self: &Arc<Self>, client: ClientId, device: Option<&str>, session: Option<SessionKey>) {
+        lock(&self.notifier).presence.shows(client, session);
+        if let Some(session) = session {
+            self.dealt_with(session, device);
+        }
+    }
+
+    /// Session `key`'s pi exited by itself. A logout or a restart of the Mac ends every pi a moment before the daemon,
+    /// so it's told only when the daemon is still here after `window`.
+    pub(super) fn notify_exit(self: &Arc<Self>, key: SessionKey, window: Duration) {
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(window).await;
+            // Resumed meanwhile: nothing to tell.
+            if !daemon.shutting_down() && daemon.session(key).is_none() {
+                daemon.notify(key, &Event::Exited);
+            }
+        });
+    }
+
+    fn notify(self: &Arc<Self>, key: SessionKey, event: &Event) {
+        let Some(message) = event.message() else { return };
+        if lock(&self.notifier).presence.at(key, Instant::now()) {
+            crate::debug!("session {key}: no notification: the user is there");
+            return;
+        }
+        let devices = self.notified_devices();
+        if devices.is_empty() {
+            return;
+        }
+        let Some(record) = self.records.get(key) else { return };
+        let scope = match record.owner {
+            Owner::Chat { chat } => self.chat(chat).ok().map(|c| (chat, c.scope)),
+            Owner::Standalone => None,
+        };
+        let item = self.current_tracker_items().remove(&key).or(record.item.clone());
+        let title = match &scope {
+            Some((_, scope)) => super::chats::chat_name(scope),
+            None => record
+                .title
+                .clone()
+                .or_else(|| self.session(key).and_then(|s| s.snapshot().title))
+                .unwrap_or_else(|| "Session".into()),
+        };
+        let project = match scope.as_ref().map(|(_, scope)| scope) {
+            // Its project is a folder of Piton's own.
+            Some(ChatScope::App) => None,
+            Some(ChatScope::Project { .. } | ChatScope::Parent { .. }) | None => {
+                record.project.file_name().map(|n| n.to_string_lossy().into_owned())
+            }
+        };
+        let subtitle: Vec<String> = [project, item.and_then(|i| i.reference)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let at = lock(&self.notifier).opened(key, session::now_ms());
+        crate::log!("session {key}: notifying {} device(s)", devices.len());
+        let push = Push::Show(Box::new(Notification {
+            host: self.host_id.clone(),
+            session: key,
+            chat: scope.map(|(chat, _)| chat),
+            at,
+            title,
+            subtitle: subtitle.join(" · "),
+            message,
+        }));
+        self.push(devices, push);
+    }
+
+    /// The user is at session `key`, or sent or answered it something, on `device` when that's known: its notification
+    /// goes from the other devices.
+    pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
+        let Some(at) = lock(&self.notifier).open.remove(&key) else {
+            return;
+        };
+        let mut devices = self.notified_devices();
+        // Its app removes its own.
+        devices.retain(|d| Some(d.id.as_str()) != device);
+        let push = Push::Handled {
+            host: self.host_id.clone(),
+            session: key,
+            at,
+        };
+        self.push(devices, push);
+    }
+
+    /// As [`Daemon::dealt_with`], for the session that runs `chat`.
+    pub fn dealt_with_chat(self: &Arc<Self>, chat: ChatId, device: Option<&str>) {
+        if let Some(key) = self.chat(chat).ok().and_then(|c| c.session) {
+            self.dealt_with(key, device);
+        }
+    }
+
+    /// A device takes notifications at `address` from now on: the sessions whose notifications the user hasn't dealt
+    /// with, for the app to remove any other it still shows.
+    pub fn register_device(&self, id: String, address: Address) -> Result<Vec<SessionKey>, DeviceError> {
+        if !address.valid() || id.is_empty() || id.len() > 100 {
+            return Err(DeviceError::Address);
+        }
+        lock(&self.state).put_device(&NotifiedDevice { id, address }, session::now_ms())?;
+        Ok(lock(&self.notifier).open.keys().copied().collect())
+    }
+
+    /// A device takes no more notifications.
+    pub fn unregister_device(&self, id: &str) -> Result<(), DeviceError> {
+        if lock(&self.state).delete_device(id)? {
+            crate::log!("notifications: a device unregistered");
+        }
+        Ok(())
+    }
+
+    fn notified_devices(&self) -> Vec<NotifiedDevice> {
+        lock(&self.state).devices().unwrap_or_else(|e| {
+            crate::log!("notifications: can't read the devices: {e}");
+            Vec::new()
+        })
+    }
+
+    /// The channels for the configuration in effect.
+    fn channels(&self) -> Arc<Channels> {
+        let config = self.config();
+        let mut in_use = lock(&self.channels);
+        if in_use.config != config.channels {
+            *in_use = ChannelsInUse::new(config.channels.clone());
+        }
+        in_use.channels.clone()
+    }
+
+    /// Sends `push` to each of `devices`, off the caller's task.
+    fn push(self: &Arc<Self>, devices: Vec<NotifiedDevice>, push: Push) {
+        if devices.is_empty() {
+            return;
+        }
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            let channels = {
+                let daemon = daemon.clone();
+                // Reads the key files when the settings changed.
+                tokio::task::spawn_blocking(move || daemon.channels()).await
+            };
+            let Ok(channels) = channels else { return };
+            for device in devices {
+                let (daemon, channels, push) = (daemon.clone(), channels.clone(), push.clone());
+                tokio::spawn(async move { daemon.deliver(&channels, &device, &push).await });
+            }
+        });
+    }
+
+    async fn deliver(&self, channels: &Channels, device: &NotifiedDevice, push: &Push) {
+        let mut busy = BUSY_PAUSES.into_iter();
+        let mut down = Some(DOWN_PAUSE);
+        loop {
+            let (reason, pause) = match channels.send(&device.address, push).await {
+                Answer::Sent => return,
+                Answer::Gone { reason } => {
+                    crate::log!("notifications: forgetting a device: {reason}");
+                    if let Err(e) = self.unregister_device(&device.id) {
+                        crate::log!("notifications: can't forget it: {e}");
+                    }
+                    return;
+                }
+                Answer::Refused { reason } => {
+                    crate::log!("notifications: not sent: {reason}");
+                    return;
+                }
+                Answer::Busy { reason } => (reason, busy.next()),
+                Answer::Down { reason } => (reason, down.take()),
+            };
+            let Some(pause) = pause else {
+                crate::log!("notifications: gave up: {reason}");
+                return;
+            };
+            crate::log!("notifications: trying again in {}s: {reason}", pause.as_secs());
+            tokio::time::sleep(pause).await;
+            let wanted = match push {
+                // Replaced by a newer one, or dealt with.
+                Push::Show(n) => lock(&self.notifier).open.get(&n.session) == Some(&n.at),
+                Push::Handled { .. } => true,
+            };
+            if !wanted {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_notification_of_a_session_is_later_than_the_last() {
+        let mut notifier = Notifier::default();
+        assert_eq!(notifier.opened(1, 100), 100);
+        assert_eq!(notifier.opened(1, 100), 101, "in the same millisecond");
+        assert_eq!(notifier.opened(1, 90), 102, "the clock went back");
+        assert_eq!(notifier.opened(2, 90), 90);
+    }
+}

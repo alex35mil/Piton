@@ -103,6 +103,7 @@ export PITON_LOGS_DIR="$logs"
 node tests/e2e/attach.mjs
 node tests/e2e/worker.mjs
 node tests/e2e/view.mjs
+node tests/e2e/notifications.mjs
 node tests/e2e/websocket.mjs
 node tests/e2e/logging.mjs
 node tests/e2e/fnox.mjs

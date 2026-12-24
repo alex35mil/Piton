@@ -1332,6 +1332,51 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.integrations.fnox.command),
     )
     .described(INTEGRATION_COMMAND),
+    host(
+        "notifications.apns.team_id",
+        at(Integrations, "Push Notifications"),
+        "Team ID",
+        Text,
+        Live,
+        null,
+    )
+    .described("Your Apple developer team"),
+    host(
+        "notifications.apns.development.key_id",
+        at(Integrations, "Push Notifications"),
+        "Development Key ID",
+        Text,
+        Live,
+        null,
+    )
+    .described("The push key for apps installed from a Mac"),
+    host(
+        "notifications.apns.development.key_file",
+        at(Integrations, "Push Notifications"),
+        "Development Key File",
+        Text,
+        Live,
+        null,
+    )
+    .described("Its .p8 file, on this Mac"),
+    host(
+        "notifications.apns.production.key_id",
+        at(Integrations, "Push Notifications"),
+        "TestFlight Key ID",
+        Text,
+        Live,
+        null,
+    )
+    .described("The push key for apps installed from TestFlight"),
+    host(
+        "notifications.apns.production.key_file",
+        at(Integrations, "Push Notifications"),
+        "TestFlight Key File",
+        Text,
+        Live,
+        null,
+    )
+    .described("Its .p8 file, on this Mac"),
     // Live: `piton mcp` reads the file on each write.
     host(
         "mcp_server.allow_configuration_changes",

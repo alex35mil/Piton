@@ -216,6 +216,15 @@ port = 7357
 heartbeat = "10s"         # ping each app this often; drop it after three unanswered pings
 retry = "10s"             # while Tailscale isn't up, try again this often
 
+[notifications.apns]      # notifications on your iPhone and iPad (below)
+team_id = "ABCDE12345"
+[notifications.apns.development]        # apps installed from a Mac
+key_id = "ABC1234567"
+key_file = "~/.local/state/piton/apns/AuthKey_ABC1234567.p8"
+[notifications.apns.production]         # apps from TestFlight
+key_id = "DEF1234567"
+key_file = "~/.local/state/piton/apns/AuthKey_DEF1234567.p8"
+
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
 
@@ -223,6 +232,11 @@ allow_configuration_changes = false  # true: it may change settings that don't d
 socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
                                             # closes the socket's folder, and the Mac app uses this default)
 session_analysis = true   # development installs only (development.md)
+apns_url = "http://127.0.0.1:1"             # debug builds only, for tests: pushes go here instead of to Apple
+[development.apns]        # Piton Dev's own push key, for `mise run dev` (development.md)
+team_id = "ABCDE12345"
+key_id = "GHI1234567"
+key_file = "~/.local/state/piton/apns/AuthKey_GHI1234567.p8"
 ```
 
 **Run verbs** (`[workspace.runs.verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
@@ -572,6 +586,21 @@ Remote access has no switch of its own: the apps are served on the tailnet exact
 
 The daemon decides each integration's state when it starts, so changes apply after a restart. `piton setup check`
 requires only pi and lists the integrations with their state.
+
+### Notifications
+
+The daemon tells your iPhone and iPad when a session finishes, asks something, or fails while you're elsewhere (what is
+sent when is in docs/design.md, "Notifications"). Apple delivers them, and accepts them only with a key from your Apple
+developer account:
+
+- **A key is a small `.p8` file** you download once, with a 10-character key ID. Your team ID is in the account's
+  membership details.
+- **Which key:** a new key works for apps installed from a Mac (Apple calls that sandbox, or development) or for apps
+  from TestFlight (production), not both. Set the ones you use. An older key that works for both goes in both tables.
+- **Where to keep it:** `~/.local/state/piton/apns/`, readable by you alone (`chmod 600`). Every sandbox is closed to
+  that folder, so no agent can read it.
+- Changes apply at once. A key that can't be read, and an app with no key, are named in the daemon's log.
+- The text of a notification (titles, replies, what a dialog asks) passes through Apple's servers.
 
 ### Models
 

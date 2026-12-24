@@ -188,6 +188,13 @@ impl Exits {
         }
     }
 
+    fn shutting_down(&self) -> bool {
+        match self {
+            Exits::Running { .. } => false,
+            Exits::ShuttingDown => true,
+        }
+    }
+
     /// The daemon starts shutting down at `now`: the sessions whose pi exited within the window, each with the file it
     /// stopped on. Every exit from now on is kept.
     fn shut_down(&mut self, now: std::time::Instant) -> Vec<(SessionKey, PathBuf)> {
@@ -440,6 +447,11 @@ impl Daemon {
                 daemon.spawn_steps(key, None, held);
             });
         }
+    }
+
+    /// Whether the daemon is shutting down.
+    pub(super) fn shutting_down(&self) -> bool {
+        lock(&self.exits).shutting_down()
     }
 
     /// The daemon starts shutting down: a session whose pi exited by itself just before (macOS signals every process at
@@ -1578,6 +1590,9 @@ impl Daemon {
                     | (PiEnd::Exited, Some(Lifecycle::Stopped { .. }) | None)
                     | (PiEnd::Stopped(_), _) => false,
                 };
+                if exited {
+                    self.notify_exit(key, SHUTDOWN_WINDOW);
+                }
                 self.child_stopped(key, exited)
             }
             AfterEnd::Resume => {
@@ -1889,6 +1904,10 @@ impl Daemon {
                 text,
                 images,
                 mode: session::SendMode::Prompt,
+                from: match record.started_by {
+                    session::StartedBy::User => session::SentBy::User,
+                    session::StartedBy::Chat { .. } | session::StartedBy::Session { .. } => session::SentBy::Agent,
+                },
             },
         )
         .await

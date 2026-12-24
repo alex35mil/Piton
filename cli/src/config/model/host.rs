@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     duration::{ConfigDuration, Timeout},
-    tables::nearer,
+    tables::{
+        nearer,
+        notifications::{DevApnsTable, NotificationsTable},
+    },
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -33,6 +36,9 @@ pub struct HostFile {
     /// The external programs piton runs, each used only when enabled and available.
     #[serde(default, skip_serializing_if = "IntegrationsTable::is_empty")]
     pub integrations: IntegrationsTable,
+    /// How Piton tells your iPhone and iPad that a session needs you.
+    #[serde(default, skip_serializing_if = "NotificationsTable::is_empty")]
+    pub notifications: NotificationsTable,
     /// What Piton's MCP server (`piton mcp`) may do outside a Piton session.
     #[serde(default, skip_serializing_if = "McpServerTable::is_empty")]
     pub mcp_server: McpServerTable,
@@ -196,6 +202,12 @@ pub struct DevelopmentTable {
     /// analysis of the session for workflow problems. Default: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_analysis: Option<bool>,
+    /// Piton Dev's own push key, for `mise run dev`.
+    #[serde(default, skip_serializing_if = "DevApnsTable::is_empty")]
+    pub apns: DevApnsTable,
+    /// Where pushes go instead of Apple's service: a test override, read by debug builds only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apns_url: Option<String>,
 }
 
 /// How the daemon runs pi.
@@ -433,6 +445,9 @@ impl HostFile {
         );
         nearer(&mut self.development.socket, n.development.socket);
         nearer(&mut self.development.session_analysis, n.development.session_analysis);
+        self.development.apns.merge(n.development.apns);
+        nearer(&mut self.development.apns_url, n.development.apns_url);
+        self.notifications.merge(n.notifications);
     }
 }
 

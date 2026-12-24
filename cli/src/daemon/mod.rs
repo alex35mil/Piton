@@ -17,6 +17,7 @@ mod drafts;
 mod limits;
 mod messages;
 mod models;
+mod notifications;
 mod projects;
 mod protocol;
 mod refusals;
@@ -49,6 +50,7 @@ pub use self::{
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     messages::Sent as MessageSent,
+    notifications::Attention,
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -137,6 +139,10 @@ pub struct Daemon {
     session_starts: session_starts::Grants,
     /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
     mailbox: Mutex<messages::Mailbox>,
+    /// Where the user is, and the notifications they haven't dealt with (`notifications`).
+    notifier: Mutex<notifications::Notifier>,
+    /// Where notifications go, for the configuration they were made from.
+    channels: Mutex<notifications::ChannelsInUse>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -239,6 +245,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     crate::log!("state: {} (host {host_id})", config.state_db().display());
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
+    let channels = notifications::ChannelsInUse::new(config.channels.clone());
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
@@ -265,6 +272,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         context_reads: Mutex::new(context::Reads::default()),
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
+        notifier: Mutex::new(notifications::Notifier::default()),
+        channels: Mutex::new(channels),
     });
     daemon.load_sessions()?;
     daemon.resume_restored();
@@ -797,6 +806,15 @@ impl Daemon {
                     if let Some(daemon) = daemon.upgrade() {
                         // Off the session's task: it reads the state database and the records.
                         tokio::spawn(async move { daemon.messages_status(key, status) });
+                    }
+                })
+            },
+            attention: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, attention| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        // Off the session's task: it reads the state database and the records.
+                        tokio::spawn(async move { daemon.attention(key, attention) });
                     }
                 })
             },

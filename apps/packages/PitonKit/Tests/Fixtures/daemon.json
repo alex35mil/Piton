@@ -1222,6 +1222,10 @@
             "caption": "config.host.toml › [integrations.fnox]"
           },
           {
+            "title": "Push Notifications",
+            "caption": "config.host.toml › [notifications.apns]"
+          },
+          {
             "title": "MCP Server",
             "caption": "config.host.toml › [mcp_server]"
           }

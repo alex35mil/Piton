@@ -375,6 +375,24 @@ pub enum ViewRequest {
     /// The exchange a memory entry cites: `{turn}` (`{turn, at, user, assistant}`), or `{}` for an entry the user wrote.
     #[serde(rename = "chat.memory_source")]
     ChatMemorySource { chat: crate::chat::ChatId, entry: u32 },
+    /// The live session this app shows while it's in use, or none: no notification is sent for a session the user is
+    /// looking at. Holds until the next one, or the connection ends.
+    #[serde(rename = "presence")]
+    Presence {
+        #[serde(default)]
+        session: Option<u64>,
+    },
+    /// Sends notifications to this device from now on: `device` is the app's own id for itself, `address` where Apple
+    /// reaches it. Replies `{open}`: the sessions whose notifications the user hasn't dealt with; any other the device
+    /// still shows can go.
+    #[serde(rename = "devices.register")]
+    DevicesRegister {
+        device: String,
+        address: crate::notifications::apns::Address,
+    },
+    /// Sends this device no more notifications.
+    #[serde(rename = "devices.unregister")]
+    DevicesUnregister { device: String },
     /// Lists a chat in History again (a parent's, whose worker was deleted): `{}`.
     #[serde(rename = "chat.restore")]
     ChatRestore { chat: crate::chat::ChatId },

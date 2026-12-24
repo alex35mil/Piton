@@ -9,6 +9,7 @@ pub mod chats;
 pub mod forge;
 pub mod integration;
 pub mod models;
+pub mod notifications;
 pub mod permissions;
 pub mod rules;
 pub mod sandbox;

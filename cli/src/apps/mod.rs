@@ -65,6 +65,8 @@ pub async fn serve(
     let mut subscribed = false;
     let mut last_list: Option<String> = None;
     let mut last_state: Option<String> = None;
+    // The app's own id for its device, once it registered for notifications.
+    let mut notified: Option<String> = None;
     let changed = daemon.status_changed_broadcast();
     let mut changed = changed.subscribe();
     loop {
@@ -81,7 +83,8 @@ pub async fn serve(
                 };
                 let id = envelope.id.clone();
                 let subscribes = matches!(envelope.request, ViewRequest::SessionsSubscribe);
-                match handle(&daemon, device, name.as_deref(), watcher, &mut watching, &out, envelope.request) {
+                dealt_with(&daemon, notified.as_deref(), &envelope.request);
+                match handle(&daemon, device, name.as_deref(), watcher, &mut watching, &mut notified, &out, envelope.request) {
                     Handled::Now(result) => {
                         let _ = out.send(reply(&id, result));
                     }
@@ -113,6 +116,7 @@ pub async fn serve(
             }
         }
     }
+    daemon.present(watcher, notified.as_deref(), None);
     for handle in watching.values() {
         let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
     }
@@ -130,12 +134,28 @@ impl From<Result<Value, String>> for Handled {
     }
 }
 
+/// The user acts on a session here, so its notification goes from their other devices.
+fn dealt_with(daemon: &Arc<Daemon>, notified: Option<&str>, request: &ViewRequest) {
+    if let ViewRequest::SessionSend { session, .. }
+    | ViewRequest::SessionAnswer { session, .. }
+    | ViewRequest::SessionDecide { session, .. }
+    | ViewRequest::SessionAbort { session } = request
+    {
+        daemon.dealt_with(*session, notified);
+    }
+    if let ViewRequest::ChatSend { chat, .. } = request {
+        daemon.dealt_with_chat(*chat, notified);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle(
     daemon: &Arc<Daemon>,
     device: crate::config::Device,
     name: Option<&str>,
     watcher: ClientId,
     watching: &mut BTreeMap<u64, SessionHandle>,
+    notified: &mut Option<String>,
     out: &mpsc::UnboundedSender<Arc<str>>,
     request: ViewRequest,
 ) -> Handled {
@@ -765,6 +785,7 @@ fn handle(
                 text,
                 images,
                 mode,
+                from: crate::session::SentBy::User,
             };
             let daemon = daemon.clone();
             match view_command(find(session), watcher, command) {
@@ -893,6 +914,26 @@ fn handle(
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
         ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),
+        ViewRequest::Presence { session } => {
+            daemon.present(watcher, notified.as_deref(), session);
+            Ok(json!({})).into()
+        }
+        ViewRequest::DevicesRegister { device, address } => daemon
+            .register_device(device.clone(), address)
+            .map(|open| {
+                *notified = Some(device);
+                json!({"open": open})
+            })
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::DevicesUnregister { device } => {
+            *notified = None;
+            daemon
+                .unregister_device(&device)
+                .map(|()| json!({}))
+                .map_err(|e| e.to_string())
+                .into()
+        }
         ViewRequest::ChatRestore { chat } => chats::restore(daemon, chat),
         ViewRequest::ChatDelete { chat } => chats::delete(daemon, chat),
     }

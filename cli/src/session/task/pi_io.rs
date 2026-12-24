@@ -135,6 +135,7 @@ impl SessionTask {
         let changes = self.view.apply(&kind, &record);
         // The item a send landed as goes first, then the state that no longer lists it as arriving.
         self.broadcast(changes);
+        self.follow_runs(&kind);
         if self.view.arrivals_mut().ids() != arriving {
             self.publish_view_state();
         }
@@ -158,6 +159,9 @@ impl SessionTask {
                 let key = lock(&self.shared).key;
                 (self.hooks.messages)(key, crate::session::MessagesHook::Arrived { ids });
             }
+        }
+        if kind == "extension_ui_request" {
+            self.tell_asked(&Value::Object(record.clone()));
         }
         if kind == "extension_ui_request"
             && record.get("method").and_then(Value::as_str) == Some("setStatus")

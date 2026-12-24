@@ -124,6 +124,7 @@ impl SessionTask {
                 text,
                 images,
                 mode,
+                from,
             } => {
                 if self.restarting() {
                     let _ = reply.send(Err(RESTARTING.into()));
@@ -139,6 +140,10 @@ impl SessionTask {
                         return;
                     }
                     None => {}
+                }
+                match from {
+                    crate::session::SentBy::User => self.run_by_user(),
+                    crate::session::SentBy::Agent => {}
                 }
                 // The box held a queued message: it's saved as edited, in its place and lane, whichever key sent it.
                 if let Some(mut data) = self.send_edited(&text, &images) {
@@ -278,6 +283,16 @@ impl SessionTask {
 
     pub(super) fn handle_client_command(&mut self, client: ClientId, mut command: Map<String, Value>) {
         let kind = command_type(&command);
+        // An app's answer comes this way too, but only an attached client is one of `clients`. Its reads (pi.nvim polls
+        // the state) say nothing about the user.
+        if self.clients.contains_key(&client)
+            && matches!(
+                kind.as_str(),
+                "extension_ui_response" | "prompt" | "steer" | "follow_up" | "bash" | "abort"
+            )
+        {
+            self.tell(crate::daemon::Attention::AttachedClientSent);
+        }
         match kind.as_str() {
             "extension_ui_response" => {
                 let id = command.get("id").and_then(Value::as_str).map(str::to_string);
@@ -330,6 +345,7 @@ impl SessionTask {
                 self.view.queue_mut().resume();
                 self.queue_changed();
                 self.user_sent();
+                self.run_by_user();
             }
             "abort" | "bash" => self.writer = Some(client),
             _ => {}

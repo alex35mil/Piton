@@ -9,17 +9,19 @@
 //! - [`workers`]: the workers the daemon made.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
+//! - [`devices`]: the user's devices that take notifications.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
 //! each repository's grants, `crate::trust`), `sessions`, `drafts`, and `projects` (`crate::session`), and the
 //! relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
-//! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), and `messages`
-//! (`crate::messages`).
+//! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! (`crate::messages`), and `devices` (`crate::notifications`).
 
 mod chats;
 mod db;
+mod devices;
 mod messages;
 mod relations;
 mod sessions;
@@ -31,6 +33,7 @@ use std::path::PathBuf;
 pub use self::{
     chats::Hit,
     db::{Decision, FILE, State, TrustRecord},
+    devices::NotifiedDevice,
     sessions::check_draft,
     transfer::{check, export, import, read_trust, read_workers},
 };
