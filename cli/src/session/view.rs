@@ -19,7 +19,7 @@
 //!   what this view saw live: they're kept through rebuilds of the same conversation, and forgotten when it changes.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{
         Arc, LazyLock,
@@ -36,6 +36,7 @@ use super::{
     compaction::{ActiveCompaction, CompactionTokens, Compactions},
     entries,
     file_change::{Before, FileChange},
+    mcp_servers::{self, McpServer, McpServerState},
     queue::{Lane, MessageQueue, QueueState},
     runs::{Outcome, PastTurn, Run, Stop, Verbs},
     tool_call::{self, ToolAction, ToolKind},
@@ -601,6 +602,9 @@ pub struct View {
     /// A notice about how this pi started (secrets fnox couldn't read), not part of pi's conversation: it follows the
     /// conversation's items, and comes back after it whenever the list is rebuilt.
     startup_notice: Option<StartupNotice>,
+    /// The notices about MCP servers that don't work, or didn't, by server: after the startup notice, and kept through
+    /// rebuilds while they're warnings.
+    mcp_notices: BTreeMap<String, McpNotice>,
     /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     verbs: Verbs,
     run: Run,
@@ -623,6 +627,13 @@ fn wall_clock() -> i64 {
 }
 
 struct StartupNotice {
+    text: String,
+    /// Its item in the current list, once added.
+    item: Option<ItemId>,
+}
+
+struct McpNotice {
+    level: NoticeLevel,
     text: String,
     /// Its item in the current list, once added.
     item: Option<ItemId>,
@@ -694,6 +705,7 @@ impl View {
             waiting_messages: Vec::new(),
             state: None,
             startup_notice: None,
+            mcp_notices: BTreeMap::new(),
             verbs: Verbs::default(),
             run: Run::Idle,
             seen_users: Vec::new(),
@@ -1145,6 +1157,77 @@ impl View {
         }))
     }
 
+    /// Sets the MCP servers' notices from all of the session's servers: each changed in place when it's in the list,
+    /// added at the end otherwise, or after the conversation when a rebuild is in flight. A server that isn't there
+    /// anymore was turned off or removed in its file.
+    pub fn set_mcp_servers(&mut self, servers: &[McpServer]) -> Vec<Change> {
+        let gone: Vec<McpServer> = self
+            .mcp_notices
+            .keys()
+            .filter(|name| !servers.iter().any(|server| server.name == **name))
+            .map(|name| McpServer {
+                name: name.clone(),
+                state: McpServerState::Disabled {},
+            })
+            .collect();
+        let mut changes = Vec::new();
+        for server in servers.iter().chain(&gone) {
+            let shown = self.mcp_notices.get(&server.name);
+            let Some((level, text)) = mcp_servers::notice(server, shown.is_some()) else {
+                continue;
+            };
+            if shown.is_some_and(|shown| shown.text == text) {
+                continue;
+            }
+            let item = shown.and_then(|shown| shown.item);
+            self.mcp_notices
+                .insert(server.name.clone(), McpNotice { level, text, item });
+            if self.pending_reset.is_none() {
+                changes.extend(self.show_mcp_notice(&server.name));
+            }
+        }
+        changes
+    }
+
+    /// Shows a server's notice as it is now: in its item, or in a new one at the end.
+    fn show_mcp_notice(&mut self, server: &str) -> Option<Change> {
+        let notice = self.mcp_notices.get(server)?;
+        let (level, text) = (notice.level, notice.text.clone());
+        match notice.item {
+            Some(id) => {
+                if let Some(Item::Notice {
+                    level: shown_level,
+                    text: shown,
+                    ..
+                }) = self.get_mut(id)
+                {
+                    *shown_level = level;
+                    *shown = text;
+                }
+                self.replace(id)
+            }
+            None => {
+                let id = self.next();
+                self.mcp_notices.get_mut(server)?.item = Some(id);
+                Some(self.push(Item::Notice { id, level, text }))
+            }
+        }
+    }
+
+    /// After a rebuild: the notices that still warn. A server that works again needs no note in a conversation read anew.
+    fn push_mcp_notices(&mut self) {
+        self.mcp_notices.retain(|_, notice| match notice.level {
+            NoticeLevel::Warning | NoticeLevel::Error => true,
+            NoticeLevel::Info => false,
+        });
+        for notice in self.mcp_notices.values_mut() {
+            notice.item = None;
+        }
+        for server in self.mcp_notices.keys().cloned().collect::<Vec<_>>() {
+            self.show_mcp_notice(&server);
+        }
+    }
+
     /// Starts a rebuild: records are held until `finish_reset`.
     pub fn begin_reset(&mut self) {
         if self.pending_reset.is_none() {
@@ -1248,6 +1331,7 @@ impl View {
         }
         // After the conversation, before what pi is doing now.
         self.push_startup_notice();
+        self.push_mcp_notices();
         for record in live {
             let kind = record
                 .get("type")
@@ -2349,6 +2433,70 @@ mod tests {
             }]
         ));
         assert_eq!(kinds(&view), ["user", "notice"]);
+    }
+
+    /// A broken MCP server's notice is added once, changes in place, and follows the conversation through a rebuild
+    /// while it warns; a server that works never adds one.
+    #[test]
+    fn mcp_notices_change_in_place() {
+        let report = |state: &str| -> Vec<McpServer> {
+            serde_json::from_str(&format!(
+                r#"[{{"name":"chat","state":{state}}},{{"name":"fine","state":{{"kind":"connected"}}}}]"#
+            ))
+            .unwrap()
+        };
+        let failed = |retry: &str| report(&format!(r#"{{"kind":"failed","error":"down","retry":"{retry}"}}"#));
+        let count = |view: &View| view.snapshot(50)["items"].as_array().unwrap().len();
+        let mut view = View::new(1);
+        view.begin_reset();
+        assert!(
+            view.set_mcp_servers(&failed("background")).is_empty(),
+            "waits for the conversation"
+        );
+        view.finish_reset(&entries(vec![]), &[]);
+        assert_eq!(count(&view), 1);
+        assert!(
+            view.set_mcp_servers(&failed("background")).is_empty(),
+            "nothing changed"
+        );
+        let changes = view.set_mcp_servers(&failed("on_prompt"));
+        assert!(matches!(
+            &changes[..],
+            [Change::Replace {
+                item: Item::Notice {
+                    level: NoticeLevel::Warning,
+                    ..
+                }
+            }]
+        ));
+        view.begin_reset();
+        view.finish_reset(&entries(vec![]), &[]);
+        assert_eq!(count(&view), 1);
+        let changes = view.set_mcp_servers(&report(r#"{"kind":"connected"}"#));
+        assert!(matches!(
+            &changes[..],
+            [Change::Replace {
+                item: Item::Notice {
+                    level: NoticeLevel::Info,
+                    ..
+                }
+            }]
+        ));
+        view.begin_reset();
+        view.finish_reset(&entries(vec![]), &[]);
+        assert_eq!(count(&view), 0);
+        // Turned off in its file: a later report doesn't have it.
+        view.set_mcp_servers(&failed("by_hand"));
+        let changes = view.set_mcp_servers(&[]);
+        assert!(matches!(
+            &changes[..],
+            [Change::Replace {
+                item: Item::Notice {
+                    level: NoticeLevel::Info,
+                    ..
+                }
+            }]
+        ));
     }
 
     fn state_now(view: &mut View) -> Option<ViewState> {

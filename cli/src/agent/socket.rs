@@ -172,6 +172,12 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             daemon.context_changed(session, server);
             send(&mut write, &ChangedResponse::Ok).await;
         }
+        Authorized::McpServers { session, servers } => {
+            if let Some(handle) = daemon.session(session) {
+                let _ = handle.tx.send(crate::session::SessionCmd::McpServers(servers));
+            }
+            send(&mut write, &ChangedResponse::Ok).await;
+        }
         Authorized::Relation { session, request } => {
             // One short transaction on the state database, off the runtime.
             let answer = {
@@ -225,7 +231,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     }
 }
 
-/// What `changed` answers: noted, whether or not it reads anything again.
+/// What `changed` and `mcp_servers` answer: noted, whatever the daemon does with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ChangedResponse {

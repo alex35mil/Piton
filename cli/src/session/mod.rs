@@ -17,6 +17,7 @@ mod lifecycle;
 mod lifts;
 pub mod limits;
 mod live;
+pub mod mcp_servers;
 mod network;
 mod notice;
 mod prompts;
@@ -268,6 +269,8 @@ pub enum SessionCmd {
     /// The daemon read the session's context facts that need Git, the workflow's records, or the tracker: the task
     /// keeps them and sends watchers the context when it changed.
     ContextFacts(Box<context::Facts>),
+    /// pi's extension reported its MCP servers' states: the conversation warns about broken ones.
+    McpServers(Vec<mcp_servers::McpServer>),
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
     /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.

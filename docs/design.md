@@ -3308,6 +3308,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
+| `mcp_servers` | pi | no | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
@@ -3650,6 +3651,13 @@ refused when none does or the app is one the sandbox could have written; a file 
 as a path or a `file:` URL (decoded to its path), is refused, since macOS would run it unsandboxed. These checks
 guard both runtimes. A sandboxed rerun opens every Mach service and launching apps (`grant::all`), so an approved
 `open` opens.
+
+**MCP servers that don't work.** The pi package's MCP extension reads its servers' states from pi and tries the failed
+ones again (`pi/extensions/mcp/README.md`, "Recovery"). It sends every state as `mcp_servers` when they changed: opening,
+connected, dropped, disabled, needing a sign-in, or failed with the error and what tries it next (Piton, the next prompt,
+or only the user). The session view shows one warning per server that failed or needs a sign-in
+(`session/mcp_servers.rs`), changed in place: when Piton stops trying, and to a note when the server connects or is
+turned off. A warning follows the conversation through rebuilds, after the startup notice; a note doesn't.
 
 **Blocks with nothing to rerun** (an MCP server, an extension, pi itself). Every deny Piton emits carries
 `(with message "piton-<tag>")`: `<session>-<random>` for pi's sandbox, `<session>-<random>-<n>` for a call's. A

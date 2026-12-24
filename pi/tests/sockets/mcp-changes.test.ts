@@ -7,6 +7,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { describe, it } from "node:test"
 
+import { reportMcpServers } from "../../extensions/__lib/agent.ts"
 import { changeReporter } from "../../extensions/mcp/changes.ts"
 
 /** A fake daemon that records each request and answers `ok`. */
@@ -46,6 +47,22 @@ const tool = (result: unknown) =>
         parameters: { type: "object" },
         execute: async () => result,
     }) as never
+
+describe("MCP server states on the daemon's channel", () => {
+    it("sends every server's state as `mcp_servers`", async () => {
+        const daemon = await fakeDaemon()
+        try {
+            const servers = [
+                { name: "github", state: { kind: "connected" as const } },
+                { name: "chat", state: { kind: "failed" as const, error: "down", retry: "background" as const } },
+            ]
+            await reportMcpServers({ kind: "session", socket: daemon.socket, token: "pi-token" }, servers)
+            assert.deepEqual(daemon.requests, [{ token: "pi-token", request: { type: "mcp_servers", servers } }])
+        } finally {
+            await daemon.close()
+        }
+    })
+})
 
 describe("MCP write reports on the daemon's channel", () => {
     it("sends `changed` with the server after a successful write, and nothing after an error", async () => {
