@@ -8,15 +8,15 @@ use std::{
 
 use serde_json::json;
 
-use crate::config::{
-    IntegrationTable, Paths, Preset, dev_root, dev_state_dir, home, tables::notifications::NotificationsTable,
-};
+use crate::config::{IntegrationTable, Paths, Preset, dev_root, dev_state_dir, home};
 
 /// Marks a folder as a dev instance's: only a marked folder is ever deleted.
 const MARKER: &str = ".piton-dev";
 /// The port Piton Dev on a phone or an iPad reaches the daemon on: PitonKit's `Instance` has the same. The installed
 /// daemon's default is 7357.
 pub(super) const PORT: u16 = 7358;
+/// The relay its notifications go to: the one `mise run relay` runs on this Mac (`PORT` in relay/src/node.ts).
+const RELAY: &str = "http://127.0.0.1:7359";
 /// The longest Unix socket path macOS takes, in bytes.
 const SOCKET_MAX: usize = 103;
 
@@ -47,8 +47,6 @@ pub struct UsersSettings {
     pub presets: Vec<Preset>,
     /// Whether Tailscale is used, and how it's run.
     pub tailscale: IntegrationTable,
-    /// Piton Dev's own push key (`[development.apns]`), never the installed apps'.
-    pub notifications: NotificationsTable,
 }
 
 /// Where a dev instance keeps everything.
@@ -180,7 +178,7 @@ impl Instance {
             "development": { "socket": text(&self.socket()) },
             "pi": { "package": text(package), "args": ["-e", text(model)] },
             "integrations": { "tailscale": tailscale },
-            "notifications": users.notifications,
+            "notifications": { "relay": RELAY },
         });
         // pi writes its session files outside its agent directory here. Permissions are Piton's defaults, but for the
         // scripted model's own tools and `sleep`, so a seed's live session reaches the state it was written for.

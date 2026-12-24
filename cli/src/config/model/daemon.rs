@@ -41,8 +41,8 @@ pub struct DaemonConfig {
     pub zones: ZonesConfig,
     /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     pub verbs: crate::session::runs::Verbs,
-    /// Where notifications go (`[notifications]`).
-    pub channels: crate::notifications::channel::ChannelsConfig,
+    /// The relay notifications go to (`[notifications] relay`); none are sent without one.
+    pub relay: Option<String>,
     /// Where configuration lives: home and the global tier.
     pub paths: Paths,
 }
@@ -221,14 +221,10 @@ impl DaemonConfig {
             (Build::Release, Some(socket)) => (default_socket(&home), Some(socket)),
             (Build::Debug | Build::Release, None) => (default_socket(&home), None),
         };
-        let apns_url = match build {
-            Build::Debug => host.development.apns_url,
-            Build::Release => None,
-        };
         Self {
             socket,
             ignored_socket,
-            channels: host.notifications.channels(&home, apns_url),
+            relay: host.notifications.relay,
             log: Some(
                 host.logging
                     .file

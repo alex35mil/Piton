@@ -1,5 +1,5 @@
-// End-to-end tests of notifications: the debug daemon with real pi (the faux model) and a fake push service over
-// HTTP/2. Usage (in cli/): cargo build && node tests/e2e/notifications.mjs, or `mise run cli:test`.
+// End-to-end tests of notifications: the debug daemon with real pi (the faux model), the relay as it runs on a Mac
+// (`relay/src/`), and a stand-in for Apple over HTTP/2. Usage (in cli/): cargo build && node tests/e2e/notifications.mjs, or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
+import { http2Post, serve } from "../../../relay/src/node.ts";
+import { Relay } from "../../../relay/src/relay.ts";
 import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -18,7 +20,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /// Longer than a settled run waits before it's told, and a push takes.
 const QUIET = 2500;
 
-/// Apple's service: keeps each push, and answers with `answers[token]` or 200.
+/// Apple's service, which keeps each push and answers with `answers[token]` or 200, and the relay in front of it, with a
+/// key for the app installed from a Mac only.
 async function pushService() {
     const service = { pushes: [], answers: {} };
     const server = http2.createServer();
@@ -34,8 +37,24 @@ async function pushService() {
         });
     });
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
-    service.url = `http://127.0.0.1:${server.address().port}`;
-    service.close = () => server.close();
+    const post = http2Post();
+    const pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" });
+    const relay = await serve(
+        new Relay({
+            apps: { team_id: "TEAM", apps: [{ topic: "com.example.app", environment: "development", key_id: "KEY", secret: "K" }] },
+            secrets: { K: pem },
+            post,
+            apple: `http://127.0.0.1:${server.address().port}`,
+        }),
+        0,
+    );
+    service.relay = `http://127.0.0.1:${relay.address().port}`;
+    service.close = () => {
+        post.close();
+        server.close();
+        relay.close();
+        relay.closeAllConnections();
+    };
     /// The first push from the `from`th on that `pred` holds for.
     service.wait = async (pred, from = 0) => {
         for (let i = 0; i < 300; i++) {
@@ -48,7 +67,7 @@ async function pushService() {
     return service;
 }
 
-function setup(service) {
+function setup(service, options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
     const projects = join(dir, "Projects");
     const ws = join(projects, "ws");
@@ -65,15 +84,13 @@ function setup(service) {
     git("-C", ws, "push", "-q", "-u", "origin", "main");
     git("-C", ws, "remote", "set-head", "origin", "main");
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
-    const key = join(dir, "AuthKey.p8");
-    writeFileSync(key, generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }));
     const socket = join(dir, "state/piton.sock");
     writeConfig(dir, {
         host: {
             projects: { folders: [projects] },
-            development: { socket, apns_url: service.url },
+            development: { socket },
             logging: { file: join(dir, "piton.log") },
-            notifications: { apns: { team_id: "TEAM", local: { key_id: "KEY", key_file: key } } },
+            ...(options.relay === false ? {} : { notifications: { relay: service.relay } }),
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
         },
@@ -240,19 +257,33 @@ const tests = {
         again.close();
         mac.close();
     },
-    async "an app with no key for how it was installed gets nothing, and the log says so once"(ctx, service) {
+    "without a relay nothing is sent, and the log says so once": {
+        options: { relay: false },
+        async run(ctx) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const { key, error } = await liveSession(phone, ctx.ws, { title: "No relay" });
+            assert.ok(key, error);
+            await sleep(QUIET);
+            await send(phone, key, "hello");
+            await sleep(QUIET);
+            const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:"));
+            assert.equal(said.length, 1, said.join("\n"));
+            assert.match(said[0], /no relay is set/);
+            phone.close();
+        },
+    },
+    async "what the relay refuses isn't told as sent"(ctx, service) {
         const phone = viewClient(ctx, "phone", "iphone");
         const testflight = { ...address("cc03"), environment: "production" };
         await phone.req("devices.register", { device: "phone", address: testflight });
         const { key, error } = await liveSession(phone, ctx.ws, { title: "No key" });
         assert.ok(key, error);
         await sleep(QUIET);
-        await send(phone, key, "hello");
-        await sleep(QUIET);
         assert.equal(service.pushes.length, 0);
         const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:") || line.includes("notified"));
         assert.equal(said.length, 1, said.join("\n"));
-        assert.match(said[0], /TestFlight or the App Store have no key/);
+        assert.match(said[0], /not sent: the relay has no production key for com\.example\.app/);
         assert.deepEqual((await phone.req("devices.register", { device: "phone", address: testflight })).open, []);
         phone.close();
     },
@@ -389,11 +420,13 @@ const only = process.argv.slice(2);
 let failed = 0;
 for (const [name, test] of Object.entries(tests)) {
     if (only.length && !only.some((o) => name.includes(o))) continue;
+    // A test is a function, or `{ options, run }` when its setup differs.
+    const { options, run } = typeof test === "function" ? { run: test } : test;
     const service = await pushService();
-    const ctx = setup(service);
+    const ctx = setup(service, options);
     ctx.daemon = await startDaemon(ctx);
     try {
-        await test(ctx, service);
+        await run(ctx, service);
         console.log(`ok   ${name}`);
     } catch (e) {
         failed++;

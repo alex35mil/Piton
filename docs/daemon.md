@@ -216,15 +216,8 @@ port = 7357
 heartbeat = "10s"         # ping each app this often; drop it after three unanswered pings
 retry = "10s"             # while Tailscale isn't up, try again this often
 
-[notifications.apns]      # notifications on your iPhone and iPad (below)
-team_id = "ABCDE12345"
-fnox_folder = "~/Projects/app"          # whose fnox files name the keys' secrets; unset: only your global fnox config
-[notifications.apns.local]              # apps installed from a Mac
-key_id = "ABC1234567"
-key_secret = "PITON_LOCAL_APNS_KEY"      # the fnox secret with the key; without fnox, key_file = its .p8 file
-[notifications.apns.production]         # apps from TestFlight or the App Store
-key_id = "DEF1234567"
-key_secret = "PITON_PRODUCTION_APNS_KEY"
+[notifications]
+relay = "https://relay.example.com"     # where your iPhone's and iPad's notifications are sent (below); unset: none are
 
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
@@ -233,11 +226,6 @@ allow_configuration_changes = false  # true: it may change settings that don't d
 socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
                                             # closes the socket's folder, and the Mac app uses this default)
 session_analysis = true   # development installs only (development.md)
-apns_url = "http://127.0.0.1:1"             # debug builds only, for tests: pushes go here instead of to Apple
-[development.apns]        # Piton Dev's own push key, for `mise run dev` (development.md)
-team_id = "ABCDE12345"
-key_id = "GHI1234567"
-key_secret = "PITON_DEV_APNS_KEY"
 ```
 
 **Run verbs** (`[workspace.runs.verbs]`, as pi.nvim's): the daemon picks one pair when a run starts, so every device shows the same.
@@ -591,31 +579,15 @@ requires only pi and lists the integrations with their state.
 ### Notifications
 
 The daemon tells your iPhone and iPad when a session finishes, asks something, or fails while you're elsewhere (what is
-sent when is in docs/design.md, "Notifications"). Apple delivers them, and accepts them only with a key from your Apple
-developer account:
+sent when is in docs/design.md, "Notifications").
 
-- **A key is a small `.p8` file** you download once, with a 10-character key ID. Your team ID is in the account's
-  membership details.
-- **Which key:** a new key works for apps installed from a Mac (`local`: Apple's sandbox environment) or for apps from
-  TestFlight and the App Store (`production`), not both. Set the ones you use. An older key that works for both goes in
-  both tables. When Apple lists no topic for the app, register its bundle ID with Push Notifications on first.
-- **Keep it in your secret store,** with fnox (above): `key_secret` names a fnox secret whose value is the whole
-  text of the `.p8` file. `fnox_folder` is the folder whose fnox files define it, such as a project's `fnox.local.toml`;
-  your global fnox configuration applies there too (the `op` provider here). In 1Password, attach the file to an item:
-
-  ```toml
-  # under [secrets]
-  PITON_LOCAL_APNS_KEY = { provider = "op", value = "op://Agent/piton-local/AuthKey_ABC1234567.p8", env = false }
-  ```
-
-  It needs no proxy rule: no agent uses it. The daemon asks fnox for it at the first notification and keeps it in memory
-  only. One that can't be read then is tried again at the next notification.
-- **Without fnox,** `key_file` names the `.p8` file. Keep it in `~/.local/state/piton/apns/`, readable by you alone
-  (`chmod 600`): every sandbox is closed to that folder.
-- **Piton Dev** takes a key of its own, `[development.apns]`, best limited to `com.alex35mil.piton.ios.dev` and
-  development. Its secret is read in the checkout `mise run dev` runs in.
-- Changes apply at once. A key that can't be read, and an app with no key, are named in the daemon's log.
-- The text of a notification (titles, replies, what a dialog asks) passes through Apple's servers.
+- **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to,
+  whichever app it's for. The relay (`relay/README.md`) hands them to Apple, and it alone has Apple's keys. Changes apply
+  at once.
+- **On your own Mac,** for a Piton you installed from it: `mise run relay` in the checkout, and
+  `relay = "http://127.0.0.1:7359"`. It has to run for notifications to go. A relay anywhere else needs `https`.
+- **When something isn't sent,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
+- A notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 
 ### Models
 

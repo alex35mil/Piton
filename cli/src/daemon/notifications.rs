@@ -12,9 +12,8 @@ use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
         Notification, Trigger,
-        apns::{Address, Answer, Push},
-        channel::{Channels, ChannelsConfig, KeyReader, Sending},
         presence::Presence,
+        relay::{self, Address, Answer, Push},
     },
     session::{self, ClientId, Owner, SessionKey, lock},
     state::{NotifiedDevice, StateError},
@@ -50,6 +49,8 @@ pub(super) struct Notifier {
     /// When each session's newest notification was made (Unix ms), until the user dealt with it: one on its way that
     /// isn't this any more is dropped, or taken back.
     newest: BTreeMap<SessionKey, u64>,
+    /// The log has said there's no relay to send to.
+    said_no_relay: bool,
 }
 
 impl Notifier {
@@ -61,35 +62,6 @@ impl Notifier {
         };
         self.newest.insert(session, at);
         at
-    }
-}
-
-/// The channels in use and the settings they were made from: made again when those change.
-pub(super) struct ChannelsInUse {
-    config: ChannelsConfig,
-    channels: Arc<Channels>,
-}
-
-impl ChannelsInUse {
-    pub(super) fn new(config: ChannelsConfig, reader: KeyReader) -> Self {
-        Self {
-            channels: Arc::new(Channels::new(&config, reader)),
-            config,
-        }
-    }
-}
-
-/// How the push keys are read: fnox as the daemon runs it, with the login shell's environment.
-pub(super) fn key_reader(integrations: &crate::integrations::Integrations, env: &crate::launch::Env) -> KeyReader {
-    KeyReader {
-        fnox: match integrations.fnox.optional() {
-            Ok(Some(program)) => Ok(crate::launch::fnox::Runner {
-                program: program.clone(),
-                env: env.clone(),
-            }),
-            Ok(None) => Err("isn't installed, or is off ([integrations.fnox])".into()),
-            Err(unavailable) => Err(format!("can't be used: {unavailable}")),
-        },
     }
 }
 
@@ -133,6 +105,12 @@ impl Daemon {
         }
         let devices = self.notified_devices();
         if devices.is_empty() {
+            return;
+        }
+        if self.config().relay.is_none() {
+            if !std::mem::replace(&mut lock(&self.notifier).said_no_relay, true) {
+                crate::log!("notifications: none are sent: no relay is set ([notifications] relay)");
+            }
             return;
         }
         let Some(record) = self.records.get(key) else { return };
@@ -226,27 +204,11 @@ impl Daemon {
         })
     }
 
-    /// The channels for the configuration in effect.
-    fn channels(&self) -> Arc<Channels> {
-        let config = self.config();
-        let mut in_use = lock(&self.channels);
-        if in_use.config != config.channels {
-            let reader = key_reader(&self.integrations, &self.base_env);
-            *in_use = ChannelsInUse::new(config.channels.clone(), reader);
-        }
-        in_use.channels.clone()
-    }
-
     /// Sends `push` to each of `devices`, off the caller's task.
     fn push(self: &Arc<Self>, devices: Vec<NotifiedDevice>, push: Push) {
-        if devices.is_empty() {
-            return;
-        }
-        let daemon = self.clone();
-        let channels = self.channels();
         for device in devices {
-            let (daemon, channels, push) = (daemon.clone(), channels.clone(), push.clone());
-            tokio::spawn(async move { daemon.deliver(&channels, &device, &push).await });
+            let (daemon, push) = (self.clone(), push.clone());
+            tokio::spawn(async move { daemon.deliver(&device, &push).await });
         }
     }
 
@@ -268,8 +230,8 @@ impl Daemon {
         None
     }
 
-    async fn deliver(&self, channels: &Channels, device: &NotifiedDevice, push: &Push) {
-        if !self.send(channels, device, push).await {
+    async fn deliver(&self, device: &NotifiedDevice, push: &Push) {
+        if !self.send(device, push).await {
             return;
         }
         let back = match push {
@@ -277,20 +239,20 @@ impl Daemon {
             Push::Handled { .. } => None,
         };
         if let Some(back) = back {
-            self.send(channels, device, &back).await;
+            self.send(device, &back).await;
         }
     }
 
     /// Sends `push`, trying again as its answers say. Whether Apple took it.
-    async fn send(&self, channels: &Channels, device: &NotifiedDevice, push: &Push) -> bool {
+    async fn send(&self, device: &NotifiedDevice, push: &Push) -> bool {
         let mut busy = BUSY_PAUSES.into_iter();
         let mut down = Some(DOWN_PAUSE);
         loop {
-            let answer = match channels.send(&device.address, push).await {
-                Sending::Answered(answer) => answer,
-                Sending::Off => return false,
+            // Read each time: it may have changed since the last try.
+            let Some(url) = self.config().relay.clone() else {
+                return false;
             };
-            let (reason, pause) = match answer {
+            let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push).await {
                 Answer::Sent => return true,
                 Answer::Gone { reason } => {
                     crate::log!("notifications: forgetting a device: {reason}");

@@ -6,10 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     duration::{ConfigDuration, Timeout},
-    tables::{
-        nearer,
-        notifications::{DevApnsTable, NotificationsTable},
-    },
+    tables::{nearer, notifications::NotificationsTable},
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -202,12 +199,6 @@ pub struct DevelopmentTable {
     /// analysis of the session for workflow problems. Default: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_analysis: Option<bool>,
-    /// Piton Dev's own push key, for `mise run dev`.
-    #[serde(default, skip_serializing_if = "DevApnsTable::is_empty")]
-    pub apns: DevApnsTable,
-    /// Where pushes go instead of Apple's service: a test override, read by debug builds only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub apns_url: Option<String>,
 }
 
 /// How the daemon runs pi.
@@ -369,6 +360,7 @@ impl HostFile {
         if self.pi.command.as_ref().is_some_and(Vec::is_empty) {
             return Err("pi.command must not be empty".into());
         }
+        self.notifications.check()?;
         for (name, integration) in [
             ("mise", &self.integrations.mise),
             ("fnox", &self.integrations.fnox),
@@ -409,8 +401,6 @@ impl HostFile {
     /// Values that are only wrong together, checked once the local file is folded in: each bar's warning must be
     /// below its danger (the defaults filling what neither file sets).
     pub fn check_merged(&self) -> Result<(), String> {
-        self.notifications.check_merged()?;
-        self.development.apns.check_merged()?;
         let zones = super::daemon::ZonesConfig::new(&self.workspace.widgets);
         for (name, zones) in [("context", zones.context), ("limits", zones.limits)] {
             if zones.warning >= zones.danger {
@@ -447,8 +437,6 @@ impl HostFile {
         );
         nearer(&mut self.development.socket, n.development.socket);
         nearer(&mut self.development.session_analysis, n.development.session_analysis);
-        self.development.apns.merge(n.development.apns);
-        nearer(&mut self.development.apns_url, n.development.apns_url);
         self.notifications.merge(n.notifications);
     }
 }

@@ -54,7 +54,7 @@ Neovide/pi.nvim ── stdio, raw pi RPC ── piton attach ──┐
                                                      ├─ Unix socket ──────────┐
 Piton.app (macOS menu bar) ────────────────────────────┘                        ├─ piton daemon ── pi --mode rpc (× N)
 iPhone / iPad ─────────── WebSocket over the tailnet ─────────────────────────┘        │
-                                                                                       ├─ APNs (direct)
+                                                                                       ├─ the relay ── APNs
                                                                                        ├─ Telegram (optional)
                                                                                        └─ piton-sleepd (XPC)
 ```
@@ -2198,13 +2198,17 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
   a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
-- **Apple's push service** (`apns.rs`), straight from this Mac with no relay: HTTP/2, with a token this host signs with the
-  user's key (`[notifications.apns]`) and renews every 50 minutes. The key is a secret fnox resolves (or a file): read at
-  the first push, then only in memory. A session's newest notification replaces its last. The
-  network's failures and 429 are tried again after 2, 10, and 60 s, a 5xx once after 15 minutes, while the notification
+- **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
+  relay`), whichever app it's for, with where the device's app said it's reached. The relay has Apple's keys, picks the
+  app's, and says what came of it; no daemon or app has a key, since a published Piton's can't. The same relay runs on a
+  Mac (`mise run relay`) and as a Cloudflare Worker, with one interface.
+- **Apple's side,** in the relay: HTTP/2, with a token signed with the
+  app's key and renewed every 50 minutes. A session's newest notification replaces its last.
+- **Trying again** is the daemon's: when the relay or Apple can't be reached or limits it, after 2, 10, and 60 s, a 5xx once after 15 minutes, while the notification
   is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
-- **Privacy:** the text passes Apple's servers. The log never has a notification's text, a device's token, or a key.
-- **Piton Dev** has its own key (`[development.apns]`), so a branch under test can't notify the installed app.
+- **Privacy:** the text passes the relay and Apple; encrypting it for the device comes before Piton is published
+  (#882). No log has a notification's text, a device's token, or a key.
+- **Piton Dev's** daemon sends to the relay on this Mac.
 
 **The apps' side** (PitonKit's `Notifications/`, `apps/ios/Sources/Notifications.swift`):
 

@@ -33,6 +33,7 @@ apps/              Swift side
                    style: format and lint skip them. Each ships its LICENSE and NOTICES.md
   ios/             iOS/iPadOS app target (thin)
   macos/           macOS menu bar app target (thin)
+relay/             hands notifications to Apple, with the keys only it has: a Cloudflare Worker, or `mise run relay` here
 nvim/              Neovim plugin (Lua): lua/piton/; public API and hooks in nvim/README.md, headless tests in tests/
 docs/              confirmed documentation
 ```
@@ -54,6 +55,7 @@ load when they read the area's files.
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
 | `mise run dev [--seed <seed>]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
+| `mise run relay` | The notification relay on this Mac, with its keys from fnox (host only; `relay/README.md`) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
@@ -141,10 +143,7 @@ daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits 
 - **What it shares with your Piton:** pi's agent directory (providers, logins, packages), so your models work, and the
   integrations found on your `PATH` (mise, fnox). Of `~/.config/piton`, each start takes only the `[sandbox] presets`,
   which your pi packages need (pi-claude-code runs `claude` in every session, whatever its model), and whether and how
-  Tailscale is run. From the host file it also takes Piton Dev's own push key (`[development.apns]`), never the ones in
-  `[notifications.apns]`: a branch can notify Piton Dev and not your Piton. The key's secret is read through this
-  checkout's fnox files (`fnox.local.toml`, which Git ignores). Make that key for
-  `com.alex35mil.piton.ios.dev` alone.
+  Tailscale is run.
 - **The rest of its configuration is Piton's defaults,** so permission questions appear as they do for a new user. Two exceptions let
   seeded sessions run without asking: the scripted model's own tools (`faux_*`) and `sleep` in bash.
 - **What it can't reach:** the apps start sessions only in the instance's own projects, and every sandbox closes both
@@ -163,8 +162,8 @@ name ([One-time setup](#one-time-setup)). It keeps its own settings: enter the M
 - It reaches whichever checkout's `mise run dev` is running, over the tailnet on port 7358 (Piton's is 7357), with the same
   check that the device is yours. While none runs, it says it can't connect.
 - Install it again only when a branch changes the app.
-- Notifications need Piton Dev's own push key (docs/daemon.md, "Notifications"; `[development.apns]`): without it the
-  daemon's log says why nothing is sent.
+- Notifications go through the relay on this Mac: `mise run relay` (host only), with its keys in this checkout's fnox files
+  (`relay/README.md`). While it isn't running, the daemon's log says it can't be reached.
 - A message the daemon never got is dropped when the app closes, so it can't reach the next run.
 - A firewall that asks (Little Snitch) sees `~/.local/state/piton-dev/bin/piton`, signed as
   `com.alex35mil.piton.daemon.dev`: the same in every run, so one rule is enough.

@@ -485,12 +485,26 @@ description = "Every test group this environment can run; lists the ones it skip
 depends = ["cli:build"]
 run = '''
 node scripts/tests.mjs run cli:test:unit cli:test:sockets cli:test:host apps:test:unit apps:test:e2e nvim:test \
-  pi:test:unit pi:test:sockets
+  pi:test:unit pi:test:sockets relay:test
 '''
+
+# The relay (relay/): hands the daemons' notifications to Apple, with the keys only it has.
+
+[tasks.relay]
+description = "Run the relay on this Mac, for Piton Dev and a Piton installed from it, with its keys from fnox (host only)"
+run = "bash scripts/relay.sh"
+
+[tasks."relay:test"]
+description = "The relay's tests, against a stand-in for Apple"
+run = "node --test relay/tests/*.test.ts"
+
+[tasks."relay:typecheck"]
+description = "Typecheck the relay, with the pi package's TypeScript"
+run = "pi/node_modules/.bin/tsc -p relay"
 
 [tasks.lint]
 description = "Run every static check"
-depends = ["pi:typecheck", "cli:lint", "apps:lint"]
+depends = ["pi:typecheck", "relay:typecheck", "cli:lint", "apps:lint"]
 
 [tasks.format]
 description = "Format the daemon and the apps (pi package files: `mise run pi:format <files>`)"

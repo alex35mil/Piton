@@ -1,15 +1,13 @@
 //! Notifications on the user's devices: what happened in a session, whether it's worth telling the user, and its text.
 //!
 //! - [`presence`]: which sessions the user is looking at, so theirs aren't sent.
-//! - [`channel`]: where notifications go, from the host file.
-//! - [`apns`]: Apple's push service, for the iPhone and the iPad.
+//! - [`relay`]: where they go: one address, which hands them to Apple.
 //!
 //! The daemon's side (the sessions' hooks, the devices, retries) is `daemon/notifications.rs`. See "Notifications" in
 //! docs/design.md.
 
-pub mod apns;
-pub mod channel;
 pub mod presence;
+pub mod relay;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -106,7 +104,7 @@ pub enum Action {
 }
 
 /// What a notification says and offers, before the session's own names are added.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Message {
     pub body: String,
     pub action: Action,
@@ -175,8 +173,8 @@ impl RunEnd {
     }
 }
 
-/// A notification with everything a channel shows and a device needs to act on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A notification with everything a device shows and needs to act on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Notification {
     /// This host's identity: a device that moved to another host acts on none of its old one's.
     pub host: String,
@@ -188,6 +186,7 @@ pub struct Notification {
     pub title: String,
     /// The project, and the work item's reference.
     pub subtitle: String,
+    #[serde(flatten)]
     pub message: Message,
 }
 

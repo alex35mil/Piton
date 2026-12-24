@@ -141,8 +141,8 @@ pub struct Daemon {
     mailbox: Mutex<messages::Mailbox>,
     /// Where the user is, and the notifications they haven't dealt with (`notifications`).
     notifier: Mutex<notifications::Notifier>,
-    /// Where notifications go, for the configuration they were made from.
-    channels: Mutex<notifications::ChannelsInUse>,
+    /// The connections to the relay notifications go to.
+    relay: reqwest::Client,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -245,10 +245,6 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     crate::log!("state: {} (host {host_id})", config.state_db().display());
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
-    let channels = notifications::ChannelsInUse::new(
-        config.channels.clone(),
-        notifications::key_reader(&integrations, &base_env),
-    );
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
@@ -276,7 +272,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
         notifier: Mutex::new(notifications::Notifier::default()),
-        channels: Mutex::new(channels),
+        relay: crate::notifications::relay::client(),
     });
     daemon.load_sessions()?;
     daemon.resume_restored();

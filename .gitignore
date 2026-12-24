@@ -21,5 +21,6 @@ DerivedData/
 
 # local, per-machine
 mise.local.toml
+fnox.local.toml
 /.piton/*.local.*
 /.piton/.local

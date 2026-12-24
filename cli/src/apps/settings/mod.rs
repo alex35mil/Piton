@@ -1333,77 +1333,14 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described(INTEGRATION_COMMAND),
     host(
-        "notifications.apns.team_id",
-        at(Integrations, "Push Notifications"),
-        "Team ID",
+        "notifications.relay",
+        at(Integrations, "Notifications"),
+        "Relay",
         Text,
         Live,
         null,
     )
-    .described("Your Apple developer team"),
-    host(
-        "notifications.apns.fnox_folder",
-        at(Integrations, "Push Notifications"),
-        "fnox Folder",
-        Text,
-        Live,
-        null,
-    )
-    .described("Where fnox finds the key secrets: a folder with fnox files, such as a project"),
-    host(
-        "notifications.apns.local.key_id",
-        at(Integrations, "Push Notifications"),
-        "Local Key ID",
-        Text,
-        Live,
-        null,
-    )
-    .described("The push key for apps installed from a Mac"),
-    host(
-        "notifications.apns.local.key_secret",
-        at(Integrations, "Push Notifications"),
-        "Local Key Secret",
-        Text,
-        Live,
-        null,
-    )
-    .described("The fnox secret that holds it"),
-    host(
-        "notifications.apns.local.key_file",
-        at(Integrations, "Push Notifications"),
-        "Local Key File",
-        Text,
-        Live,
-        null,
-    )
-    .described("Without fnox: its .p8 file, on this Mac"),
-    host(
-        "notifications.apns.production.key_id",
-        at(Integrations, "Push Notifications"),
-        "Production Key ID",
-        Text,
-        Live,
-        null,
-    )
-    .described("The push key for apps from TestFlight or the App Store"),
-    host(
-        "notifications.apns.production.key_secret",
-        at(Integrations, "Push Notifications"),
-        "Production Key Secret",
-        Text,
-        Live,
-        null,
-    )
-    .described("The fnox secret that holds it"),
-    host(
-        "notifications.apns.production.key_file",
-        at(Integrations, "Push Notifications"),
-        "Production Key File",
-        Text,
-        Live,
-        null,
-    )
-    .described("Without fnox: its .p8 file, on this Mac"),
+    .described("Address your iPhone's and iPad's notifications are sent to"),
     // Live: `piton mcp` reads the file on each write.
     host(
         "mcp_server.allow_configuration_changes",
@@ -2441,6 +2378,8 @@ mod tests {
                     .clone();
                     json!(unset != json!(true))
                 }
+                // An address, as its file checks.
+                Text if entry.key == "notifications.relay" => json!("https://relay.example.com"),
                 Text => json!("/x"),
                 ValueType::CommandLine => json!("/x --name 'two words'"),
                 // `workers.clone.skipped_paths` takes relative paths.

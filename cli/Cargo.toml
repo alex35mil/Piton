@@ -53,9 +53,8 @@ tree-sitter-toml-ng = "0.7.0"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-yaml = "0.7.2"
 usage-rs = { version = "7", features = ["completions"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive", "indexmap2", "preserve_order", "std"] }
-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 
 [lints.rust]
 # Denied everywhere; the one exception (clonefile(2) in worker.rs) is allowed locally with a SAFETY comment.

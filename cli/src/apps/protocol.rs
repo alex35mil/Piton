@@ -388,7 +388,7 @@ pub enum ViewRequest {
     #[serde(rename = "devices.register")]
     DevicesRegister {
         device: String,
-        address: crate::notifications::apns::Address,
+        address: crate::notifications::relay::Address,
     },
     /// Sends this device no more notifications.
     #[serde(rename = "devices.unregister")]

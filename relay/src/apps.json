@@ -1,0 +1,23 @@
+{
+    "team_id": "Q62V4YP545",
+    "apps": [
+        {
+            "topic": "com.alex35mil.piton.ios.dev",
+            "environment": "development",
+            "key_id": "J5H74VTHCS",
+            "secret": "PITON_DEV_APNS_KEY"
+        },
+        {
+            "topic": "com.alex35mil.piton.ios",
+            "environment": "development",
+            "key_id": "RC39F7A2PZ",
+            "secret": "PITON_LOCAL_APNS_KEY"
+        },
+        {
+            "topic": "com.alex35mil.piton.ios",
+            "environment": "production",
+            "key_id": "25K2KVF38P",
+            "secret": "PITON_PRODUCTION_APNS_KEY"
+        }
+    ]
+}

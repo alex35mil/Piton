@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::{StateError, db::State, sqlite};
-use crate::{notifications::apns::Address, session::SessionKey};
+use crate::{notifications::relay::Address, session::SessionKey};
 
 /// A device that takes notifications.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +109,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notifications::apns::Environment;
+    use crate::notifications::relay::Environment;
 
     #[test]
     fn open_notifications_outlive_the_daemon_until_taken() {
