@@ -581,11 +581,11 @@ requires only pi and lists the integrations with their state.
 The daemon tells your iPhone and iPad when a session finishes, asks something, or fails while you're elsewhere (what is
 sent when is in docs/design.md, "Notifications").
 
-- **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to,
-  whichever app it's for. The relay (`relay/README.md`) hands them to Apple, and it alone has Apple's keys. Changes apply
+- **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.
+  The relay there (`relay/README.md`) serves one app, has the key Apple asks for, and hands them to Apple. Changes apply
   at once.
-- **On your own Mac,** for a Piton you installed from it: `mise run relay` in the checkout, and
-  `relay = "http://127.0.0.1:7359"`. It has to run for notifications to go. A relay anywhere else needs `https`.
+- **On your own Mac,** for a Piton you installed from it: `mise run relay:local` in the checkout, and
+  `relay = "http://127.0.0.1:7360"`. It has to run for notifications to go. A relay anywhere else needs `https`.
 - **When something isn't sent,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
 - A notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 

@@ -1,16 +1,16 @@
-// The relay on this Mac, for Piton Dev and a Piton installed from it: `mise run relay`. The keys come in its environment,
-// from fnox. It listens on loopback only.
+// The relays that run on a Mac, one app each: `mise run relay:dev` for Piton Dev, `mise run relay:local` for a Piton
+// installed from this Mac. The app's key comes as `APNS_KEY`, from fnox. They listen on loopback only.
 
 import http from "node:http"
 import http2 from "node:http2"
 
-import apps from "./apps.json" with { type: "json" }
 import type { Post } from "./apns.ts"
-import { type Apps, type Options, Relay } from "./relay.ts"
+import { type App, Relay } from "./relay.ts"
+import relays from "./relays.json" with { type: "json" }
 import { REQUEST_MAX } from "./request.ts"
 
-/** The port the daemons on this Mac reach it on: the dev instance's is `cli/src/dev/instance.rs`'s. */
-export const PORT = 7359
+/** The port each is reached on. The dev instance's daemon has `dev`'s in `cli/src/dev/instance.rs`. */
+const PORTS = { dev: 7359, local: 7360 }
 const TIMEOUT = 20_000
 
 /** POSTs over HTTP/2, one connection per host kept for the next while it answers within `timeout` ms. */
@@ -85,14 +85,14 @@ export function serve(relay: Relay, port: number): Promise<http.Server> {
     })
 }
 
-export const options = (secrets: Options["secrets"]): Options => ({ apps: apps as Apps, secrets, post: http2Post() })
-
 if (import.meta.main) {
-    const relay = new Relay(options(process.env))
-    if (relay.served.length === 0) {
-        console.error("error: no key in the environment: start it with `mise run relay`")
+    const name = process.argv[2]
+    const key = process.env.APNS_KEY
+    if ((name !== "dev" && name !== "local") || !key) {
+        console.error("error: start it with `mise run relay:dev` or `mise run relay:local`")
         process.exit(1)
     }
-    await serve(relay, PORT)
-    console.log(`relay: http://127.0.0.1:${PORT}, with keys for ${relay.served.join(", ")}`)
+    const app = relays[name] as App
+    await serve(new Relay({ app, key, post: http2Post() }), PORTS[name])
+    console.log(`${name} relay: http://127.0.0.1:${PORTS[name]}, for ${app.environment} ${app.topic}`)
 }

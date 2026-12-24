@@ -41,8 +41,8 @@ async function pushService() {
     const pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" });
     const relay = await serve(
         new Relay({
-            apps: { team_id: "TEAM", apps: [{ topic: "com.example.app", environment: "development", key_id: "KEY", secret: "K" }] },
-            secrets: { K: pem },
+            app: { team_id: "TEAM", key_id: "KEY", topic: "com.example.app", environment: "development" },
+            key: pem,
             post,
             apple: `http://127.0.0.1:${server.address().port}`,
         }),
@@ -283,7 +283,7 @@ const tests = {
         assert.equal(service.pushes.length, 0);
         const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:") || line.includes("notified"));
         assert.equal(said.length, 1, said.join("\n"));
-        assert.match(said[0], /not sent: the relay has no production key for com\.example\.app/);
+        assert.match(said[0], /not sent: this relay serves development com\.example\.app, not production/);
         assert.deepEqual((await phone.req("devices.register", { device: "phone", address: testflight })).open, []);
         phone.close();
     },

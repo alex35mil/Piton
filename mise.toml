@@ -488,11 +488,15 @@ node scripts/tests.mjs run cli:test:unit cli:test:sockets cli:test:host apps:tes
   pi:test:unit pi:test:sockets relay:test
 '''
 
-# The relay (relay/): hands the daemons' notifications to Apple, with the keys only it has.
+# The relay (relay/): hands the daemons' notifications to Apple, each with one app's key.
 
-[tasks.relay]
-description = "Run the relay on this Mac, for Piton Dev and a Piton installed from it, with its keys from fnox (host only)"
-run = "bash scripts/relay.sh"
+[tasks."relay:dev"]
+description = "Run Piton Dev's relay on this Mac, with its key from fnox (host only)"
+run = "bash scripts/relay.sh dev"
+
+[tasks."relay:local"]
+description = "Run the relay of a Piton installed from this Mac, with its key from fnox (host only)"
+run = "bash scripts/relay.sh local"
 
 [tasks."relay:test"]
 description = "The relay's tests, against a stand-in for Apple"

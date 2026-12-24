@@ -33,7 +33,7 @@ apps/              Swift side
                    style: format and lint skip them. Each ships its LICENSE and NOTICES.md
   ios/             iOS/iPadOS app target (thin)
   macos/           macOS menu bar app target (thin)
-relay/             hands notifications to Apple, with the keys only it has: a Cloudflare Worker, or `mise run relay` here
+relay/             hands notifications to Apple, each relay with one app's key: a Cloudflare Worker, or on a Mac
 nvim/              Neovim plugin (Lua): lua/piton/; public API and hooks in nvim/README.md, headless tests in tests/
 docs/              confirmed documentation
 ```
@@ -55,7 +55,7 @@ load when they read the area's files.
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
 | `mise run dev [--seed <seed>]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
-| `mise run relay` | The notification relay on this Mac, with its keys from fnox (host only; `relay/README.md`) |
+| `mise run relay:dev`, `relay:local` | A notification relay on this Mac: Piton Dev's, or an installed Piton's, each with its own key from fnox (host only; `relay/README.md`) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
@@ -162,7 +162,7 @@ name ([One-time setup](#one-time-setup)). It keeps its own settings: enter the M
 - It reaches whichever checkout's `mise run dev` is running, over the tailnet on port 7358 (Piton's is 7357), with the same
   check that the device is yours. While none runs, it says it can't connect.
 - Install it again only when a branch changes the app.
-- Notifications go through the relay on this Mac: `mise run relay` (host only), with its keys in this checkout's fnox files
+- Notifications go through the relay on this Mac: `mise run relay:dev` (host only), with its key in this checkout's fnox files
   (`relay/README.md`). While it isn't running, the daemon's log says it can't be reached.
 - A message the daemon never got is dropped when the app closes, so it can't reach the next run.
 - A firewall that asks (Little Snitch) sees `~/.local/state/piton-dev/bin/piton`, signed as

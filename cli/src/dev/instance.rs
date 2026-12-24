@@ -15,7 +15,7 @@ const MARKER: &str = ".piton-dev";
 /// The port Piton Dev on a phone or an iPad reaches the daemon on: PitonKit's `Instance` has the same. The installed
 /// daemon's default is 7357.
 pub(super) const PORT: u16 = 7358;
-/// The relay its notifications go to: the one `mise run relay` runs on this Mac (`PORT` in relay/src/node.ts).
+/// The relay its notifications go to: the one `mise run relay:dev` runs on this Mac (`PORTS` in relay/src/node.ts).
 const RELAY: &str = "http://127.0.0.1:7359";
 /// The longest Unix socket path macOS takes, in bytes.
 const SOCKET_MAX: usize = 103;

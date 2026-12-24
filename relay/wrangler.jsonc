@@ -1,6 +1,6 @@
 {
-    // The relay in production, on Cloudflare: `npx wrangler deploy` here. Its keys are Worker secrets, named as in
-    // src/apps.json: `npx wrangler secret put PITON_PRODUCTION_APNS_KEY`.
+    // The relay in production, on Cloudflare: `npx wrangler deploy` here. Its one key, production's, is a Worker
+    // secret: `npx wrangler secret put APNS_KEY`.
     "name": "piton-relay",
     "main": "src/worker.ts",
     "compatibility_date": "2026-12-01"

@@ -2199,16 +2199,17 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
 - **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
-  relay`), whichever app it's for, with where the device's app said it's reached. The relay has Apple's keys, picks the
-  app's, and says what came of it; no daemon or app has a key, since a published Piton's can't. The same relay runs on a
-  Mac (`mise run relay`) and as a Cloudflare Worker, with one interface.
-- **Apple's side,** in the relay: HTTP/2, with a token signed with the
-  app's key and renewed every 50 minutes. A session's newest notification replaces its last.
-- **Trying again** is the daemon's: when the relay or Apple can't be reached or limits it, after 2, 10, and 60 s, a 5xx once after 15 minutes, while the notification
-  is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
+  relay`), with where the device's app said it's reached. The relay signs it, hands it to Apple, and says what came of it;
+  no daemon or app has a key, since a published Piton's can't. Each relay serves one app, has that app's key alone, and
+  refuses the others: Piton Dev's and an installed Piton's run on a Mac (`mise run relay:dev`, `relay:local`),
+  production's is a Cloudflare Worker. All have one interface.
+- **Apple's side,** in the relay: HTTP/2, with a token signed with the app's key and renewed every 50
+  minutes. A session's newest notification replaces its last.
+- **Trying again** is the daemon's: when the relay or Apple can't be reached or limits it, after 2, 10, and
+  60 s, a 5xx once after 15 minutes, while the notification is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
 - **Privacy:** the text passes the relay and Apple; encrypting it for the device comes before Piton is published
   (#882). No log has a notification's text, a device's token, or a key.
-- **Piton Dev's** daemon sends to the relay on this Mac.
+- **Piton Dev's** daemon sends to the dev relay on this Mac.
 
 **The apps' side** (PitonKit's `Notifications/`, `apps/ios/Sources/Notifications.swift`):
 

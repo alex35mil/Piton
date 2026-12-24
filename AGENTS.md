@@ -11,8 +11,8 @@ Piton: the user's setup for running pi coding agents on macOS.
   and deletes worker clones, and serves the apps. pi.nvim (public) joins running sessions through `piton attach`.
 - `apps/`: the Swift side (iOS, iPadOS, macOS). All code lives in Swift packages under `apps/packages/`; app targets
   (`apps/ios`, `apps/macos`) stay thin.
-- `relay/`: the notification relay (TypeScript): takes a daemon's notifications and hands them to Apple. It alone has
-  Apple's keys. One interface, two ways to run it: a Cloudflare Worker, and Node on a Mac (`relay/README.md`).
+- `relay/`: the notification relay (TypeScript): takes a daemon's notifications and hands them to Apple. Each
+  relay has one app's key: dev and local on a Mac, production as a Cloudflare Worker (`relay/README.md`).
 - `nvim/`: the Neovim plugin (Lua) over `piton worker`: the agent picker, tabs, worker deletion. Public API and
   integration hooks are in `nvim/README.md`; no globals or built-in keymaps. Snacks and pi.nvim are dependencies,
   not the user's dotfiles. `mise run nvim:test` loads every module and tests the UI boundaries in clean Neovim.
@@ -68,7 +68,7 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   that session.
 - Domain modeling: sum types matched exhaustively, no wildcard arms over domain enums (enforced by clippy lints in
   `cli/Cargo.toml`), typed errors.
-- Installing or launching (`cli:install`, `relay`, `dev`, `dev:stop`, `dev:iphone`, `dev:ipad`, running an app), device-log collection (`logs:install`,
+- Installing or launching (`cli:install`, `relay:dev`, `relay:local`, `dev`, `dev:stop`, `dev:iphone`, `dev:ipad`, running an app), device-log collection (`logs:install`,
   `piton logging collect`), and `cli:test:host` are host-only. For any of them, ask for a host run up front with the
   reason, and never start it in the sandbox first. In a sandboxed worker, build and run the other test groups. Agents read the dedicated
   `~/.local/state/piton/logs/` directory, never its parent or the daemon socket.

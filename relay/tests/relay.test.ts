@@ -6,19 +6,13 @@ import { describe, it } from "node:test"
 
 import { answer, payload, PAYLOAD_MAX, Signer } from "../src/apns.ts"
 import { http2Post, serve } from "../src/node.ts"
-import { type Apps, Relay } from "../src/relay.ts"
+import { type App, Relay } from "../src/relay.ts"
 import { parseRequest, type Push } from "../src/request.ts"
 import worker from "../src/worker.ts"
 
 const key = generateKeyPairSync("ec", { namedCurve: "P-256" })
 const pem = key.privateKey.export({ type: "pkcs8", format: "pem" }).toString()
-const apps: Apps = {
-    team_id: "TEAM",
-    apps: [
-        { topic: "com.x", environment: "development", key_id: "LOCAL", secret: "LOCAL_KEY" },
-        { topic: "com.x", environment: "production", key_id: "PROD", secret: "PROD_KEY" },
-    ],
-}
+const app: App = { team_id: "TEAM", key_id: "KEY", topic: "com.x", environment: "development" }
 const show = (body = "Done."): Push => ({
     kind: "show",
     host: "h1",
@@ -106,7 +100,7 @@ describe("Apple's side", () => {
 })
 
 describe("the relay on a Mac", () => {
-    it("signs each app's notifications with its own key, over HTTP/2, and says what came of them", async () => {
+    it("signs its app's notifications, over HTTP/2, and says what came of them", async () => {
         const got: { headers: http2.IncomingHttpHeaders; body: string }[] = []
         const apple = http2.createServer()
         apple.on("stream", (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
@@ -122,8 +116,8 @@ describe("the relay on a Mac", () => {
         await new Promise<void>((done) => apple.listen(0, "127.0.0.1", done))
         const post = http2Post()
         const relay = new Relay({
-            apps,
-            secrets: { LOCAL_KEY: pem, PROD_KEY: pem },
+            app,
+            key: pem,
             post,
             apple: `http://127.0.0.1:${(apple.address() as AddressInfo).port}`,
         })
@@ -133,21 +127,19 @@ describe("the relay on a Mac", () => {
             (await fetch(url, { method: "POST", body: JSON.stringify({ to: address, push: body }) })).json()
         try {
             assert.deepEqual(await push(to, show()), { result: "sent" })
-            assert.deepEqual(await push({ ...to, environment: "production" }, show()), { result: "sent" })
             const handled: Push = { kind: "handled", host: "h1", session: 7, at: 9 }
             assert.deepEqual(await push({ ...to, token: "dead" }, handled), {
                 result: "gone",
                 reason: "Unregistered (HTTP 410)",
             })
-            const kid = (i: number): unknown =>
-                decode(String(got[i].headers.authorization).replace("bearer ", "").split(".")[0]).kid
-            assert.deepEqual([kid(0), kid(1)], ["LOCAL", "PROD"])
+            const token = String(got[0].headers.authorization).replace("bearer ", "")
+            assert.equal(decode(token.split(".")[0]).kid, "KEY")
             assert.equal(got[0].headers[":path"], "/3/device/0aff")
             assert.equal(got[0].headers["apns-topic"], "com.x")
             assert.equal(got[0].headers["apns-push-type"], "alert")
             assert.equal(got[0].headers["apns-collapse-id"], "session-7")
-            assert.equal(got[2].headers["apns-push-type"], "background")
-            assert.equal(got[2].headers["apns-priority"], "5")
+            assert.equal(got[1].headers["apns-push-type"], "background")
+            assert.equal(got[1].headers["apns-priority"], "5")
             assert.equal((await fetch(url, { method: "POST", body: "{}" })).status, 400)
             assert.equal((await fetch(url, { method: "POST", body: "x".repeat(20_000) })).status, 413)
             assert.equal((await fetch(url)).status, 405)
@@ -185,28 +177,34 @@ describe("the relay on a Mac", () => {
         }
     })
 
-    it("refuses an app it has no usable key for, naming the app and never the key", async () => {
-        const relay = new Relay({ apps, secrets: { PROD_KEY: "nope" }, post: async () => ({ status: 200, body: "" }) })
-        assert.deepEqual(relay.served, ["production com.x"])
-        const push = async (environment: string): Promise<{ result: string; reason: string }> => {
-            const body = JSON.stringify({ to: { ...to, environment }, push: show() })
-            return (await relay.handle(new Request("http://relay/v1/push", { method: "POST", body }))).json() as never
+    it("serves its own app only, and never says its key", async () => {
+        const posted: string[] = []
+        const push = async (key: string, address: object): Promise<{ result: string; reason: string }> => {
+            const post = async (url: string) => (posted.push(url), { status: 200, body: "" })
+            const body = JSON.stringify({ to: address, push: show() })
+            const request = new Request("http://relay/v1/push", { method: "POST", body })
+            return (await new Relay({ app, key, post }).handle(request)).json() as never
         }
-        assert.deepEqual(await push("development"), {
+        assert.deepEqual(await push(pem, { ...to, environment: "production" }), {
             result: "refused",
-            reason: "the relay has no development key for com.x",
+            reason: "this relay serves development com.x, not production com.x",
         })
-        const unusable = await push("production")
-        assert.equal(unusable.result, "refused")
-        assert.ok(!unusable.reason.includes("nope"))
+        assert.equal((await push(pem, { ...to, topic: "com.y" })).result, "refused")
+        assert.deepEqual(await push("nope", to), { result: "refused", reason: "the relay's key can't be used" })
+        assert.deepEqual(posted, [], "nothing reached Apple")
     })
 })
 
 describe("the relay as a Worker", () => {
-    it("answers the same interface from its own secrets", async () => {
-        const body = JSON.stringify({ to: { ...to, topic: "com.alex35mil.piton.ios" }, push: show() })
-        const reply = await worker.fetch(new Request("https://relay/v1/push", { method: "POST", body }), {})
-        assert.equal(reply.status, 200)
-        assert.equal(((await reply.json()) as { result: string }).result, "refused", "no secrets here")
+    it("serves the app from TestFlight and the App Store, with its one secret", async () => {
+        const push = (environment: string, env: { APNS_KEY?: string }): Promise<Response> => {
+            const body = JSON.stringify({ to: { ...to, topic: "com.alex35mil.piton.ios", environment }, push: show() })
+            return worker.fetch(new Request("https://relay/v1/push", { method: "POST", body }), env)
+        }
+        assert.equal((await push("production", {})).status, 500, "no key yet")
+        const local = (await (await push("development", { APNS_KEY: "nope" })).json()) as { reason: string }
+        assert.match(local.reason, /^this relay serves production /)
+        const own = (await (await push("production", { APNS_KEY: "nope" })).json()) as { reason: string }
+        assert.equal(own.reason, "the relay's key can't be used")
     })
 })

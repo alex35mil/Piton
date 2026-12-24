@@ -1,0 +1,20 @@
+{
+    "dev": {
+        "team_id": "Q62V4YP545",
+        "key_id": "J5H74VTHCS",
+        "topic": "com.alex35mil.piton.ios.dev",
+        "environment": "development"
+    },
+    "local": {
+        "team_id": "Q62V4YP545",
+        "key_id": "RC39F7A2PZ",
+        "topic": "com.alex35mil.piton.ios",
+        "environment": "development"
+    },
+    "production": {
+        "team_id": "Q62V4YP545",
+        "key_id": "25K2KVF38P",
+        "topic": "com.alex35mil.piton.ios",
+        "environment": "production"
+    }
+}

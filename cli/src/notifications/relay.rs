@@ -1,4 +1,4 @@
-//! The relay: the one address the daemon sends every notification to, whichever app it's for. It holds Apple's keys and
+//! The relay: the one address the daemon sends every notification to. It has its app's key and
 //! talks to Apple (`relay/` in the repository); the daemon has neither. This is its interface, mirrored from
 //! `relay/src/request.ts`.
 

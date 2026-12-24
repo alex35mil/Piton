@@ -1,19 +1,21 @@
-// The relay: takes a notification from a daemon, picks the key of the app it's for, and hands it to Apple. The daemons
-// know only its address; the keys are here alone. It keeps nothing and logs no text, token, or key.
+// The relay: takes a notification from a daemon, signs it, and hands it to Apple. Each relay serves one app and has that
+// app's key alone. The daemons know only its address. It keeps nothing and logs no text, token, or key.
 
 import { APPLE, type Post, send, Signer } from "./apns.ts"
 import { type Answer, type Environment, parseRequest, REQUEST_MAX } from "./request.ts"
 
-/** Which key each app's notifications are signed with (`apps.json`): names only, the keys come from the environment. */
-export interface Apps {
+/** The app a relay serves, and which key it's signed with (`relays.json`); the key itself comes from the environment. */
+export interface App {
     team_id: string
-    apps: { topic: string; environment: Environment; key_id: string; secret: string }[]
+    key_id: string
+    topic: string
+    environment: Environment
 }
 
 export interface Options {
-    apps: Apps
-    /** The keys, by the names `apps` gives them. An app whose key isn't here is refused. */
-    secrets: Record<string, string | undefined>
+    app: App
+    /** The app's key: the text of its `.p8` file. */
+    key: string
     post: Post
     /** Replaces Apple's service, in tests. */
     apple?: string
@@ -24,20 +26,11 @@ const json = (status: number, value: unknown): Response =>
 
 export class Relay {
     private readonly options: Options
-    private readonly signers = new Map<string, Signer>()
+    private readonly signer: Signer
 
     constructor(options: Options) {
         this.options = options
-        for (const app of options.apps.apps) {
-            const pem = options.secrets[app.secret]
-            if (pem)
-                this.signers.set(`${app.environment} ${app.topic}`, new Signer(options.apps.team_id, app.key_id, pem))
-        }
-    }
-
-    /** The apps it has a key for, for the log at start. */
-    get served(): string[] {
-        return [...this.signers.keys()]
+        this.signer = new Signer(options.app.team_id, options.app.key_id, options.key)
     }
 
     async handle(request: Request): Promise<Response> {
@@ -51,12 +44,15 @@ export class Relay {
     }
 
     private async push({ to, push }: NonNullable<ReturnType<typeof parseRequest>>): Promise<Answer> {
-        const signer = this.signers.get(`${to.environment} ${to.topic}`)
-        if (!signer) return { result: "refused", reason: `the relay has no ${to.environment} key for ${to.topic}` }
+        const { topic, environment } = this.options.app
+        if (to.topic !== topic || to.environment !== environment) {
+            const reason = `this relay serves ${environment} ${topic}, not ${to.environment} ${to.topic}`
+            return { result: "refused", reason }
+        }
         try {
-            return await send(this.options.post, signer, this.options.apple ?? APPLE[to.environment], to, push)
+            return await send(this.options.post, this.signer, this.options.apple ?? APPLE[to.environment], to, push)
         } catch {
-            return { result: "refused", reason: `the relay's ${to.environment} key for ${to.topic} can't be used` }
+            return { result: "refused", reason: "the relay's key can't be used" }
         }
     }
 }
