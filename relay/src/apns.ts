@@ -37,7 +37,8 @@ export class Signer {
     private readonly keyId: string
     private readonly pem: string
     private key: Promise<CryptoKey> | undefined
-    private token: { text: string; at: number } | undefined
+    /** Kept from before it's signed, so sends at the same time wait for one token. */
+    private token: { text: Promise<string>; at: number } | undefined
 
     constructor(teamId: string, keyId: string, pem: string) {
         this.teamId = teamId
@@ -54,8 +55,18 @@ export class Signer {
     }
 
     /** The provider token at `now` (Unix seconds): the one in use until it's {@link TOKEN_LIFE} old. */
-    async bearer(now: number): Promise<string> {
+    bearer(now: number): Promise<string> {
         if (this.token && now - this.token.at < TOKEN_LIFE) return this.token.text
+        const token = { text: this.sign(now), at: now }
+        this.token = token
+        token.text.catch(() => {
+            // One that couldn't be signed isn't in use: the next send tries again.
+            if (this.token === token) this.token = undefined
+        })
+        return token.text
+    }
+
+    private async sign(now: number): Promise<string> {
         this.key ??= this.import()
         const signed = `${part({ alg: "ES256", kid: this.keyId })}.${part({ iss: this.teamId, iat: now })}`
         const signature = await crypto.subtle.sign(
@@ -63,9 +74,7 @@ export class Signer {
             await this.key,
             encoder.encode(signed),
         )
-        const text = `${signed}.${base64url(new Uint8Array(signature))}`
-        this.token = { text, at: now }
-        return text
+        return `${signed}.${base64url(new Uint8Array(signature))}`
     }
 }
 

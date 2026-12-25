@@ -29,8 +29,9 @@ and the relay signs it, hands it to Apple, and says what came of it. No daemon a
 stops. When the key can't be read yet, as right after login, it tries again every 15 seconds. `mise run cli:install`
 updates it along with the daemon. Installing or updating it ends no session.
 
-- It runs from a copy in `~/.local/share/piton/relay`, so branches and workers don't affect it. Run `relay:install` again
-  after changing the key's entry in the fnox files.
+- It runs from a copy in `~/.local/share/piton/relay`, so branches and workers don't affect it. Installing from a
+  checkout whose fnox files don't have `PITON_LOCAL_APNS_KEY`, such as an older worker's, keeps the ones it has. Run
+  `relay:install` again after changing the key's entry.
 - System Settings lists it under Login Items as `piton-relay`.
 - `mise run relay:status` says whether it runs. Its log is `~/.local/state/piton/logs/relay/current.log`.
 - `mise run relay:uninstall` removes it. `mise run relay:local` runs it in a terminal instead.
