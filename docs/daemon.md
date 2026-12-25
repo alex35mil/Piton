@@ -609,9 +609,10 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
 - **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
-  failed, and you haven't opened or answered it since. **Mark as Unread** (a card's menu, a swipe from its leading edge
-  on touch, or a shortcut you bind to `app.mark_session_unread`) puts the bell back, to keep a session for later. It
-  closes the session on that device, and notifies none.
+  failed, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
+  **Mark as Unread** (a card's menu, a swipe from its leading edge on touch, or a shortcut you bind to
+  `app.mark_session_unread`) puts the bell back, to keep a session for later. It closes the session on that device, and
+  notifies none.
 - **The number on Piton's icon** is how many sessions are unread, while notifications are on. On a device
   where Piton is closed it can lag behind until you open it.
 - **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.

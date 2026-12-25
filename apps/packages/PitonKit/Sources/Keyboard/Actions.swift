@@ -213,7 +213,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// the sessions that use them, once they're idle.
     case refreshCredentials = "app.refresh_credentials"
     case openCommandPalette = "app.open_command_palette"
-    /// The session picker: the live sessions, the ones needing input first, then working, then idle.
+    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`).
     case switchSession = "app.switch_session"
     case selectNextSession = "app.select_next_session"
     case selectPreviousSession = "app.select_previous_session"

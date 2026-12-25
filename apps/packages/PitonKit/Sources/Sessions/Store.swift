@@ -1858,11 +1858,12 @@ public final class Store {
         (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
-    /// The session picker's rows (⌘T): the live sessions and chats needing input, the drafts of sessions not created yet,
-    /// then the working and the idle ones, then the chats that aren't running, then those never used; within each
-    /// group, the latest activity first (a live session's last status change, a draft's last edit, a chat's last
-    /// message). Sessions on their way out (stopping) or not running (creating, failed, stopped) aren't offered: the
-    /// sidebar has them. Every chat is: it's always there.
+    /// The session picker's rows (⌘T): the unread sessions and chats first, then the rest. Both in the same order: the
+    /// live sessions and chats needing input, the drafts of sessions not created yet, then the working and the idle
+    /// ones, then the chats that aren't running, then those never used; within each group, the latest activity first (a
+    /// live session's last status change, a draft's last edit, a chat's last message). Sessions on their way out
+    /// (stopping) or not running (creating, failed, stopped) aren't offered: the sidebar has them. Every chat is: it's
+    /// always there.
     public var switchable: [Switchable] {
         Self.switchable(sessions, drafts: drafts, chats: chats)
     }
@@ -1885,7 +1886,8 @@ public final class Store {
         }
         let chatted = chats.map(Switchable.chat)
         return (live + drafted + chatted).sorted { a, b in
-            a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
+            if a.unread != b.unread { return a.unread }
+            return a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
         }
     }
 
@@ -1992,8 +1994,17 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Its group in the picker: needing input, drafts (waiting on the user to send them), working, idle, then chats that
-    /// aren't running, then chats never used.
+    /// Whether something happened in it the user hasn't seen: listed before everything seen. A draft is the user's own.
+    var unread: Bool {
+        switch self {
+        case .session(let session, _): session.unread
+        case .draft: false
+        case .chat(let chat): chat.unread
+        }
+    }
+
+    /// Its group in the picker, among the unread or the rest: needing input, drafts (waiting on the user to send them),
+    /// working, idle, then chats that aren't running, then chats never used.
     var group: Int {
         func of(_ status: SessionStatus) -> Int {
             switch status {

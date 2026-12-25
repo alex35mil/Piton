@@ -1599,14 +1599,16 @@ stopped sessions fold inside groups too, and the next and previous session actio
 the order drawn.
 
 Switch Session (⌘T, `app.switch_session`, also in the Go menu and the palette) opens one picker over the chats, the live
-sessions, and the drafts of sessions not created yet, where the order does follow state: needing input first, then
-drafts, then working, then idle, then the chats that aren't running, then those never used; within each, the latest
-activity first (a live session's `active_at`, a draft's last edit, a chat's last message) (`Store.switchable`). A chat
-takes its session's status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is
-the title (a draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's
-reference (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft) and its status in the status's
-color on the right; a search matches each of its words in the title, the project, the checkout, or the reference. ↩
-shows the session or chat, or opens the draft. The list is taken as the picker opens, so rows don't move while choosing.
+sessions, and the drafts of sessions not created yet, where the order does follow state: the unread ones first
+("Notifications"), then the rest, both ordered needing input first, then drafts, then working, then idle, then the
+chats that aren't running, then those never used; within each, the latest activity first (a live session's `active_at`,
+a draft's last edit, a chat's last message) (`Store.switchable`). A chat takes its session's
+status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is the title (a
+draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's reference
+(`app · #12`), with the red bell when it's unread, its kind tag (App, Project, Epic, Task, Session, Draft), and its
+status in the status's color on the right; a search matches each of its words in the title, the project, the
+checkout, or the reference. ↩ shows the session or chat, or opens the draft. The list is taken as the picker opens, so
+rows don't move while choosing.
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
 project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
