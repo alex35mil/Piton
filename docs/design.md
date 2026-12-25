@@ -1964,7 +1964,8 @@ its text never shows). Once live, the conversation takes over with the same box 
 the text is back in the box, enabled and focused, and the error shows where the progress was, with Discard; sending
 from the box retries. A failure that asks something first (approving the protected files a new worker's update
 writes, deciding the project's trust) asks it in a dialog (`PitonDialog`) over everything, its primary button focused,
-and the retry runs after the answer. A failed resume has no box: its error comes with Retry and Cancel. A stopped
+and the retry runs after the answer. A failed resume has no box: its error comes with Retry and Cancel,
+or, when the project needs the user's trust, a card that says so, not as an error, with Review (which asks) and Cancel. A stopped
 session shows Resume there. The trust question is that dialog wherever it's asked: choosing a project in the
 new-session flow, a new session's submit, and a failed run's retry. Every prompt box (a new session's, a live one's, a failed run's) saves its draft after a pause in
 typing. Text typed in a box and not saved yet (a save in flight, a failed one) is never replaced by the host's copy: the

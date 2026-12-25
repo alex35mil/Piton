@@ -49,6 +49,16 @@ export function validateMcpName(kind: "server" | "tool", name: string): void {
     }
 }
 
+/**
+ * Why none of `serverName`'s tools can be called, with what an agent can do about it, or undefined while the server is
+ * connected. An agent can't run `/mcp` itself: Piton reconnects a failed server on its own for a while
+ * (`extensions/mcp/recovery.ts`), and after that the user does.
+ */
+export function mcpDisconnected(serverName: string, catalog: McpToolCatalog): string | undefined {
+    for (const metadata of catalog.values()) if (metadata.serverName === serverName) return undefined
+    return `MCP server ${JSON.stringify(serverName)} isn't connected. Piton may be reconnecting it: try again in a minute. If it still isn't, stop and tell the user, who can run /mcp reconnect ${serverName}`
+}
+
 export type McpToolAddress =
     | { state: "available"; tool: string }
     | { state: "unavailable"; server: string; operation: string; reason: string }
@@ -58,11 +68,15 @@ export function resolveMcpTool(serverName: string, toolName: string, catalog: Mc
         if (metadata.serverName === serverName && metadata.serverToolName === toolName)
             return { state: "available", tool: registeredName }
     }
+    const operation = JSON.stringify(`${serverName}/${toolName}`)
+    const disconnected = mcpDisconnected(serverName, catalog)
     return {
         state: "unavailable",
         server: serverName,
         operation: toolName,
-        reason: `MCP operation ${JSON.stringify(`${serverName}/${toolName}`)} is unavailable in the live tool catalog`,
+        reason: disconnected
+            ? `MCP operation ${operation} is unavailable: ${disconnected}`
+            : `MCP operation ${operation} is unavailable: the server is connected but doesn't offer it. Its registration in mcp.json may leave out a toolset`,
     }
 }
 

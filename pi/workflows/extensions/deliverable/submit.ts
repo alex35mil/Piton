@@ -292,11 +292,7 @@ function issueRead(status: EntityStatus, roles: ReturnType<typeof loadIntegratio
     const record = status.tracker
     if (roles.tracker.state !== "on") throw new Error("unreachable: the tracker is on")
     const server = roles.tracker.config.mcpServer
-    const resolve = (operation: string) => {
-        for (const [name, metadata] of tools)
-            if (metadata.serverName === server && metadata.serverToolName === operation) return name
-        throw new Error(`${server}/${operation} isn't connected; run /mcp reconnect ${server}`)
-    }
+    const resolve = (operation: string) => getMcpToolName(server, operation, tools)
     switch (record.provider) {
         case "github":
             return {

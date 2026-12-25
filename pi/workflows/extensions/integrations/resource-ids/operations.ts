@@ -1,6 +1,12 @@
 import * as path from "node:path"
 
-import { isMcpTool, mcpResponsePayload, resolveMcpTool, type McpToolCatalog } from "../../../../extensions/__lib/mcp.js"
+import {
+    isMcpTool,
+    mcpDisconnected,
+    mcpResponsePayload,
+    resolveMcpTool,
+    type McpToolCatalog,
+} from "../../../../extensions/__lib/mcp.js"
 import * as project from "../../../../extensions/__lib/project.js"
 import { readEntityStatus, requireDelivery, resolveEntityDirectory, type EntityStatus } from "../../__lib/entity.js"
 import { assertArtifactPersistencePrepared } from "../../__lib/project-config.js"
@@ -200,6 +206,11 @@ export async function evidenceResourceKind(
             (candidate.method === undefined || evidence.arguments.method === candidate.method),
     )
     if (match) return match.resource
+    // Right evidence can't be told from wrong without its server's tools.
+    const servers = new Set(accepted.map((candidate) => candidate.server))
+    const disconnected = [...servers].flatMap((server) => mcpDisconnected(server, tools) ?? [])
+    if (!metadata && disconnected.length)
+        throw new Error(`${evidence.tool} can't be checked as evidence: ${disconnected.join(" ")}`)
     const names = accepted.map((candidate) => {
         const address = resolveMcpTool(candidate.server, candidate.operation, tools)
         const tool = address.state === "available" ? address.tool : `${candidate.server}/${candidate.operation}`

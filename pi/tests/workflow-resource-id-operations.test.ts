@@ -436,6 +436,18 @@ describe("resource ID operations", () => {
                     purpose,
                     mcpTools,
                 )
+            // Its server is down: that's why, not the evidence.
+            await assert.rejects(
+                () =>
+                    evidenceResourceKind(
+                        f.root,
+                        f.directory,
+                        { tool: "mcp__github__pull_request_read", arguments: { method: "get" } },
+                        "record",
+                        new Map(),
+                    ),
+                /isn't connected.*\/mcp reconnect github/,
+            )
             // An issue read records nothing: GitHub issues are addressed by number.
             await assert.rejects(() => kind("mcp__github__issue_read", "get"))
             assert.equal(await kind("mcp__github__projects_get", "get_project_item"), "github-project-item")
