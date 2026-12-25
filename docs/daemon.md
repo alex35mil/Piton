@@ -602,7 +602,8 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
   give a relay's address. Each device then asks for permission the next time Piton is open there. Turning them off
   keeps the address. To silence one device, use its own system settings.
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
-  nothing is sent. Otherwise it goes to all your devices.
+  nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
+  it was asked or, when you were still there then, after you left.
 - **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
   failed, and you haven't opened or answered it since. **Mark as Unread** (a card's menu, a swipe from its leading edge
   on touch, or a shortcut you bind to `app.mark_session_unread`) puts the bell back, to keep a session for later. It

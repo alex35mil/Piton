@@ -13,7 +13,7 @@
 //   "lift <path>" call the `faux_lift` tool: asks the daemon to widen pi's sandbox for writing <path>, writes it, and
 //                releases (piton's `lift`), then checks the write is refused again
 //   "flaky"      fail once with a retryable error ("overloaded"), then answer: pi retries the run
-//   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice
+//   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
@@ -131,6 +131,10 @@ export default async function (pi: ExtensionAPI) {
             return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2; echo done" })], {
                 stopReason: "toolUse",
             });
+        }
+        if (text.startsWith("ask twice")) {
+            const asks = ["First", "Second"].map((question) => fauxToolCall("faux_ask", { question }))
+            return fauxAssistantMessage(asks, { stopReason: "toolUse" });
         }
         if (text.startsWith("ask")) {
             return fauxAssistantMessage([fauxToolCall("faux_ask", { question: "Pick one" })], { stopReason: "toolUse" });
