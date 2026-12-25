@@ -421,7 +421,9 @@ says "worker".
   hooks keep running, contained, and no Git that could run them runs on the host. The fetch authenticates the way the
   agent's Git does (SSH through the SSH agent with `~/.ssh/config` and `known_hosts` readable, as the `standard`
   profile grants; HTTPS with the keychain readable, a `"read"` entry in `[sandbox.filesystem]`); when it can't,
-  creation is refused naming that (`fetch`). The target is the commit `git ls-remote` reports, never a
+  creation is refused naming that (`fetch`). Reading the remote's refs may take 30 s and each fetch 2 minutes; past
+  that, Git and its transport are killed and the error says origin didn't answer, so a dead connection never holds the
+  source's lock for long. Commands that run hooks have no limit. The target is the commit `git ls-remote` reports, never a
   remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host
   with hooks and fsmonitor off.
   - An update that changes protected files needs the user, since the sandbox can't write them. For a new worker those

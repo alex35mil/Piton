@@ -98,7 +98,8 @@ fetch, checkout, and fast-forward run in the sandbox a session in that checkout 
 them runs outside the sandbox. Moving or creating a branch you don't have checked out changes no files. The fetch authenticates the way an agent's Git does: over SSH through your
 SSH agent with `~/.ssh/config` and `~/.ssh/known_hosts` readable (the `standard` profile's entries), over HTTPS with
 the keychain readable (`"~/Library/Keychains" = "read"` in `[sandbox.filesystem]`). When it can't, creating a worker
-fails naming that; deleting one leaves the source as it is, with a warning.
+fails naming that; deleting one leaves the source as it is, with a warning. The same happens when the remote doesn't
+answer: Piton gives it 30 seconds to list its branches and 2 minutes for a fetch.
 
 Protected files the sandbox can't write need your approval: a new worker's `.pi/` (or fnox files) that would differ
 from yours, since pi loads them there, and a source update that changes `.piton/` or `.pi/`. Piton asks before

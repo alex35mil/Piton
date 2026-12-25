@@ -27,7 +27,10 @@ use crate::{
     daemon::{ControlRequest, ControlResponse, DraftTargetRequest, SessionCreate},
     launch::Env,
     pi::models::{ModelChoice, ModelRef, SessionModel, ThinkingLevel},
-    project::{self, git, update::GitRunner},
+    project::{
+        self, git,
+        update::{GitFailure, GitLimit, GitRunner},
+    },
     relations::WorkerRow,
     session::{Lifecycle, NewCheckout, Owner, Placement, Record, StartedBy, WorkerPlacement, now_ms},
 };
@@ -254,8 +257,9 @@ async fn start_daemon(instance: &Instance) -> Result<Child, DevError> {
 struct ScratchGit;
 
 impl GitRunner for ScratchGit {
-    fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
-        git::read(checkout, args)
+    /// Its remote is a folder on this Mac: nothing needs a limit.
+    fn sandboxed(&self, checkout: &Path, args: &[&str], _limit: GitLimit) -> Result<String, GitFailure> {
+        git::read(checkout, args).map_err(GitFailure::Failed)
     }
 }
 

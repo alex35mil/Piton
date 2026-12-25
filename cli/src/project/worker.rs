@@ -242,8 +242,8 @@ pub enum WorkerRefusal {
     /// The source's configuration is invalid: fix it, then retry.
     #[error("{message}")]
     InvalidConfiguration { message: String },
-    /// The new worker can't fetch the remote's default branch inside its sandbox, or the remote has no such branch:
-    /// its message names the setting.
+    /// The new worker can't fetch its base branch inside its sandbox, the remote didn't answer in time, or it has no such
+    /// branch: its message says which.
     #[error("{message}")]
     Fetch { checkout: PathBuf, message: String },
     /// The new worker's protected files differ from the default branch, or the source's fast-forward after a deletion
@@ -321,7 +321,9 @@ impl From<UpdateError> for WorkerRefusal {
         match e {
             UpdateError::Blocked(blocked) => Self::ProtectedFilesUpdate(*blocked),
             UpdateError::Denied { into, files } => Self::UpdateDenied { into, files },
-            UpdateError::Fetch { ref checkout, .. } | UpdateError::NoBranch { ref checkout, .. } => Self::Fetch {
+            UpdateError::Fetch { ref checkout, .. }
+            | UpdateError::RemoteTimedOut { ref checkout, .. }
+            | UpdateError::NoBranch { ref checkout, .. } => Self::Fetch {
                 checkout: checkout.clone(),
                 message: e.to_string(),
             },
@@ -916,6 +918,7 @@ pub fn plan_removal(
                 Err(e @ UpdateError::Denied { .. }) => stale(e.to_string()),
                 Err(
                     e @ (UpdateError::Fetch { .. }
+                    | UpdateError::RemoteTimedOut { .. }
                     | UpdateError::NoBranch { .. }
                     | UpdateError::Apply { .. }
                     | UpdateError::Merge { .. }
