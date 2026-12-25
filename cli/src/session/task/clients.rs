@@ -177,6 +177,24 @@ impl SessionTask {
                 let command = command_type(rpc.as_object().expect("an object"));
                 (rpc, Pending::View { command, reply })
             }
+            ViewCommand::Compact => {
+                let unfinished = self.unfinished();
+                let refused = if self.restarting() {
+                    Some(RESTARTING)
+                } else if unfinished.working || unfinished.needs_input || self.stopping.is_some() {
+                    Some(COMPACT_BUSY)
+                } else {
+                    None
+                };
+                let _ = reply.send(match refused {
+                    Some(why) => Err(why.into()),
+                    None => {
+                        self.internal(Internal::Compact);
+                        Ok(json!({}))
+                    }
+                });
+                return;
+            }
             ViewCommand::Rename { name } => {
                 let rpc = json!({"type": "set_session_name", "name": name});
                 let command = command_type(rpc.as_object().expect("an object"));

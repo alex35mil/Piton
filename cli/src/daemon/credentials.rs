@@ -13,25 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::Daemon;
 use crate::{
     launch::fnox::{Clear, Cleared, Runner},
-    session::{Lifecycle, SessionKey, SessionStatus, StopReason, lock},
+    session::{SessionKey, SessionStatus, lock},
 };
-
-/// How long a restarted session may take to be live again: a launch behind fnox reads every secret (seconds), and a
-/// session whose launch hangs is reported as failed rather than holding the refresh.
-const RESTART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// Why one session's restart didn't bring it back.
-#[derive(Debug, thiserror::Error)]
-enum RestartError {
-    #[error("it isn't running")]
-    NotLive,
-    #[error("it was stopped or removed while it restarted")]
-    Gone,
-    #[error("{0}")]
-    Failed(String),
-    #[error("it didn't come back within {}s", RESTART_TIMEOUT.as_secs())]
-    TimedOut,
-}
 
 /// Which secrets a refresh is for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,7 +417,10 @@ impl Daemon {
         let mut restarts = tokio::task::JoinSet::new();
         for key in keys {
             let daemon = self.clone();
-            restarts.spawn(async move { (key, daemon.restart_session(key).await) });
+            restarts.spawn(async move {
+                crate::log!("session {key}: restarting for new credentials");
+                (key, daemon.restart_session(key).await)
+            });
         }
         let mut outcome = Outcome {
             restarted: Vec::new(),
@@ -457,39 +443,6 @@ impl Daemon {
             outcome.failed.len()
         );
         outcome
-    }
-
-    /// Stops a live session for a restart (prompts sent meanwhile are refused); its end resumes it on its file at once
-    /// (`pi_ended`). Done once it's live again, or failed with its launch's error.
-    async fn restart_session(self: &Arc<Self>, key: SessionKey) -> Result<(), RestartError> {
-        let Some(handle) = self.session(key) else {
-            return Err(RestartError::NotLive);
-        };
-        crate::log!("session {key}: restarting for new credentials");
-        let mut changed = self.list_changed.subscribe();
-        handle.stop(StopReason::Restart).await;
-        // The stop returns before the ended hook moves the record on: until then the old pi still looks live. Only a
-        // handle other than the stopped one counts as the session back.
-        let restarted = || {
-            self.session(key)
-                .is_some_and(|now| !Arc::ptr_eq(&now.shared, &handle.shared))
-        };
-        let deadline = tokio::time::Instant::now() + RESTART_TIMEOUT;
-        loop {
-            let record = self.records.get(key).ok_or(RestartError::Gone)?;
-            match record.placement.lifecycle() {
-                Some(Lifecycle::Live { .. }) if restarted() => return Ok(()),
-                Some(Lifecycle::Failed { error, .. }) => return Err(RestartError::Failed(error.to_string())),
-                Some(Lifecycle::Stopped { .. }) | None => return Err(RestartError::Gone),
-                Some(Lifecycle::Live { .. } | Lifecycle::Creating { .. }) => {}
-            }
-            match tokio::time::timeout_at(deadline, changed.recv()).await {
-                Ok(Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) | Err(_) => {
-                    return Err(RestartError::TimedOut);
-                }
-            }
-        }
     }
 }
 

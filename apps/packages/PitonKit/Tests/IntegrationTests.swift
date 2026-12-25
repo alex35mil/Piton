@@ -436,7 +436,7 @@ struct IntegrationTests {
         try Data("not JSON".utf8).write(to: daemon.dir.appendingPathComponent("whois.json"))
         for _ in 0..<3 {
             var transport: WebSocketTransport? = WebSocketTransport(url: url)
-            weak var released = transport
+            weak let released = transport
             await #expect(throws: WebSocketTransport.WebSocketError.self) {
                 try await transport!.open()
             }
@@ -449,7 +449,7 @@ struct IntegrationTests {
         let daemon = try Daemon()
         defer { daemon.stop() }
         var transport: WebSocketTransport? = WebSocketTransport(url: try await daemon.webSocketURL())
-        weak var released = transport
+        weak let released = transport
         try await transport!.open()
         await transport!.close()
         // Repeated terminal callbacks/close must be harmless.

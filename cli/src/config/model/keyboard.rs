@@ -231,6 +231,14 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Stops the selected session (or chat's session), after asking.",
     ),
     (
+        "app.restart_session",
+        "Restarts the live session or chat in front (the floating chat, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something.",
+    ),
+    (
+        "app.compact_context",
+        "Has the live session or chat in front (the floating chat, else the selected one) summarize its conversation now, to free its context. Only between runs.",
+    ),
+    (
         "app.clear_context",
         "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over.",
     ),

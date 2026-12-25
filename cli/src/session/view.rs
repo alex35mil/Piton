@@ -944,6 +944,11 @@ impl View {
         &mut self.queue
     }
 
+    /// Other agents' messages waiting for this pi, as last set.
+    pub fn waiting_messages(&self) -> &[super::WaitingMessage] {
+        &self.waiting_messages
+    }
+
     /// Other agents' messages waiting for this pi. A change shows once the state is published.
     pub fn set_waiting_messages(&mut self, waiting: Vec<super::WaitingMessage>) {
         self.waiting_messages = waiting;
@@ -4868,6 +4873,18 @@ mod tests {
                     "restarting": crate::daemon::CredentialRefresh::Restarting,
                     "canceled": crate::daemon::CredentialRefresh::Canceled,
                     "none": crate::daemon::CredentialRefresh::None,
+                })
+                .to_string(),
+            ),
+            (
+                "restart.json",
+                json!({
+                    "restarted": crate::daemon::Restarted::Restarted,
+                    "unfinished": crate::daemon::Restarted::Unfinished(crate::session::Unfinished {
+                        working: true,
+                        needs_input: false,
+                        queued: 2,
+                    }),
                 })
                 .to_string(),
             ),

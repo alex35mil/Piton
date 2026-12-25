@@ -215,7 +215,7 @@ pub enum Event {
     },
     /// pi ended: requested, exited, or crashed. A daemon shutdown isn't one: the state stays for the next start.
     PiEnded,
-    /// pi ended for a restart (new credentials): a live session resumes on its file at once, so a client reconnecting
+    /// pi ended for a restart: a live session resumes on its file at once, so a client reconnecting
     /// meanwhile finds it starting, never stopped.
     PiRestarting,
     /// pi exited by itself just before the daemon shut down (macOS signals every process at a restart or logout): it
@@ -1091,7 +1091,7 @@ mod tests {
         assert!(source(Lifecycle::Live { file: file() }).next(Event::Resume).is_err());
     }
 
-    /// pi restarted for new credentials: a live session resumes on its file at once; nothing else takes it.
+    /// pi restarted: a live session resumes on its file at once; nothing else takes it.
     #[test]
     fn a_pi_restart_resumes_a_live_session() {
         let resuming = source(Lifecycle::Creating {

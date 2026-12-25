@@ -636,6 +636,14 @@ public actor Connection {
         try await send(.sessionStop(session))
     }
 
+    public func restart(_ session: SessionKey, interrupt: Bool) async throws -> RestartReply {
+        try decode(try await send(.sessionRestart(session, interrupt: interrupt)), as: RestartReply.self)
+    }
+
+    public func compact(_ session: SessionKey) async throws {
+        try await send(.sessionCompact(session))
+    }
+
     public func credentials() async throws -> CredentialListing {
         try decode(try await send(.credentialsList), as: CredentialListing.self)
     }

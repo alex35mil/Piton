@@ -57,8 +57,8 @@ struct ChatContent: View {
     }
 }
 
-/// What can be done to a chat: its memory, the floating chat on it, Mark as Unread, Clear Context (the Assistant's or a project's that ran), Stop
-/// while it runs, and for a parent's chat whose session runs in a worker, Delete Worker (the chat moves to History with
+/// What can be done to a chat: its memory, the floating chat on it, Mark as Unread, Clear Context (the Assistant's or a project's that ran), Compact
+/// Context while it's idle, Restart and Stop while it runs, and for a parent's chat whose session runs in a worker, Delete Worker (the chat moves to History with
 /// it). A chat is always there: no rename, discard, or delete; its session resumes with its next message. The chat's
 /// heading menu and a sidebar row's context menu show them (`ChatMenuItems`).
 enum ChatMenu {
@@ -84,6 +84,16 @@ enum ChatMenu {
         if chat.scope.rotates, chat.session != nil {
             entries.append(
                 MenuEntry(id: "clear", title: "Clear Context…", systemImage: "eraser") { actions.confirmClear(chat) })
+        }
+        if let session = chat.session, let live = session.live {
+            if live.status == .idle {
+                entries.append(
+                    MenuEntry(
+                        id: "compact", title: "Compact Context", systemImage: "arrow.down.right.and.arrow.up.left"
+                    ) { actions.compact(session.key) })
+            }
+            entries.append(
+                MenuEntry(id: "restart", title: "Restart", systemImage: "arrow.clockwise") { actions.restart(session) })
         }
         if chat.live != nil {
             entries.append(

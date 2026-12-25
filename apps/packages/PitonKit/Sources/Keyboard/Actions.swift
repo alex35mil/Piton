@@ -192,6 +192,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case markSessionUnread = "app.mark_session_unread"
     /// Stops the active session: the one selected and shown.
     case stopSession = "app.stop_session"
+    /// Restarts the live session or chat in front on its conversation, so its pi reads extensions, settings, and
+    /// environment again. No default key.
+    case restartSession = "app.restart_session"
+    /// Has the live session or chat in front summarize its conversation now, between runs. No default key.
+    case compactContext = "app.compact_context"
     /// The selected chat starts a new session now, the last exchanges carried over: an app's or a project's chat.
     case clearContext = "app.clear_context"
     /// The selected chat's essential memory, in its editor.
@@ -334,6 +339,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .renameSession: "Rename Session"
         case .markSessionUnread: "Mark as Unread"
         case .stopSession: "Stop Session"
+        case .restartSession: "Restart Session"
+        case .compactContext: "Compact Context"
         case .clearContext: "Clear Context"
         case .editChatMemory: "Chat Memory…"
         case .openFloatingChat: "Floating Chat"
@@ -421,7 +428,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat,
+            .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
+            .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
@@ -461,7 +469,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat,
+            .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
+            .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
@@ -501,7 +510,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .renameSession,
-            .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .markSessionUnread, .stopSession, .restartSession, .compactContext, .clearContext, .editChatMemory,
+            .openFloatingChat, .openAssistant,
             .openProjectChat,
             .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
             .openCommandPalette,
@@ -527,7 +537,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat,
+            .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
+            .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,

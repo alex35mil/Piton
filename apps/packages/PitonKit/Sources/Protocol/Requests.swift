@@ -79,6 +79,10 @@ public enum Request: Sendable, Hashable {
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
     case trustDecide(workspace: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
+    /// Restarts a live session on its conversation; without `interrupt`, one that would lose something isn't touched.
+    case sessionRestart(SessionKey, interrupt: Bool)
+    /// Has pi summarize a session's conversation now, between runs.
+    case sessionCompact(SessionKey)
     /// Watches a session: a snapshot, or with `from` (a copy of its view) a catch-up.
     case sessionWatch(SessionKey, from: ResumePoint?, limit: Int?)
     case sessionUnwatch(SessionKey)
@@ -152,7 +156,8 @@ public enum Request: Sendable, Hashable {
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
-            .workerDelete, .trustDecide, .sessionStop, .sessionWatch, .sessionUnwatch, .conversationHistory,
+            .workerDelete, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch, .sessionUnwatch,
+            .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
             .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
@@ -368,6 +373,13 @@ public enum Request: Sendable, Hashable {
             fields["grants"] = .array(grants.map { .string($0) })
         case .sessionStop(let key):
             fields["type"] = .string("session.stop")
+            session(key)
+        case .sessionRestart(let key, let interrupt):
+            fields["type"] = .string("session.restart")
+            session(key)
+            fields["interrupt"] = .bool(interrupt)
+        case .sessionCompact(let key):
+            fields["type"] = .string("session.compact")
             session(key)
         case .sessionWatch(let key, let from, let limit):
             fields["type"] = .string("session.watch")

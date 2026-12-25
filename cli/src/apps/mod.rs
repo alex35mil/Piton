@@ -613,6 +613,21 @@ fn handle(
                 .boxed(),
             )
         }
+        ViewRequest::SessionRestart { session, interrupt } => {
+            crate::log!("session {session}: restart requested by view client {watcher}");
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    daemon
+                        .restart_by_user(session, interrupt)
+                        .await
+                        .map(|restarted| json!(restarted))
+                        .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
+        }
+        ViewRequest::SessionCompact { session } => view_command(find(session), watcher, ViewCommand::Compact),
         ViewRequest::SessionWatch { session, from, limit } => {
             let handle = match find(session) {
                 Ok(handle) => handle,

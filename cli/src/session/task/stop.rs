@@ -1,4 +1,5 @@
-//! The session task's stop sequence: close stdin, then SIGTERM, then SIGKILL, each after its deadline.
+//! The session task's stop sequence: close stdin, then SIGTERM, then SIGKILL, each after its deadline; and what a stop
+//! now would lose, which the user's restart asks about first.
 
 use super::*;
 
@@ -16,6 +17,45 @@ impl SessionTask {
             deadline: Instant::now() + self.config.stop.terminate_after.get(),
         });
         self.sync_shared();
+    }
+
+    /// The user's restart: begins the stop, unless something would be lost and the user didn't say to interrupt it. One
+    /// already stopping isn't asked about: what it had is lost to that stop.
+    pub(super) fn restart(&mut self, interrupt: bool) -> Result<(), Unfinished> {
+        let unfinished = self.unfinished();
+        if !interrupt && self.stopping.is_none() && unfinished != Unfinished::default() {
+            return Err(unfinished);
+        }
+        self.begin_stop(StopReason::Restart, None);
+        Ok(())
+    }
+
+    /// What ending pi now would lose. The session's status lags behind what was sent to pi, so this also counts what pi
+    /// has but hasn't reported yet: a prompt before its `agent_start`, a compaction before its `compaction_start`.
+    pub(super) fn unfinished(&mut self) -> Unfinished {
+        let compacting = self.pending.values().any(|p| match p {
+            Pending::Internal(command) => match command {
+                Internal::Compact => true,
+                Internal::State
+                | Internal::Entries
+                | Internal::SessionStats
+                | Internal::SetModel(_)
+                | Internal::SetThinking(_) => false,
+            },
+            Pending::Client { .. }
+            | Pending::View { .. }
+            | Pending::Send { .. }
+            | Pending::SettledStats
+            | Pending::NewConversation { .. } => false,
+        });
+        Unfinished {
+            working: self.replay.working()
+                || !self.prompts.is_empty()
+                || self.view.arrivals_mut().run_may_be_active()
+                || compacting,
+            needs_input: self.replay.needs_input(),
+            queued: self.view.queue_mut().messages().len(),
+        }
     }
 
     /// Whether the daemon is restarting this session: prompts are refused until the new pi runs.

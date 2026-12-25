@@ -1145,6 +1145,77 @@ const tests = {
         b.close();
     },
 
+    async "compact: refused while the session works, or has a message pi hasn't started on; idle, it leaves a summary"(ctx) {
+        // Keep almost nothing, so a short exchange is enough to compact.
+        writeFileSync(join(ctx.dir, "agent", "settings.json"), JSON.stringify({ extensions: [ext], compaction: { keepRecentTokens: 1 } }));
+        const c = viewClient(ctx, "mac");
+        const key = await settled(c, ctx.ws);
+        // Written back to back: the send has no run yet when the compaction is asked for.
+        const sent = c.req("session.send", { session: key, message_id: "c-1", text: "slow 20" });
+        const early = await c.reqRaw("session.compact", { session: key });
+        assert.equal(early.ok, false);
+        assert.match(early.error, /only between runs/);
+        await sent;
+        await c.wait(() => c.model(key).state?.status === "working");
+        assert.equal((await c.reqRaw("session.compact", { session: key })).ok, false);
+        const done = () => messages(c.model(key).items).filter((i) => i.type === "assistant" && !i.streaming).length;
+        await c.wait(() => c.model(key).state?.status === "idle" && done() === 2, 20000);
+        assert.deepEqual(await c.req("session.compact", { session: key }), {});
+        await c.wait(() => c.model(key).items.some((i) => i.type === "summary" && i.kind === "compaction"), 20000);
+        // The session goes on after it.
+        await c.wait(() => c.model(key).state?.status === "idle" && !c.model(key).state.compaction);
+        await c.req("session.send", { session: key, message_id: "c-2", text: "still there" });
+        await c.wait(() => JSON.stringify(c.model(key).items).includes("echo: still there"), 20000);
+        c.close();
+    },
+
+    "restart: at once when idle, on the same conversation; what it would lose is named first, and interrupt loses it": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            await c.req("sessions.subscribe");
+            const key = await settled(c, ctx.ws);
+            const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+            const first = await entry();
+            assert.deepEqual(await c.req("session.restart", { session: key }), { state: "restarted" });
+            const second = await entry();
+            assert.equal(second.state, "live");
+            assert.notEqual(second.pid, first.pid, "a new pi");
+            assert.equal(second.pi_file, first.pi_file, "on the same file");
+
+            // A message just sent counts before its run starts; so does the run. Nothing changes.
+            const d = viewClient(ctx, "after");
+            await d.req("session.watch", { session: key });
+            await d.wait(() => d.model(key).items.some((i) => i.type === "assistant"), 20000);
+            const sent = d.req("session.send", { session: key, message_id: "r-1", text: "tool" });
+            const early = await d.req("session.restart", { session: key });
+            assert.deepEqual(early, { state: "unfinished", working: true, needs_input: false, queued: 0 });
+            await sent;
+            await d.wait(() => d.model(key).items.some((i) => i.type === "tool" && i.status === "running"), 20000);
+            await d.req("session.send", { session: key, message_id: "r-2", text: "later", mode: "follow_up" });
+            await d.wait(() => d.model(key).state?.queue?.messages?.length === 1);
+            const busy = await d.req("session.restart", { session: key });
+            assert.deepEqual(busy, { state: "unfinished", working: true, needs_input: false, queued: 1 });
+
+            // An abort keeps the queued message, so an idle session has something to lose too.
+            await d.req("session.abort", { session: key });
+            await d.wait(() => d.model(key).state?.status === "idle", 20000);
+            const kept = await d.req("session.restart", { session: key });
+            assert.deepEqual(kept, { state: "unfinished", working: false, needs_input: false, queued: 1 });
+            assert.equal((await entry()).pid, second.pid, "none of them touched it");
+
+            assert.deepEqual(await d.req("session.restart", { session: key, interrupt: true }), { state: "restarted" });
+            const third = await entry();
+            assert.ok(third.state === "live" && third.pid !== second.pid);
+            await d.req("session.stop", { session: key });
+            const gone = await d.reqRaw("session.restart", { session: key });
+            assert.equal(gone.ok, false);
+            assert.match(gone.error, /isn't running/);
+            c.close();
+            d.close();
+        },
+    },
+
     async "a slow request doesn't hold up the connection; messages keep their order"(ctx) {
         const c = viewClient(ctx, "phone");
         await c.req("sessions.subscribe");
