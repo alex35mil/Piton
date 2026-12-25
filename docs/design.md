@@ -1272,7 +1272,9 @@ Pi has one stdin, so the daemon multiplexes:
   passes, or pi exits. Answers after the first are dropped by Piton (pi ignores them anyway). A dialog answered on
   another client stays open in pi.nvim until dismissed, since pi sends nothing when a dialog resolves. An abort cancels
   the dialogs pi asked during the run, and any the run still asks before it settles: pi's abort waits for the run, and
-  the run for its dialogs. A dialog asked before the run stays.
+  the run for its dialogs. A dialog asked before the run stays, and so does a command's, through the run's end too: one
+  asked while pi runs a command (it answers the command's `prompt` when its handler ends), or named just before on pi's
+  stream by the MCP extension (`piton:command_dialog`, private to the daemon), whose sign-ins outlast their command.
 - **Order:** each pi's stdout has one reader; every connection gets records in pi's order. Responses to other clients'
   commands are filtered out, never reordered.
 

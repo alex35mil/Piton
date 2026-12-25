@@ -6,6 +6,10 @@ use super::*;
 /// The status key the pi package's status extension publishes its provider's rate limits under.
 const LIMITS_STATUS: &str = "status:limits";
 
+/// The status key the pi package's MCP extension names a command's next dialog under, by its title, when the command may
+/// have ended before it asks (a sign-in).
+const COMMAND_DIALOG_STATUS: &str = "piton:command_dialog";
+
 impl SessionTask {
     /// Writes a command to pi. A `prompt` waits until pi answered the one before it ([`PromptQueue`]).
     pub(super) fn send_to_pi(&mut self, value: &Value) {
@@ -38,6 +42,21 @@ impl SessionTask {
         }
         self.sync_shared();
         self.publish_view_state();
+    }
+
+    /// Whose dialog `record` asks, when it asks one: a command's while the command runs, or when the MCP extension named it
+    /// just before.
+    fn dialog_owner(&mut self, record: &Map<String, Value>) -> replay::Owner {
+        let title = record.get("title").and_then(Value::as_str);
+        if title.is_some() && self.command_dialog.as_deref() == title {
+            self.command_dialog = None;
+            return replay::Owner::Command;
+        }
+        if self.prompts.command_running() {
+            replay::Owner::Command
+        } else {
+            replay::Owner::Pi
+        }
     }
 
     fn cancel_pi_dialog(&mut self, id: &str) {
@@ -132,12 +151,20 @@ impl SessionTask {
             self.view.set_providers(providers);
             return;
         }
+        if kind == "extension_ui_request"
+            && record.get("method").and_then(Value::as_str) == Some("setStatus")
+            && record.get("statusKey").and_then(Value::as_str) == Some(COMMAND_DIALOG_STATUS)
+        {
+            self.command_dialog = record.get("statusText").and_then(Value::as_str).map(str::to_string);
+            return;
+        }
         if kind == "queue_update" {
             // pi's queue holds only what the queue extension handed it at a boundary, for a moment: the queue clients see
             // is the daemon's (`handover.rs`).
             return;
         }
-        if let Some(id) = self.replay.asked_by_aborted_run(&record) {
+        let owner = self.dialog_owner(&record);
+        if let Some(id) = self.replay.asked_by_aborted_run(&record, owner) {
             self.cancel_pi_dialog(&id);
             return;
         }
@@ -147,7 +174,7 @@ impl SessionTask {
                 network.forget(&ended);
             }
         }
-        self.track(&kind, &record, &line);
+        self.track(&kind, &record, &line, owner);
         for tx in self.clients.values() {
             let _ = tx.send(Frame::Record(line.clone()));
         }

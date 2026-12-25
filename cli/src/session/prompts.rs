@@ -15,9 +15,26 @@ use serde_json::Value;
 #[derive(Debug, Default)]
 pub struct PromptQueue {
     /// Written to pi, not answered yet.
-    in_flight: Option<String>,
+    in_flight: Option<InFlight>,
     /// Waiting for `in_flight`'s answer, oldest first.
     held: VecDeque<(String, Value)>,
+}
+
+#[derive(Debug)]
+struct InFlight {
+    id: String,
+    /// It starts with `/`: pi answers an extension's command when its handler ends.
+    command: bool,
+}
+
+impl InFlight {
+    fn new(id: String, prompt: &Value) -> Self {
+        let command = prompt
+            .get("message")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.starts_with('/'));
+        Self { id, command }
+    }
 }
 
 impl PromptQueue {
@@ -29,7 +46,7 @@ impl PromptQueue {
                 None
             }
             None => {
-                self.in_flight = Some(id);
+                self.in_flight = Some(InFlight::new(id, &prompt));
                 Some(prompt)
             }
         }
@@ -40,14 +57,19 @@ impl PromptQueue {
         self.in_flight.is_none() && self.held.is_empty()
     }
 
+    /// Whether pi is running a command the user sent: what pi asks meanwhile is taken as the command's.
+    pub fn command_running(&self) -> bool {
+        self.in_flight.as_ref().is_some_and(|prompt| prompt.command)
+    }
+
     /// pi answered the command `id`. When it was the prompt in flight, returns the next prompt to write.
     pub fn answered(&mut self, id: &str) -> Option<Value> {
-        if self.in_flight.as_deref() != Some(id) {
+        if self.in_flight.as_ref().is_none_or(|prompt| prompt.id != id) {
             return None;
         }
         match self.held.pop_front() {
             Some((next, prompt)) => {
-                self.in_flight = Some(next);
+                self.in_flight = Some(InFlight::new(next, &prompt));
                 Some(prompt)
             }
             None => {
@@ -84,6 +106,21 @@ mod tests {
         assert_eq!(q.answered("b"), Some(prompt("c")));
         assert_eq!(q.answered("c"), None);
         assert_eq!(q.submit("d".into(), prompt("d")), Some(prompt("d")), "idle again");
+    }
+
+    #[test]
+    fn a_command_runs_until_its_answer() {
+        let mut q = PromptQueue::default();
+        q.submit("a".into(), json!({"type": "prompt", "id": "a", "message": "hello"}));
+        q.submit(
+            "b".into(),
+            json!({"type": "prompt", "id": "b", "message": "/mcp login x"}),
+        );
+        assert!(!q.command_running(), "it waits for the prompt before it");
+        q.answered("a");
+        assert!(q.command_running());
+        q.answered("b");
+        assert!(!q.command_running());
     }
 
     #[test]
