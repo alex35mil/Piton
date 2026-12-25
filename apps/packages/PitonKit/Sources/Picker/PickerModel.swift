@@ -100,6 +100,8 @@ public enum PickerAccessory: Hashable, Sendable {
     case badge(String, PickerTone)
     /// A keymap sequence, as keycaps.
     case keys(KeySequence)
+    /// The bell of a session or chat where something happened the user hasn't seen.
+    case unread
 }
 
 /// A badge's color: the theme's roles.

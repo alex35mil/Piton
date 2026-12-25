@@ -24,6 +24,20 @@ struct UnreadCount: View {
     }
 }
 
+/// The bell of one unread session or chat, on the unread badge's red.
+struct UnreadMark: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Image(systemName: "bell.circle.fill")
+            .resizable()
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(theme.color("unread.text.color"), theme.color("unread.background"))
+            .frame(width: 18, height: 18)
+            .accessibilityLabel("Unread")
+    }
+}
+
 /// The bell on the top trailing corner of an unread session's card, as the number sits on the app's icon. It takes no room
 /// and moves nothing in the card. It stays inside a list row's own insets, which a row on touch clips to.
 private struct UnreadBell: ViewModifier {
@@ -33,16 +47,11 @@ private struct UnreadBell: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .topTrailing) {
             if unread {
-                Image(systemName: "bell.circle.fill")
-                    .resizable()
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(theme.color("unread.text.color"), theme.color("unread.background"))
-                    .frame(width: 18, height: 18)
+                UnreadMark()
                     // Apart from the card it breaks out of.
                     .background(Circle().fill(theme.base).padding(-2))
                     .offset(x: 6, y: -4)
                     .allowsHitTesting(false)
-                    .accessibilityLabel("Unread")
             }
         }
     }

@@ -225,6 +225,8 @@ struct PitonPicker: View {
             PitonBadge(text, role: Role(tone))
         case .keys(let sequence):
             PitonKeycap(sequence)
+        case .unread:
+            UnreadMark()
         }
     }
 
