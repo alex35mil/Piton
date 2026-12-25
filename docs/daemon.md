@@ -189,6 +189,10 @@ args = []                 # added only for sessions, after `--mode rpc`
 terminate_after = "15s"   # after closing stdin, before SIGTERM
 kill_after = "3s"         # after SIGTERM, before SIGKILL
 
+[pi.commands]
+memory_percent = 50       # how much of the Mac's memory one command and everything it starts may use together;
+                          # over it, the command is stopped and the agent told
+
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
 custom = []               # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]

@@ -1314,6 +1314,15 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.stop.kill_after),
     )
     .described("Time to exit after SIGTERM, before SIGKILL"),
+    host(
+        "pi.commands.memory_percent",
+        at(Pi, "Commands"),
+        "Memory Limit",
+        PERCENT,
+        Live,
+        |c| json!(c.command_memory_percent),
+    )
+    .described("Of this Mac's memory, for one command and everything it starts. Over it, the command is stopped"),
     // Integrations
     host(
         "integrations.mise.enabled",

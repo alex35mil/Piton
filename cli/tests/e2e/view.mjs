@@ -2160,6 +2160,7 @@ for (const [name, test] of Object.entries(tests)) {
     // A test that restarts the daemon replaces `ctx.daemon`.
     ctx.daemon = await startDaemon(ctx);
     const t = Date.now();
+    console.log(`run  ${name}`);
     try {
         await run(ctx);
         console.log(`ok   ${name} (${Date.now() - t} ms)`);

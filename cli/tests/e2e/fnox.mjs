@@ -422,6 +422,7 @@ for (const [suite, options] of suites) {
         const ctx = setup(options);
         const daemon = await startDaemon(ctx);
         const t = Date.now();
+        console.log(`run  ${name}`);
         try {
             await fn(ctx, daemon);
             console.log(`ok   ${name} (${Date.now() - t} ms)`);

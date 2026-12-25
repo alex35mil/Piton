@@ -610,6 +610,7 @@ for (const [name, run] of Object.entries(tests)) {
     const ctx = setup();
     const daemon = await startDaemon(ctx);
     const t = Date.now();
+    console.log(`run  ${name}`);
     try {
         await run(ctx);
         console.log(`ok   ${name} (${Date.now() - t} ms)`);

@@ -132,7 +132,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         }
         Authorized::Run { session, request } => {
             // Streams: the output lines, then the end. Closing the connection (the agent's stop or timeout) drops the
-            // run, which kills the command's process group.
+            // run, which stops everything the command started.
             tokio::select! {
                 () = super::run::serve(&daemon, session, request, &mut write) => {}
                 _ = closed(&mut lines) => {}
@@ -224,6 +224,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         }
         Authorized::UserRequest { session, op } => {
             send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
+        }
+        Authorized::ProcessStop { session, pid } => {
+            send(&mut write, &super::processes::stop(&daemon, session, pid).await).await;
         }
         Authorized::MessageSend { session, request } => {
             // The state database and the records: off the runtime. Once stored, it's delivered whatever the connection.

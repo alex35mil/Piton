@@ -117,6 +117,7 @@ const tests = {
 
 let failed = 0;
 for (const [name, fn] of Object.entries(tests)) {
+    console.log(`run  ${name}`);
     try {
         await fn(setup());
         console.log(`ok   ${name}`);

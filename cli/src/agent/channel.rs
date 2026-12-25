@@ -310,7 +310,7 @@ impl Tokens {
         match credential {
             Credential::Session { session } => match lock(&self.pi).get(&session) {
                 Some(PiProcess::Known { pid }) if *pid == peer.pid => Ok(Caller::Pi { session }),
-                Some(PiProcess::Known { pid }) if super::facts::descends_from(peer.pid, *pid) => {
+                Some(PiProcess::Known { pid }) if crate::processes::descends_from(peer.pid, *pid) => {
                     Ok(Caller::PiChild { session })
                 }
                 Some(PiProcess::Known { .. }) | None => Err(Unaccepted::WrongProcess),
@@ -576,6 +576,8 @@ pub enum Request {
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
     UserRequest { op: super::user_request::UserRequestOp },
+    /// The agent stops a process one of its commands left running (`processes.rs`).
+    ProcessStop { pid: i32 },
 }
 
 impl Request {
@@ -613,6 +615,7 @@ impl Request {
             Request::SessionStartPermission(_) => "session_start_permission",
             Request::MessageSend(_) => "message_send",
             Request::UserRequest { .. } => "user_request",
+            Request::ProcessStop { .. } => "process_stop",
         }
     }
 
@@ -663,6 +666,8 @@ impl Request {
             Request::MessageSend(_) => Asks::Never,
             // The user hears it; it approves nothing.
             Request::UserRequest { .. } => Asks::Never,
+            // Only what the session's own commands started.
+            Request::ProcessStop { .. } => Asks::Never,
         }
     }
 }
@@ -735,6 +740,10 @@ pub enum Authorized {
     UserRequest {
         session: SessionKey,
         op: super::user_request::UserRequestOp,
+    },
+    ProcessStop {
+        session: SessionKey,
+        pid: i32,
     },
 }
 
@@ -814,6 +823,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         }),
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
+        (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (
             Request::WorkflowEntityStarted {
                 directory,
@@ -971,6 +981,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionStartPermission(_)
             | Request::MessageSend(_)
             | Request::UserRequest { .. }
+            | Request::ProcessStop { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::WorkflowEntityStarted { .. }
