@@ -94,9 +94,9 @@ export function trust(ctx, decision = "allow") {
 /// A new sandboxed session in the workspace (`piton start`), joined with `piton attach`. `onRecord` sees every record as
 /// it arrives (to answer questions as they come).
 export async function attach(ctx, { onRecord } = {}) {
-    await startSession(piton, ctx, ctx.ws, { host: false });
+    const key = await startSession(piton, ctx, ctx.ws, { host: false });
     const child = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
-    const c = { child, records: [], waiters: [], stderr: "", n: 0 };
+    const c = { key, child, records: [], waiters: [], stderr: "", n: 0 };
     let buf = "";
     child.stdout.on("data", (chunk) => {
         buf += chunk;
@@ -155,6 +155,7 @@ export async function runSuite(file, tests, { prepare, cleanup = () => {}, needs
     for (const [name, test] of Object.entries(tests)) {
         const ctx = await prepare(name);
         let daemon;
+        console.log(`run  ${name}`);
         try {
             daemon = await startDaemon(ctx);
             await test(ctx);

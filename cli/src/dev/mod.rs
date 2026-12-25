@@ -223,7 +223,8 @@ async fn start_daemon(instance: &Instance) -> Result<Child, DevError> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // Outlives this command, and whatever ends its process group.
+        // Outlives this command: a host run that exits by itself leaves what it started running
+        // (`processes::AfterExit::Release`).
         .process_group(0)
         .spawn()
         .map_err(DevError::Spawn)?;

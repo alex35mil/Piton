@@ -88,7 +88,8 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         args.len() + 1
     );
     let program = &program;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(&args)
         .current_dir(&spec.workspace.path)
         .env_clear()
@@ -96,14 +97,17 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    let mut child = crate::processes::own_session(&mut command)
         .spawn()
         .map_err(|source| LaunchError::Spawn {
             program: program.clone(),
             source,
         })?;
 
+    if let Some(pid) = child.id() {
+        spec.processes.pi_started(spec.key, pid as i32, spec.runtime);
+    }
     let shared = Arc::new(Mutex::new(Shared {
         key: spec.key,
         relation: spec.workspace.relation.clone(),
@@ -225,6 +229,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         settles: spec.settles,
         restoring: None,
         runs: attention::Runs::default(),
+        processes: spec.processes,
     };
     tokio::spawn(task.run(
         child,
@@ -359,6 +364,8 @@ struct SessionTask {
     restoring: Option<Restoring>,
     /// The runs since the user last heard how one ended (`attention.rs`).
     runs: attention::Runs,
+    /// What pi and the session's commands started: it ends when pi does.
+    processes: Arc<crate::processes::Registry>,
 }
 
 struct Watcher {
@@ -526,6 +533,9 @@ impl SessionTask {
         }
         let keep = self.stderr_tail.len().saturating_sub(STDERR_TAIL);
         self.stderr_tail.drain(..keep);
+        let key = lock(&self.shared).key;
+        // Before anyone hears the session ended: a worker deleted right after has nothing running in it.
+        self.processes.end_session(key).await;
 
         let forced = matches!(
             self.stopping,
@@ -555,7 +565,6 @@ impl SessionTask {
         for waiter in self.stop_waiters.drain(..) {
             let _ = waiter.send(StopOutcome { forced });
         }
-        let key = lock(&self.shared).key;
         let exit = match child.try_wait() {
             Ok(Some(status)) => status.to_string(),
             Ok(None) | Err(_) => "unknown status".into(),
@@ -590,6 +599,7 @@ impl SessionTask {
                 if let Some(notify) = Some(&self.startup).filter(|s| s.announced).and_then(startup_notify) {
                     let _ = tx.send(Frame::Record(notify));
                 }
+                self.warn_of_survivors(&tx);
                 self.clients.insert(client, tx);
                 self.sync_shared();
                 self.publish_context();
@@ -643,6 +653,7 @@ impl SessionTask {
                 self.context.facts = *facts;
                 self.publish_context();
             }
+            SessionCmd::Processes(news) => self.process_news(news),
             SessionCmd::UserRequest(request) => self.runs.request = request,
             SessionCmd::McpServers(servers) => {
                 let changes = self.view.set_mcp_servers(&servers);

@@ -48,6 +48,8 @@ pub enum Trigger {
     Settled(RunEnd),
     /// pi exited by itself.
     Exited,
+    /// A process one of its commands started wouldn't end: the warning the session shows.
+    ProcessLeft { text: String },
 }
 
 /// A dialog, as far as a notification cares.
@@ -151,6 +153,10 @@ impl Trigger {
             Trigger::Settled(end) => end.message(),
             Trigger::Exited => Some(Message {
                 body: "pi exited".into(),
+                action: Action::Open,
+            }),
+            Trigger::ProcessLeft { text } => Some(Message {
+                body: cut(&plain(text)),
                 action: Action::Open,
             }),
         }

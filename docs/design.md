@@ -75,6 +75,7 @@ The binary's crate (`cli/`) is one module per concept. Each module's `mod.rs` is
 - `daemon/`: the running daemon: startup, the session registry, the Unix socket (`rpc`, `control`, and the apps'
   `view` connections), keep-awake, reloading the global files, the local socket's messages (`protocol`), and the
   kernel's record of sandbox refusals (`refusals`).
+- `processes/`: every process a session's pi and commands started: their trees, memory, and ending them.
 - `session/`: one pi process, and the conversation model the apps render (`view`).
 - `launch/`: pi's environment and command line, and the sandbox (`sandbox`: the built-in policy, one launch's
   resolved rules, and applying them with the `nono` library; the only code that knows the backend).
@@ -109,7 +110,9 @@ install points `[pi] package` in `config.host.toml` at its checkout's `pi/` inst
 
 The app registers both through `SMAppService` and offers a "Start at login" toggle. launchd restarts a crashed
 daemon. Quitting the app leaves the daemon and sessions running. `piton service install|uninstall` writes the same
-LaunchAgent for development without the app. The CLI is symlinked onto `PATH`. The Node-API addon pi widens its sandbox
+LaunchAgent for development without the app. Over a running daemon, `install` has launchd do the reload in a one-shot job
+(`com.alex35mil.piton.reload`, `setup/service.rs`): the stopping daemon ends every command its sessions run, and an agent's
+`piton service install` may be one of them. The CLI is symlinked onto `PATH`. The Node-API addon pi widens its sandbox
 with is built into `piton` and written out by the daemon ("Lifts for pi's live sandbox"), so no install ships it
 separately.
 
@@ -2206,6 +2209,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 | A run settled otherwise | the reply | the user sent something it answered |
 | A run failed, retries exhausted | the error's first line | always |
 | pi exited by itself | "pi exited" | always |
+| A process a command started wouldn't end (`processes/`, "Asking when the sandbox blocks") | the session's warning: which process, which command, and how to stop it | always |
 
 - **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
   project and the item's reference.
@@ -3436,6 +3440,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `worker_delete` | pi | as `[sessions.permissions]` says | once |
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `message_send` | pi | no | — |
+| `process_stop` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `mcp_servers`, `dialog_closed` | pi | no | — |
@@ -3700,8 +3705,31 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   "host", by: "grant" | "approval" | "session"}` before its output, and the extension adds a line saying where to the result. A
   sandbox run by a saved entry only says the entry widened it (its grant may be narrowed); an approved rerun says
   everything but the floor was open.
-- As in pi's bash, the call ends when the shell exits and its background jobs keep running; the agent's stop (the
-  connection closes) or the timeout kills the call's process group.
+- As in pi's bash, the call ends when the shell exits and its background jobs keep running.
+- **The daemon answers for every process a command starts** (`processes/`, #813). A process group isn't enough: any child
+  can leave it, and `swiftpm-testing-helper` and every `mise run` task do. So a command starts in a session of its own
+  (`setsid`), and its `Tree` holds everything in that session, everything that descends from it, and everything in the
+  sessions those start. The daemon reads the process table every second while a command runs or left something behind,
+  and every 5 s while there are only sandboxed pis; a process is its pid and when it started, so a reused pid is never
+  touched.
+  - **The agent's stop (the connection closes) and the timeout** end the whole tree with SIGKILL, looking again until
+    nothing is left or 2 s pass.
+  - **The memory limit** (`[pi.commands] memory_percent`, 50% of the Mac's memory): over it, a running command ends with
+    exit code 137 and a line saying what used how much (`over_memory`); what a finished command left behind is stopped with
+    a warning in the conversation.
+  - **What a finished command leaves running** is named in its result (`note`) and ends with the session's pi: SIGTERM,
+    then SIGKILL after a second. A host run's is released instead: the user approved it on the host, often to start
+    something that stays (`mise run dev`, a relay).
+  - **The agent stops one sooner** with `stop_process {pid}` (`process_stop` on `agent.sock`), only its own session's
+    commands'. `kill` can't: each call has its own sandbox, and a sandboxed process signals only its own.
+  - **A process that wouldn't end** (another user's, as under `sudo`, or stuck in the kernel) is kept in the state
+    database by session, with its command. The session warns about it with the `kill` line, through rebuilds, a resume,
+    and a daemon restart; the session is marked unread and the devices are told; the agent's result says so. The daemon
+    tries again every second, and the warning goes when the process does.
+  - **pi has a tree too**, so what it started itself ends with it: MCP servers, and in a host session the agent's
+    commands, which pi runs. There each session its commands start has the memory limit; pi itself never does. pi
+    stops a host session's timed-out command by its process group, so what leaves the group stays until the session ends.
+  - Limit: when the daemon itself is killed, what its commands had running stays.
 - Limit: commands the daemon runs don't go through fnox's proxy. And pi reports a call running before its permission
   gate decides, so another command could ask the daemon to run a call that's still waiting for an `ask` answer; only a
   command the user granted runs widened that way, and any other rerun asks the user.

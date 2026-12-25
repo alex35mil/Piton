@@ -495,6 +495,7 @@ end)
 local failed = 0
 local original_notify = vim.notify
 for _, case in ipairs(tests) do
+    print("run  " .. case.name)
     config.setup()
     -- Unexpected coroutine errors must fail the test, not disappear in a UI notification.
     vim.notify = function(message, level)

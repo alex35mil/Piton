@@ -286,6 +286,7 @@ for (const [name, test] of Object.entries(tests)) {
     const daemon = startDaemon(ctx);
     if (!before) await listening(daemon, ctx);
     const t = Date.now();
+    console.log(`run  ${name}`);
     try {
         await run(ctx, daemon);
         console.log(`ok   ${name} (${Date.now() - t} ms)`);

@@ -221,6 +221,9 @@ pub struct PiTable {
     /// How a session's pi is stopped.
     #[serde(default, skip_serializing_if = "StopTable::is_empty")]
     pub stop: StopTable,
+    /// Limits on the commands the agent runs.
+    #[serde(default, skip_serializing_if = "CommandsTable::is_empty")]
+    pub commands: CommandsTable,
 }
 
 /// `[pi.stop]`: how a session's pi is stopped.
@@ -233,6 +236,16 @@ pub struct StopTable {
     /// After SIGTERM, how long before SIGKILL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kill_after: Option<ConfigDuration>,
+}
+
+/// `[pi.commands]`: limits on the commands the agent runs.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommandsTable {
+    /// How much of this Mac's memory the processes of one command may use together, in percent. A command over it is
+    /// stopped with everything it started, and the agent is told. Default: 50.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_percent: Option<u8>,
 }
 
 /// `[integrations.<name>]` for each external program.
@@ -321,6 +334,7 @@ is_empty!(
     ApprovalsTable,
     PiTable,
     StopTable,
+    CommandsTable,
     WorkspaceTable,
     RunsTable,
     VerbsTable,
@@ -362,6 +376,9 @@ impl HostFile {
     pub fn check(&self) -> Result<(), String> {
         if self.pi.command.as_ref().is_some_and(Vec::is_empty) {
             return Err("pi.command must not be empty".into());
+        }
+        if self.pi.commands.memory_percent.is_some_and(|p| !(1..=100).contains(&p)) {
+            return Err("pi.commands.memory_percent is a percentage from 1 to 100".into());
         }
         self.notifications.check()?;
         for (name, integration) in [
@@ -430,6 +447,7 @@ impl HostFile {
         nearer(&mut self.pi.package, n.pi.package);
         nearer(&mut self.pi.stop.terminate_after, n.pi.stop.terminate_after);
         nearer(&mut self.pi.stop.kill_after, n.pi.stop.kill_after);
+        nearer(&mut self.pi.commands.memory_percent, n.pi.commands.memory_percent);
         self.workspace.merge(n.workspace);
         self.integrations.mise.merge(n.integrations.mise);
         self.integrations.fnox.merge(n.integrations.fnox);

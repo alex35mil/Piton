@@ -39,6 +39,7 @@ export async function runTests(tests) {
     let failed = 0;
     for (const [name, fn] of Object.entries(tests)) {
         const ctx = setup();
+        console.log(`run  ${name}`);
         try {
             await fn(ctx);
             console.log(`ok   ${name}`);

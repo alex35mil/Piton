@@ -3,9 +3,10 @@
 // Usage (in cli/): cargo build && node tests/e2e/attach.mjs [test-name...], or `mise run cli:test`
 // Host mode (sandboxes don't nest, so a sandboxed session can't start a sandboxed pi); mise and the login-shell
 // environment are off.
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
@@ -110,6 +111,27 @@ async function pitonCli(ctx, args) {
     p.stderr.on("data", (d) => (err += d));
     const { code } = await new Promise((r) => p.on("exit", (code) => r({ code })));
     return { code, out, err };
+}
+
+/// When process `pid` started, in microseconds since 1970, as the kernel has it (`kern.proc.pid`).
+function startOf(pid) {
+    const read = `
+import ctypes, struct, sys
+name = (ctypes.c_int * 4)(1, 14, 1, int(sys.argv[1]))
+info, size = ctypes.create_string_buffer(648), ctypes.c_size_t(648)
+assert ctypes.CDLL(None).sysctl(name, 4, info, ctypes.byref(size), None, ctypes.c_size_t(0)) == 0
+seconds, micros = struct.unpack_from("<qi", info.raw, 0)
+print(seconds * 1000000 + micros)`;
+    return BigInt(execFileSync("python3", ["-I", "-c", read, String(pid)], { encoding: "utf8" }).trim());
+}
+
+function alive(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e) {
+        return e.code === "EPERM";
+    }
 }
 
 async function ls(ctx) {
@@ -359,6 +381,48 @@ const tests = {
         assert.deepEqual(await ls(ctx), []);
     },
 
+    async "a stopped session leaves nothing running, not even what left its command's process group (#813)"(ctx) {
+        const { c, key } = await joined(ctx, "a");
+        // As `swiftpm-testing-helper` and every `mise run` task do, then orphaned by its shell, which runs long enough for
+        // the daemon to see what it started.
+        const file = join(ctx.dir, "pid");
+        const helper = `perl -e 'setpgrp(0, 0); open(my $f, ">", "${file}.part"); print $f $$; close $f; rename("${file}.part", "${file}"); sleep 60'`;
+        await c.call({ type: "bash", command: `(${helper} >/dev/null 2>&1 &); sleep 2.5` });
+        const pid = Number(readFileSync(file, "utf8"));
+        assert.ok(alive(pid), "a finished command's background process keeps running");
+        const stop = await pitonCli(ctx, ["stop", "--session", String(key)]);
+        assert.equal(stop.code, 0, stop.err);
+        assert.ok(!alive(pid), "it ended with its session");
+        await c.exited;
+    },
+
+    async "a process that won't end is warned about after a daemon restart too, until it's gone (#813)"(ctx, daemon) {
+        const { c, key } = await joined(ctx, "a");
+        c.send({ type: "prompt", message: "hello" });
+        await c.wait((r) => r.type === "agent_settled");
+        daemon.kill("SIGTERM");
+        await daemon.exited;
+        await c.exited;
+        // launchd runs as root, so the daemon's kill is refused, as a hung `sudo` command's would be. Beside it, a process
+        // that's gone.
+        const started = startOf(1);
+        const db = new DatabaseSync(join(ctx.dir, "piton.db"));
+        const add = db.prepare("INSERT INTO surviving_processes (pid, started, session, name, command) VALUES (?, ?, ?, ?, ?)");
+        add.run(1, started, key, "launchd", "sudo swift test");
+        add.run(1, started - 1n, key, "gone", null);
+        db.close();
+        ctx.daemon = await startDaemon(ctx);
+        const b = attach(ctx, "b");
+        const warning = await b.wait((r) => r.method === "notify" && /can't stop/.test(r.message));
+        assert.match(warning.message, /launchd \(pid 1\)[\s\S]*sudo swift test[\s\S]*sudo kill -9 1/);
+        await sleep(1500);
+        const left = new DatabaseSync(join(ctx.dir, "piton.db"), { readOnly: true });
+        const names = left.prepare("SELECT name FROM surviving_processes").all().map((r) => r.name);
+        left.close();
+        assert.deepEqual(names, ["launchd"], "one that's gone is forgotten");
+        await b.close();
+    },
+
     async "commands in flight get an error when the connection moves"(ctx) {
         const other = await startSession(piton, ctx, ctx.ws, { title: "other" });
         const otherFile = (await ls(ctx)).find((s) => s.key === other).file;
@@ -464,6 +528,7 @@ for (const [name, test] of Object.entries(tests)) {
     const ctx = setup(options);
     ctx.daemon = await startDaemon(ctx);
     const t = Date.now();
+    console.log(`run  ${name}`);
     try {
         await fn(ctx, ctx.daemon);
         console.log(`ok   ${name} (${Date.now() - t} ms)`);

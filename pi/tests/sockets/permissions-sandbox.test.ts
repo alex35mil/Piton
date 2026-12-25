@@ -370,6 +370,27 @@ describe("bash in a sandboxed session under piton", () => {
         }
     })
 
+    it("says what a run left running, what wouldn't end, and why it was stopped", async () => {
+        const ends: RunLine[][] = [
+            [out("up\n"), { type: "note", text: "Still running: node (pid 7)." }, { type: "exit", code: 0 }],
+            [out("up\n"), { type: "note", text: "Couldn't stop node (pid 7)." }, { type: "timed_out" }],
+            [out("up\n"), { type: "over_memory", message: "Piton stopped this command: node used 70 GB." }],
+        ]
+        const daemon = await fakeDaemon(() => ends.shift()!)
+        try {
+            const { bash } = await register(daemon.socket)
+            const call = () =>
+                bash!.execute("c", { command: "x", timeout: 1 }, undefined, undefined, context(daemon.dir))
+            assert.match(text(await call()), /up\n[\s\S]*Still running: node \(pid 7\)/)
+            await assert.rejects(call(), /Couldn't stop node[\s\S]*timed out/)
+            const stopped = await call().then(text, String)
+            assert.match(stopped, /node used 70 GB/)
+            assert.match(stopped, /137/)
+        } finally {
+            await daemon.close()
+        }
+    })
+
     it("runs `!` commands through the daemon too, as typed by the user", async () => {
         const daemon = await fakeDaemon(() => [out("listed\n"), { type: "exit", code: 0 }])
         try {
@@ -622,6 +643,24 @@ describe("runs from pi's process", () => {
                 cwd: daemon.dir,
                 reason: "delete it",
             })
+        } finally {
+            await daemon.close()
+        }
+    })
+
+    it("keeps the daemon's notes out of a program's output, and fails one over the memory limit", async () => {
+        const ends: RunLine[][] = [
+            [out("x\n"), { type: "note", text: "Still running: git (pid 7)." }, { type: "exit", code: 0 }],
+            [out("x\n"), { type: "over_memory", message: "too much" }],
+        ]
+        const daemon = await fakeDaemon(() => ends.shift()!)
+        try {
+            const env = { PITON_AGENT_SOCKET: daemon.socket, PITON_AGENT_TOKEN: "token" }
+            const program = { kind: "exec", argv } as const
+            const options = { cwd: daemon.dir, where, reason: "r", env, runtime: async () => "sandbox" as const }
+            assert.deepEqual(await runProgram(program, options), { kind: "exited", code: 0, output: "x\n" })
+            const over = await runProgram(program, options)
+            assert.ok(over.kind === "exited" && over.code === 137 && over.output.includes("too much"))
         } finally {
             await daemon.close()
         }

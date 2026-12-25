@@ -98,8 +98,8 @@ impl Launch {
         &self.env
     }
 
-    /// Runs `argv` in `cwd`, writing `stdin` to it, and waits up to `timeout`. The process (its whole group) is killed
-    /// when the wait ends early.
+    /// Runs `argv` in `cwd`, writing `stdin` to it, and waits up to `timeout`. Everything it started is
+    /// stopped when the wait ends.
     pub async fn run(
         &self,
         tokens: &Arc<Tokens>,
@@ -141,7 +141,8 @@ impl Launch {
             extra.insert(sandbox::POLICY_ENV.into(), encoded);
         }
         let process = super::process(self.runtime, argv, &env, self.proxy.as_ref(), extra, &helper)?;
-        let mut child = Command::new(&process.program)
+        let mut command = Command::new(&process.program);
+        command
             .args(&process.args)
             .current_dir(cwd)
             .env_clear()
@@ -149,16 +150,18 @@ impl Launch {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        let mut child = crate::processes::own_session(&mut command)
             .spawn()
             .map_err(|source| LaunchError::Spawn {
                 program: process.program.clone(),
                 source,
             })?;
-        // The whole group goes when the run ends early: on its timeout, or when the caller stops waiting (fnox and pi
-        // under it, which `kill_on_drop` alone wouldn't reach). A group that already exited is gone: the kill is a no-op.
-        let _group = child.id().map(|pid| KillGroup(nix::unistd::Pid::from_raw(pid as i32)));
+        // Everything it started goes with the run, however it ends: on its timeout, or when the caller stops waiting (fnox
+        // and pi under it, which `kill_on_drop` alone wouldn't reach).
+        let _processes = child
+            .id()
+            .map(|pid| StopOnDrop(crate::processes::Tree::new(pid as i32)));
         let mut input = child.stdin.take().expect("piped stdin");
         let stdin = stdin.to_string();
         let feed = tokio::spawn(async move {
@@ -241,12 +244,12 @@ impl Launch {
     }
 }
 
-/// Kills a run's process group when dropped.
-struct KillGroup(nix::unistd::Pid);
+/// Stops everything a run started when dropped.
+struct StopOnDrop(crate::processes::Tree);
 
-impl Drop for KillGroup {
+impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        let _ = nix::sys::signal::killpg(self.0, nix::sys::signal::Signal::SIGKILL);
+        self.0.kill_now();
     }
 }
 

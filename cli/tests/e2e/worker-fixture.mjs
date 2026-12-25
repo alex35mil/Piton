@@ -184,6 +184,7 @@ export async function runTests(tests) {
     for (const [name, fn] of Object.entries(tests)) {
         const ctx = setup();
         const daemon = await startDaemon(ctx);
+        console.log(`run  ${name}`);
         try {
             await fn(ctx);
             console.log(`ok   ${name}`);

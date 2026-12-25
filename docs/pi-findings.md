@@ -726,6 +726,22 @@ Piton keeps each session's model and thinking level in its record as its pi last
 after every command that can change them and after each settled run) and passes them at every launch. After a
 replacement, the session task sets them on pi again.
 
+## Stopping a command and what it started
+
+Verified on macOS 27.0, pi 1.11.0, mise 2026.12.12, Swift 6.4 (#813, 2026-12-25):
+
+- pi's local bash starts the shell with Node's `detached`, which is `setsid`: a process group and a session of its own.
+  On the timeout and on an abort it kills the group (`killProcessTree`), so a child that left the group stays.
+- `swift test` starts `swiftpm-testing-helper` in a process group of its own; it outlives a kill of `swift-test`. `mise
+  run` starts a task's command in a group of its own too, so a kill of the caller's group reaches only `mise`.
+- Both stay in the session they started in: `getsid` names it, also after their parent ended.
+- `proc_pidinfo(PROC_PIDTBSDINFO)` answers only about the user's own processes; `sysctl kern.proc` about every one, with
+  the same start time to the microsecond.
+- `swift test` prints nothing of its tests into a pipe until its buffer is full. With `NSUnbufferedIO=YES` each line comes
+  at once.
+- Node's `--test-timeout` fails a test that hangs, but the run goes on while that test holds a timer or a server open;
+  `--test-force-exit` ends it.
+
 ## Not yet verified
 
 - Automatic compaction during a run (between turns) and its interaction with replay.

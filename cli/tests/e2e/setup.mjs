@@ -72,6 +72,7 @@ const tests = {
 
 let failed = 0;
 for (const [name, test] of Object.entries(tests)) {
+    console.log(`run  ${name}`);
     try {
         test();
         console.log(`ok   ${name}`);

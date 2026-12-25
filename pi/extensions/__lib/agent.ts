@@ -296,6 +296,31 @@ export function withdrawUserRequest(session: SessionChannel, signal?: AbortSigna
     return userRequest(session, { kind: "withdraw" }, signal)
 }
 
+/** What became of a request to stop a process. */
+export type ProcessStopOutcome =
+    /** `stopped` names what ran. */
+    { kind: "stopped"; stopped: string } | { kind: "refused"; message: string }
+
+/** Stops the command of this session that started process `pid`, with everything it started. */
+export function stopProcess(session: SessionChannel, pid: number, signal?: AbortSignal): Promise<ProcessStopOutcome> {
+    return send<
+        { type: "process_stopped"; stopped: string } | { type: "process_stop_refused"; message: string },
+        ProcessStopOutcome
+    >(
+        session,
+        { type: "process_stop", pid },
+        (line) => {
+            switch (line.type) {
+                case "process_stopped":
+                    return { done: { kind: "stopped", stopped: line.stopped } }
+                case "process_stop_refused":
+                    return { done: { kind: "refused", message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
 /** What tries a failed MCP server next: Piton on its own, the next prompt, or only the user's `/mcp reconnect`. */
 export type McpServerRetry = "background" | "on_prompt" | "by_hand"
 
@@ -550,6 +575,10 @@ export type RunLine =
     | { type: "output"; data: string }
     | { type: "exit"; code: number }
     | { type: "timed_out" }
+    /** Its processes used too much memory and were stopped: what the agent is told. */
+    | { type: "over_memory"; message: string }
+    /** What the agent is told about processes of the run that still run, before how it ended. */
+    | { type: "note"; text: string }
     | { type: "not_run"; reason: string }
     | { type: "error"; message: string }
     /** The blocks the daemon recorded for a failed run (`operation target`, with why one isn't asked about). */
@@ -1121,7 +1150,15 @@ export function relations(source: string, who = "workflow tools"): Relations {
 }
 
 /** How a run ended, for the caller. */
-export type RunEnd = { kind: "exited"; code: number } | { kind: "timedOut" } | { kind: "notRun"; reason: string }
+export type RunEnd =
+    | { kind: "exited"; code: number }
+    | { kind: "timedOut" }
+    /** Stopped over the memory limit: `message` says what used how much. */
+    | { kind: "overMemory"; message: string }
+    | { kind: "notRun"; reason: string }
+
+/** The exit code of a run stopped over the memory limit: a process ended by SIGKILL. */
+export const OVER_MEMORY_EXIT = 137
 
 /**
  * Sends a run request and streams the daemon's answer: every line but the last to `onLine`. Resolves with how it ended:
@@ -1131,7 +1168,7 @@ export type RunEnd = { kind: "exited"; code: number } | { kind: "timedOut" } | {
 export function run(
     session: SessionChannel,
     request: RunRequest,
-    onLine: (line: Extract<RunLine, { type: "ran" | "output" | "blocks" | "blocked" | "not_rerun" }>) => void,
+    onLine: (line: Extract<RunLine, { type: "ran" | "output" | "note" | "blocks" | "blocked" | "not_rerun" }>) => void,
     signal?: AbortSignal,
 ): Promise<RunEnd> {
     return send<RunLine, RunEnd>(
@@ -1143,12 +1180,15 @@ export function run(
                     return { done: { kind: "exited", code: line.code } }
                 case "timed_out":
                     return { done: { kind: "timedOut" } }
+                case "over_memory":
+                    return { done: { kind: "overMemory", message: line.message } }
                 case "not_run":
                     return { done: { kind: "notRun", reason: line.reason } }
                 case "error":
                     throw new Error(`piton's daemon couldn't run it: ${line.message}`)
                 case "ran":
                 case "output":
+                case "note":
                 case "blocks":
                 case "blocked":
                 case "not_rerun":
