@@ -264,9 +264,9 @@ pub enum ViewRequest {
     /// One image's data, by the id in its reference block (items and tool outputs never carry image data).
     #[serde(rename = "session.image")]
     SessionImage { session: u64, image: u64 },
-    /// A pending file review's diff, highlighted (`session::file_change::FileDiff`), by the dialog's id.
+    /// The diff of the change a question is about, highlighted (`session::file_change::FileDiff`), by the question's id.
     #[serde(rename = "session.file_review")]
-    SessionFileReview { session: u64, dialog: String },
+    SessionFileReview { session: u64, question: String },
     /// An `edit` or `write` call's diff, highlighted (`session::file_change::FileDiff`), by its call id.
     #[serde(rename = "session.tool_diff")]
     SessionToolDiff { session: u64, call_id: String },
@@ -318,20 +318,13 @@ pub enum ViewRequest {
     /// Sends a queued message now: first at the next boundary while the agent works, a run of its own when idle.
     #[serde(rename = "queue.send")]
     QueueSend { session: u64, message: u64 },
-    /// Answer a pending dialog with pi's `extension_ui_response` fields: `value`, `confirmed`, or `cancelled`.
+    /// Answer the question the state shows (`question`), by its id: `{answer, fields?, reason?}`, one of the answers it
+    /// offers with the value of every field that shows. One that doesn't fit is refused, and the question stays.
     #[serde(rename = "session.answer")]
     SessionAnswer {
         session: u64,
-        request_id: String,
-        answer: serde_json::Value,
-    },
-    /// Answer a Piton question (the state's `questions`) with its typed answer. For the block question:
-    /// `{"once": "sandbox" | "host"}`, `"deny"`, or `{"always": {"runtime", "scope": "project" | "global", "pattern"}}`.
-    #[serde(rename = "session.decide")]
-    SessionDecide {
-        session: u64,
         question: String,
-        answer: serde_json::Value,
+        answer: crate::session::question::answer::Answer,
     },
     /// The secrets the live sessions' fnox proxies use, each with its sessions: `fnox_off`, or `ready`.
     #[serde(rename = "credentials.list")]
@@ -676,9 +669,10 @@ mod tests {
             matches!(request, ViewRequest::CodeHighlight { language: None, .. }),
             "{request:?}"
         );
-        let request = parse(serde_json::json!({"id": 3, "type": "session.file_review", "session": 4, "dialog": "d1"}));
+        let request =
+            parse(serde_json::json!({"id": 3, "type": "session.file_review", "session": 4, "question": "d1"}));
         assert!(
-            matches!(&request, ViewRequest::SessionFileReview { session: 4, dialog } if dialog == "d1"),
+            matches!(&request, ViewRequest::SessionFileReview { session: 4, question } if question == "d1"),
             "{request:?}"
         );
         let request = parse(serde_json::json!({"id": 4, "type": "session.tool_diff", "session": 4, "call_id": "c1"}));

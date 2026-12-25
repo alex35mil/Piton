@@ -1,6 +1,6 @@
 import Foundation
 
-// A session view's state: its queue, dialogs, the questions the daemon asks, and their answers.
+// A session view's state: its queue, what the agent is doing, and the question the user is asked (`Questions.swift`).
 // Mirrored from the daemon: see `Protocol.swift`.
 
 /// The messages waiting for the agent: the daemon holds them until pi's boundaries, so each can be edited, removed, or
@@ -121,7 +121,7 @@ public enum QueuedState: String, Codable, Sendable, Hashable {
     case sending
 }
 
-public struct ViewState: Codable, Sendable, Hashable {
+public struct ViewState: Decodable, Sendable, Hashable {
     public let status: SessionStatus
     public let workspace: String
     public let runtime: SessionRuntime
@@ -135,10 +135,8 @@ public struct ViewState: Codable, Sendable, Hashable {
     public let queue: Queue
     /// Other agents' messages and Piton's notices waiting for the agent, read-only: they go when it can take them.
     public let messages: [WaitingMessage]
-    /// Pending extension dialogs: pi's `extension_ui_request` records.
-    public let dialogs: [Dialog]
-    /// Pending Piton questions, typed: answered with `session.decide`.
-    public let questions: [Question]
+    /// What the user is asked now: one question at a time.
+    public let question: Question?
     /// The run pi is working on, from its start until it settles.
     public let run: ActiveRun?
     /// The compaction pi is running, from its start until it ends.
@@ -148,7 +146,7 @@ public struct ViewState: Codable, Sendable, Hashable {
     public let arriving: [String]
 
     enum CodingKeys: String, CodingKey {
-        case status, workspace, runtime, title, model, queue, messages, dialogs, questions, run, compaction, arriving
+        case status, workspace, runtime, title, model, queue, messages, question, run, compaction, arriving
         case sessionID = "session_id"
         case sessionFile = "session_file"
         case sessionName = "session_name"
@@ -169,8 +167,7 @@ public struct ViewState: Codable, Sendable, Hashable {
         queue = try c.decode(Queue.self, forKey: .queue)
         // The daemon leaves it out when nothing waits.
         messages = try c.decodeIfPresent([WaitingMessage].self, forKey: .messages) ?? []
-        dialogs = try c.decode([Dialog].self, forKey: .dialogs)
-        questions = try c.decode([Question].self, forKey: .questions)
+        question = try c.decodeIfPresent(Question.self, forKey: .question)
         run = try c.decodeIfPresent(ActiveRun.self, forKey: .run)
         compaction = try c.decodeIfPresent(ActiveCompaction.self, forKey: .compaction)
         // The daemon leaves it out when nothing is on its way.
@@ -274,145 +271,4 @@ public enum CompactionReason: String, Codable, Sendable, Hashable {
     case threshold
     /// The model refused the context as too long.
     case overflow
-}
-
-/// A pending dialog, from pi's `extension_ui_request`.
-public struct Dialog: Codable, Sendable, Hashable, Identifiable {
-    public enum Method: String, Codable, Sendable {
-        case select, confirm, input, editor
-    }
-
-    public let id: String
-    public let method: Method
-    public let title: String?
-    public let message: String?
-    public let options: [String]?
-    public let placeholder: String?
-    public let prefill: String?
-    public let timeout: Int?
-    /// Set when the core recognized the dialog as a file review: it's shown as one, with its diff from
-    /// `session.file_review`.
-    public let review: FileReview?
-
-    /// The web page the dialog is about, when its title's last line is an address (a sign-in's page), and the title
-    /// without it.
-    public var page: (title: String, address: String)? {
-        guard let title, let last = title.split(separator: "\n").last, last.hasPrefix("https://"),
-            URL(string: String(last)) != nil
-        else { return nil }
-        return (title.dropLast(last.count).trimmingCharacters(in: .whitespacesAndNewlines), String(last))
-    }
-}
-
-/// A question Piton asks, typed. Today one kind: the block question for a command.
-public struct Question: Codable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Codable, Sendable {
-        case command
-    }
-
-    /// Who brought the question.
-    public enum Asker: String, Codable, Sendable {
-        /// The agent asked to run its command again.
-        case agent
-        /// The command failed on a block, and Piton asks to run it again.
-        case piton
-        /// Code in pi's process (an extension, a workflow tool) asks to run a program outside the session's sandbox.
-        case pi
-    }
-
-    public let id: String
-    public let kind: Kind
-    public let asker: Asker
-    public let command: String
-    public let reason: String?
-    /// What the sandbox refused when the command last ran (`operation path`).
-    public let refusals: [String]
-    /// What the command opens, for `open`, or the presets that are off and open everything that was blocked.
-    public let note: String?
-    /// Where the daemon's own rendering shows it; the app keeps its own switch, starting here.
-    public let runtime: CommandRuntime
-    public let wording: Wording
-    /// The command and its subcommand plus ` *`.
-    public let suggestedPattern: String
-    /// The session's environment variables set by files the agent could write: what a host run gets that the agent
-    /// may have chosen.
-    public let writableVars: [WritableVars]
-
-    public struct Wording: Codable, Sendable, Hashable {
-        public let sandbox: String
-        public let host: String
-
-        public func text(_ runtime: CommandRuntime) -> String {
-            switch runtime {
-            case .sandbox: sandbox
-            case .host: host
-            }
-        }
-    }
-
-    public struct WritableVars: Codable, Sendable, Hashable {
-        /// The file that set them; nil when the tool named none.
-        public let source: String?
-        public let names: [String]
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id, kind, asker, command, reason, refusals, note, runtime, wording
-        case suggestedPattern = "suggested_pattern"
-        case writableVars = "writable_vars"
-    }
-}
-
-/// Where an approved command runs again.
-public enum CommandRuntime: String, Codable, Sendable, Hashable, CaseIterable {
-    /// The session's sandbox with everything lifted except protected files, configuration, and the daemon's state.
-    case sandbox
-    /// The host, with no sandbox.
-    case host
-}
-
-/// Where an "always" answer saves its entry.
-public enum PersistScope: String, Codable, Sendable, Hashable, CaseIterable {
-    case project
-    case global
-}
-
-/// A typed answer to a Piton question (`session.decide`).
-public enum Decision: Sendable, Hashable {
-    case once(CommandRuntime)
-    /// Run this exact command there without asking until the session ends; nothing saved.
-    case session(CommandRuntime)
-    case deny
-    /// Run it and save a `[[sandbox.commands]]` entry for `pattern`.
-    case always(CommandRuntime, scope: PersistScope, pattern: String)
-
-    var json: JSON {
-        switch self {
-        case .once(let runtime): .object(["once": .string(runtime.rawValue)])
-        case .session(let runtime): .object(["session": .string(runtime.rawValue)])
-        case .deny: .string("deny")
-        case .always(let runtime, let scope, let pattern):
-            .object([
-                "always": .object([
-                    "runtime": .string(runtime.rawValue), "scope": .string(scope.rawValue),
-                    "pattern": .string(pattern),
-                ])
-            ])
-        }
-    }
-}
-
-/// How to answer a dialog (pi's `extension_ui_response` fields).
-public enum DialogAnswer: Sendable, Hashable {
-    case value(String)
-    case confirmed(Bool)
-    case cancelled
-
-    var json: JSON {
-        switch self {
-        case .value(let v): .object(["value": .string(v)])
-        case .confirmed(let c): .object(["confirmed": .bool(c)])
-        case .cancelled: .object(["cancelled": .bool(true)])
-        }
-    }
 }

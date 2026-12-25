@@ -1,7 +1,8 @@
 //! The session task's traffic with pi: writing commands, reading its lines, announcing how it started, and routing its
 //! responses to whoever asked.
 
-use super::*;
+use super::{asking::DialogOwner, *};
+use crate::session::question::extension::Dialog;
 
 /// The status key the pi package's status extension publishes its provider's rate limits under.
 const LIMITS_STATUS: &str = "status:limits";
@@ -33,36 +34,44 @@ impl SessionTask {
         }
     }
 
-    /// Cancels the aborted run's dialogs, after pi read the abort, so the run can't go on as if they were answered. A
-    /// question of the session's waiting behind one shows when pi says more ([`Self::settle`]), not now: it may be the
-    /// run's too.
+    /// Cancels the aborted run's dialogs, after pi read the abort, so the run can't go on as if they were answered:
+    /// the one that shows, and those that wait or were pushed aside. A question waiting behind one shows when pi says
+    /// more ([`Self::settle`]), not now: it may be the run's too.
     fn close_aborted_dialogs(&mut self) {
-        for id in self.replay.abort_run() {
+        self.replay.abort_run();
+        if !self.replay.aborting() {
+            return;
+        }
+        for id in self.questions.abort_run() {
             self.cancel_pi_dialog(&id);
         }
         self.sync_shared();
         self.publish_view_state();
     }
 
-    /// Whose dialog `record` asks, when it asks one: a command's when the MCP extension named it just before, or when pi
-    /// is running a command that isn't waiting for a dialog already.
-    fn dialog_owner(&mut self, record: &Map<String, Value>) -> replay::Owner {
-        let Some(id) = replay::dialog_id(record) else {
-            return replay::Owner::Pi;
-        };
-        let title = record.get("title").and_then(Value::as_str);
-        if title.is_some() && self.command_dialog.as_deref() == title {
+    /// Whose `dialog` is: a command's when the MCP extension named it just before, or when pi is running a command that
+    /// isn't waiting for a dialog already.
+    fn dialog_owner(&mut self, dialog: &Dialog) -> DialogOwner {
+        if self.command_dialog.as_deref() == Some(dialog.title.as_str()) {
             self.command_dialog = None;
-            return replay::Owner::Command;
+            return DialogOwner::Command;
         }
-        let replay = &self.replay;
-        if self
-            .prompts
-            .command_asks(&id, |shown| replay.pending_dialog(shown).is_some())
-        {
-            replay::Owner::Command
-        } else {
-            replay::Owner::Pi
+        let questions = &self.questions;
+        match self.prompts.command_asks(&dialog.id, |asked| questions.has_pi(asked)) {
+            true => DialogOwner::Command,
+            false => DialogOwner::Run,
+        }
+    }
+
+    /// pi asks `dialog`: it waits its turn, unless an aborted run asks it, which gets a no at once.
+    fn on_pi_dialog(&mut self, dialog: Dialog, record: &Map<String, Value>, line: String) {
+        let owner = self.dialog_owner(&dialog);
+        match (self.replay.aborting(), owner) {
+            (true, DialogOwner::Run) => self.cancel_pi_dialog(&dialog.id),
+            (true, DialogOwner::Command) | (false, DialogOwner::Run | DialogOwner::Command) => {
+                self.enqueue_pi(dialog, record, line.into(), owner);
+                self.settle();
+            }
         }
     }
 
@@ -170,9 +179,8 @@ impl SessionTask {
             // is the daemon's (`handover.rs`).
             return;
         }
-        let owner = self.dialog_owner(&record);
-        if let Some(id) = self.replay.asked_by_aborted_run(&record, owner) {
-            self.cancel_pi_dialog(&id);
+        if let Some(dialog) = Dialog::of_record(&record) {
+            self.on_pi_dialog(dialog, &record, line);
             return;
         }
         let line: Arc<str> = line.into();
@@ -181,7 +189,7 @@ impl SessionTask {
                 network.forget(&ended);
             }
         }
-        self.track(&kind, &record, &line, owner);
+        self.track(&kind, &record, &line);
         for tx in self.clients.values() {
             let _ = tx.send(Frame::Record(line.clone()));
         }
@@ -216,9 +224,6 @@ impl SessionTask {
                 (self.hooks.messages)(key, crate::session::MessagesHook::Arrived { ids });
             }
         }
-        if kind == "extension_ui_request" {
-            self.tell_asked(&Value::Object(record.clone()));
-        }
         if kind == "extension_ui_request"
             && record.get("method").and_then(Value::as_str) == Some("setStatus")
             && record.get("statusKey").and_then(Value::as_str) == Some(LIMITS_STATUS)
@@ -245,7 +250,7 @@ impl SessionTask {
             let waiting = self.view.waiting_messages().to_vec();
             self.messages_waiting(waiting);
         }
-        // A question whose dialog left with the run, or a dialog of pi's that closed, frees the slot.
+        // A question that ended with the run makes room for the next.
         self.settle();
     }
 

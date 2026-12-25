@@ -108,7 +108,7 @@ extension View {
     #endif
 }
 
-/// A live session: the conversation, pending dialogs, and the prompt box.
+/// A live session: the conversation, the question it asks, and the prompt box.
 struct ConversationView: View {
     @Environment(\.theme) private var theme
     let store: Store
@@ -279,22 +279,16 @@ struct ConversationView: View {
 
     private var box: some View {
         VStack(spacing: 8) {
-            ForEach(model?.state?.questions ?? []) { question in
-                switch question.kind {
-                case .command:
-                    CommandQuestionCard(question: question) { decision in
-                        actions.run("Decision wasn't sent") {
-                            try await store.decide(session, question: question.id, decision)
-                        }
-                    }
-                }
-            }
-            ForEach(model?.state?.dialogs ?? []) { dialog in
-                DialogCard(dialog: dialog, diff: { try await store.fileReview(session, dialog: dialog.id) }) { answer in
+            if let question = model?.state?.question {
+                QuestionCard(
+                    question: question, diff: { try await store.fileReview(session, question: question.id) }
+                ) { answer in
                     actions.run("Answer wasn't sent") {
-                        try await store.answer(session, dialog: dialog.id, with: answer)
+                        try await store.answer(session, question: question.id, with: answer)
                     }
                 }
+                // Another question is another card: nothing typed or opened in one stays for the next.
+                .id(question.id)
             }
             // Its own view, its inputs the session and its draft: this view redraws as the conversation scrolls (the
             // scroll state is its), and the box's text field was laid out again each time (`piton-bench --draft`).

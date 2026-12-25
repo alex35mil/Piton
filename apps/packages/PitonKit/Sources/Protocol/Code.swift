@@ -32,17 +32,7 @@ public struct HighlightedCode: Codable, Sendable, Hashable {
     }
 }
 
-/// A pending dialog the core recognized as a file review: what the session state's `review` says.
-public struct FileReview: Codable, Sendable, Hashable {
-    public let path: String
-    public let language: String?
-
-    /// The answers, as option values every reader of pi's file review format understands.
-    public static let accept = "Accept"
-    public static let reject = "Reject"
-}
-
-/// A file change's diff: a pending review's (`session.file_review`) or an `edit` or `write` call's (`session.tool_diff`).
+/// A file change's diff: the one a question is about (`session.file_review`) or an `edit` or `write` call's (`session.tool_diff`).
 public struct FileDiff: Decodable, Sendable, Hashable {
     public enum Diff: Sendable, Hashable {
         /// Both versions of the whole file were known: each line highlighted as part of its version.

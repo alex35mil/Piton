@@ -1,5 +1,5 @@
 // What worker.mjs and worker-host.mjs share: a source checkout with an origin, the debug daemon, `piton` against the
-// test's configuration, a view client that answers worker dialogs, the agent channel, and the loop that runs each test
+// test's configuration, a view client that answers worker questions, the agent channel, and the loop that runs each test
 // against a daemon of its own.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
@@ -9,6 +9,7 @@ import net from "node:net";
 import assert from "node:assert/strict";
 
 import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { answering } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 export const piton = join(root, "target/debug/piton");
@@ -82,7 +83,7 @@ export function cli(ctx, args, cwd) {
     });
 }
 
-/// A `view` client that watches one session and answers its dialogs.
+/// A `view` client that watches one session and answers its questions.
 export function viewClient(socketPath) {
     const sock = net.connect(socketPath);
     const c = { lines: [], waiters: [], n: 0 };
@@ -122,16 +123,17 @@ export function viewClient(socketPath) {
         if (!reply.ok) throw new Error(`${type}: ${reply.error}`);
         return reply.data;
     };
-    /// The next dialog shown whose id starts with `prefix` (a worker question by default): its id and options.
-    c.dialog = async (prefix = "piton:worker:") => {
-        const shown = (d) => d.id.startsWith(prefix) && !c.answered?.has(d.id);
-        const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some(shown));
-        return st.change.state.dialogs.find(shown);
+    /// The next question that shows whose id starts with `prefix` (a worker question by default).
+    c.question = async (prefix = "piton:worker:") => {
+        const shown = (q) => q?.id.startsWith(prefix) && !c.answered.has(q.id);
+        const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && shown(m.change.state.question));
+        return st.change.state.question;
     };
     c.answered = new Set();
-    c.answer = async (session, dialog, value) => {
-        c.answered.add(dialog.id);
-        await c.req("session.answer", { session, request_id: dialog.id, answer: { value } });
+    /// Answers `question` with `kind`, and what it shows.
+    c.answer = async (session, question, kind, more) => {
+        c.answered.add(question.id);
+        await c.req("session.answer", { session, question: question.id, answer: answering(question, kind, more) });
     };
     c.close = () => sock.end();
     return c;

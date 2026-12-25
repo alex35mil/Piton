@@ -289,7 +289,15 @@ struct IntegrationTests {
         await connection.close()
     }
 
-    @Test func dialogsAndTools() async throws {
+    /// The answer that picks `label`, for a question that's one choice.
+    private func picking(_ label: String, in question: Question) throws -> QuestionAnswer {
+        let field = try #require(question.fields.first)
+        guard case .choice(let choice) = field.input else { throw UnknownVariant(kind: "field", value: field.id) }
+        let option = try #require(choice.options.first { $0.label == label })
+        return QuestionAnswer(.send, fields: [field.id: .picked(.option(option.id))])
+    }
+
+    @Test func questionsAndTools() async throws {
         let daemon = try Daemon()
         defer { daemon.stop() }
         let connection = try await daemon.connect("pitonkit-test")
@@ -297,14 +305,14 @@ struct IntegrationTests {
         try await connection.watch(session.key)
         _ = try await next(connection.events, settledModel(session.key) { assistantText($0) == "echo: hi" })
         try await connection.sendMessage(session.key, text: "ask")
-        let dialog = try await next(connection.events) { event -> Dialog? in
-            guard case .session(let model) = event, let dialog = model.state?.dialogs.first else { return nil }
-            return dialog
+        let question = try await next(connection.events) { event -> Question? in
+            guard case .session(let model) = event else { return nil }
+            return model.state?.question
         }
-        #expect(dialog.method == .select)
-        try await connection.answer(session.key, dialog: dialog.id, with: .value("beta"))
+        #expect(question.questionClass == .input)
+        try await connection.answer(session.key, question: question.id, with: picking("beta", in: question))
         await #expect(throws: Connection.RequestError.self) {
-            try await connection.answer(session.key, dialog: dialog.id, with: .value("alpha"))
+            try await connection.answer(session.key, question: question.id, with: picking("alpha", in: question))
         }
         let model = try await next(
             connection.events,
@@ -344,7 +352,8 @@ struct IntegrationTests {
             connection.events, settledModel(session) { assistantText($0) == "echo: from the phone" })
         try await eventually { registered == Registered(open: [], badge: 0) }
         // A dialog that's gone is refused, never queued.
-        let gone = await phone.reply(to: .session(session), dialog: "none", .confirmed(true), within: .seconds(5))
+        let gone = await phone.reply(
+            to: .session(session), question: "none", QuestionAnswer(.yes), within: .seconds(5))
         guard case .refused = gone else {
             Issue.record("\(gone)")
             return
@@ -493,12 +502,12 @@ struct IntegrationTests {
         #expect(store.sessions.first { $0.key == key }?.title == "Hello")
 
         store.send(key, text: "ask")
-        try await eventually(state: describe) { store.models[key]?.state?.dialogs.isEmpty == false }
+        try await eventually(state: describe) { store.models[key]?.state?.question != nil }
         #expect(store.outbox.isEmpty, "confirmed messages leave the outbox")
-        let dialog = try #require(store.models[key]?.state?.dialogs.first)
-        try await store.answer(key, dialog: dialog.id, with: .value("alpha"))
+        let question = try #require(store.models[key]?.state?.question)
+        try await store.answer(key, question: question.id, with: picking("alpha", in: question))
         try await eventually(state: describe) {
-            store.models[key]?.state?.status == .idle && store.models[key]?.state?.dialogs.isEmpty == true
+            store.models[key]?.state?.status == .idle && store.models[key]?.state?.question == nil
         }
 
         // Its composer keeps unsent text.

@@ -21,6 +21,7 @@ pub mod mcp_servers;
 mod network;
 mod notice;
 mod prompts;
+pub mod question;
 mod questions;
 pub mod queue;
 mod record;
@@ -84,7 +85,7 @@ use self::{
     arrivals::Answer,
     prompts::PromptQueue,
     questions::{
-        Ended, PendingChange, PendingDelete, PendingLift, PendingRename, PendingWrite, Question, Questions, Showing,
+        Ask, Ended, PendingChange, PendingDelete, PendingLift, PendingRename, PendingWrite, PiDialog, Questions,
         Unanswered,
     },
     replay::Replay,
@@ -154,14 +155,10 @@ pub enum ViewCommand {
     /// pi summarizes the conversation now (`session.compact`). Refused with [`COMPACT_BUSY`] while pi works or asks
     /// something: its `compact` aborts a running turn first. Answered once pi has it; how it goes shows in the view.
     Compact,
+    /// The user's answer to a question (`session.answer`), checked against it.
     Answer {
-        request_id: String,
-        answer: Value,
-    },
-    /// A typed answer to a Piton question (`session.decide`).
-    Decide {
         question: String,
-        answer: Value,
+        answer: question::answer::Answer,
     },
     /// pi's session name (`session.rename`).
     Rename {
@@ -336,10 +333,10 @@ pub enum SessionCmd {
         image: view::ImageId,
         reply: ViewReply,
     },
-    /// A pending dialog that is a file review, and the session's workspace, for its diff (`session.file_review`). The
+    /// The change an open question is about, and the session's workspace, for its diff (`session.file_review`). The
     /// diff is worked out by the caller, off the session's task.
     FileReview {
-        dialog: String,
+        question: String,
         reply: oneshot::Sender<Result<(file_review::ReviewTitle, PathBuf), String>>,
     },
     /// An `edit` or `write` call's change, where its earlier version is, and the session's workspace, for its diff
@@ -529,8 +526,8 @@ pub struct Shared {
     pub id: Option<String>,
     pub file: Option<String>,
     pub status: SessionStatus,
-    /// The ids of the dialogs that wait for the user.
-    pub dialogs: Vec<String>,
+    /// The ids of the questions the user saw and hasn't answered.
+    pub questions: Vec<String>,
     /// Unix milliseconds of `status`'s last change, or the launch.
     pub active_at: u64,
     pub clients: usize,

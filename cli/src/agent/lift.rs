@@ -14,10 +14,19 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use super::answer::{Answer, Never, Once};
-use crate::{daemon::Daemon, launch::sandbox::grant::LiveLift, session::SessionCmd};
+use crate::{
+    daemon::Daemon,
+    launch::sandbox::grant::LiveLift,
+    session::{
+        SessionCmd,
+        question::{
+            Asker, Class, Note, Offer, Question, Subject,
+            answer::{Checked, Kind, Unfit},
+        },
+    },
+};
 
 /// An explicit request from code in pi's process: widen its sandbox for `targets`, for one action.
 #[derive(Debug, Clone)]
@@ -111,35 +120,42 @@ pub fn issue_for(lift: &LiveLift, peer: &super::channel::Peer) -> Result<String,
     }
 }
 
-/// The first option of a lift question, which decides nothing (clients highlight the first option).
-const ONCE: &str = "Allow once";
-const SESSION: &str = "Allow for this session";
-const DENY: &str = "Deny";
-
-/// The dialog for an explicit lift, in pi's `select` format.
-pub fn dialog(id: &str, request: &LiftRequest) -> Value {
-    let targets: Vec<String> = request.targets.iter().map(|t| format!("- {}", t.describe())).collect();
-    json!({
-        "type": "extension_ui_request",
-        "id": id,
-        "method": "select",
-        "title": format!(
-            "pi asks to widen its sandbox for one action: {}\n{}\n\nWhile it's open, the agent's write and edit tools can change it too.",
-            request.reason,
-            targets.join("\n")
-        ),
-        "options": [super::block::CHOOSE_BELOW, ONCE, SESSION, DENY],
-    })
+/// The question for an explicit lift. Deny takes no reason: the reply has no place for one.
+pub fn question(targets: &[LiveLift], reason: &str) -> Question {
+    let targets: Vec<String> = targets.iter().map(LiveLift::describe).collect();
+    Question {
+        class: Class::Approval,
+        title: "Widen pi's sandbox for one action?".into(),
+        asker: Asker::Extension {
+            reason: Some(reason.into()),
+        },
+        subject: Some(Subject::Text {
+            text: targets.join("\n"),
+        }),
+        notes: vec![Note::warning(
+            "While it's open, the agent's write and edit tools can change it too.",
+        )],
+        details: Vec::new(),
+        link: None,
+        fields: Vec::new(),
+        answers: vec![
+            Offer::Once { loses_work: false }.labeled("Allow once"),
+            Offer::Session.labeled("Allow for this session"),
+            Offer::Deny { reason: false }.labeled("Deny"),
+        ],
+    }
 }
 
-/// A client's answer to a lift dialog: `None` asks again (the first option); a dismissal or an unknown value denies.
-pub fn read_answer(answer: &serde_json::Map<String, Value>) -> Option<LiftAnswer> {
-    match answer.get("value").and_then(Value::as_str) {
-        Some(super::block::CHOOSE_BELOW) => None,
-        Some(ONCE) => Some(LiftAnswer::Narrowest(Once(()))),
-        Some(SESSION) => Some(LiftAnswer::Session(())),
-        Some(_) | None => Some(LiftAnswer::Deny(())),
-    }
+/// The user's answer to a lift's question.
+pub fn read_answer(answer: &Checked) -> Result<LiftAnswer, Unfit> {
+    Ok(match answer.answer {
+        Kind::Once => LiftAnswer::Narrowest(Once(())),
+        Kind::Session => LiftAnswer::Session(()),
+        Kind::Deny => LiftAnswer::Deny(()),
+        other @ (Kind::UntilSettled | Kind::Always | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => {
+            return Err(Unfit::NotOffered(other));
+        }
+    })
 }
 
 /// The addon's folder in the daemon's state folder: readable by every sandbox, never writable.
@@ -298,42 +314,23 @@ mod ffi {
 mod tests {
     use super::*;
 
-    /// Every option reads back; a dismissal denies; the first decides nothing.
+    /// It names what's lifted and why; every answer it offers reads back.
     #[test]
     fn lift_answers_read_back() {
-        let d = dialog(
-            "l",
-            &LiftRequest {
-                targets: vec![LiveLift::Write {
-                    path: "/w/.git/config".into(),
-                }],
-                reason: "delete a merged branch".into(),
-            },
-        );
-        let title = d["title"].as_str().unwrap();
-        assert!(
-            title.contains("delete a merged branch") && title.contains("/w/.git/config"),
-            "{title}"
-        );
-        let answers: Vec<Option<LiftAnswer>> = d["options"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| read_answer(json!({"value": v}).as_object().unwrap()))
-            .collect();
-        assert_eq!(
-            answers,
-            [
-                None,
-                Some(LiftAnswer::Narrowest(Once(()))),
-                Some(LiftAnswer::Session(())),
-                Some(LiftAnswer::Deny(())),
-            ]
-        );
-        assert_eq!(
-            read_answer(json!({"cancelled": true}).as_object().unwrap()),
-            Some(LiftAnswer::Deny(()))
-        );
+        let target = LiveLift::Write {
+            path: "/w/.git/config".into(),
+        };
+        let question = question(&[target], "delete a merged branch");
+        assert_eq!(question.asker.reason(), Some("delete a merged branch"));
+        assert!(question.subject.as_ref().unwrap().text().contains("/w/.git/config"));
+        let read = |answer: &str| {
+            let answer = serde_json::from_value(serde_json::json!({"answer": answer})).unwrap();
+            read_answer(&question.check(answer)?)
+        };
+        assert_eq!(read("once"), Ok(LiftAnswer::Narrowest(Once(()))));
+        assert_eq!(read("session"), Ok(LiftAnswer::Session(())));
+        assert_eq!(read("deny"), Ok(LiftAnswer::Deny(())));
+        assert!(read("always").is_err(), "nothing is saved");
     }
 
     /// The addon is written once, replaced whole, and read-only.

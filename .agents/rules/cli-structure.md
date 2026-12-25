@@ -41,6 +41,11 @@ every new file.
   (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
   needs the user), `state/devices.rs` and `state/unread.rs` (the tables).
+- **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
+  against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
+  `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
+  (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`); showing and answering
+  them is `session/task/asking.rs`. A new kind is a variant of `Ask` with a `Question`, never a dialog of its own.
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.

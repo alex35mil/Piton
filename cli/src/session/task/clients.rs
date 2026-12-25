@@ -83,17 +83,6 @@ impl SessionTask {
     }
 
     pub(super) fn publish_view_state(&mut self) {
-        // The block question goes to `view` clients typed; its `rpc` rendering is for `piton attach` only.
-        let block = self.questions.showing_block();
-        let rpc_only = block.map(|(_, dialog)| dialog);
-        let dialogs: Vec<Value> = self
-            .replay
-            .pending_dialogs()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|d| d.get("id").and_then(Value::as_str) != rpc_only || rpc_only.is_none())
-            .map(super::super::file_review::with_review)
-            .collect();
-        let questions: Vec<Value> = block.iter().map(|(q, _)| q.question.view()).collect();
         let input = {
             let shared = lock(&self.shared);
             StateInput {
@@ -103,8 +92,7 @@ impl SessionTask {
                 runtime: shared.runtime,
                 session_id: shared.id.clone(),
                 session_file: shared.file.clone(),
-                dialogs,
-                questions,
+                question: self.questions.view(),
             }
         };
         if let Some(change) = self.view.publish_state(input) {
@@ -237,30 +225,12 @@ impl SessionTask {
                 }
                 (json!({"type": "new_session"}), Pending::NewConversation { main, reply })
             }
-            ViewCommand::Decide { question, answer } => {
-                let result = self.decide(&question, &answer);
-                let _ = reply.send(result.map(|()| json!({})));
-                self.sync_shared();
-                self.publish_view_state();
-                return;
-            }
-            ViewCommand::Answer { request_id, answer } => {
-                let mut response = match answer {
-                    Value::Object(map) => map,
-                    Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-                        let _ = reply.send(Err("answer must be an object".into()));
-                        return;
-                    }
-                };
-                response.insert("type".into(), json!("extension_ui_response"));
-                response.insert("id".into(), json!(request_id));
-                let answered = self.replay.has_dialog(&request_id);
-                self.handle_client_command(watcher, response);
-                let _ = reply.send(match answered {
-                    true => Ok(json!({})),
-                    false => Err("that question was already answered or expired".into()),
-                });
-                self.publish_view_state();
+            ViewCommand::Answer { question, answer } => {
+                let answered = self.answer_question(&question, answer);
+                if answered.is_ok() {
+                    self.writer = Some(watcher);
+                }
+                let _ = reply.send(answered.map(|()| json!({})).map_err(|refused| refused.to_string()));
                 return;
             }
         };
@@ -275,7 +245,7 @@ impl SessionTask {
 
     /// pi closed one of its dialogs without an answer: it leaves every client, and a question waiting for it may show.
     pub(super) fn pi_dialog_closed(&mut self, title: &str) {
-        if self.replay.close_pi_dialog(title) {
+        if self.questions.close_pi(title) {
             self.ask_next();
             self.sync_shared();
             self.publish_view_state();
@@ -320,8 +290,7 @@ impl SessionTask {
 
     pub(super) fn handle_client_command(&mut self, client: ClientId, mut command: Map<String, Value>) {
         let kind = command_type(&command);
-        // An app's answer comes this way too, but only an attached client is one of `clients`. Its reads (pi.nvim polls
-        // the state) say nothing about the user.
+        // Its reads (pi.nvim polls the state) say nothing about the user.
         if self.clients.contains_key(&client)
             && matches!(
                 kind.as_str(),
@@ -332,27 +301,10 @@ impl SessionTask {
         }
         match kind.as_str() {
             "extension_ui_response" => {
-                let id = command.get("id").and_then(Value::as_str).map(str::to_string);
-                let Some(id) = id else { return };
-                if !self.replay.answer_dialog(&id) {
-                    // Already answered by another client, expired, or unknown: pi would ignore it.
-                    return;
+                if self.respond(&command) {
+                    self.writer = Some(client);
+                    self.send_to_pi(&Value::Object(command));
                 }
-                // The session's own questions: answered here, never sent to pi (which didn't ask).
-                if let Some(showing) = self.questions.take_answered(&id) {
-                    self.answer(showing, &command);
-                    self.ask_next();
-                    // The status first, then the state with it: the dialog closes in every client.
-                    self.sync_shared();
-                    self.publish_view_state();
-                    return;
-                }
-                self.writer = Some(client);
-                self.send_to_pi(&Value::Object(command));
-                // pi's dialog closed: a question waiting for it may show now.
-                self.ask_next();
-                self.sync_shared();
-                self.publish_view_state();
                 return;
             }
             "prompt" | "steer" | "follow_up" | "bash" if self.restarting() => {

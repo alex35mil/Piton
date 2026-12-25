@@ -12,6 +12,7 @@ import net from "node:net";
 import assert from "node:assert/strict";
 
 import { configHome, liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { answering, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const piton = join(root, "target/debug/piton");
@@ -964,23 +965,24 @@ const tests = {
         const { session: chatSession } = await idle(c, scope);
         await c.req("session.watch", { session: chatSession.key });
         const answered = new Set();
-        const dialog = async () => {
-            const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some((x) => x.id.startsWith("piton:start:") && !answered.has(x.id)), 30000);
-            return st.change.state.dialogs.find((x) => x.id.startsWith("piton:start:") && !answered.has(x.id));
+        const question = async () => {
+            const shown = (q) => q?.id.startsWith("piton:start:") && !answered.has(q.id);
+            const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && shown(m.change.state.question), 30000);
+            return st.change.state.question;
         };
-        const answer = async (shown, value) => {
+        const answer = async (shown, kind) => {
             answered.add(shown.id);
-            await c.req("session.answer", { session: chatSession.key, request_id: shown.id, answer: { value } });
+            await c.req("session.answer", { session: chatSession.key, question: shown.id, answer: answering(shown, kind) });
         };
         const start = (request) => agentRequest(pi.relay, pi.token, { type: "session_start", ...request });
         const itemStart = (n, settings) => start({ work: { kind: "item", item: `#${n}` }, ...(settings ? { settings } : {}) });
 
         // Deny: nothing starts.
         const denied = itemStart(61);
-        const asked = await dialog();
-        assert.match(asked.title, /Task: #61 Task 61/);
-        assert.match(asked.title, /In a new worker/);
-        await answer(asked, "Deny");
+        const asked = await question();
+        assert.match(said(asked), /Task: #61 Task 61/);
+        assert.match(said(asked), /In a new worker/);
+        await answer(asked, "deny");
         assert.equal((await denied).type, "not_done");
         // #65 is split into subtasks while its question is open: it starts its chat, with the gates the user chose.
         const recordFromChat = (request, shape) =>
@@ -994,14 +996,14 @@ const tests = {
         const planned65 = await recordFromChat({ type: "workflow_entity_started" }, task(65));
         assert.equal(planned65.type, "relations", JSON.stringify(planned65));
         const splitting = itemStart(65, { gates: { plan: true, ship: false } });
-        const asked65 = await dialog();
-        assert.match(asked65.title, /Task: #65 Task 65/);
+        const asked65 = await question();
+        assert.match(said(asked65), /Task: #65 Task 65/);
         const split = await recordFromChat(
             { type: "workflow_entity_changed", revision: planned65.workflow_entity.revision },
             { kind: "parent_task", branches: { base: "main", relation: "none" } },
         );
         assert.equal(split.type, "relations", JSON.stringify(split));
-        await answer(asked65, "Allow once");
+        await answer(asked65, "once");
         const started65 = await splitting;
         assert.equal(started65.started?.kind, "chat", JSON.stringify(started65));
         const chat65 = await idle(c, { kind: "parent", source: ctx.source, item: item(65, "Task 65") });
@@ -1009,9 +1011,9 @@ const tests = {
         assert.deepEqual(chat65.gates, { plan: true, submit: true, ship: false }, "the chat took the chosen gates");
         // Once, with the gates the user chose: a new worker for the item, the first prompt the item's, started by the chat.
         const once = itemStart(61, { gates: { plan: true } });
-        const second = await dialog();
-        assert.match(second.title, /Gates: plan asks you, submit asks you, ship asks you/);
-        await answer(second, "Allow once");
+        const second = await question();
+        assert.match(said(second), /Gates: plan asks you, submit asks you, ship asks you/);
+        await answer(second, "once");
         const started61 = await once;
         assert.equal(started61.type, "session_started", JSON.stringify(started61));
         const s61 = started61.started.session;
@@ -1020,7 +1022,7 @@ const tests = {
         assert.deepEqual(s61.gates, { plan: true, submit: true, ship: true }, "the starter's choice");
         // For this chat: no more questions.
         const forChat = itemStart(62, { gates: { submit: false, ship: false } });
-        await answer(await dialog(), "Allow for this chat");
+        await answer(await question(), "session");
         const started62 = await forChat;
         assert.equal(started62.type, "session_started", JSON.stringify(started62));
         assert.deepEqual(started62.started.session.gates, { plan: false, submit: false, ship: false }, "beyond the chat's own");
@@ -1096,12 +1098,12 @@ const tests = {
         const { session } = await idle(c, scope);
         await c.req("session.watch", { session: session.key });
         const shown = async () =>
-            (await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some((x) => x.id.startsWith("piton:start:")), 30000)).change.state.dialogs.find((x) => x.id.startsWith("piton:start:"));
+            (await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.question?.id.startsWith("piton:start:"), 30000)).change.state.question;
         const asking = agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "Drive Epic #70 overnight" });
         const question = await shown();
-        assert.match(question.title, /Drive Epic #70 overnight/);
-        assert.ok(!question.options.includes("Allow once"), "nothing to start yet");
-        await c.req("session.answer", { session: session.key, request_id: question.id, answer: { value: "Always allow in this project" } });
+        assert.equal(question.asker.reason, "Drive Epic #70 overnight");
+        assert.ok(!question.answers.some((a) => a.answer === "once"), "nothing to start yet");
+        await c.req("session.answer", { session: session.key, question: question.id, answer: answering(question, "always", { fields: { scope: { option: "project" } } }) });
         assert.equal((await asking).type, "start_allowed");
         const saved = readFileSync(join(ctx.source, ".piton/config.local.toml"), "utf8");
         assert.match(saved, /start_session = "allow"/);
@@ -1119,18 +1121,23 @@ const tests = {
         let pi = await piChannel(c, chat, scope);
         let { session } = await idle(c, scope);
         await c.req("session.watch", { session: session.key });
-        // Each session numbers its own dialogs: one is known by its session and id.
+        // Each session numbers its own questions: one is known by its session and id.
         const seen = new Set();
-        const fresh = (m) =>
-            m.type === "change" && m.change.op === "state" && m.change.state.dialogs.find((x) => x.id.startsWith("piton:start:") && !seen.has(`${m.session}/${x.id}`));
+        const fresh = (m) => {
+            const question = m.type === "change" && m.change.op === "state" ? m.change.state.question : undefined;
+            return question?.id.startsWith("piton:start:") && !seen.has(`${m.session}/${question.id}`) ? question : undefined;
+        };
         const shown = async () => {
             const line = await c.wait(fresh, 30000);
-            const dialog = fresh(line);
-            seen.add(`${line.session}/${dialog.id}`);
-            return dialog;
+            const question = fresh(line);
+            seen.add(`${line.session}/${question.id}`);
+            return question;
         };
+        const answer = (question, kind, more) => c.req("session.answer", { session: session.key, question: question.id, answer: answering(question, kind, more) });
         const asking = agentRequest(pi.relay, pi.token, { type: "session_start_permission", reason: "Drive it" });
-        await c.req("session.answer", { session: session.key, request_id: (await shown()).id, answer: { value: "Allow for this chat" } });
+        const forChat = await shown();
+        assert.equal(forChat.answers.find((a) => a.answer === "session").label, "Allow for this chat");
+        await answer(forChat, "session");
         assert.equal((await asking).type, "start_allowed");
         // Clear Context rotates the chat to a new pi session (a new token): the chat's grant still answers.
         assert.deepEqual(await c.req("chat.clear", { chat }), { cleared: true });
@@ -1142,7 +1149,7 @@ const tests = {
         const after = await agentRequest(pi.relay, pi.token, { type: "session_start", work: { kind: "prompt", text: "env" } });
         assert.equal(after.type, "session_started", `the grant outlived the rotation: ${JSON.stringify(after)}`);
 
-        // Another project's chat has no grant: "Always allow everywhere" saves the global file.
+        // Another project's chat has no grant: always, everywhere, saves the global file.
         const other = join(ctx.dir, "Projects/other");
         mkdirSync(other, { recursive: true });
         git(other, "init", "-q", "-b", "main");
@@ -1157,7 +1164,7 @@ const tests = {
         // Answered without a question would be a bug: say what came back instead of timing out.
         const asked = await Promise.race([shown(), everywhere.then((r) => ({ answeredWithout: r }))]);
         assert.ok(!asked.answeredWithout, `answered without asking: ${JSON.stringify(asked.answeredWithout)}`);
-        await c.req("session.answer", { session: session.key, request_id: asked.id, answer: { value: "Always allow everywhere" } });
+        await answer(asked, "always", { fields: { scope: { option: "global" } } });
         assert.equal((await everywhere).type, "start_allowed");
         assert.match(readFileSync(join(configHome(ctx.dir), "config.toml"), "utf8"), /start_session = "allow"/);
         assert.ok(!existsSync(join(other, ".piton/config.local.toml")), "not the project's file");

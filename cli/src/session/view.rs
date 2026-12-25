@@ -388,10 +388,8 @@ pub struct ViewState {
     /// Other agents' messages and the daemon's notices waiting for the agent (`crate::messages`): read-only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<super::WaitingMessage>,
-    /// Pending extension dialogs, as pi's `extension_ui_request` records.
-    pub dialogs: Vec<Value>,
-    /// Pending Piton questions, typed (`agent/question.rs`): answered with `session.decide`.
-    pub questions: Vec<Value>,
+    /// The question the user is asked now (`question/`): answered with `session.answer`.
+    pub question: Option<Box<super::question::Shown>>,
     /// Native clients' sends pi has or is preparing that the view doesn't show yet, by their `message_id`, oldest first
     /// (`arrivals.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -565,8 +563,7 @@ pub struct StateInput {
     pub runtime: SessionRuntime,
     pub session_id: Option<String>,
     pub session_file: Option<String>,
-    pub dialogs: Vec<Value>,
-    pub questions: Vec<Value>,
+    pub question: Option<super::question::Shown>,
 }
 
 /// A committed change, serialized once for every watcher.
@@ -1046,8 +1043,7 @@ impl View {
             thinking_level: self.thinking_level,
             queue: self.queue.state(input.working),
             messages: self.waiting_messages.clone(),
-            dialogs: input.dialogs,
-            questions: input.questions,
+            question: input.question.map(Box::new),
             arriving: self.arrivals.ids(),
             run: self.run.active_verb().map(|verb| ActiveRun {
                 verb: verb.to_string(),
@@ -2546,8 +2542,7 @@ mod tests {
             runtime: SessionRuntime::Host,
             session_id: None,
             session_file: None,
-            dialogs: Vec::new(),
-            questions: Vec::new(),
+            question: None,
         });
         view.state.clone()
     }
@@ -3257,8 +3252,7 @@ mod tests {
                 runtime: SessionRuntime::Host,
                 session_id: None,
                 session_file: None,
-                dialogs: Vec::new(),
-                questions: Vec::new(),
+                question: None,
             })
             .unwrap();
         view.commit(state);
@@ -3670,20 +3664,18 @@ mod tests {
         let mut view = View::with_id(7, ViewId::new(1_700_000_000_000_000));
         view.clock = || 1_700_000_000_000;
         let mut lines: Vec<String> = Vec::new();
-        let state = |status, dialogs, questions| StateInput {
+        let state = |status, question| StateInput {
             status,
             working: false,
             workspace: "/Users/me/Projects/app".into(),
             runtime: SessionRuntime::Sandbox,
             session_id: Some("01a1-session".into()),
             session_file: Some("/Users/me/.config/pi/agent/sessions/--app--/s.jsonl".into()),
-            dialogs,
-            questions,
+            question,
         };
-        let question = crate::agent::question::Question {
-            id: "piton:question:3".into(),
+        let command = crate::agent::command_question::CommandQuestion {
             command: "sh cli/tests/probe/protected.sh".into(),
-            asker: crate::agent::question::Asker::Agent {
+            asker: crate::session::question::Asker::Agent {
                 reason: Some("it starts a sandbox of its own".into()),
             },
             refusals: vec!["process-exec /Users/me/.local/bin/piton".into()],
@@ -3698,10 +3690,19 @@ mod tests {
                     names: vec!["PATH".into()],
                 },
             ],
-            runtime: crate::agent::question::Target::Sandbox,
-            widening: crate::agent::question::Widening::All,
-        }
-        .view();
+            runtime: crate::agent::command_question::Target::Sandbox,
+            widening: crate::agent::command_question::Widening::All,
+            files: crate::agent::block::ScopeFiles {
+                project: "/Users/me/Projects/app/.piton/config.local.toml".into(),
+                global: "/Users/me/.config/piton/config.toml".into(),
+            },
+        };
+        let question = crate::session::question::Shown {
+            id: "piton:command:3".into(),
+            question: command.question(),
+            deadline: Some(1_700_000_600_000),
+            waiting: 1,
+        };
         let snapshot_before = view.snapshot(50).to_string();
         // pi's state: a reasoning model (its levels from its capabilities) at `high`.
         view.on_state_data(
@@ -3755,8 +3756,7 @@ mod tests {
         // pi compacts as the run goes on: the state says so, with why.
         let (k, m) = rec(json!({"type":"compaction_start","reason":"threshold"}));
         view.apply(&k, &m);
-        let dialog = json!({"type":"extension_ui_request","id":"d1","method":"select","title":"Allow?","options":["Allow","Block"],"timeout":30000});
-        if let Some(change) = view.publish_state(state(SessionStatus::NeedsInput, vec![dialog], vec![question])) {
+        if let Some(change) = view.publish_state(state(SessionStatus::NeedsInput, Some(question))) {
             lines.push(view.commit(change).line.to_string());
         }
         for notice in [
@@ -4925,6 +4925,8 @@ mod tests {
                 })
                 .to_string(),
             ),
+            // One question of each shape: pi's dialogs, a change, and a form with every field.
+            ("questions.json", questions_fixture()),
             (
                 "replies.jsonl",
                 [
@@ -4994,6 +4996,64 @@ mod tests {
             stale.is_empty(),
             "stale protocol fixtures {stale:?}: run `PITON_WRITE_FIXTURES=1 cargo test fixtures` in cli/ and update PitonKit"
         );
+    }
+
+    /// Questions as `view` clients get them, one of each shape a client draws.
+    fn questions_fixture() -> String {
+        use crate::session::question::{Question, Shown, extension::Dialog};
+        let by_pi = |mut record: Value| {
+            record["type"] = json!("extension_ui_request");
+            record["id"] = json!("d");
+            Dialog::of_record(record.as_object().unwrap()).unwrap().question()
+        };
+        let review = crate::agent::write_review(
+            std::path::Path::new("/w/.piton/config.toml"),
+            crate::agent::Controls::Sandbox,
+            None,
+            "a = 1\n",
+        );
+        let form: Question = serde_json::from_value(json!({
+            "class": "input", "title": "Use this setup?", "asker": {"kind": "agent", "reason": "You asked me to set it up."},
+            "subject": {"kind": "tool_call", "tool": "merge", "server": "github", "arguments": {"number": "896"}},
+            "notes": [{"text": "Everything is filled in."}, {"text": "It loses work.", "tone": "loss"}],
+            "fields": [
+                {"id": "project", "label": "Project", "kind": "choice", "own": true, "chosen": {"option": "new"}, "options": [
+                    {"id": "new", "label": "New: Piton", "description": "Private", "recommended": true, "reveals": {
+                        "title": "Create this setup?",
+                        "fields": [{"id": "visible", "label": "Visible to", "kind": "choice",
+                            "chosen": {"option": "added"}, "options": [{"id": "added", "label": "Only people you add"}]}]
+                    }},
+                    {"id": "roadmap", "label": "Roadmap"}
+                ]},
+                {"id": "labels", "label": "Labels", "kind": "choices", "chosen": ["kind"],
+                    "options": [{"id": "kind", "label": "Kind of work"}, {"id": "gate", "label": "Gate"}]},
+                {"id": "rules", "label": "Rules", "kind": "text", "value": "", "placeholder": "Your rules", "multiline": true},
+                {"id": "statuses", "label": "Statuses", "kind": "settings", "settings": [
+                    {"id": "done", "label": "Done", "options": [{"id": "d", "label": "Done"}], "chosen": {"option": "d"}},
+                    {"id": "review", "label": "In review", "own": true, "options": [], "chosen": {"own": "Looking"}}
+                ]}
+            ],
+            "answers": [{"answer": "send", "label": "Continue"}, {"answer": "dismiss", "label": "Set up later"}]
+        }))
+        .unwrap();
+        let questions = [
+            by_pi(json!({"method": "select", "title": "Pick one", "options": ["alpha", "beta"]})),
+            by_pi(json!({"method": "confirm", "title": "Delete it?", "message": "3 files"})),
+            by_pi(json!({"method": "input", "title": "Sign in\nhttps://example.com/start", "placeholder": "Address"})),
+            crate::agent::write_question(&review, crate::agent::Controls::Sandbox),
+            form,
+        ];
+        let shown: Vec<Shown> = questions
+            .into_iter()
+            .enumerate()
+            .map(|(at, question)| Shown {
+                id: format!("q{at}"),
+                question,
+                deadline: None,
+                waiting: 0,
+            })
+            .collect();
+        serde_json::to_string(&shown).unwrap()
     }
 
     /// Items covering every grouping case, and the entries the core makes of them (each as its items' ids): PitonKit's

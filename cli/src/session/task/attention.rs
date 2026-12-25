@@ -1,10 +1,11 @@
-//! What the session task tells the daemon for notifications: a dialog shows, a run settled, an attached client is in use.
+//! What the session task tells the daemon for notifications: a question shows, a run settled, an attached client is in
+//! use.
 
 use super::*;
 use crate::{
     daemon::Attention,
-    notifications::{Dialog, RunEnd, Trigger},
-    session::user_request::UserRequest,
+    notifications::{Asked, RunEnd, Trigger},
+    session::{question::Shown, user_request::UserRequest},
 };
 
 /// How long a settled run waits before it's told. A message handed over as the run settles starts the next one a moment
@@ -62,11 +63,9 @@ impl SessionTask {
         self.tell(Attention::Happened(Trigger::Settled(end)));
     }
 
-    /// `record` shows a dialog, when it's one.
-    pub(super) fn tell_asked(&self, record: &Value) {
-        if let Some(dialog) = Dialog::of_record(record) {
-            self.tell(Attention::Happened(Trigger::Asked(dialog)));
-        }
+    /// `question` shows for the first time.
+    pub(super) fn tell_asked(&self, question: &Shown) {
+        self.tell(Attention::Happened(Trigger::Asked(Asked::of(question))));
     }
 
     pub(super) fn tell(&self, attention: Attention) {

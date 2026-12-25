@@ -1,12 +1,11 @@
-//! A change to a protected file an agent asks for: a write, a delete, or a rename. The daemon asks the user (a dialog in
-//! every client), then makes the change itself. The agent can ask (over `agent.sock`, see `socket.rs`) but never
+//! A change to a protected file an agent asks for: a write, a delete, or a rename. The daemon asks the user (a question
+//! in every client), then makes the change itself. The agent can ask (over `agent.sock`, see `socket.rs`) but never
 //! answer: answers come only from clients.
 //!
-//! A delete or rename shows a plain `select` that says what it does. A write's dialog is pi's file review format
-//! (`session::file_review::ReviewTitle`), so pi.nvim opens its diff view and the apps their review card: a `select`
-//! whose title is `{"prompt", "toolName", "toolInput"}` with `toolName` `write` and `toolInput {path, content}`, plus
-//! `current` (the file's content now, null for a new file) so a client that can't read the file shows a diff. pi.nvim
-//! answers `"Reject"` or a JSON `{"result": "Accepted" | "AcceptModified" | "Rejected", "content"?, "notes"?}`; on
+//! For `rpc` clients a write's question is pi's file review format (`session::file_review::ReviewTitle`), so pi.nvim
+//! opens its diff view: a `select` whose title is `{"prompt", "toolName", "toolInput"}` with `toolName` `write` and
+//! `toolInput {path, content}`, plus `current` (the file's content now, null for a new file) so a client that can't
+//! read the file shows a diff. pi.nvim answers `"Reject"` or a JSON `{"result": "Accepted" | "AcceptModified" | "Rejected", "content"?, "notes"?}`; on
 //! acceptance it has already written the file itself (its diff view writes on accept), which the daemon then confirms
 //! by writing the same bytes again. The daemon's write, not the client's, is the one that counts: a client without
 //! write access (the phone) answers the same way.
@@ -14,10 +13,20 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::answer::{Never, Once};
-use crate::{daemon::Daemon, session::SessionCmd};
+use crate::{
+    daemon::Daemon,
+    session::{
+        SessionCmd,
+        file_review::{Current, ReviewTitle},
+        question::{
+            Asker, Class, Note, Offer, Question, Subject,
+            answer::{Checked, Kind, Unfit},
+        },
+    },
+};
 
 /// A write from the agent.
 #[derive(Debug, Clone, Deserialize)]
@@ -163,9 +172,9 @@ pub struct WriteApproval {
     pub notes: Vec<Value>,
 }
 
-/// Reads a client's `extension_ui_response` fields: `value` from a select (pi.nvim's JSON or a plain option),
+/// Reads an `rpc` client's `extension_ui_response` fields: `value` from a select (pi.nvim's JSON or a plain option),
 /// `cancelled` or a missing value as a rejection.
-pub fn read_answer(answer: &serde_json::Map<String, Value>) -> WriteAnswer {
+pub fn read_review_answer(answer: &serde_json::Map<String, Value>) -> WriteAnswer {
     let approve = |content, notes| WriteAnswer::Narrowest(Once(WriteApproval { content, notes }));
     let Some(value) = answer.get("value").and_then(Value::as_str) else {
         return WriteAnswer::Deny(Vec::new());
@@ -196,20 +205,29 @@ pub fn read_answer(answer: &serde_json::Map<String, Value>) -> WriteAnswer {
     }
 }
 
-/// The dialog record for a request, in pi's `extension_ui_request` format. The prompt says what the file controls, since
-/// the diff is the user's only check: `write (protected): <path> (runs code in every session)`.
-pub fn write_dialog(id: &str, path: &Path, controls: super::Controls, current: Option<&str>, content: &str) -> Value {
+/// The user's answer to a write's question: as shown, or not. Their own version comes only from pi.nvim's diff
+/// ([`read_review_answer`]).
+pub fn read_write_answer(answer: &Checked) -> Result<WriteAnswer, Unfit> {
+    Ok(match read_change_answer(answer)? {
+        ChangeAnswer::Narrowest(Once(())) => WriteAnswer::Narrowest(Once(WriteApproval {
+            content: None,
+            notes: Vec::new(),
+        })),
+        ChangeAnswer::Deny(()) => WriteAnswer::Deny(Vec::new()),
+        ChangeAnswer::Session(never) | ChangeAnswer::Always(never) => match never {},
+    })
+}
+
+/// The review of a write. The prompt says what the file controls, since the diff is the user's only check:
+/// `write (protected): <path> (runs code in every session)`.
+pub fn write_review(path: &Path, controls: super::Controls, current: Option<&str>, content: &str) -> ReviewTitle {
     let prompt = match controls.label() {
         Some(label) => format!("write (protected): {} ({label})", path.display()),
         None => format!("write (protected): {}", path.display()),
     };
-    use crate::session::{
-        file_change::FileChange,
-        file_review::{Current, ReviewTitle},
-    };
-    let title = ReviewTitle {
+    ReviewTitle {
         prompt,
-        change: FileChange::Write {
+        change: crate::session::file_change::FileChange::Write {
             path: path.to_path_buf(),
             content: content.to_string(),
         },
@@ -217,19 +235,52 @@ pub fn write_dialog(id: &str, path: &Path, controls: super::Controls, current: O
             Some(text) => Current::Known(text.to_string()),
             None => Current::Absent,
         },
-    };
-    json!({
-        "type": "extension_ui_request",
-        "id": id,
-        "method": "select",
-        "title": serde_json::to_string(&title).expect("a review title serializes"),
-        "options": ["Accept", "Reject"],
-    })
+    }
+}
+
+/// A question about one change to a protected file: `verb` it once, or don't. Deny takes no reason: the reply has no
+/// place for one.
+fn change_question(verb: &str, path: &Path, subject: Subject, notes: Vec<Note>) -> Question {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    Question {
+        class: Class::Approval,
+        title: format!("{verb} {name}?"),
+        asker: Asker::Agent { reason: None },
+        subject: Some(subject),
+        notes,
+        details: Vec::new(),
+        link: None,
+        fields: Vec::new(),
+        answers: vec![
+            Offer::Once { loses_work: false }.labeled(verb),
+            Offer::Deny { reason: false }.labeled("Deny"),
+        ],
+    }
+}
+
+/// What a file controls, as a warning; the same thing said once.
+fn controls_notes(controls: &[super::Controls]) -> Vec<Note> {
+    let mut labels: Vec<&str> = controls.iter().filter_map(|controls| controls.label()).collect();
+    labels.dedup();
+    labels
+        .into_iter()
+        .map(|label| Note::warning(format!("This file {label}.")))
+        .collect()
+}
+
+/// The question for `review`, a write's.
+pub fn write_question(review: &ReviewTitle, controls: super::Controls) -> Question {
+    change_question(
+        "Write",
+        review.change.path(),
+        review.subject(),
+        controls_notes(&[controls]),
+    )
 }
 
 /// A protected entry a delete or rename acts on, checked before the user is asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Checked {
+pub struct CheckedEntry {
     /// The folder the change walks from without following symlinks.
     pub root: PathBuf,
     /// The entry as the file system names it: its folder resolved, its own name kept (a symlink stays the link).
@@ -244,10 +295,10 @@ fn canonical_entry(path: &Path) -> Option<PathBuf> {
     Some(super::canonical_target(clean.parent()?).join(name))
 }
 
-fn checked(protected: &super::Protected, path: &Path) -> Option<Checked> {
+fn checked(protected: &super::Protected, path: &Path) -> Option<CheckedEntry> {
     let path = canonical_entry(path)?;
     let file = protected.check(&path)?;
-    Some(Checked {
+    Some(CheckedEntry {
         root: file.root,
         path,
         controls: file.controls,
@@ -255,7 +306,7 @@ fn checked(protected: &super::Protected, path: &Path) -> Option<Checked> {
 }
 
 /// What a delete removes: a protected file or symlink that exists. Refusals say what works instead.
-pub fn check_delete(protected: &super::Protected, requested: &Path) -> Result<Checked, String> {
+pub fn check_delete(protected: &super::Protected, requested: &Path) -> Result<CheckedEntry, String> {
     let Some(entry) = checked(protected, requested) else {
         return Err(format!(
             "{} isn't a protected file of this session; delete it with bash",
@@ -274,7 +325,11 @@ pub fn check_delete(protected: &super::Protected, requested: &Path) -> Result<Ch
 
 /// What a rename moves, and where: both ends protected, the source a file or symlink that exists, the destination
 /// missing. With one end unprotected, the refusal names the way out that works.
-pub fn check_rename(protected: &super::Protected, from: &Path, to: &Path) -> Result<(Checked, Checked), String> {
+pub fn check_rename(
+    protected: &super::Protected,
+    from: &Path,
+    to: &Path,
+) -> Result<(CheckedEntry, CheckedEntry), String> {
     let (source, target) = match (checked(protected, from), checked(protected, to)) {
         (Some(source), Some(target)) => (source, target),
         (None, None) => {
@@ -319,22 +374,22 @@ pub fn check_rename(protected: &super::Protected, from: &Path, to: &Path) -> Res
 /// so nothing broader is offered.
 pub type ChangeAnswer = super::answer::Answer<Once<()>, Never, Never, ()>;
 
-const CHOOSE_BELOW: &str = super::block::CHOOSE_BELOW;
-const DELETE: &str = "Delete";
-const RENAME: &str = "Rename";
-const DENY: &str = "Deny";
-
-/// A client's answer to a delete or rename dialog: `None` asks again (the first option); a dismissal or an unknown value
-/// denies.
-pub fn read_change_answer(answer: &serde_json::Map<String, Value>) -> Option<ChangeAnswer> {
-    match answer.get("value").and_then(Value::as_str) {
-        Some(CHOOSE_BELOW) => None,
-        Some(DELETE | RENAME) => Some(ChangeAnswer::Narrowest(Once(()))),
-        Some(_) | None => Some(ChangeAnswer::Deny(())),
-    }
+/// The user's answer to a delete's or rename's question.
+pub fn read_change_answer(answer: &Checked) -> Result<ChangeAnswer, Unfit> {
+    Ok(match answer.answer {
+        Kind::Once => ChangeAnswer::Narrowest(Once(())),
+        Kind::Deny => ChangeAnswer::Deny(()),
+        other @ (Kind::UntilSettled
+        | Kind::Session
+        | Kind::Always
+        | Kind::Yes
+        | Kind::No
+        | Kind::Send
+        | Kind::Dismiss) => return Err(Unfit::NotOffered(other)),
+    })
 }
 
-/// What a delete removes, for its dialog: a file of some size, or a symlink to somewhere.
+/// What a delete removes, for its question: a file of some size, or a symlink to somewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     File { bytes: u64 },
@@ -356,55 +411,35 @@ impl Entry {
 
     fn describe(&self) -> String {
         match self {
-            Entry::File { bytes: 1 } => "a file of 1 byte".into(),
-            Entry::File { bytes } => format!("a file of {bytes} bytes"),
-            Entry::Link { target } => format!("a symlink to {}", target.display()),
+            Entry::File { bytes: 1 } => "A file of 1 byte.".into(),
+            Entry::File { bytes } => format!("A file of {bytes} bytes."),
+            Entry::Link { target } => format!("A symlink to {}; the file it points to stays.", target.display()),
         }
     }
 }
 
-fn prompt(operation: &str, what: String, labels: &[Option<&'static str>]) -> String {
-    let mut labels: Vec<&str> = labels.iter().flatten().copied().collect();
-    labels.dedup();
-    match labels.as_slice() {
-        [] => format!("{operation} (protected): {what}"),
-        labels => format!("{operation} (protected): {what} ({})", labels.join("; ")),
-    }
+/// A delete's question: the file, what it controls, and what the entry is.
+pub fn delete_question(path: &Path, controls: super::Controls, entry: Option<&Entry>) -> Question {
+    let mut notes = controls_notes(&[controls]);
+    notes.extend(entry.map(|entry| Note::plain(entry.describe())));
+    let subject = Subject::Text {
+        text: path.display().to_string(),
+    };
+    change_question("Delete", path, subject, notes)
 }
 
-/// A delete's dialog: `delete (protected): <path> (<what it controls>)`, then what the entry is.
-pub fn delete_dialog(id: &str, path: &Path, controls: super::Controls, entry: Option<&Entry>) -> Value {
-    let mut title = prompt("delete", path.display().to_string(), &[controls.label()]);
-    if let Some(entry) = entry {
-        title.push('\n');
-        title.push_str(&entry.describe());
-    }
-    json!({
-        "type": "extension_ui_request",
-        "id": id,
-        "method": "select",
-        "title": title,
-        "options": [CHOOSE_BELOW, DELETE, DENY],
-    })
-}
-
-/// A rename's dialog: `rename (protected): <from> → <to> (<what it controls>)`. The destination's label comes first,
-/// since it says what the file will control; the source's follows when it differs.
-pub fn rename_dialog(
-    id: &str,
+/// A rename's question. What the destination controls comes first, since it says what the file will control; the
+/// source's follows when it differs.
+pub fn rename_question(
     from: &Path,
     from_controls: super::Controls,
     to: &Path,
     to_controls: super::Controls,
-) -> Value {
-    let what = format!("{} → {}", from.display(), to.display());
-    json!({
-        "type": "extension_ui_request",
-        "id": id,
-        "method": "select",
-        "title": prompt("rename", what, &[to_controls.label(), from_controls.label()]),
-        "options": [CHOOSE_BELOW, RENAME, DENY],
-    })
+) -> Question {
+    let subject = Subject::Text {
+        text: format!("{} → {}", from.display(), to.display()),
+    };
+    change_question("Rename", from, subject, controls_notes(&[to_controls, from_controls]))
 }
 
 /// The permissions an approved write gives its file.
@@ -716,6 +751,8 @@ fn regular_file(dir: &OwnedFd, name: &std::ffi::OsStr, path: &Path) -> std::io::
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn answer(value: Value) -> serde_json::Map<String, Value> {
@@ -723,31 +760,34 @@ mod tests {
     }
 
     #[test]
-    fn reads_pi_nvim_and_plain_answers() {
+    fn reads_pi_nvims_review_answers() {
         let approved = |content: Option<&str>, notes| {
             WriteAnswer::Narrowest(Once(WriteApproval {
                 content: content.map(str::to_string),
                 notes,
             }))
         };
-        assert_eq!(read_answer(&answer(json!({"value": "Accept"}))), approved(None, vec![]));
         assert_eq!(
-            read_answer(&answer(json!({"value": "Reject"}))),
+            read_review_answer(&answer(json!({"value": "Accept"}))),
+            approved(None, vec![])
+        );
+        assert_eq!(
+            read_review_answer(&answer(json!({"value": "Reject"}))),
             WriteAnswer::Deny(vec![])
         );
         assert_eq!(
-            read_answer(&answer(json!({"cancelled": true}))),
+            read_review_answer(&answer(json!({"cancelled": true}))),
             WriteAnswer::Deny(vec![])
         );
         let note = json!({"path": "p", "note": "why"});
         assert_eq!(
-            read_answer(&answer(json!({
+            read_review_answer(&answer(json!({
                 "value": json!({"result": "AcceptModified", "content": "mine", "notes": [note]}).to_string()
             }))),
             approved(Some("mine"), vec![note.clone()])
         );
         assert_eq!(
-            read_answer(&answer(json!({
+            read_review_answer(&answer(json!({
                 "value": json!({"result": "Rejected", "notes": [note]}).to_string()
             }))),
             WriteAnswer::Deny(vec![note])
@@ -757,13 +797,8 @@ mod tests {
     #[test]
     fn the_dialog_is_pi_nvims_diff_format_with_the_current_content() {
         use super::super::Controls;
-        let d = write_dialog(
-            "piton:w:1",
-            Path::new("/r/.piton/config.toml"),
-            Controls::Other,
-            Some("old"),
-            "{}",
-        );
+        let d =
+            write_review(Path::new("/r/.piton/config.toml"), Controls::Other, Some("old"), "{}").dialog("piton:w:1");
         assert_eq!(d["type"], "extension_ui_request");
         assert_eq!(d["method"], "select");
         let title: Value = serde_json::from_str(d["title"].as_str().unwrap()).unwrap();
@@ -772,20 +807,22 @@ mod tests {
         assert_eq!(title["toolInput"]["content"], "{}");
         assert_eq!(title["current"], "old");
         assert_eq!(title["prompt"], "write (protected): /r/.piton/config.toml");
-        let new = write_dialog("piton:w:2", Path::new("/r/.pi/x"), Controls::Other, None, "y");
+        let new = write_review(Path::new("/r/.pi/x"), Controls::Other, None, "y").dialog("piton:w:2");
         let title: Value = serde_json::from_str(new["title"].as_str().unwrap()).unwrap();
         assert_eq!(title["current"], Value::Null);
     }
 
-    /// The prompt says what the file controls; nothing else in the dialog changes.
+    /// The prompt says what the file controls, and so does the question.
     #[test]
     fn the_prompt_names_what_the_file_controls() {
         use super::super::Controls;
-        let prompt = |controls| {
-            let d = write_dialog("piton:w:1", Path::new("/g/config.toml"), controls, None, "");
-            let title: Value = serde_json::from_str(d["title"].as_str().unwrap()).unwrap();
-            title["prompt"].as_str().unwrap().to_string()
-        };
+        let prompt = |controls| write_review(Path::new("/g/config.toml"), controls, None, "").prompt;
+        let question = write_question(
+            &write_review(Path::new("/g/config.toml"), Controls::Sandbox, None, ""),
+            Controls::Sandbox,
+        );
+        assert_eq!(question.title, "Write config.toml?");
+        assert_eq!(question.notes, [Note::warning("This file can loosen the sandbox.")]);
         assert_eq!(
             prompt(Controls::Sandbox),
             "write (protected): /g/config.toml (can loosen the sandbox)"
@@ -957,57 +994,36 @@ mod tests {
         );
     }
 
-    /// Delete and rename dialogs say what happens and what the file controls, the destination's first.
+    /// Deletes and renames say what happens and what the file controls, the destination's first; once, or not.
     #[test]
-    fn delete_and_rename_dialogs() {
+    fn delete_and_rename_questions() {
         use super::super::Controls;
-        let d = delete_dialog(
-            "piton:delete:1",
+        let code = "This file runs code in every session.";
+        let secrets = "This file decides where secrets go.";
+        let delete = delete_question(
             Path::new("/w/.pi/settings.json"),
             Controls::Code,
             Some(&Entry::File { bytes: 12 }),
         );
-        assert_eq!(d["method"], "select");
-        assert_eq!(
-            d["title"],
-            "delete (protected): /w/.pi/settings.json (runs code in every session)\na file of 12 bytes"
-        );
-        assert_eq!(d["options"], json!([CHOOSE_BELOW, "Delete", "Deny"]));
-        let title = |from, to| {
-            rename_dialog("piton:rename:2", Path::new("/w/.pi/a"), from, Path::new("/w/.pi/b"), to)["title"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        };
-        assert_eq!(
-            title(Controls::Other, Controls::Code),
-            "rename (protected): /w/.pi/a → /w/.pi/b (runs code in every session)"
-        );
-        assert_eq!(
-            title(Controls::Code, Controls::Other),
-            "rename (protected): /w/.pi/a → /w/.pi/b (runs code in every session)",
-            "the source's label when only it has one"
-        );
-        assert_eq!(
-            title(Controls::Secrets, Controls::Code),
-            "rename (protected): /w/.pi/a → /w/.pi/b (runs code in every session; decides where secrets go)"
-        );
-        assert_eq!(
-            title(Controls::Other, Controls::Other),
-            "rename (protected): /w/.pi/a → /w/.pi/b"
-        );
-        let answer = |v: Value| read_change_answer(v.as_object().unwrap());
-        assert_eq!(answer(json!({"value": CHOOSE_BELOW})), None);
-        assert_eq!(
-            answer(json!({"value": "Delete"})),
-            Some(ChangeAnswer::Narrowest(Once(())))
-        );
-        assert_eq!(
-            answer(json!({"value": "Rename"})),
-            Some(ChangeAnswer::Narrowest(Once(())))
-        );
-        assert_eq!(answer(json!({"value": "Deny"})), Some(ChangeAnswer::Deny(())));
-        assert_eq!(answer(json!({"cancelled": true})), Some(ChangeAnswer::Deny(())));
+        assert_eq!(delete.title, "Delete settings.json?");
+        assert_eq!(delete.notes, [Note::warning(code), Note::plain("A file of 12 bytes.")]);
+        let renamed = |from, to| rename_question(Path::new("/w/.pi/a"), from, Path::new("/w/.pi/b"), to);
+        let subject = renamed(Controls::Other, Controls::Other).subject.unwrap();
+        assert_eq!(subject.text(), "/w/.pi/a → /w/.pi/b");
+        for (from, to, notes) in [
+            (Controls::Other, Controls::Code, vec![code]),
+            (Controls::Code, Controls::Other, vec![code]),
+            (Controls::Code, Controls::Code, vec![code]),
+            (Controls::Secrets, Controls::Code, vec![code, secrets]),
+            (Controls::Other, Controls::Other, vec![]),
+        ] {
+            let notes: Vec<Note> = notes.into_iter().map(Note::warning).collect();
+            assert_eq!(renamed(from, to).notes, notes, "{from:?} {to:?}");
+        }
+        let read = |answer: Value| read_change_answer(&delete.check(serde_json::from_value(answer).unwrap())?);
+        assert_eq!(read(json!({"answer": "once"})), Ok(ChangeAnswer::Narrowest(Once(()))));
+        assert_eq!(read(json!({"answer": "deny"})), Ok(ChangeAnswer::Deny(())));
+        assert!(read(json!({"answer": "session"})).is_err());
     }
 
     #[test]

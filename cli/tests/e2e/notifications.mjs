@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
 import { configHome, liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { picking } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const piton = join(root, "target/debug/piton");
@@ -131,13 +132,13 @@ function viewClient(ctx, name, device) {
             buf = buf.slice(nl + 1);
             if (msg.type === "reply") replies.get(msg.id)?.(msg);
             const state = msg.type === "snapshot" ? msg.state : msg.change?.op === "state" ? msg.change.state : undefined;
-            if (state) c.dialogs.set(msg.session, state.dialogs);
+            if (state) c.questions.set(msg.session, state.question);
         }
     });
     sock.write(JSON.stringify({ protocol: "view", version: 1, client: name, device }) + "\n");
     const c = {
-        /// The open questions of each session it watches.
-        dialogs: new Map(),
+        /// The question that shows in each session it watches.
+        questions: new Map(),
         reqRaw: (type, args = {}) =>
             new Promise((res, rej) => {
                 const id = `${name}-${++n}`;
@@ -462,8 +463,10 @@ const tests = {
             await service.wait(shows(key), from);
 
             await phone.req("session.watch", { session: key });
-            const dialog = await until(() => phone.dialogs.get(key)?.[0], "the open question");
-            await phone.req("session.answer", { session: key, request_id: dialog.id, answer: { value: dialog.options[0] } });
+            const open = () => phone.questions.get(key);
+            const answer = () => phone.req("session.answer", { session: key, question: open().id, answer: picking(open(), "alpha") });
+            await until(open, "the open question");
+            await answer();
             await until(async () => (await status()) === "idle", "answered");
             from = await ask();
             await sleep(5000);
@@ -473,15 +476,15 @@ const tests = {
             await sleep(4000);
             assert.equal(came(from), 1, "once");
 
-            // Two at once, one answered: the other is still told.
-            const answer = (dialog) => phone.req("session.answer", { session: key, request_id: dialog.id, answer: { value: dialog.options[0] } });
-            await answer(phone.dialogs.get(key)[0]);
+            // Two at once, one answered: the other shows then, and is still told.
+            await answer();
             await until(async () => (await status()) === "idle", "answered");
             await here({ at: key });
             from = service.pushes.length;
             await send(phone, key, "ask twice");
-            await until(() => phone.dialogs.get(key)?.length === 2, "both asked");
-            await answer(phone.dialogs.get(key)[0]);
+            await until(() => open()?.waiting === 1, "both asked");
+            await answer();
+            await until(() => open()?.title === "Second", "the second shows");
             await here({ left: { idle_ms: 0 } });
             const push = await service.wait(shows(key), from);
             assert.match(push.body.aps.alert.body, /Second/);
@@ -563,7 +566,7 @@ const tests = {
         phone.close();
         mac.close();
     },
-    async "a dialog is told, and opens in the app"(ctx, service) {
+    async "a question is told, and opens in the app"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Asks");
         const from = service.pushes.length;
         await send(phone, key, "ask");

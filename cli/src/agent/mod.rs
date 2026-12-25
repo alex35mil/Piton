@@ -33,6 +33,7 @@ mod channel;
 mod chats;
 pub mod client;
 mod command;
+pub mod command_question;
 pub mod config;
 pub mod facts;
 mod filter;
@@ -41,7 +42,6 @@ pub mod lift;
 mod messages;
 pub mod open;
 mod protected;
-pub mod question;
 pub mod queue;
 mod relations;
 pub mod run;
@@ -64,7 +64,8 @@ pub use self::{
     socket::{FILE, bind, random_hex, serve},
     write::{
         ChangeAnswer, ChangeOutcome, Entry, FileMode, ProtectedAsk, Removable, Removed, WriteAnswer, WriteApproval,
-        WriteOutcome, WriteRequest, check_delete, check_rename, delete_dialog, read_answer as read_write_answer,
-        read_change_answer, remove_entry, rename_dialog, rename_entry, write_approved, write_dialog, write_file,
+        WriteOutcome, WriteRequest, check_delete, check_rename, delete_question, read_change_answer,
+        read_review_answer, read_write_answer, remove_entry, rename_entry, rename_question, write_approved, write_file,
+        write_question, write_review,
     },
 };

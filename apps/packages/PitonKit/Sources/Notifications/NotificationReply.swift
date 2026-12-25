@@ -15,7 +15,7 @@ public enum NotificationReply: Sendable, Hashable {
     /// Shows the session.
     case open(ShownSession)
     case send(ShownSession, text: String)
-    case answer(ShownSession, dialog: String, DialogAnswer)
+    case answer(ShownSession, question: String, QuestionAnswer)
     /// It's from a host this app no longer connects to: nothing can be sent or shown.
     case otherHost
     /// Nothing: an empty reply, or an action its notification doesn't have.
@@ -47,12 +47,12 @@ public enum NotificationReply: Sendable, Hashable {
         case (.text(let text), .reply):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             self = text.isEmpty ? .nothing : .send(session, text: text)
-        case (.text(let text), .answer(let dialog)):
-            self = .answer(session, dialog: dialog, .value(text))
-        case (.yes, .confirm(let dialog)):
-            self = .answer(session, dialog: dialog, .confirmed(true))
-        case (.no, .confirm(let dialog)):
-            self = .answer(session, dialog: dialog, .confirmed(false))
+        case (.text(let text), .answer(let question)):
+            self = .answer(session, question: question, .text(text))
+        case (.yes, .confirm(let question)):
+            self = .answer(session, question: question, QuestionAnswer(.yes))
+        case (.no, .confirm(let question)):
+            self = .answer(session, question: question, QuestionAnswer(.no))
         case (.text, .confirm), (.text, .open), (.yes, .reply), (.yes, .answer), (.yes, .open), (.no, .reply),
             (.no, .answer), (.no, .open):
             self = .nothing
