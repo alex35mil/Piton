@@ -15,7 +15,7 @@ use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
         Delivery, Notification, Trigger,
-        held::Held,
+        held::{Held, HeldId},
         presence::Presence,
         relay::{self, Address, Answer, Push},
     },
@@ -92,20 +92,27 @@ impl Daemon {
             UserAt::Session(session) => (Some(session), Some(now)),
             UserAt::Left { idle } => (None, now.checked_sub(idle)),
         };
-        {
-            let mut notifier = lock(&self.notifier);
-            if let (Some(left), Some(input)) = (notifier.presence.shows(client, session), input) {
-                notifier.held.left(left, input);
-            }
-        }
+        self.shows(client, session, input);
         if let Some(session) = session {
             self.read(session, device);
         }
     }
 
     /// App connection `client` ended, which says nothing about its user.
-    pub fn app_gone(&self, client: ClientId) {
-        lock(&self.notifier).presence.shows(client, None);
+    pub fn app_gone(self: &Arc<Self>, client: ClientId) {
+        self.shows(client, None, None);
+    }
+
+    /// App connection `client` shows `session` from now on, or none, its user's last input at `input` when that's known.
+    fn shows(self: &Arc<Self>, client: ClientId, session: Option<SessionKey>, input: Option<Instant>) {
+        let again = {
+            let mut notifier = lock(&self.notifier);
+            let left = notifier.presence.shows(client, session);
+            left.and_then(|left| Some((left, notifier.held.left(left, input, Instant::now())?)))
+        };
+        if let Some((left, id)) = again {
+            self.tell_when_due(left, id);
+        }
     }
 
     /// Session `key`'s pi exited by itself. A logout or a restart of the Mac ends every pi a moment before the daemon,
@@ -122,7 +129,7 @@ impl Daemon {
     }
 
     /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
-    /// clear they weren't.
+    /// clear they weren't or left a question unanswered.
     fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
         if event.message().is_none() {
             return;
@@ -140,13 +147,21 @@ impl Daemon {
         };
         let Some(id) = id else { return self.tell(key, event) };
         crate::debug!("session {key}: a notification is held: the user seems to be there");
+        self.tell_when_due(key, id);
+    }
+
+    /// Comes back for what's held for session `key` when its wait `id` is over.
+    fn tell_when_due(self: &Arc<Self>, key: SessionKey, id: HeldId) {
         let daemon = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(daemon.config().notification_hold).await;
+            let asking = daemon
+                .session(key)
+                .is_some_and(|s| s.snapshot().status == session::SessionStatus::NeedsInput);
             let due = {
                 let mut notifier = lock(&daemon.notifier);
                 let there = notifier.presence.at(key, Instant::now());
-                notifier.held.due(key, id, there)
+                notifier.held.due(key, id, there, asking)
             };
             if let Some(event) = due {
                 daemon.tell(key, &event);
