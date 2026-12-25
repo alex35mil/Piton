@@ -105,8 +105,11 @@
             /// The views named `label`, from the top.
             private func elements(_ label: String) async -> [AnyObject] {
                 // SwiftUI describes its views only once an assistive app asks.
-                NSApplication.shared.accessibilitySetValue(
-                    true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+                // An assistive app sets this attribute through the old informal protocol, and NSAccessibilityProtocol has
+                // no property for it: sent by name, as the declared method is deprecated.
+                NSApplication.shared.perform(
+                    NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber,
+                    with: "AXEnhancedUserInterface")
                 await settle()
                 return find(label)
             }

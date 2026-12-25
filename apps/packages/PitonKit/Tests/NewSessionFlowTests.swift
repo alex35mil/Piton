@@ -46,6 +46,13 @@ private final class Opened {
     var decided: [TrustDecision] = []
 }
 
+/// A value a fake host's answer reads that the test sets after making the host.
+@MainActor
+private final class Later<Value> {
+    var value: Value
+    init(_ value: Value) { self.value = value }
+}
+
 @MainActor
 private func steps(
     _ answer: @escaping @MainActor (String) throws -> ProjectOpen, _ log: Opened, startsOnProjects: Bool = true
@@ -106,8 +113,8 @@ private func steps(
 
 @Test @MainActor func trustIsAskedBeforeAnythingElse() async throws {
     let log = Opened()
-    var trusted = false
-    let flow = steps({ trusted ? try opened($0) : try trustNeeded($0) }, log)
+    let trusted = Later(false)
+    let flow = steps({ trusted.value ? try opened($0) : try trustNeeded($0) }, log)
     await flow.go(.tracker)
     guard case .trust(let project, _)? = flow.step else {
         Issue.record("not the trust question: \(flow.step)")
@@ -120,7 +127,7 @@ private func steps(
     #expect(flow.steps == [.project] && log.decided.isEmpty)
     // Decided: the flow goes on where it was going.
     await flow.go(.tracker)
-    trusted = true
+    trusted.value = true
     await flow.answered(.trusted)
     #expect(log.decided == [.trusted])
     if case .tracker? = flow.step {} else { Issue.record("not on to the tracker: \(String(describing: flow.step))") }
@@ -240,29 +247,30 @@ private func steps(
 /// The flow closed (Esc) while the host was still answering an opening: nothing opens, and no question is asked.
 @Test @MainActor func closingWhileAnOpeningIsInFlightOpensNothing() async throws {
     let log = Opened()
-    var flow: NewSessionFlow!
-    flow = NewSessionFlow(
+    let opening = Later<NewSessionFlow?>(nil)
+    let flow = NewSessionFlow(
         host: .init(
             open: { path in
                 // The user closes the flow while the host is answering.
-                flow.close()
+                opening.value?.close()
                 return try opened(path)
             },
             decideTrust: { _, _, _ in }, workers: { _ in [] }),
         selected: "/p/app", open: { log.outcomes.append($0) })
+    opening.value = flow
     await flow.go(.tracker)
     #expect(log.outcomes.isEmpty, "no prompt after the close")
     #expect(flow.steps == [.project])
     // A trust question arriving late isn't asked either.
-    var asking: NewSessionFlow!
-    asking = NewSessionFlow(
+    let asking = NewSessionFlow(
         host: .init(
             open: { path in
-                asking.close()
+                opening.value?.close()
                 return try trustNeeded(path)
             },
             decideTrust: { _, _, _ in }, workers: { _ in [] }),
         selected: "/p/app", open: { log.outcomes.append($0) })
+    opening.value = asking
     await asking.go(.tracker)
     #expect(asking.steps == [.project])
 }

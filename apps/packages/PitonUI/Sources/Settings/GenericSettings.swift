@@ -101,7 +101,7 @@ struct GenericSettingRow: View {
             }
         case .integerOrWord(let amount, let start, let numberTitle, let word):
             // Read when asked, not as drawn: the control checks the value now before writing a number typed earlier.
-            let value = {
+            let value: @MainActor () -> SettingNumberOrWord = {
                 SettingNumberOrWord((store.daemon?.setting(setting.scope, setting.key) ?? setting).value)
             }
             PitonSettingRow(

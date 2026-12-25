@@ -269,13 +269,16 @@ description = "Build the iOS (simulator) and macOS apps (Debug) into apps/.build
 dir = "apps"
 depends = ["apps:generate", "cli:build"]
 run = """
-set -eu
+set -euo pipefail
 flags=()
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flags=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
+# A worker's build folder is a clone, and Xcode warns about each file of the original's.
+shown() { grep -v 'Stale file' || true; }
 xcodebuild -project Piton.xcodeproj -scheme 'Piton iOS' -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"}
-xcodebuild -project Piton.xcodeproj -scheme 'Piton macOS' -configuration Debug -derivedDataPath .build/xcode -quiet build \
-  CODE_SIGNING_ALLOWED=NO ${flags[@]+"${flags[@]}"}
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | shown
+xcodebuild -project Piton.xcodeproj -scheme 'Piton macOS' -configuration Debug \
+  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath .build/xcode -quiet build \
+  CODE_SIGNING_ALLOWED=NO ${flags[@]+"${flags[@]}"} 2>&1 | shown
 """
 
 # The Swift package tests: unit tests (protocol fixtures and the like), and the integration tests (IntegrationTests),
