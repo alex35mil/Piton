@@ -308,7 +308,9 @@ export default async function (pi: ExtensionAPI) {
                     }
                     case "bash": {
                         if (!argValue) return { block: true, reason: "No command provided" }
-                        const allowed = await ctx.ui.confirm("Agent wants to run shell command. Allow?", argValue)
+                        const allowed = await ctx.ui.confirm("Agent wants to run shell command. Allow?", argValue, {
+                            signal: ctx.signal,
+                        })
                         if (!allowed) {
                             ctx.abort()
                             return { block: true, reason: `${STATUS_REJECTED} Rejected by user` }
@@ -317,7 +319,7 @@ export default async function (pi: ExtensionAPI) {
                     }
                     default: {
                         const message = argValue ?? JSON.stringify(event.input, null, 2)
-                        const allowed = await ctx.ui.confirm(event.toolName, message)
+                        const allowed = await ctx.ui.confirm(event.toolName, message, { signal: ctx.signal })
                         if (!allowed) {
                             ctx.abort()
                             return { block: true, reason: `${STATUS_REJECTED} Rejected by user` }

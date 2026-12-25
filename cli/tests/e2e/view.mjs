@@ -668,6 +668,23 @@ const tests = {
         c.close();
     },
 
+    async "an abort closes the run's questions, whoever asked them, and the run ends"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = await settled(c, ctx.ws);
+        const dialogs = () => c.model(key).state.dialogs;
+        // One question, two at once, and one that's followed by another: the tool ignores the abort.
+        for (const [text, open] of [["ask", 1], ["ask twice", 2], ["ask again", 1]]) {
+            await c.req("session.send", { session: key, message_id: `m-${text}`, text });
+            await c.wait(() => dialogs().length === open);
+            const closed = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle", 5000);
+            await c.req("session.abort", { session: key });
+            await closed;
+            assert.deepEqual(dialogs(), [], text);
+        }
+        await c.req("session.send", { session: key, message_id: "m-after", text: "after" });
+        await c.wait(() => /echo: after/.test(JSON.stringify(c.model(key).items)));
+        c.close();
+    },
     async "an edit call carries its kind, and session.tool_diff returns its diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);

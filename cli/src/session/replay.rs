@@ -20,7 +20,17 @@ pub struct Replay {
     dialogs: Vec<Dialog>,
     status: BTreeMap<String, Arc<str>>,
     widgets: BTreeMap<String, Arc<str>>,
-    run_active: bool,
+    run: Run,
+}
+
+/// Where pi's run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Run {
+    #[default]
+    Idle,
+    Active,
+    /// The user aborted it, and it hasn't settled yet: nothing it still asks is shown.
+    Aborting,
 }
 
 struct RunningTool {
@@ -62,9 +72,15 @@ impl Replay {
     /// Follows one record, a dialog in it owned by `owner`: pi's records, and the dialogs the session's questions show.
     pub fn track_as(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>, owner: Owner) {
         match kind {
-            "agent_start" => self.run_active = true,
+            "agent_start" => {
+                self.run = match self.run {
+                    Run::Idle | Run::Active => Run::Active,
+                    // Only settling ends an aborted run.
+                    Run::Aborting => Run::Aborting,
+                }
+            }
             "agent_settled" => {
-                self.run_active = false;
+                self.run = Run::Idle;
                 self.message.clear();
                 self.tools.clear();
                 self.dialogs.retain(|d| !d.in_run);
@@ -118,7 +134,7 @@ impl Replay {
                     id,
                     line: line.clone(),
                     expires,
-                    in_run: self.run_active,
+                    in_run: self.run_active(),
                     owner,
                 });
             }
@@ -234,6 +250,35 @@ impl Replay {
         true
     }
 
+    /// The user aborted the run: takes pi's dialogs asked during it and returns their ids, for pi to be told they're
+    /// cancelled. pi's abort waits for the run, and the run for its dialogs, unless whoever asked passed pi the run's
+    /// signal. The session's own questions close with the tool call that asked.
+    pub fn abort_run(&mut self) -> Vec<String> {
+        match self.run {
+            Run::Idle => return Vec::new(),
+            Run::Active | Run::Aborting => self.run = Run::Aborting,
+        }
+        self.dialogs
+            .extract_if(.., |d| d.in_run && d.owner == Owner::Pi)
+            .map(|d| d.id)
+            .collect()
+    }
+
+    /// The id of the dialog `record` asks, when an aborted run asks it: it's cancelled instead of shown.
+    pub fn asked_by_aborted_run(&self, record: &Map<String, Value>) -> Option<String> {
+        match self.run {
+            Run::Idle | Run::Active => return None,
+            Run::Aborting => {}
+        }
+        if record.get("type").and_then(Value::as_str) != Some("extension_ui_request") {
+            return None;
+        }
+        match record.get("method").and_then(Value::as_str) {
+            Some("select" | "confirm" | "input" | "editor") => str_field(record, "id"),
+            Some(_) | None => None,
+        }
+    }
+
     /// pi closed its own dialog with this title without an answer: whether one was there. pi's extension names it by its
     /// title, since pi gives it no id.
     pub fn close_pi_dialog(&mut self, title: &str) -> bool {
@@ -252,7 +297,14 @@ impl Replay {
 
     /// A run or a compaction is active.
     pub fn working(&self) -> bool {
-        self.run_active || self.compaction.is_some()
+        self.run_active() || self.compaction.is_some()
+    }
+
+    fn run_active(&self) -> bool {
+        match self.run {
+            Run::Idle => false,
+            Run::Active | Run::Aborting => true,
+        }
     }
 }
 
@@ -324,6 +376,31 @@ mod tests {
             "a run's dialogs end with it"
         );
         assert_eq!(types(&replay.frames()), ["queue_update", "extension_ui_request:ui"]);
+    }
+
+    #[test]
+    fn an_abort_takes_the_runs_dialogs_and_refuses_later_ones() {
+        let ask = |id: &str| json!({"type":"extension_ui_request","id":id,"method":"confirm"});
+        let asked = |replay: &Replay, record: Value| replay.asked_by_aborted_run(record.as_object().unwrap());
+        let mut replay = Replay::default();
+        feed(&mut replay, &[ask("before")]);
+        assert!(replay.abort_run().is_empty(), "no run to abort");
+        assert_eq!(asked(&replay, ask("idle")), None);
+
+        feed(&mut replay, &[json!({"type":"agent_start"}), ask("d1"), ask("d2")]);
+        assert_eq!(asked(&replay, ask("d3")), None);
+        assert_eq!(replay.abort_run(), ["d1", "d2"]);
+        assert_eq!(replay.pending_dialog_ids(), ["before"], "asked before the run");
+        assert_eq!(asked(&replay, ask("d3")).as_deref(), Some("d3"));
+        let status = json!({"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"k"});
+        assert_eq!(asked(&replay, status), None, "not a dialog");
+        assert!(replay.working(), "until it settles");
+
+        feed(
+            &mut replay,
+            &[json!({"type":"agent_settled"}), json!({"type":"agent_start"})],
+        );
+        assert_eq!(asked(&replay, ask("d4")), None, "the next run asks again");
     }
 
     /// A dialog pi closed itself (a sign-in the browser completed) leaves by its title, and only pi's own does.

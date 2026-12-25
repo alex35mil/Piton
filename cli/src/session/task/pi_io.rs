@@ -24,6 +24,24 @@ impl SessionTask {
             }
             None => self.write_to_pi(value),
         }
+        if value.get("type").and_then(Value::as_str) == Some("abort") {
+            self.close_aborted_dialogs();
+        }
+    }
+
+    /// Cancels the aborted run's dialogs, after pi read the abort, so the run can't go on as if they were answered. A
+    /// question of the session's waiting behind one shows when pi says more ([`Self::settle`]), not now: it may be the
+    /// run's too.
+    fn close_aborted_dialogs(&mut self) {
+        for id in self.replay.abort_run() {
+            self.cancel_pi_dialog(&id);
+        }
+        self.sync_shared();
+        self.publish_view_state();
+    }
+
+    fn cancel_pi_dialog(&mut self, id: &str) {
+        self.write_to_pi(&json!({"type": "extension_ui_response", "id": id, "cancelled": true}));
     }
 
     pub(super) fn write_to_pi(&mut self, value: &Value) {
@@ -117,6 +135,10 @@ impl SessionTask {
         if kind == "queue_update" {
             // pi's queue holds only what the queue extension handed it at a boundary, for a moment: the queue clients see
             // is the daemon's (`handover.rs`).
+            return;
+        }
+        if let Some(id) = self.replay.asked_by_aborted_run(&record) {
+            self.cancel_pi_dialog(&id);
             return;
         }
         let line: Arc<str> = line.into();

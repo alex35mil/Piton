@@ -13,7 +13,8 @@
 //   "lift <path>" call the `faux_lift` tool: asks the daemon to widen pi's sandbox for writing <path>, writes it, and
 //                releases (piton's `lift`), then checks the write is refused again
 //   "flaky"      fail once with a retryable error ("overloaded"), then answer: pi retries the run
-//   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once
+//   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once, "ask again" a
+//                second one after the first closes. It ignores the run's abort signal, as an extension may
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
@@ -132,6 +133,10 @@ export default async function (pi: ExtensionAPI) {
                 stopReason: "toolUse",
             });
         }
+        if (text.startsWith("ask again")) {
+            const asks = [fauxToolCall("faux_ask", { question: "First", again: "Second" })];
+            return fauxAssistantMessage(asks, { stopReason: "toolUse" });
+        }
         if (text.startsWith("ask twice")) {
             const asks = ["First", "Second"].map((question) => fauxToolCall("faux_ask", { question }))
             return fauxAssistantMessage(asks, { stopReason: "toolUse" });
@@ -208,9 +213,14 @@ export default async function (pi: ExtensionAPI) {
         name: "faux_ask",
         label: "Faux ask",
         description: "Ask the user to pick an option (test tool).",
-        parameters: { type: "object", properties: { question: { type: "string" } }, required: ["question"] },
+        parameters: {
+            type: "object",
+            properties: { question: { type: "string" }, again: { type: "string" } },
+            required: ["question"],
+        },
         async execute(_id, params, _signal, _onUpdate, ctx) {
-            const choice = await ctx.ui.select(String(params.question), ["alpha", "beta"]);
+            let choice = await ctx.ui.select(String(params.question), ["alpha", "beta"]);
+            if (params.again) choice = await ctx.ui.select(String(params.again), ["alpha", "beta"]);
             return { content: [{ type: "text", text: `picked ${choice ?? "nothing"}` }], details: {} };
         },
     });
