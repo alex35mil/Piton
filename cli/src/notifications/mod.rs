@@ -1,11 +1,13 @@
 //! Notifications on the user's devices: what happened in a session, whether it's worth telling the user, and its text.
 //!
 //! - [`presence`]: which sessions the user is looking at, so theirs aren't sent.
+//! - [`held`]: what happened while they seemed to be, until it's clear whether they saw it.
 //! - [`relay`]: where they go: one address, which hands them to Apple.
 //!
 //! The daemon's side (the sessions' hooks, the devices, retries) is `daemon/notifications.rs`. See "Notifications" in
 //! docs/design.md.
 
+pub mod held;
 pub mod presence;
 pub mod relay;
 
@@ -16,6 +18,26 @@ use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome, user_r
 
 /// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
 const BODY_MAX: usize = 1_000;
+
+/// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// The user hasn't turned notifications on.
+    Off,
+    /// Turned on, with no relay to send to yet.
+    NoRelay,
+    Relay(String),
+}
+
+impl Delivery {
+    /// Whether the user turned notifications on, for the apps to show and to ask iOS for permission.
+    pub fn turned_on(&self) -> bool {
+        match self {
+            Delivery::Off => false,
+            Delivery::NoRelay | Delivery::Relay(_) => true,
+        }
+    }
+}
 
 /// What happened in a session that the user may hear about.
 #[derive(Debug, Clone, PartialEq, Eq)]

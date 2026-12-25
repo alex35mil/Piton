@@ -217,7 +217,8 @@ heartbeat = "10s"         # ping each app this often; drop it after three unansw
 retry = "10s"             # while Tailscale isn't up, try again this often
 
 [notifications]
-relay = "https://relay.example.com"     # where your iPhone's and iPad's notifications are sent (below); unset: none are
+enabled = false           # true: tell your devices when a session needs you (below); it also takes a relay
+relay = "https://relay.example.com"     # the address notifications are sent to
 
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
@@ -225,6 +226,7 @@ allow_configuration_changes = false  # true: it may change settings that don't d
 [development]
 socket = "~/.local/state/piton/piton.sock"  # debug builds only, for tests: release builds ignore it (the sandbox
                                             # closes the socket's folder, and the Mac app uses this default)
+notification_hold = "125s"  # debug builds only, for tests: how long a notification waits while you're at its session
 session_analysis = true   # development installs only (development.md)
 ```
 
@@ -593,14 +595,23 @@ requires only pi and lists the integrations with their state.
 
 ### Notifications
 
-The daemon tells your iPhone and iPad when a session finishes, asks something, or fails while you're elsewhere (what is
-sent when is in docs/design.md, "Notifications").
+The daemon tells your iPhone, iPad, and Macs when a session finishes, asks something, or fails (what is sent when is in
+docs/design.md, "Notifications"). Every device gets them the same way, the Mac the daemon runs on too.
 
+- **Off by default.** Turn them on in Settings › General › Notifications, or with `[notifications] enabled = true`, and
+  give a relay's address. Each device then asks for permission the next time Piton is open there. Turning them off
+  keeps the address. To silence one device, use its own system settings.
+- **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
+  nothing is sent. Otherwise it goes to all your devices.
+- **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
+  failed, and you haven't opened or answered it since.
+- **The number on Piton's icon** is how many sessions are unread, while notifications are on. On a device
+  where Piton is closed it can lag behind until you open it.
 - **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.
-  The relay there (`relay/README.md`) serves one app, has the key Apple asks for, and hands them to Apple. Changes apply
+  The relay there (`relay/README.md`) serves one Piton's apps, has the key Apple asks for, and hands them to Apple. Changes apply
   at once.
-- **On your own Mac,** for a Piton you installed from it: `mise run relay:install` once in the checkout, and
-  `relay = "http://127.0.0.1:7360"`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
+- **On your own Mac,** for a Piton you installed from it: `mise run relay:install` once in the checkout, and the
+  address `http://127.0.0.1:7360`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
 - **When something isn't sent,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
 - A notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 

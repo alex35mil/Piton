@@ -21,8 +21,8 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
     let dialog = try shown(["kind": "confirm", "dialog": "d1"], chat: 3)
     #expect(dialog.action == .confirm(dialog: "d1"))
     #expect(dialog.chat == 3)
-    let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9]
-    #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9))
+    let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9, "badge": 2]
+    #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9, badge: 2))
     #expect(PushPayload(userInfo: ["aps": ["alert": "x"]]) == nil, "not Piton's")
 }
 
@@ -53,14 +53,20 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
     #expect(PushEnvironment(provisioningProfile: nil) == .production, "TestFlight has none")
     #expect(PushEnvironment(provisioningProfile: profile("development")) == .development)
     #expect(PushEnvironment(provisioningProfile: profile("production")) == .production)
+    let mac = "<key>com.apple.developer.aps-environment</key><string>development</string>"
+    #expect(PushEnvironment(provisioningProfile: Data(mac.utf8)) == .development)
     let address = PushAddress(token: Data([0x0a, 0xff]), topic: "com.x", environment: .development)
     #expect(address.token == "0aff")
 }
 
 @Test func presenceIsTheSessionOnScreenWhileInUse() {
-    #expect(Presence(shows: 7, inUse: true).session == 7)
-    #expect(Presence(shows: 7, inUse: false).session == nil)
-    #expect(Presence(shows: nil, inUse: true).session == nil)
+    #expect(Presence(shows: 7, use: .active).user == .at(7))
+    let input = Date(timeIntervalSinceNow: -60)
+    #expect(Presence(shows: 7, use: .away(since: input)).user == .left(input: input))
+    #expect(Presence(shows: 7, use: .away(since: input)).session == nil)
+    #expect(Presence(shows: nil, use: .active).session == nil)
+    let idle = Presence.User.left(input: input).json["left"]?["idle_ms"]?.uint64 ?? 0
+    #expect((60_000..<70_000).contains(idle))
 }
 
 private func daemon(_ rest: @escaping @Sendable (String, JSON) -> FakeTransport.Answer = FakeTransport.standard)
@@ -96,40 +102,43 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
-    store.presence.inUse = true
-    try await until { await sent(fake, "presence").last?["session"]?.uint64 == 7 }
+    store.presence.use = .active
+    try await until { await sent(fake, "presence").last?["user"]?["at"]?.uint64 == 7 }
     let count = await sent(fake, "presence").count
-    store.presence.inUse = true
+    store.presence.use = .active
     await store.flushPresence()
     #expect(await sent(fake, "presence").count == count, "no change, nothing told")
 
     await fake.last?.reset()
     try await until { store.link == .connected && fake.transports.count == 2 }
-    try await until { await sent(fake, "presence").last?["session"]?.uint64 == 7 }
+    try await until { await sent(fake, "presence").last?["user"]?["at"]?.uint64 == 7 }
 
-    store.presence.inUse = false
+    store.presence.use = .away(since: .now)
     await store.flushPresence()
-    #expect(await sent(fake, "presence").last?["session"] == nil)
+    #expect(await sent(fake, "presence").last?["user"]?["left"] != nil)
 }
 
-@Test @MainActor func aDeviceRegistersOnEveryConnectionAndHearsWhatIsOpen() async throws {
+@Test @MainActor func aDeviceRegistersOnEveryConnectionAndHearsWhatIsOpenAndTheIconsNumber() async throws {
     let fake = daemon { type, _ in
-        type == "devices.register" ? .ok(.object(["open": .array([.integer(7)])])) : .ok(.object([:]))
+        type == "devices.register"
+            ? .ok(.object(["open": .array([.integer(7)]), "badge": .integer(1)])) : .ok(.object([:]))
     }
     let store = store(fake)
-    var open: [Set<SessionKey>] = []
+    var heard: [Registered] = []
     store.takeNotifications(
         .init(device: "d", address: .init(token: Data([1]), topic: "com.x", environment: .production)) {
-            open.append($0)
+            heard.append($0)
         })
     store.start()
     defer { store.stop() }
-    try await until { open == [[7]] }
+    try await until { heard == [Registered(open: [7], badge: 1)] }
     let request = await sent(fake, "devices.register").first
     #expect(request?["device"]?.string == "d")
     #expect(request?["address"]?["environment"]?.string == "production")
     await fake.last?.reset()
-    try await until { open.count == 2 }
+    // The same again: a push may have changed the icon meanwhile.
+    try await until { heard.count == 2 }
+    #expect(heard[1] == heard[0])
     await store.dropNotifications(device: "d")
     #expect(await sent(fake, "devices.unregister").count == 1)
 }

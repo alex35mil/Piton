@@ -1733,6 +1733,23 @@ pub static TOKENS: &[Token] = &[
         "\"{color.warning.fg}\"",
         "The queue's divider after an abort, while what waits is kept.",
     ),
+    // The bell on an unread session's card, and how many a project has: red as the number on the app's icon.
+    token(
+        "unread.background",
+        TokenGroup::ComponentColors,
+        "Unread Badge",
+        Color,
+        "\"#FF3B30\"",
+        "The bell on an unread session's card, and a project's unread count.",
+    ),
+    token(
+        "unread.text.color",
+        TokenGroup::ComponentColors,
+        "Unread Badge Symbol",
+        Color,
+        "\"#FFFFFF\"",
+        "The symbol and number on it.",
+    ),
     // Markdown in messages.
     token(
         "markdown.code.background",

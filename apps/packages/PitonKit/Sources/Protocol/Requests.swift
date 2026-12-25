@@ -128,8 +128,8 @@ public enum Request: Sendable, Hashable {
     case chatRestore(ChatID)
     /// Deletes a chat in History for good.
     case chatDelete(ChatID)
-    /// The session the user is looking at here, or none: no notification is sent for it.
-    case presence(SessionKey?)
+    /// Where the user is here: what happens in the session they're looking at is held.
+    case presence(Presence.User)
     /// Sends notifications to this device: `device` is the app's own id for itself.
     case devicesRegister(device: String, PushAddress)
     /// Sends this device no more notifications.
@@ -425,9 +425,9 @@ public enum Request: Sendable, Hashable {
         case .chatDelete(let chat):
             fields["type"] = .string("chat.delete")
             fields["chat"] = .integer(Int64(chat))
-        case .presence(let key):
+        case .presence(let user):
             fields["type"] = .string("presence")
-            if let key { session(key) }
+            fields["user"] = user.json
         case .devicesRegister(let device, let address):
             fields["type"] = .string("devices.register")
             fields["device"] = .string(device)

@@ -38,6 +38,8 @@ export type Push =
 export interface PushRequest {
     to: Address
     push: Push
+    /** The number on the app's icon from now on. */
+    badge: number
 }
 
 /** What came of a push. */
@@ -117,5 +119,5 @@ export function parseRequest(text: string): PushRequest | undefined {
     if (!isObject(value)) return undefined
     const to = parseAddress(value.to)
     const push = parsePush(value.push)
-    return to && push ? { to, push } : undefined
+    return to && push && isId(value.badge) ? { to, push, badge: value.badge } : undefined
 }

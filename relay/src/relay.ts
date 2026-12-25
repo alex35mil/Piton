@@ -1,14 +1,15 @@
-// The relay: takes a notification from a daemon, signs it, and hands it to Apple. Each relay serves one app and has that
-// app's key alone. The daemons know only its address. It keeps nothing and logs no text, token, or key.
+// The relay: takes a notification from a daemon, signs it, and hands it to Apple. Each relay serves one
+// Piton (its iPhone and Mac apps) and has that one's key alone. The daemons know only its address. It keeps nothing and logs no text, token, or key.
 
 import { APPLE, type Post, send, Signer } from "./apns.ts"
-import { type Answer, type Environment, parseRequest, REQUEST_MAX } from "./request.ts"
+import { type Answer, type Environment, parseRequest, type PushRequest, REQUEST_MAX } from "./request.ts"
 
-/** The app a relay serves, and which key it's signed with (`relays.json`); the key itself comes from the environment. */
+/** The Piton a relay serves, and which key it's signed with (`relays.json`); the key itself comes from the environment. */
 export interface App {
     team_id: string
     key_id: string
-    topic: string
+    /** The bundle IDs of its apps, which the key covers. */
+    topics: string[]
     environment: Environment
 }
 
@@ -43,14 +44,15 @@ export class Relay {
         return json(200, await this.push(parsed))
     }
 
-    private async push({ to, push }: NonNullable<ReturnType<typeof parseRequest>>): Promise<Answer> {
-        const { topic, environment } = this.options.app
-        if (to.topic !== topic || to.environment !== environment) {
-            const reason = `this relay serves ${environment} ${topic}, not ${to.environment} ${to.topic}`
+    private async push(request: PushRequest): Promise<Answer> {
+        const { to } = request
+        const { topics, environment } = this.options.app
+        if (!topics.includes(to.topic) || to.environment !== environment) {
+            const reason = `this relay serves ${environment} ${topics.join(", ")}, not ${to.environment} ${to.topic}`
             return { result: "refused", reason }
         }
         try {
-            return await send(this.options.post, this.signer, this.options.apple ?? APPLE[to.environment], to, push)
+            return await send(this.options.post, this.signer, this.options.apple ?? APPLE[to.environment], request)
         } catch {
             return { result: "refused", reason: "the relay's key can't be used" }
         }

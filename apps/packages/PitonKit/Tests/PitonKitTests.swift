@@ -576,7 +576,7 @@ private let decoder = JSONDecoder()
     #expect(connection.caption("Tailscale") == "config.host.toml › [integrations.tailscale]")
     #expect(port.valueType == .integer(min: 1, max: 65535, step: 1, unit: nil))
     #expect(SettingScope.host.fileName(.local) == "config.host.local.toml")
-    #expect(state.keepAwake && state.awake && state.sessions == 2)
+    #expect(state.keepAwake && state.notifications && state.badge == 3 && state.awake && state.sessions == 2)
     #expect(
         state.logging
             == HostLogging(policy: .debug(expiration: .until(unixMS: 1234)), default: .info))
@@ -796,6 +796,27 @@ private let decoder = JSONDecoder()
     #expect(alone.map(\.id) == ["chat:2"] && alone[0].opensGroup == false)
     #expect(later[0].chatLines { _ in true }.isEmpty, "no chat, no lines")
 
+    // A project counts its unread sessions, threads, and chats, a parent's too. An unread chat shows its project with
+    // nothing else there, so what the app's icon counts can be found.
+    let unread = { (status: String) -> [String: JSON] in live(status).merging(["unread": .bool(true)]) { $1 } }
+    let counted = Store.group(
+        [
+            try session(1, "/p/app", nil, unread("idle"), thread: true),
+            try session(2, "/p/app", "fix", unread("working")),
+            try session(3, "/p/app", "other", live("needs_input")),
+        ], groups: [epic],
+        chats: [
+            projectChat,
+            ChatEntry(
+                chat: epicChat.chat, scope: epicChat.scope, name: "Epic", parentKind: .epic,
+                session: try session(8, "/p/app", nil, unread("idle"))),
+            ChatEntry(
+                chat: 9, scope: .project(source: "/p/old"), name: "old's Agent",
+                session: try session(9, "/p/old", nil, unread("idle"))),
+        ])
+    #expect(counted.map(\.name) == ["app", "old"])
+    #expect(counted.map(\.unread) == [3, 1])
+
     // The session picker: needing input, drafts, working, then idle; the latest
     // activity first in each (a session's last status change, a draft's last edit, whatever their keys); stopped and
     // stopping sessions aren't offered, nor an existing session's prompt draft.
@@ -898,6 +919,7 @@ private let decoder = JSONDecoder()
     #expect(sessions[1].messageAt == nil, "none before its first message")
     #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
     #expect(sessions[1].messagesWaiting == 0, "absent: none")
+    #expect(live.unread && !sessions[1].unread, "absent: read")
     #expect(sessions[1].state == .creating(run: .first, step: .title))
     #expect(sessions[1].draft?.text == "/task #12 Fix login ")
     #expect(sessions[1].checkout == .newWorker)

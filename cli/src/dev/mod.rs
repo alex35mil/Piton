@@ -547,7 +547,8 @@ mod tests {
         assert_eq!(config.pi.package.as_deref(), Some(Path::new("/c/pi")));
         assert_eq!(config.pi.args, ["-e", "/c/faux.ts"]);
         assert!(!config.keep_awake);
-        assert_eq!(config.relay.as_deref(), Some("http://127.0.0.1:7359"));
+        let relay = crate::notifications::Delivery::Relay("http://127.0.0.1:7359".into());
+        assert_eq!(config.notifications, relay);
         // Served to the phone as the user's own daemon is, on a port of its own.
         let tailscale = &config.integrations.tailscale;
         assert_eq!(tailscale.choice, crate::config::IntegrationChoice::Auto);

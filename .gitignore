@@ -12,6 +12,7 @@ node_modules/
 /apps/ios/Dev-Info.plist
 /apps/ios/Piton.entitlements
 /apps/macos/Info.plist
+/apps/macos/Piton.entitlements
 /apps/macos/Dev-Info.plist
 *.xcworkspace
 xcuserdata/

@@ -86,6 +86,11 @@ targetTemplates:
         product: PitonKit
       - package: Piton
         product: PitonUI
+    entitlements:
+      path: macos/Piton.entitlements
+      properties:
+        # Notifications.
+        com.apple.developer.aps-environment: development
     info:
       properties:
         CFBundleDisplayName: $(PRODUCT_NAME)

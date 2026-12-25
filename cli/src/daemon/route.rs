@@ -597,6 +597,7 @@ impl Daemon {
             .map(|(key, handle)| (*key, handle.snapshot().info()))
             .collect();
         let current = self.current_tracker_items();
+        let unread = self.unread_sessions();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -620,6 +621,7 @@ impl Daemon {
                 };
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
+                entry.unread = unread.contains(&r.key);
                 if let session::ListedState::Live { live } = &mut entry.state {
                     live.status = waiting.listed_status(live.status);
                 }

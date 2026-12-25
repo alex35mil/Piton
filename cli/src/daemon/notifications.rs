@@ -2,20 +2,24 @@
 //! see it, the devices it goes to, and trying again.
 
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+use serde::Serialize;
+use tokio::sync::broadcast::error::RecvError;
 
 use super::Daemon;
 use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
-        Notification, Trigger,
+        Delivery, Notification, Trigger,
+        held::Held,
         presence::Presence,
         relay::{self, Address, Answer, Push},
     },
-    session::{self, ClientId, Owner, SessionKey, lock},
+    session::{self, ClientId, Owner, Placement, SessionKey, WorkerPlacement, lock},
     state::{NotifiedDevice, StateError},
 };
 
@@ -33,6 +37,24 @@ pub enum Attention {
     AttachedClientSent,
 }
 
+/// Where an app's user is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAt {
+    /// At this session: it's on screen, in use.
+    Session(SessionKey),
+    /// At none, their last input `idle` ago.
+    Left { idle: Duration },
+}
+
+/// What a device hears when it registers, on every connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Registered {
+    /// The unread sessions: the app removes any other's notifications it still shows.
+    pub open: Vec<SessionKey>,
+    /// The number for the app's icon, which a push may have changed since the app last heard it.
+    pub badge: usize,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
     #[error("the device's push address isn't valid")]
@@ -41,28 +63,13 @@ pub enum DeviceError {
     State(#[from] StateError),
 }
 
-/// Who is where, and each session's newest notification. The ones a device shows are the state database's
-/// (`state/devices.rs`), so a restart keeps them.
+/// Who is where, and what's held for them. The unread sessions are the state database's (`state/unread.rs`).
 #[derive(Default)]
 pub(super) struct Notifier {
     presence: Presence,
-    /// When each session's newest notification was made (Unix ms), until the user dealt with it: one on its way that
-    /// isn't this any more is dropped, or taken back.
-    newest: BTreeMap<SessionKey, u64>,
+    held: Held,
     /// The log has said there's no relay to send to.
     said_no_relay: bool,
-}
-
-impl Notifier {
-    /// A notification for `session` at `now`: its time, later than any the session had.
-    fn made(&mut self, session: SessionKey, now: u64) -> u64 {
-        let at = match self.newest.get(&session) {
-            Some(last) => now.max(last + 1),
-            None => now,
-        };
-        self.newest.insert(session, at);
-        at
-    }
 }
 
 impl Daemon {
@@ -76,12 +83,29 @@ impl Daemon {
         }
     }
 
-    /// App connection `client`, on `device` when it registered one, shows `session` in use, or none any more.
-    pub fn present(self: &Arc<Self>, client: ClientId, device: Option<&str>, session: Option<SessionKey>) {
-        lock(&self.notifier).presence.shows(client, session);
-        if let Some(session) = session {
-            self.dealt_with(session, device);
+    /// App connection `client`, on `device` when it registered one, says where its user is. A session that comes on
+    /// screen is read, but what's held for it waits: a connection made again says so too, with nobody there.
+    pub fn present(self: &Arc<Self>, client: ClientId, device: Option<&str>, user: UserAt) {
+        let now = Instant::now();
+        let (session, input) = match user {
+            // Going to another session is input itself.
+            UserAt::Session(session) => (Some(session), Some(now)),
+            UserAt::Left { idle } => (None, now.checked_sub(idle)),
+        };
+        {
+            let mut notifier = lock(&self.notifier);
+            if let (Some(left), Some(input)) = (notifier.presence.shows(client, session), input) {
+                notifier.held.left(left, input);
+            }
         }
+        if let Some(session) = session {
+            self.read(session, device);
+        }
+    }
+
+    /// App connection `client` ended, which says nothing about its user.
+    pub fn app_gone(&self, client: ClientId) {
+        lock(&self.notifier).presence.shows(client, None);
     }
 
     /// Session `key`'s pi exited by itself. A logout or a restart of the Mac ends every pi a moment before the daemon,
@@ -97,21 +121,63 @@ impl Daemon {
         });
     }
 
+    /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
+    /// clear they weren't.
     fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
-        let Some(message) = event.message() else { return };
-        if lock(&self.notifier).presence.at(key, Instant::now()) {
-            crate::debug!("session {key}: no notification: the user is there");
+        if event.message().is_none() {
             return;
         }
+        let id = {
+            let mut notifier = lock(&self.notifier);
+            let now = Instant::now();
+            match notifier.presence.at(key, now) {
+                true => Some(notifier.held.hold(key, event.clone(), now)),
+                false => {
+                    notifier.held.forget(key);
+                    None
+                }
+            }
+        };
+        let Some(id) = id else { return self.tell(key, event) };
+        crate::debug!("session {key}: a notification is held: the user seems to be there");
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(daemon.config().notification_hold).await;
+            let due = {
+                let mut notifier = lock(&daemon.notifier);
+                let there = notifier.presence.at(key, Instant::now());
+                notifier.held.due(key, id, there)
+            };
+            if let Some(event) = due {
+                daemon.tell(key, &event);
+            }
+        });
+    }
+
+    /// Marks session `key` unread, and tells the user's devices when notifications are on.
+    fn tell(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
+        let Some(message) = event.message() else { return };
+        let at = match lock(&self.state).put_unread(key, session::now_ms()) {
+            Ok(at) => at,
+            Err(e) => {
+                crate::log!("session {key}: can't mark it unread: {e}");
+                return;
+            }
+        };
+        let _ = self.list_changed.send(());
         let devices = self.notified_devices();
         if devices.is_empty() {
             return;
         }
-        if self.config().relay.is_none() {
-            if !std::mem::replace(&mut lock(&self.notifier).said_no_relay, true) {
-                crate::log!("notifications: none are sent: no relay is set ([notifications] relay)");
+        match &self.config().notifications {
+            Delivery::Off => return,
+            Delivery::NoRelay => {
+                if !std::mem::replace(&mut lock(&self.notifier).said_no_relay, true) {
+                    crate::log!("notifications: none are sent: no relay is set ([notifications] relay)");
+                }
+                return;
             }
-            return;
+            Delivery::Relay(_) => {}
         }
         let Some(record) = self.records.get(key) else { return };
         let scope = match record.owner {
@@ -138,7 +204,6 @@ impl Daemon {
             .into_iter()
             .flatten()
             .collect();
-        let at = lock(&self.notifier).made(key, session::now_ms());
         let push = Push::Show(Box::new(Notification {
             host: self.host_id.clone(),
             session: key,
@@ -151,15 +216,21 @@ impl Daemon {
         self.push(devices, push);
     }
 
-    /// The user is at session `key`, or sent or answered it something, on `device` when that's known: its notification
-    /// goes from the other devices, when one was sent.
+    /// The user sent or answered session `key` something, on `device` when that's known: nothing held for it is told,
+    /// and it's read.
     pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
-        lock(&self.notifier).newest.remove(&key);
-        let open = lock(&self.state).take_open_notification(key).unwrap_or_else(|e| {
-            crate::log!("notifications: can't read session {key}'s: {e}");
+        lock(&self.notifier).held.forget(key);
+        self.read(key, device);
+    }
+
+    /// Session `key` isn't unread any more: its notification goes from every device but `device`.
+    fn read(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
+        let unread = lock(&self.state).take_unread(key).unwrap_or_else(|e| {
+            crate::log!("session {key}: can't mark it read: {e}");
             None
         });
-        let Some(at) = open else { return };
+        let Some(at) = unread else { return };
+        let _ = self.list_changed.send(());
         let mut devices = self.notified_devices();
         // Its app removes its own.
         devices.retain(|d| Some(d.id.as_str()) != device);
@@ -178,15 +249,20 @@ impl Daemon {
         }
     }
 
-    /// A device takes notifications at `address` from now on: the sessions whose notifications the user hasn't dealt
-    /// with, for the app to remove any other it still shows.
-    pub fn register_device(&self, id: String, address: Address) -> Result<Vec<SessionKey>, DeviceError> {
+    /// A device takes notifications at `address` from now on.
+    pub fn register_device(&self, id: String, address: Address) -> Result<Registered, DeviceError> {
         if !address.valid() || id.is_empty() || id.len() > 100 {
             return Err(DeviceError::Address);
         }
-        let state = lock(&self.state);
-        state.put_device(&NotifiedDevice { id, address }, session::now_ms())?;
-        Ok(state.open_notifications()?)
+        let open = {
+            let state = lock(&self.state);
+            state.put_device(&NotifiedDevice { id, address }, session::now_ms())?;
+            state.unread_sessions()?
+        };
+        Ok(Registered {
+            open,
+            badge: self.icon_badge(),
+        })
     }
 
     /// A device takes no more notifications.
@@ -212,22 +288,26 @@ impl Daemon {
         }
     }
 
-    /// Apple took `device`'s notification for `session` made at `at`. Dealt with while it was on its way: it's taken back.
+    /// A device was told what happened in `session` at `at`. Read while that was on its way: it's taken back.
     fn shown(&self, session: SessionKey, at: u64) -> Option<Push> {
-        // The notifier is held over the write, so dealing with the session comes before or after both.
-        let notifier = lock(&self.notifier);
-        if !notifier.newest.contains_key(&session) {
-            return Some(Push::Handled {
+        match self.unread_at(session) {
+            Some(_) => {
+                crate::log!("session {session}: a device was notified");
+                None
+            }
+            None => Some(Push::Handled {
                 host: self.host_id.clone(),
                 session,
                 at,
-            });
+            }),
         }
-        if let Err(e) = lock(&self.state).put_open_notification(session, at) {
-            crate::log!("notifications: can't keep session {session}'s: {e}");
-        }
-        crate::log!("session {session}: a device was notified");
-        None
+    }
+
+    fn unread_at(&self, session: SessionKey) -> Option<u64> {
+        lock(&self.state).unread_at(session).unwrap_or_else(|e| {
+            crate::log!("session {session}: can't tell whether it's unread: {e}");
+            None
+        })
     }
 
     async fn deliver(&self, device: &NotifiedDevice, push: &Push) {
@@ -243,16 +323,55 @@ impl Daemon {
         }
     }
 
+    /// The sessions where something happened the user hasn't seen: the session list marks them.
+    pub(super) fn unread_sessions(&self) -> BTreeSet<SessionKey> {
+        match lock(&self.state).unread_sessions() {
+            Ok(sessions) => sessions.into_iter().collect(),
+            Err(e) => {
+                crate::log!("can't read the unread sessions: {e}");
+                BTreeSet::new()
+            }
+        }
+    }
+
+    /// The number on the apps' icons, the unread sessions: none while notifications are off.
+    pub(super) fn icon_badge(&self) -> usize {
+        match &self.config().notifications {
+            Delivery::Off => 0,
+            Delivery::NoRelay | Delivery::Relay(_) => self.unread_sessions().len(),
+        }
+    }
+
+    /// Reads the sessions that are gone: deleted, or archived with their worker. The user can't open those any more, and
+    /// they'd count forever.
+    fn read_gone(self: &Arc<Self>) {
+        for key in self.unread_sessions() {
+            let gone = self.records.get(key).is_none_or(|record| match record.placement {
+                Placement::Worker {
+                    worker: WorkerPlacement::Archived { .. },
+                } => true,
+                Placement::Source { .. }
+                | Placement::Worker {
+                    worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Active { .. },
+                } => false,
+            });
+            if gone {
+                self.dealt_with(key, None);
+            }
+        }
+    }
+
     /// Sends `push`, trying again as its answers say. Whether Apple took it.
     async fn send(&self, device: &NotifiedDevice, push: &Push) -> bool {
         let mut busy = BUSY_PAUSES.into_iter();
         let mut down = Some(DOWN_PAUSE);
         loop {
             // Read each time: it may have changed since the last try.
-            let Some(url) = self.config().relay.clone() else {
-                return false;
+            let url = match &self.config().notifications {
+                Delivery::Off | Delivery::NoRelay => return false,
+                Delivery::Relay(url) => url.clone(),
             };
-            let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push).await {
+            let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push, self.icon_badge()).await {
                 Answer::Sent => return true,
                 Answer::Gone { reason } => {
                     crate::log!("notifications: forgetting a device: {reason}");
@@ -275,8 +394,8 @@ impl Daemon {
             crate::log!("notifications: trying again in {}s: {reason}", pause.as_secs());
             tokio::time::sleep(pause).await;
             let wanted = match push {
-                // Replaced by a newer one, or dealt with.
-                Push::Show(n) => lock(&self.notifier).newest.get(&n.session) == Some(&n.at),
+                // Replaced by a newer one, or read.
+                Push::Show(n) => self.unread_at(n.session) == Some(n.at),
                 Push::Handled { .. } => true,
             };
             if !wanted {
@@ -286,16 +405,14 @@ impl Daemon {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_notification_of_a_session_is_later_than_the_last() {
-        let mut notifier = Notifier::default();
-        assert_eq!(notifier.made(1, 100), 100);
-        assert_eq!(notifier.made(1, 100), 101, "in the same millisecond");
-        assert_eq!(notifier.made(1, 90), 102, "the clock went back");
-        assert_eq!(notifier.made(2, 90), 90);
+/// Follows the session list for as long as the daemon runs, so a session that goes isn't unread for good.
+pub(super) async fn gone_sessions_watch(daemon: Arc<Daemon>) {
+    let mut changed = daemon.list_changed.subscribe();
+    loop {
+        daemon.read_gone();
+        match changed.recv().await {
+            Ok(()) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return,
+        }
     }
 }

@@ -42,6 +42,7 @@ struct ChatRow: View {
         .padding(.leading, theme.space.m + 2)
         .padding(.trailing, theme.space.m)
         .pitonTile(selected ? .selected : .plain, clickable: true)
+        .unreadBell(chat.unread)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

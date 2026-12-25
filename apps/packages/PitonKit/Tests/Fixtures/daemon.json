@@ -4,6 +4,8 @@
     "version": "0.1.0 (abc1234)",
     "host_id": "0123456789abcdef0123456789abcdef",
     "keep_awake": true,
+    "notifications": true,
+    "badge": 3,
     "awake": true,
     "sessions": 2,
     "logging": {
@@ -1009,6 +1011,10 @@
           {
             "title": "Daemon",
             "caption": "config.host.toml › [daemon]"
+          },
+          {
+            "title": "Notifications",
+            "caption": "config.host.toml › [notifications]"
           }
         ]
       },
@@ -1220,10 +1226,6 @@
           {
             "title": "fnox",
             "caption": "config.host.toml › [integrations.fnox]"
-          },
-          {
-            "title": "Notifications",
-            "caption": "config.host.toml › [notifications]"
           },
           {
             "title": "MCP Server",
@@ -1458,7 +1460,9 @@
             "toggle.off.background": "#14171A2E",
             "toggle.on.background": "#006E86",
             "tooltip.background": "#FFFFFF",
-            "tooltip.shadow.color": "#0000000F"
+            "tooltip.shadow.color": "#0000000F",
+            "unread.background": "#FF3B30",
+            "unread.text.color": "#FFFFFF"
           }
         },
         "dark": {
@@ -1553,7 +1557,9 @@
             "toggle.off.background": "#FFFFFF2E",
             "toggle.on.background": "#7AE7FF",
             "tooltip.background": "#202428",
-            "tooltip.shadow.color": "#00000073"
+            "tooltip.shadow.color": "#00000073",
+            "unread.background": "#FF3B30",
+            "unread.text.color": "#FFFFFF"
           }
         }
       },
@@ -3669,6 +3675,30 @@
           "group_title": "Component Colors",
           "group_colors": true,
           "summary": "The queue's divider after an abort, while what waits is kept.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "unread.background",
+          "title": "Unread Badge",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The bell on an unread session's card, and a project's unread count.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "unread.text.color",
+          "title": "Unread Badge Symbol",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol and number on it.",
           "advanced": true,
           "token_type": {
             "kind": "color"

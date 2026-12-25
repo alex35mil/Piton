@@ -279,6 +279,9 @@ public struct RootView: View {
             if let new { store.watch(new) }
         }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
+        // A closed window, or a tab in front of this one, shows none.
+        .onAppear { store.presence.shows = onScreen }
+        .onDisappear { store.presence.shows = nil }
         .onChange(of: store.requested, initial: true) { _, requested in
             guard let requested else { return }
             store.requested = nil

@@ -582,8 +582,8 @@ public final class ActionHandler {
         let app = store.appChat.map { [SessionListRow.chat($0.chat)] } ?? []
         return app
             + store.projects.flatMap { project in
-                // The project's chat, then its threads the list shows (a stopped one is in History).
-                let chat = project.chatLines { !$0.isStopped }.compactMap(\.listRow)
+                // The project's chat, then its threads the list shows (a stopped one is in History once it's read).
+                let chat = project.chatLines(\.showsUnderChat).compactMap(\.listRow)
                 let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionListRow.draft) }
                 let rows = shownRows(in: project).flatMap(\.listRows)
                 return chat + drafts + rows

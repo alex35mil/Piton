@@ -30,8 +30,8 @@ pub use self::settings::{
 };
 pub use self::{
     protocol::{
-        DaemonState, ModelsFor, ModelsSettings, ResumeTarget, SendModeWire, TrustDecisionWire, ViewEnvelope,
-        ViewRequest,
+        DaemonState, ModelsFor, ModelsSettings, ResumeTarget, SendModeWire, TrustDecisionWire, UserAtWire,
+        ViewEnvelope, ViewRequest,
     },
     settings::{
         Change as SettingChange, Destination as SettingDestination, EntryEdit as SettingEntryEdit,
@@ -116,7 +116,7 @@ pub async fn serve(
             }
         }
     }
-    daemon.present(watcher, notified.as_deref(), None);
+    daemon.app_gone(watcher);
     for handle in watching.values() {
         let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
     }
@@ -922,15 +922,22 @@ fn handle(
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
         ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),
-        ViewRequest::Presence { session } => {
-            daemon.present(watcher, notified.as_deref(), session);
+        ViewRequest::Presence { user } => {
+            use crate::daemon::UserAt;
+            let user = match user {
+                UserAtWire::At(session) => UserAt::Session(session),
+                UserAtWire::Left { idle_ms } => UserAt::Left {
+                    idle: std::time::Duration::from_millis(idle_ms),
+                },
+            };
+            daemon.present(watcher, notified.as_deref(), user);
             Ok(json!({})).into()
         }
         ViewRequest::DevicesRegister { device, address } => daemon
             .register_device(device.clone(), address)
-            .map(|open| {
+            .map(|registered| {
                 *notified = Some(device);
-                json!({"open": open})
+                json!(registered)
             })
             .map_err(|e| e.to_string())
             .into(),

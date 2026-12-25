@@ -620,18 +620,18 @@ public final class Store {
 
     // MARK: Notifications
 
-    /// A device's registration, and what hears which sessions' notifications are still open.
+    /// A device's registration, and what hears the host's answer to it.
     public struct PushRegistration {
         public let device: String
         public let address: PushAddress
-        public let open: @MainActor (_ sessions: Set<SessionKey>) -> Void
+        public let registered: @MainActor (_ answer: Registered) -> Void
 
         public init(
-            device: String, address: PushAddress, open: @escaping @MainActor (_ sessions: Set<SessionKey>) -> Void
+            device: String, address: PushAddress, registered: @escaping @MainActor (_ answer: Registered) -> Void
         ) {
             self.device = device
             self.address = address
-            self.open = open
+            self.registered = registered
         }
     }
 
@@ -652,7 +652,8 @@ public final class Store {
         guard let registration else { return }
         Task { [diagnostics] in
             do {
-                registration.open(try await connection.register(device: registration.device, registration.address))
+                registration.registered(
+                    try await connection.register(device: registration.device, registration.address))
             } catch {
                 diagnostics.record("notifications.register_failed error=\(Diagnostics.failure(error))", detail: .info)
             }
@@ -663,11 +664,11 @@ public final class Store {
     /// on the host too, and the next one is told again.
     private func tellPresence() {
         guard link.isConnected, let connection else { return }
-        let session = presence.session
+        let user = presence.user
         let previous = tellingPresence
         tellingPresence = Task {
             await previous?.value
-            try? await connection.present(session)
+            try? await connection.present(user)
         }
     }
 
@@ -677,6 +678,26 @@ public final class Store {
     /// leaves the screen.
     public func flushPresence() async {
         await tellingPresence?.value
+    }
+
+    /// As `flushPresence()`, for at most `limit`: a dead connection doesn't hold up a quit.
+    public func flushPresence(within limit: Duration) async {
+        let telling = tellingPresence
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var waiting: CheckedContinuation<Void, Never>? = done
+            let finish: @MainActor () -> Void = {
+                waiting?.resume()
+                waiting = nil
+            }
+            Task {
+                await telling?.value
+                finish()
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                finish()
+            }
+        }
     }
 
     /// What a message came to.
@@ -1880,7 +1901,9 @@ public final class Store {
         }
         let chatsByID = Dictionary(uniqueKeysWithValues: chats.map { ($0.chat, $0) })
         let favorites = projectChats.filter { $0.value.favorite }.keys
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites)
+        // An unread chat shows its project, so what the app's icon counts can be found.
+        let unread = chats.filter(\.unread).compactMap(\.scope.project)
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
@@ -2016,6 +2039,17 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
             lines.append(GroupLine(item: .session(thread), rails: [rail], opensGroup: false))
         }
         return lines
+    }
+
+    /// How many of its sessions and chats are unread: its header's bell.
+    public var unread: Int {
+        let heads = rows.reduce(into: chat?.unread == true ? 1 : 0) { count, row in
+            switch row {
+            case .session: break
+            case .group(let group): count += group.unreadChats
+            }
+        }
+        return heads + (threads + sessions).count(where: \.unread)
     }
 
     /// Its sessions waiting on the user, by why: its header's badges, since the order doesn't show them.
@@ -2180,6 +2214,16 @@ public struct GroupedSessions: Sendable, Hashable {
         let chat = group.chat.flatMap { chats[$0] }
         guard chat != nil || !children.isEmpty else { return nil }
         self.init(parent: group.parent, chat: chat, children: children)
+    }
+
+    /// How many of its chats are unread: its own, and its nested groups'.
+    var unreadChats: Int {
+        children.reduce(chat?.unread == true ? 1 : 0) { count, child in
+            switch child {
+            case .session: count
+            case .group(let group): count + group.unreadChats
+            }
+        }
     }
 
     /// Every session, top to bottom.

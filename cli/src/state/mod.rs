@@ -10,6 +10,7 @@
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
 //! - [`devices`]: the user's devices that take notifications.
+//! - [`unread`]: the sessions where something happened the user hasn't seen.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
@@ -17,7 +18,7 @@
 //! each repository's grants, `crate::trust`), `sessions`, `drafts`, and `projects` (`crate::session`), and the
 //! relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
 //! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
-//! (`crate::messages`), and `devices` (`crate::notifications`).
+//! (`crate::messages`), `devices`, and `unread_sessions` (`crate::notifications`).
 
 mod chats;
 mod db;
@@ -26,6 +27,7 @@ mod messages;
 mod relations;
 mod sessions;
 mod transfer;
+mod unread;
 mod workers;
 
 use std::path::PathBuf;

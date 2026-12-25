@@ -178,7 +178,7 @@ impl Instance {
             "development": { "socket": text(&self.socket()) },
             "pi": { "package": text(package), "args": ["-e", text(model)] },
             "integrations": { "tailscale": tailscale },
-            "notifications": { "relay": RELAY },
+            "notifications": { "enabled": true, "relay": RELAY },
         });
         // pi writes its session files outside its agent directory here. Permissions are Piton's defaults, but for the
         // scripted model's own tools and `sleep`, so a seed's live session reaches the state it was written for.

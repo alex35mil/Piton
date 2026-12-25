@@ -33,7 +33,7 @@ pub struct HostFile {
     /// The external programs piton runs, each used only when enabled and available.
     #[serde(default, skip_serializing_if = "IntegrationsTable::is_empty")]
     pub integrations: IntegrationsTable,
-    /// How Piton tells your iPhone and iPad that a session needs you.
+    /// How Piton tells your devices, Macs included, that a session needs you.
     #[serde(default, skip_serializing_if = "NotificationsTable::is_empty")]
     pub notifications: NotificationsTable,
     /// What Piton's MCP server (`piton mcp`) may do outside a Piton session.
@@ -195,6 +195,9 @@ pub struct DevelopmentTable {
     /// The daemon's socket: a test override, read by debug builds only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket: Option<String>,
+    /// How long a notification is held while you seem to be at its session: a test override, read by debug builds only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_hold: Option<ConfigDuration>,
     /// In a development install (the pi package running from a git checkout of piton), a shipped Deliverable ends with an
     /// analysis of the session for workflow problems. Default: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,6 +439,7 @@ impl HostFile {
             n.mcp_server.allow_configuration_changes,
         );
         nearer(&mut self.development.socket, n.development.socket);
+        nearer(&mut self.development.notification_hold, n.development.notification_hold);
         nearer(&mut self.development.session_analysis, n.development.session_analysis);
         self.notifications.merge(n.notifications);
     }

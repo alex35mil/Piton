@@ -9,6 +9,10 @@
         {
           "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
+        },
+        {
+          "title": "Notifications",
+          "caption": "config.host.toml › [notifications]"
         }
       ]
     },
@@ -220,10 +224,6 @@
         {
           "title": "fnox",
           "caption": "config.host.toml › [integrations.fnox]"
-        },
-        {
-          "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
         },
         {
           "title": "MCP Server",
@@ -254,6 +254,10 @@
         {
           "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
+        },
+        {
+          "title": "Notifications",
+          "caption": "config.host.toml › [notifications]"
         }
       ]
     },
@@ -460,10 +464,6 @@
           "caption": "config.host.toml › [integrations.fnox]"
         },
         {
-          "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
-        },
-        {
           "title": "MCP Server",
           "caption": "config.host.toml › [mcp_server]"
         }
@@ -492,6 +492,10 @@
         {
           "title": "Daemon",
           "caption": "config.host.toml › [daemon]"
+        },
+        {
+          "title": "Notifications",
+          "caption": "config.host.toml › [notifications]"
         }
       ]
     },
@@ -703,10 +707,6 @@
         {
           "title": "fnox",
           "caption": "config.host.toml › [integrations.fnox]"
-        },
-        {
-          "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
         },
         {
           "title": "MCP Server",

@@ -3835,6 +3835,7 @@ mod tests {
             // Other agents' messages its pi doesn't have yet (the daemon counts them).
             if let Some(live) = live.as_mut() {
                 live.messages_waiting = 2;
+                live.unread = true;
             }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
             drafted.title = None;
@@ -4506,6 +4507,8 @@ mod tests {
                     version: "0.1.0 (abc1234)".into(),
                     host_id: "0123456789abcdef0123456789abcdef".into(),
                     keep_awake: true,
+                    notifications: true,
+                    badge: 3,
                     awake: true,
                     sessions: 2,
                     logging: crate::logging::State {

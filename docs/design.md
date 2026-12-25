@@ -1000,7 +1000,7 @@ chat extension registers there:
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
   creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
-  (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
+  unless it's unread (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
   title, the draft and host marks, its status dot, and when it last moved (`SessionCard`). ⌘T tags it `Thread`.
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
@@ -1525,12 +1525,13 @@ apps list projects by name. Each project shows its chat and threads, then its dr
 then its other sessions, with its parents' groups among them. Threads appear newest first by creation, and so do the
 other sessions and the groups, in one order (a session's `created_at`, and a group's own: "Nesting" below). Neither
 state nor checkout affects that order, so creating a worker moves neither the session nor its parent group. Stopped sessions fold under one row. Since the order doesn't show what needs the
-user, each project's header has one pill per reason, each in its status dot's color and shown only above zero: the
+user, each project's header has a red bell with how many of its sessions and chats are unread, then one pill per reason, each in its status dot's color and shown only above zero: the
 sessions needing input (warning) and the failed ones (danger); then its session count and its menu (New Session,
 History) under a `…`. An icon-only control (`PitonButton`'s `.glyph`) has the same hit room on all four sides of its
 symbol; at a row's trailing end (`glyphEdge()`) that room reaches past the row's edge, so the symbol lines up with the
 cards under it. Cards are tiles (`PitonTile`): solid fills without an outline; nothing lightens under the pointer, the
-Mac's pointer becomes a hand over what's clickable (`pointingCursor`), a card or a panel link; selection
+Mac's pointer becomes a hand over what's clickable (`pointingCursor`), a card or a panel link; an unread session's card or chat's row has a red bell on its top trailing corner
+(`unreadBell`, tokens `unread.background` and `unread.text.color`; "Notifications"), and the stopped fold their count; selection
 is the selected fill, square leading corners in every corner style (`PitonShape.squaredLeading`), and a straight
 accent bar the card's full height at its leading edge, without the native Mac row highlight; the bar is as wide as the
 project header's marker (`tile.selected.indicator.width` defaults to `{marker.width}`), so a top-level card's bar
@@ -2166,7 +2167,7 @@ Every connection starts with a hello declaring its protocol:
   - `session.send {id, message_id, text, images?, mode: prompt|steer|follow_up}`, `session.abort {id}`,
     `session.answer {id, requestId, value|confirmed|cancelled}`, `session.decide {id, question, answer}` (a Piton
     question's typed answer);
-  - `workspaces.tree`; `presence {session?}`, `devices.register {device, address}`, `devices.unregister {device}`
+  - `workspaces.tree`; `presence {user}` (`{at: session}` or `{left: {idle_ms}}`), `devices.register {device, address}`, `devices.unregister {device}`
     ("Notifications").
 
   Commands map to pi RPC commands, so pi sees the same thing whichever client sent it.
@@ -2177,7 +2178,7 @@ tests (see `docs/development.md`).
 
 ### Notifications
 
-The daemon tells the user's iPhone and iPad what happens in a session while they're elsewhere (`cli/src/notifications/`,
+The daemon tells the user's devices what happens in a session they aren't looking at (`cli/src/notifications/`,
 `daemon/notifications.rs`). It decides what's sent and its text; the devices only show it.
 
 | Trigger | Text | Sent |
@@ -2203,17 +2204,36 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
 - **Never sent:** a run the user aborted, a session they stopped, a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
-- **The user is there:** nothing is sent for a session an app shows (`presence`, until the app says otherwise or its
-  connection ends), or that a `piton attach` client sent something in the last 2 minutes. Being in another session
-  doesn't count.
+- **Every device is told the same way,** by push: a Mac too, whether it runs the daemon or is a client of another host.
+- **The user seems to be there** while an app shows the session in use (`presence`, until the app says otherwise or its
+  connection ends), or a `piton attach` client sent it something in the last 2 minutes. Being in another session doesn't
+  count. What happens then is held (`notifications/held.rs`), in memory, the session's newest. What decides is whether
+  they used the device after it happened, not why the session left the screen, since another app can take the front with
+  nobody there:
+  - They answer it or send the session something: dropped.
+  - An app stops showing the session: dropped when its last input came after it happened (`idle_ms`), else still held.
+  - After 2 minutes (and 5 s for a Mac to notice it's idle): dropped when an app still shows the session in use, since
+    that Mac had input meanwhile. Else every device is told.
 - **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
-  silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
-  a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
+  silent push that takes the notification back. What's unread is kept in the state database, so a restart neither forgets
+  it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
+- **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
+  device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not notifications are on or a device was told, so the
+  session list always marks it. A notification is held first when the user seems to be there, and marks nothing until
+  it's told.
+- **The app's icon** counts the unread sessions, so each session once, while notifications are on. A
+  connected app takes the number from the daemon's state (`DaemonState.badge`) and from each registration's answer, since
+  a push may have changed the icon while it was away; otherwise each push carries it, a silent
+  one in Piton's own data, since Apple allows no badge there. A session that's deleted, or archived with its worker, has
+  its notification taken back, so it doesn't count forever.
+- **Opt-in:** off until the user turns it on (`[notifications] enabled`, Settings › General › Notifications), which also
+  takes a relay's address (`relay`). The config gives one `Delivery`: off, on with no relay yet, or a relay. Off keeps the
+  address. The apps read it as `DaemonState.notifications`.
 - **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
   relay`), with where the device's app said it's reached. The relay signs it, hands it to Apple, and says what came of it;
-  no daemon or app has a key, since a published Piton's can't. Each relay serves one app, has that app's key alone, and
-  refuses the others: Piton Dev's and an installed Piton's run on a Mac (`mise run relay:dev`, `relay:local`),
+  no daemon or app has a key, since a published Piton's can't. Each relay serves one Piton's iPhone and Mac apps, has one key
+  for both, and refuses any other: Piton Dev's and an installed Piton's run on a Mac (`mise run relay:dev`, `relay:local`),
   production's is a Cloudflare Worker. All have one interface.
 - **Apple's side,** in the relay: HTTP/2, with a token signed with the app's key and renewed every 50
   minutes. A session's newest notification replaces its last.
@@ -2223,14 +2243,18 @@ The daemon tells the user's iPhone and iPad what happens in a session while they
   (#882). No log has a notification's text, a device's token, or a key.
 - **Piton Dev's** daemon sends to the dev relay on this Mac.
 
-**The apps' side** (PitonKit's `Notifications/`, `apps/ios/Sources/Notifications.swift`):
+**The apps' side** (PitonKit's `Notifications/`, the same on every platform; each app target's `Notifications.swift` has
+what only its delegate hears):
 
 - **Presence:** the session on screen while the app is in use. A phone or an iPad is in use while its scene is active; a
   Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
-  when its user walks away. Told on every change and on every connection.
-- **Permission** is asked once the app first reaches its host. The device registers on every connection, and
+  when its user walks away. Told on every change and on every connection, with the time since the last input once they
+  left; quitting the Mac app tells it too.
+- **Permission** is asked once the app reaches a host with notifications turned on, or they're turned on while it's open. The device registers on every connection, and
   unregisters when permission is gone or the Mac's address changes (best effort: Apple tells the host once the app is
   gone).
+- **On a Mac,** a notification shows while Piton is closed too, and a click opens it, with a window when none is open. A
+  silent push reaches only a running app; the rest go at its next connection.
 - **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens
   the app. All need the device unlocked: a reply such as "ship it" approves a merge.
 - **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
@@ -2965,8 +2989,8 @@ entity's pull requests, a part's order and title, last-known state and checks), 
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
-the user's devices that take notifications, each by its app's own id, with its push address) with `open_notifications` (the
-sessions whose notification the user hasn't dealt with). Rows
+the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
+where something happened the user hasn't seen, with when). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a

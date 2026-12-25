@@ -123,6 +123,13 @@ pub const PAIRS: &[Pair] = &[
         TEXT,
         "text on a danger fill",
     ),
+    pair("unread.text.color", "unread.background", NON_TEXT, "the unread bell"),
+    pair(
+        "unread.background",
+        "tile.background",
+        NON_TEXT,
+        "the unread badge on a card",
+    ),
     pair("color.text.primary", "markdown.code.background", TEXT, "inline code"),
     pair(
         "row.selected.text.color",

@@ -50,7 +50,7 @@ pub use self::{
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     messages::Sent as MessageSent,
-    notifications::Attention,
+    notifications::{Attention, UserAt},
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -282,6 +282,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));
+    tokio::spawn(notifications::gone_sessions_watch(daemon.clone()));
     crate::daemon::watch::spawn(daemon.clone());
     tokio::spawn(crate::agent::serve(daemon.clone(), agent_listener));
     tokio::spawn(refusals::watch(daemon.clone()));
@@ -413,11 +414,14 @@ impl Daemon {
     pub fn state(&self, device: crate::config::Device) -> crate::apps::DaemonState {
         let sessions = self.session_count();
         let keep_awake = self.keep_awake();
+        let badge = self.icon_badge();
         let app_settings = lock(&self.app_settings);
         crate::apps::DaemonState {
             version: crate::VERSION.to_string(),
             host_id: self.host_id.clone(),
             keep_awake,
+            notifications: self.config().notifications.turned_on(),
+            badge,
             awake: keep_awake && sessions > 0,
             sessions,
             logging: crate::logging::current_policy(),

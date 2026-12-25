@@ -38,7 +38,8 @@
       "created_at": 1,
       "updated_at": 2,
       "message_at": 1700000000500,
-      "messages_waiting": 2
+      "messages_waiting": 2,
+      "unread": true
     },
     {
       "key": 8,

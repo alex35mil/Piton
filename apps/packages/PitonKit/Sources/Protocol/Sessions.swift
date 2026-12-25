@@ -100,6 +100,9 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Messages from other agents (and Piton's notices) its pi doesn't have yet. The daemon shows a live session with
     /// some as working, not idle, until they're delivered.
     public let messagesWaiting: Int
+    /// Something happened here the user hasn't seen: it finished, asks something, or failed. Opening it on any device, or
+    /// answering it, reads it.
+    public let unread: Bool
 
     public var id: SessionKey { key }
 
@@ -112,7 +115,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates
+        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
@@ -138,6 +141,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
         messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0
+        unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
         state = try SessionState(from: decoder)
     }
 }

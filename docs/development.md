@@ -33,7 +33,7 @@ apps/              Swift side
                    style: format and lint skip them. Each ships its LICENSE and NOTICES.md
   ios/             iOS/iPadOS app target (thin)
   macos/           macOS menu bar app target (thin)
-relay/             hands notifications to Apple, each relay with one app's key: a Cloudflare Worker, or on a Mac
+relay/             hands notifications to Apple, each relay with one Piton's key: a Cloudflare Worker, or on a Mac
 nvim/              Neovim plugin (Lua): lua/piton/; public API and hooks in nvim/README.md, headless tests in tests/
 docs/              confirmed documentation
 ```
