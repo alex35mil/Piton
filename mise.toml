@@ -215,8 +215,10 @@ fi
 log=apps/.build/dev-app.log
 mkdir -p apps/.build
 echo "building Piton Dev (log: $log)"
+# This Mac as the destination, registered with the team: its push entitlement needs a profile that names the Mac.
 xcodebuild -project apps/Piton.xcodeproj -scheme 'Piton Dev macOS' -configuration Debug \
-  -derivedDataPath apps/.build/xcode -allowProvisioningUpdates -quiet build >"$log" 2>&1 || {
+  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath apps/.build/xcode \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet build >"$log" 2>&1 || {
   grep -v 'Stale file' "$log" | tail -60 >&2
   echo "error: Piton Dev didn't build; the whole log is $log" >&2
   exit 1
@@ -400,8 +402,10 @@ depends = ["apps:generate", "cli:build"]
 run = '''
 set -euo pipefail
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || { echo "error: installing the app is host-only" >&2; exit 1; }
-xcodebuild -project Piton.xcodeproj -scheme 'Piton macOS' -configuration Release -derivedDataPath .build/xcode \
-  -allowProvisioningUpdates -quiet build
+# This Mac as the destination, registered with the team: its push entitlement needs a profile that names the Mac.
+xcodebuild -project Piton.xcodeproj -scheme 'Piton macOS' -configuration Release \
+  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath .build/xcode \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet build
 # Quit the running app first, so the new one starts from the new files.
 osascript -e 'tell application id "com.alex35mil.piton.macos" to quit' 2>/dev/null || true
 for _ in $(seq 50); do pgrep -qx Piton || break; sleep 0.1; done
