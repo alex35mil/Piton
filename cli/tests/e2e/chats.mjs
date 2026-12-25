@@ -970,9 +970,9 @@ const tests = {
             const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && shown(m.change.state.question), 30000);
             return st.change.state.question;
         };
-        const answer = async (shown, kind) => {
+        const answer = async (shown, kind, more) => {
             answered.add(shown.id);
-            await c.req("session.answer", { session: chatSession.key, question: shown.id, answer: answering(shown, kind) });
+            await c.req("session.answer", { session: chatSession.key, question: shown.id, answer: answering(shown, kind, more) });
         };
         const start = (request) => agentRequest(pi.relay, pi.token, { type: "session_start", ...request });
         const itemStart = (n, settings) => start({ work: { kind: "item", item: `#${n}` }, ...(settings ? { settings } : {}) });
@@ -982,8 +982,8 @@ const tests = {
         const asked = await question();
         assert.match(said(asked), /Task: #61 Task 61/);
         assert.match(said(asked), /In a new worker/);
-        await answer(asked, "deny");
-        assert.equal((await denied).type, "not_done");
+        await answer(asked, "deny", { reason: "after #60" });
+        assert.match((await denied).reason, /denied it.*after #60/);
         // #65 is split into subtasks while its question is open: it starts its chat, with the gates the user chose.
         const recordFromChat = (request, shape) =>
             agentRequest(pi.relay, pi.token, {

@@ -64,10 +64,17 @@ const tests = {
         // `curl -f` fails on the gate's 403, so the call fails and its result lists the refusal.
         let done = a.bash("bash curl -sf -o /dev/null --max-time 20 http://www.iana.org/");
         let q = await dialog;
-        a.send({ type: "extension_ui_response", id: q.id, value: "Deny" });
+        await a.deny(q, "use the mirror");
         const refused = await done;
         assert.match(refused, /exit code 22|code 22/, refused);
         assert.match(refused, /refused by the network gate/, "the agent sees why");
+        assert.match(refused, /use the mirror/, "with the user's reason, though the program prints nothing");
+
+        // A command that goes on after the refusal says so too.
+        dialog = a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
+        done = a.bash("bash curl -s -o /dev/null --max-time 20 http://www.iana.org/; echo went on");
+        await a.deny(await dialog, "still the mirror");
+        assert.match(await done, /went on.*still the mirror/);
 
         dialog = a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
         done = a.bash(curl("www.iana.org"));

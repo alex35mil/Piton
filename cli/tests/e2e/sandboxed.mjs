@@ -91,6 +91,20 @@ export function trust(ctx, decision = "allow") {
     });
 }
 
+/// Declines a question as it comes, for a test that asks nothing of it: "Deny", with a reason in its next dialog so the run
+/// goes on, or "Not now". Whether `rec` was a new question.
+export function decline(rec, c) {
+    if (rec.type !== "extension_ui_request") return false;
+    if (rec.method === "input" && /Why not\?/.test(rec.title ?? "")) {
+        c.send({ type: "extension_ui_response", id: rec.id, value: "not in this test" });
+        return false;
+    }
+    const no = rec.method === "select" && rec.options?.find((o) => o === "Deny" || o === "Not now");
+    if (!no) return false;
+    c.send({ type: "extension_ui_response", id: rec.id, value: no });
+    return true;
+}
+
 /// A new sandboxed session in the workspace (`piton start`), joined with `piton attach`. `onRecord` sees every record as
 /// it arrives (to answer questions as they come).
 export async function attach(ctx, { onRecord } = {}) {
@@ -121,6 +135,12 @@ export async function attach(ctx, { onRecord } = {}) {
             c.waiters.push(w);
             setTimeout(() => rej(new Error(`timeout; last ${JSON.stringify(c.records.slice(-4).map((r) => r.type))}; ${c.stderr}`)), ms);
         });
+    };
+    /** Denies the question of dialog `req`, with the reason its next dialog asks for; an empty one stops the run. */
+    c.deny = async (req, reason) => {
+        const why = c.waitNew((r) => r.type === "extension_ui_request" && r.method === "input");
+        c.send({ type: "extension_ui_response", id: req.id, value: "Deny" });
+        c.send({ type: "extension_ui_response", id: (await why).id, value: reason });
     };
     /** Sends an RPC command and returns its response. */
     c.call = async (cmd, ms = 20000) => {

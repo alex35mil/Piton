@@ -43,11 +43,11 @@ const tests = {
         const done = a.bash(`bash touch ${ctx.outside}-plain`);
         const req = await dialog;
         assert.match(req.title, /What the sandbox blocked:\n- file-write-create/);
-        a.send({ type: "extension_ui_response", id: req.id, value: "Deny" });
+        await a.deny(req, "use the workspace");
         const blocked = await done;
         assert.match(blocked, /Operation not permitted/);
         assert.match(blocked, /The sandbox blocked: file-write-create/);
-        assert.match(blocked, /declined/);
+        assert.match(blocked, /declined.*use the workspace/);
         assert.ok(!existsSync(`${ctx.outside}-plain`), "outside the grants it's refused");
         await a.close();
     },
@@ -129,8 +129,16 @@ const tests = {
         let dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
         let done = a.bash(`rerun x|touch ${target}`);
         let req = await dialog;
-        a.send({ type: "extension_ui_response", id: req.id, value: "Deny" });
-        assert.match(await done, /declined/);
+        await a.deny(req, "not there");
+        assert.match(await done, /declined.*not there/);
+        assert.ok(!existsSync(target));
+
+        // Without a reason the run stops.
+        dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
+        const settled = a.waitNew((r) => r.type === "agent_settled");
+        a.send({ type: "prompt", message: `rerun x|touch ${target}` });
+        await a.deny(await dialog, "");
+        assert.equal((await settled).aborted, true, "the run stopped");
         assert.ok(!existsSync(target));
 
         dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
@@ -217,7 +225,7 @@ const tests = {
             "one question at a time",
         );
         const next = a.waitNew((r) => r.type === "extension_ui_request" && (r.title ?? "").includes(second), 30000);
-        a.send({ type: "extension_ui_response", id: command.id, value: "Deny" });
+        await a.deny(command, "not now");
         const shown = await next;
         a.send({ type: "extension_ui_response", id: shown.id, value: "Not now" });
         await a.close();

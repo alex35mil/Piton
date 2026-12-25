@@ -17,7 +17,7 @@ safety net. Starting sessions is the [starts](../starts/) extension's. Its setti
   own entries, so pi's double `session_start` and a daemon restart never add it twice.
 - **Essential memory** (`memory.ts`, every chat): read at each prompt and shown in Piton's `<piton>` section, each entry
   with its id and source. `remember` adds an entry and `forget` removes one, as the write mode says: `autonomous` and
-  `save-explicit` write (the section says when to), `always-ask` asks the user in a dialog first, `manual` has neither
+  `save-explicit` write (the section says when to), `always-ask` asks the user to approve each change first, `manual` has neither
   tool. The daemon cites the session's turn and refuses growth past the budget.
 - **History** (`history.ts`, rotating chats with search on): `history_search` finds earlier exchanges (ranked, capped,
   dated; exact words, so it says to retry with other words); `history_read` returns the turns around a hit word for
