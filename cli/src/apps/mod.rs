@@ -46,8 +46,8 @@ pub use self::{
 use crate::{
     daemon::Daemon,
     session::{
-        ClientId, DEFAULT_VIEW_WINDOW, QueueCommand, QueueOutcome, SendMode, SessionCmd, SessionHandle, StopReason,
-        ViewCommand, ViewId, WatchFrom,
+        ClientId, DEFAULT_VIEW_WINDOW, GivenAnswer, QueueCommand, QueueOutcome, SendMode, SessionCmd, SessionHandle,
+        StopReason, ViewCommand, ViewId, WatchFrom,
     },
 };
 
@@ -134,11 +134,18 @@ impl From<Result<Value, String>> for Handled {
     }
 }
 
-/// The user acts on a session here, so its notification goes from their other devices.
+/// The user acts on a session here, so its notification goes from their other devices. Before the session gets it: an
+/// answer shows the next question, whose own notification stays.
 fn dealt_with(daemon: &Arc<Daemon>, notified: Option<&str>, request: &ViewRequest) {
-    if let ViewRequest::SessionSend { session, .. }
-    | ViewRequest::SessionAnswer { session, .. }
-    | ViewRequest::SessionAbort { session } = request
+    if let ViewRequest::SessionSend { session, .. } | ViewRequest::SessionAbort { session } = request {
+        daemon.dealt_with(*session, notified);
+    }
+    // One that comes too late does nothing: the session may have asked something else since.
+    if let ViewRequest::SessionAnswer { session, question, .. } | ViewRequest::SessionApprove { session, question } =
+        request
+        && daemon
+            .session(*session)
+            .is_some_and(|session| session.snapshot().questions.contains(question))
     {
         daemon.dealt_with(*session, notified);
     }
@@ -886,7 +893,14 @@ fn handle(
             session,
             question,
             answer,
-        } => view_command(find(session), watcher, ViewCommand::Answer { question, answer }),
+        } => {
+            let answer = GivenAnswer::Filled(answer);
+            view_command(find(session), watcher, ViewCommand::Answer { question, answer })
+        }
+        ViewRequest::SessionApprove { session, question } => {
+            let answer = GivenAnswer::PlainYes;
+            view_command(find(session), watcher, ViewCommand::Answer { question, answer })
+        }
         ViewRequest::CredentialsList => Ok(json!(daemon.credentials())).into(),
         ViewRequest::CredentialsRefresh { secrets, wait } => {
             crate::log!("view client {watcher}: refresh credentials {secrets:?} (wait: {wait})");

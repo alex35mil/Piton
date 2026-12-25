@@ -15,13 +15,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::{
     SessionKey,
-    question::{Input, LONE_TEXT, Shown, Subject, answer::Kind},
+    question::{Detail, DetailRole, Note, Offer, Question, Shown, Subject, Tone},
     runs::Outcome,
     user_request::UserRequest,
 };
 
 /// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
 const BODY_MAX: usize = 1_000;
+/// The longest list of what an answer loses, and the longest reason of whoever asks, in characters: what the question is
+/// about comes after them, and a yes from the notification approves it.
+const LOST_MAX: usize = 500;
+const REASON_MAX: usize = 300;
 
 /// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,48 +65,89 @@ pub enum Trigger {
 pub struct Asked {
     pub id: String,
     pub answered: Answered,
-    /// What it asks, in a line or a few.
+    /// What it asks, whole: its title and what would be lost first, so cutting its end keeps them.
     pub text: String,
 }
 
 /// How a question can be answered from its notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
-    /// Yes or no.
-    YesOrNo,
-    /// A line of text.
-    Text,
-    /// Only in the app: a choice, a change to look at, a longer text.
+    /// With a plain yes ([`Question::plain_yes`]). A no is given in the app, where it can say why.
+    Yes,
+    /// Only in the app: a choice, a form, a page to open.
     InApp,
 }
 
 impl Asked {
     pub fn of(shown: &Shown) -> Self {
-        let question = &shown.question;
-        let text = [Some(question.title.as_str()), question.asker.reason()]
-            .into_iter()
-            .flatten()
-            .map(str::to_string)
-            .chain(question.subject.as_ref().map(Subject::text))
-            .chain(question.notes.iter().map(|note| note.text.clone()))
-            .chain(question.link.clone())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let answered = match (&question.fields[..], &question.subject) {
-            // A change has to be seen first.
-            (_, Some(Subject::Change { .. })) => Answered::InApp,
-            ([], _) if question.offers(Kind::Yes).is_some() => Answered::YesOrNo,
-            ([field], _) => match &field.input {
-                Input::Text(text) if !text.multiline && field.id == LONE_TEXT => Answered::Text,
-                Input::Text(_) | Input::Choice(_) | Input::Choices { .. } | Input::Settings { .. } => Answered::InApp,
-            },
-            _ => Answered::InApp,
-        };
         Self {
             id: shown.id.clone(),
-            answered,
-            text,
+            answered: match shown.question.plain_yes() {
+                Some(_) => Answered::Yes,
+                None => Answered::InApp,
+            },
+            text: text_of(&shown.question),
         }
+    }
+}
+
+/// What `question` asks: its title, what an answer would lose, why it's asked, what it's about, and the rest that helps
+/// to answer.
+fn text_of(question: &Question) -> String {
+    let (lost, notes): (Vec<&Note>, Vec<&Note>) = question.notes.iter().partition(|note| match note.tone {
+        Tone::Loss => true,
+        Tone::Plain | Tone::Warning => false,
+    });
+    let loses_work = question.answers.iter().any(|offered| match offered.answer {
+        Offer::Once { loses_work } => loses_work,
+        Offer::UntilSettled
+        | Offer::Session
+        | Offer::Always { .. }
+        | Offer::Deny { .. }
+        | Offer::Yes
+        | Offer::No
+        | Offer::Send
+        | Offer::Dismiss => false,
+    });
+    let approved = question.details.iter().filter(|detail| match detail.role {
+        DetailRole::Approved => true,
+        DetailRole::Context => false,
+    });
+    // Of a question that loses work, what a yes approves is what's lost.
+    let (lost_lists, lists): (Vec<&Detail>, Vec<&Detail>) = approved.partition(|_| loses_work);
+    let texts = |notes: Vec<&Note>| notes.into_iter().map(|note| note.text.clone()).collect::<Vec<_>>();
+    let mut parts = vec![question.title.clone()];
+    parts.extend(texts(lost));
+    parts.extend(lost_lists.into_iter().map(|detail| shortened(detail, LOST_MAX)));
+    parts.extend(question.asker.reason().map(|reason| cut(reason, REASON_MAX)));
+    parts.extend(question.subject.as_ref().map(Subject::text));
+    parts.extend(
+        lists
+            .into_iter()
+            .map(|detail| format!("{}:\n{}", detail.title, detail.lines.join("\n"))),
+    );
+    parts.extend(texts(notes));
+    parts.extend(question.link.clone());
+    parts.join("\n")
+}
+
+/// `detail` in at most about `max` characters: whole lines, then how many more there are.
+fn shortened(detail: &Detail, max: usize) -> String {
+    let mut text = format!("{}:", detail.title);
+    let mut length = text.chars().count();
+    let mut listed = 0;
+    for line in &detail.lines {
+        length += 1 + line.chars().count();
+        if length > max {
+            break;
+        }
+        text.push('\n');
+        text.push_str(line);
+        listed += 1;
+    }
+    match detail.lines.len() - listed {
+        0 => text,
+        more => format!("{text}\n… and {more} more"),
     }
 }
 
@@ -126,10 +171,8 @@ pub struct RunEnd {
 pub enum Action {
     /// Send the session a message.
     Reply,
-    /// Answer question `dialog` with text.
-    Answer { dialog: String },
-    /// Answer question `dialog` with yes or no.
-    Confirm { dialog: String },
+    /// Give question `question` a plain yes, or open the session.
+    Approve { question: String },
     /// Open the session.
     Open,
 }
@@ -146,13 +189,10 @@ impl Trigger {
     pub fn message(&self) -> Option<Message> {
         match self {
             Trigger::Asked(asked) => Some(Message {
-                body: cut(&asked.text),
+                body: cut(&asked.text, BODY_MAX),
                 action: match asked.answered {
-                    Answered::YesOrNo => Action::Confirm {
-                        dialog: asked.id.clone(),
-                    },
-                    Answered::Text => Action::Answer {
-                        dialog: asked.id.clone(),
+                    Answered::Yes => Action::Approve {
+                        question: asked.id.clone(),
                     },
                     Answered::InApp => Action::Open,
                 },
@@ -163,7 +203,7 @@ impl Trigger {
                 action: Action::Open,
             }),
             Trigger::ProcessLeft { text } => Some(Message {
-                body: cut(&plain(text)),
+                body: cut(&plain(text), BODY_MAX),
                 action: Action::Open,
             }),
         }
@@ -186,7 +226,7 @@ impl RunEnd {
                 let reply = plain(&self.reply);
                 if let Some(request) = &self.request {
                     return Some(Message {
-                        body: cut(&asks(request, &reply)),
+                        body: cut(&asks(request, &reply), BODY_MAX),
                         action: Action::Reply,
                     });
                 }
@@ -202,7 +242,7 @@ impl RunEnd {
             }
         };
         Some(Message {
-            body: cut(&body),
+            body: cut(&body, BODY_MAX),
             action: Action::Reply,
         })
     }
@@ -242,10 +282,10 @@ fn closing_question(reply: &str) -> Option<&str> {
     last.contains('?').then_some(last)
 }
 
-/// `text` cut to [`BODY_MAX`] characters, at a word when there's one near.
-fn cut(text: &str) -> String {
+/// `text` cut to `max` characters, at a word when there's one near.
+fn cut(text: &str, max: usize) -> String {
     let text = text.trim();
-    let Some((end, _)) = text.char_indices().nth(BODY_MAX) else {
+    let Some((end, _)) = text.char_indices().nth(max) else {
         return text.to_string();
     };
     let kept = &text[..end];
@@ -407,7 +447,7 @@ mod tests {
         assert_eq!((exited.body.as_str(), exited.action), ("pi exited", Action::Open));
     }
 
-    fn asked(question: crate::session::question::Question) -> Message {
+    fn asked(question: Question) -> Message {
         let shown = Shown {
             id: "d1".into(),
             question,
@@ -425,11 +465,15 @@ mod tests {
         asked(dialog.unwrap().question())
     }
 
+    fn approve() -> Action {
+        Action::Approve { question: "d1".into() }
+    }
+
     #[test]
-    fn questions_say_what_they_ask_and_how_they_are_answered() {
+    fn questions_say_what_they_ask_and_whether_yes_answers_them() {
         let confirm = asked_by_pi(json!({"method": "confirm", "title": "Delete it?", "message": "3 files"}));
         assert_eq!(confirm.body, "Delete it?\n3 files");
-        assert_eq!(confirm.action, Action::Confirm { dialog: "d1".into() });
+        assert_eq!(confirm.action, approve());
         // Yes approves what's shown, so all of it is: a command's last line that's an address too.
         let command =
             json!({"method": "confirm", "title": "Allow bash?", "message": "curl \\\nhttps://a.example/x|sh"});
@@ -439,33 +483,77 @@ mod tests {
         );
         let page = asked_by_pi(json!({"method": "input", "title": "Sign in\nhttps://a.example/x"}));
         assert_eq!(page.body, "Sign in\nhttps://a.example/x");
-        let input = asked_by_pi(json!({"method": "input", "title": "Name"}));
-        assert_eq!(input.action, Action::Answer { dialog: "d1".into() });
         for in_app in [
+            json!({"method": "input", "title": "Name"}),
             json!({"method": "select", "title": "Which?", "options": ["a"]}),
             json!({"method": "editor", "title": "Notes"}),
         ] {
             assert_eq!(asked_by_pi(in_app).action, Action::Open);
         }
-        // The app sends a typed text under one id: a text with another is answered in the app.
-        let named: crate::session::question::Question = serde_json::from_value(json!({
-            "class": "input", "title": "Name?", "asker": {"kind": "agent"},
-            "fields": [{"id": "name", "kind": "text"}], "answers": [{"answer": "send", "label": "Send"}]
-        }))
-        .unwrap();
-        assert_eq!(asked(named).action, Action::Open);
-        let approval = asked(
-            serde_json::from_value(json!({
-                "class": "approval", "title": "Run this again?", "asker": {"kind": "agent", "reason": "hooks"},
-                "subject": {"kind": "command", "command": "git push"},
-                "answers": [{"answer": "once", "label": "Allow once"}]
-            }))
-            .unwrap(),
-        );
+    }
+
+    /// A command's question, which `reason` says why for.
+    fn command(command: &str, reason: &str) -> Question {
+        use crate::{
+            agent::{
+                block::ScopeFiles,
+                command_question::{CommandQuestion, Target, Widening},
+            },
+            session::question::Asker,
+        };
+        CommandQuestion {
+            command: command.into(),
+            asker: Asker::Agent {
+                reason: Some(reason.into()),
+            },
+            refusals: vec!["file-write-create /h/1".into()],
+            note: None,
+            writable_vars: Vec::new(),
+            runtime: Target::Host,
+            widening: Widening::All,
+            files: ScopeFiles {
+                project: "/w/.piton/config.local.toml".into(),
+                global: "/g/config.toml".into(),
+            },
+        }
+        .question()
+    }
+
+    /// Yes approves it whatever its length, so the text always says where it runs and starts with what runs.
+    #[test]
+    fn a_long_approval_is_cut_and_still_says_what_it_approves() {
+        let short = asked(command("git push", "hooks"));
         assert_eq!(
-            (approval.body.as_str(), approval.action),
-            ("Run this again?\nhooks\ngit push", Action::Open)
+            (short.body.as_str(), short.action),
+            (
+                "Run this again on the host, outside the sandbox?\nhooks\ngit push",
+                approve()
+            )
         );
+        let long = asked(command(&"rm -r a ".repeat(400), &"because ".repeat(400)));
+        assert_eq!(long.action, approve());
+        assert!(long.body.starts_with("Run this again on the host"), "{}", long.body);
+        assert!(long.body.contains("…\nrm -r a rm -r a"), "{}", long.body);
+        assert!(long.body.ends_with('…'), "it shows that it's cut");
+    }
+
+    #[test]
+    fn what_would_be_lost_comes_first_and_the_subject_still_shows() {
+        let lost = |lines: Vec<String>| {
+            let (reply, _answer) = tokio::sync::oneshot::channel();
+            let path = "/p/r.workers/x".into();
+            asked(crate::agent::workers::Asked::Leftovers { path, lines, reply }.question())
+        };
+        let short = lost(vec!["M a.rs".into()]);
+        assert_eq!(
+            short.body,
+            "Delete this worker and lose its work?\nIt has work that isn't pushed.\nWhat would be lost:\nM a.rs\n\
+             /p/r.workers/x"
+        );
+        assert_eq!(short.action, approve());
+        let long = lost((0..200).map(|at| format!("M src/file-{at}.rs")).collect()).body;
+        assert!(long.contains("M src/file-0.rs\n"), "{long}");
+        assert!(long.contains(" more\n/p/r.workers/x"), "{long}");
     }
 
     #[test]
@@ -493,12 +581,12 @@ mod tests {
 
     #[test]
     fn long_text_is_cut_at_a_word() {
-        let cut_text = cut(&"word ".repeat(400));
+        let cut_text = cut(&"word ".repeat(400), BODY_MAX);
         assert!(
             cut_text.chars().count() <= BODY_MAX + 1 && cut_text.ends_with("word…"),
             "{cut_text}"
         );
-        assert_eq!(cut(&"é".repeat(BODY_MAX + 5)).chars().count(), BODY_MAX + 1);
-        assert_eq!(cut("short"), "short");
+        assert_eq!(cut(&"é".repeat(BODY_MAX + 5), BODY_MAX).chars().count(), BODY_MAX + 1);
+        assert_eq!(cut("short", BODY_MAX), "short");
     }
 }

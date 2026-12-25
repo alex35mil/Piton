@@ -326,6 +326,11 @@ pub enum ViewRequest {
         question: String,
         answer: crate::session::question::answer::Answer,
     },
+    /// A plain yes to question `question`, from its notification: the question's first answer with what its fields open
+    /// with, as it was asked. It never saves anything. Refused once the question was answered or ended, or when it needs
+    /// more than a yes.
+    #[serde(rename = "session.approve")]
+    SessionApprove { session: u64, question: String },
     /// The secrets the live sessions' fnox proxies use, each with its sessions: `fnox_off`, or `ready`.
     #[serde(rename = "credentials.list")]
     CredentialsList,
@@ -395,8 +400,8 @@ pub enum ViewRequest {
     #[serde(rename = "presence")]
     Presence { user: UserAtWire },
     /// Sends notifications to this device from now on: `device` is the app's own id for itself, `address` where Apple
-    /// reaches it. Replies `{open, badge}` (`daemon::Registered`): the unread sessions (any other's notifications the device
-    /// still shows can go), and the number for the app's icon.
+    /// reaches it. Replies `{open, badge}` (`daemon::Registered`): the unread sessions whose notification still stands (any
+    /// other the device still shows can go), and the number for the app's icon.
     #[serde(rename = "devices.register")]
     DevicesRegister {
         device: String,

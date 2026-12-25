@@ -18,9 +18,9 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
 }
 
 @Test func payloadsDecode() throws {
-    let dialog = try shown(["kind": "confirm", "dialog": "d1"], chat: 3)
-    #expect(dialog.action == .confirm(question: "d1"))
-    #expect(dialog.chat == 3)
+    let approval = try shown(["kind": "approve", "question": "q1"], chat: 3)
+    #expect(approval.action == .approve(question: "q1"))
+    #expect(approval.chat == 3)
     let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9, "badge": 2]
     #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9, badge: 2))
     #expect(PushPayload(userInfo: ["aps": ["alert": "x"]]) == nil, "not Piton's")
@@ -36,11 +36,12 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
     let chat = try shown(["kind": "reply"], chat: 3)
     #expect(NotificationReply(chat, .text("go"), host: "h1") == .send(.chat(3, session: 7), text: "go"))
 
-    let confirm = try shown(["kind": "confirm", "dialog": "d1"])
-    #expect(
-        NotificationReply(confirm, .no, host: "h1") == .answer(.session(7), question: "d1", QuestionAnswer(.no)))
-    let input = try shown(["kind": "answer", "dialog": "d2"])
-    #expect(NotificationReply(input, .text(""), host: "h1") == .answer(.session(7), question: "d2", .text("")))
+    let approval = try shown(["kind": "approve", "question": "q1"])
+    #expect(NotificationReply(approval, .yes, host: "h1") == .approve(.session(7), question: "q1"))
+    #expect(NotificationReply(approval, .goToChat, host: "h1") == .open(.session(7)))
+    let question = try shown(["kind": "open"], chat: 3)
+    #expect(NotificationReply(question, .goToChat, host: "h1") == .open(.chat(3, session: 7)))
+    #expect(NotificationReply(question, .yes, host: "h1") == .nothing, "not one of its actions")
 
     #expect(NotificationReply(finished, .text("go"), host: "h2") == .otherHost)
     #expect(NotificationReply(finished, .tapped, host: nil) == .otherHost)
@@ -157,10 +158,9 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     let chat = await sent(fake, "chat.send").first
     #expect(chat?["chat"]?.uint64 == 3 && chat?["mode"]?.string == SendMode.followUp.rawValue)
     #expect(await store.reply(to: .session(7), text: "no", within: .seconds(5)) == .refused("it stopped"))
-    #expect(
-        await store.reply(to: .session(7), question: "d1", QuestionAnswer(.yes), within: .seconds(5)) == .delivered)
-    let answer = await sent(fake, "session.answer").first
-    #expect(answer?["question"]?.string == "d1" && answer?["answer"]?["answer"]?.string == "yes")
+    #expect(await store.approve(.session(7), question: "q1", within: .seconds(5)) == .delivered)
+    let yes = await sent(fake, "session.approve").first
+    #expect(yes?["session"]?.uint64 == 7 && yes?["question"]?.string == "q1")
 }
 
 @Test @MainActor func aReplyThatCannotGoYetWaitsInTheOutboxAndAnAnswerDoesNot() async throws {
@@ -170,8 +170,6 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     defer { store.stop() }
     #expect(await store.reply(to: .session(7), text: "go", within: .milliseconds(200)) == .waiting)
     #expect(store.outbox.map(\.text) == ["go"])
-    #expect(
-        await store.reply(to: .session(7), question: "d1", QuestionAnswer(.yes), within: .milliseconds(200))
-            == .waiting)
+    #expect(await store.approve(.session(7), question: "q1", within: .milliseconds(200)) == .waiting)
     #expect(store.outbox.count == 1)
 }

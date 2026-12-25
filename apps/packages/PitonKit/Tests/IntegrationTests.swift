@@ -352,8 +352,7 @@ struct IntegrationTests {
             connection.events, settledModel(session) { assistantText($0) == "echo: from the phone" })
         try await eventually { registered == Registered(open: [], badge: 0) }
         // A dialog that's gone is refused, never queued.
-        let gone = await phone.reply(
-            to: .session(session), question: "none", QuestionAnswer(.yes), within: .seconds(5))
+        let gone = await phone.approve(.session(session), question: "none", within: .seconds(5))
         guard case .refused = gone else {
             Issue.record("\(gone)")
             return

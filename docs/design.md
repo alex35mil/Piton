@@ -1531,6 +1531,7 @@ arrive out of request order.
 | `queue.remove {session, message}`, `queue.switch {session, message}`, `queue.send {session, message}` | `{}`, or `{refused: {code}, message}` when it can't (`already_sent`, `sending`, `being_edited`). Switch moves it to the other lane's end; send sends it now, only while the agent is idle (a run of its own, which releases what an abort kept); while it works it's refused (`agent_working`), since the message goes at its boundary anyway. See "The queue" |
 | `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | `{draft}`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes); `null` when empty. `{refused: {code}, message}` as above, or `other_editing` |
 | `session.answer {session, question, answer}` | `{}`; `answer` is `{answer, fields?, reason?}`: one of the answers the question offers, the value of every field that shows, and why, for a denial that takes a reason. Refused, with why, when it doesn't fit (the question stays), or when the question was answered or ended. See "A question on the wire" |
+| `session.approve {session, question}` | `{}`: a plain yes from a notification, the question's first answer with what its fields open with. Refused when the question needs more than a yes, or was answered or ended. See "Notifications" |
 | `credentials.list` | `{state: "fnox_off"}`, or `{state: "ready", secrets: [{secret, sessions}], sessions: [{session, title?, status}]}`: the secrets the live sessions' fnox proxies use. See "Credential proxy" |
 | `credentials.refresh {secrets, wait?}` | `secrets` is `{kind: "all"}` or `{kind: "named", names}`. `{state: "busy", sessions}` (some are busy and `wait` is false: nothing changed), `{state: "waiting", sessions}` (the daemon state shows it), or `{state: "done", restarted, failed}`. Refused when no session runs behind the proxy, none uses those secrets, another refresh waits or restarts, or clearing fnox's daemon fails |
 | `credentials.cancel` | `{}`; the waiting refresh is canceled. Refused when none waits |
@@ -2223,7 +2224,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 
 | Trigger | Text | Sent |
 | --- | --- | --- |
-| A question shows for the first time | its title, the asker's reason, its subject, and its notes | always |
+| A question shows for the first time, or comes back asking something else | its title, what an answer would lose, the asker's reason, its subject, what else a yes approves, its notes, and its link | always |
 | A run settled that said why it needs the user | what for, its headline, and its context (or the reply) | always |
 | A run settled, its reply closing with a question | that paragraph, then the reply | always |
 | A run settled otherwise | the reply | the user sent something it answered |
@@ -2233,6 +2234,9 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 
 - **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
   project and the item's reference.
+- **A question's text** is cut at its end like any other, and shows that it is. What it can't lose comes first: the
+  title, which says when a command runs on the host, and what would be lost, a list of up to 500 characters with how many
+  more there are. The asker's reason is at most 300, so what a yes approves shows after it.
 - **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
   something. An Epic's or a parent Task's chat it started counts too. The first prompt says who sent it
   (`session::SentBy`), and a message from the user makes the run theirs.
@@ -2262,7 +2266,11 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
   silent push that takes the notification back. What's unread is kept in the state database, so a restart neither forgets
   it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
-  `devices.register` also answers with the sessions still open, and the app removes the rest.
+  `devices.register` also answers with the unread sessions whose notification still stands, and the app removes the rest.
+  An answer to a question that isn't open any more deals with nothing: the session may have asked something else since.
+- **A question that closes without an answer** (it timed out, its run ended, the session stopped) or comes back asking something
+  else takes its notification back the same way, and the session stays unread: the user hasn't seen what happened. Which
+  ones closed is kept in memory (`daemon/notifications.rs`).
 - **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
   device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not notifications are on or a device was told, so the
   session list always marks it. The user can mark one again to keep it for later (`session.mark_unread`), with no
@@ -2301,11 +2309,16 @@ what only its delegate hears):
   gone).
 - **On a Mac,** a notification shows while Piton is closed too, and a click opens it, with a window when none is open. A
   silent push reaches only a running app; the rest go at its next connection.
-- **Actions:** Reply (or Answer, for a question that's one line of text) with text, Yes and No for one that only asks
-  that (pi's `confirm`); every other question opens the app. All need the device unlocked: a reply such as "ship it" approves a merge.
+- **Actions:** every approval has Yes and Go to Chat, whatever its length; any other question only Go to Chat, which opens
+  the session; a run that settled has Reply. There's no No: a denial takes a reason, given in the chat. All need the device
+  unlocked: a yes runs a command, and a reply such as "ship it" approves a merge.
+- **Yes** (`session.approve`) names only the question. The daemon knows what it gives (`Question::plain_yes`): the
+  approval's first answer as it was asked, so on the host when that's what was asked. It never gives an answer that saves
+  something, and a question with something left to choose has no Yes. pi's own `confirm` is the one question that isn't an
+  approval and has it. A late one is refused, and a notification says so.
 - **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
   view. A message goes through the outbox, so one the Mac can't take yet goes when the app opens, and a notification
-  says it's waiting. (Piton Dev keeps no outbox on a device, and says it wasn't sent.) A question's answer is never kept: the
+  says it's waiting. (Piton Dev keeps no outbox on a device, and says it wasn't sent.) A yes is never kept: the
   question may be gone.
 - **Another host's** notifications, from before the address changed, do nothing but say so.
 
@@ -3592,7 +3605,8 @@ question is open.
 - **The order:** approvals, then input questions, then notices, each in the order they were asked. A question takes the
   place of a showing one of a later class, so an approval never waits, unseen and with no deadline running, behind
   something that doesn't time out. The one pushed aside comes back in its turn with its id, its deadline, and as far as
-  its steps got, and can still be answered meanwhile: an answer names its question.
+  its steps got, and can still be answered meanwhile: an answer names its question. When what it asks changed meanwhile, it
+  keeps only its deadline.
 - **Per kind**, `agent/` says what's asked (a typed `Question`) and what an answer means; the queue asks only what
   happens when it ends unanswered and whether its asker stopped waiting (its connection closed).
 - **Whose it is.** Each records whether the run asked it. When the run settles or is aborted, everything it asked ends wherever
@@ -3608,7 +3622,8 @@ question is open.
 connection by the protocol its hello chose, so the view protocol isn't shaped by pi's dialogs. It holds everything a
 client shows, so a client decides nothing.
 
-- **What it holds:** `id` (the same for its life), `class`, `title` (one line), `asker {kind: agent|piton|extension,
+- **What it holds:** `id` (the same for as long as it asks the same: one that comes back asking something else has a new one, so an
+  answer is always to what the user saw), `class`, `title` (one line), `asker {kind: agent|piton|extension,
   reason?}`, `subject?` (`command`, `change`, `host`, `tool_call`, or `text`), `notes [{text, tone:
   plain|warning|loss}]`, `details [{title, lines, role: context|approved}]` (folded, except what a yes approves, which every client shows whole), `link?`, `fields`, `answers`, `deadline?` (Unix ms), and
   `waiting`, how many are behind it. Empty lists are left out.

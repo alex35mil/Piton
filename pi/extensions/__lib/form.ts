@@ -9,9 +9,6 @@ import { send, type SessionChannel } from "./agent.js"
 /** The tool the agent asks with. Here so the permissions extension can leave it alone without importing the tool's. */
 export const ASK_TOOL = "ask"
 
-/** The id of a form's one line of text when a notification may answer it (`LONE_TEXT` in the daemon). */
-export const LONE_TEXT = "value"
-
 /** A choice's value: an option by its id, or the user's own answer. */
 export type Picked = { option: string } | { own: string }
 

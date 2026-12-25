@@ -60,14 +60,15 @@ pub struct Question {
     pub link: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
-    /// The first is what a plain yes gives.
+    /// The first is what a plain yes gives ([`Question::plain_yes`]).
     pub answers: Vec<Offered>,
 }
 
 /// A question as `view` clients get it in the session state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
-    /// The same for as long as the question is open, however often it shows.
+    /// The same for as long as the question is open, however often it shows. One that comes back asking something else
+    /// has a new one, so an answer is always to what the user saw.
     pub id: String,
     #[serde(flatten)]
     pub question: Question,
@@ -239,10 +240,6 @@ impl Detail {
         }
     }
 }
-
-/// The id of a question's one line of text when a notification can answer it: the apps send what the user typed there
-/// under it (PitonKit's `QuestionAnswer.text`).
-pub const LONE_TEXT: &str = "value";
 
 /// Something the user fills in. Its id is unique in the question, the revealed ones included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,6 +459,21 @@ impl Choice {
 }
 
 impl Field {
+    /// What it holds as it opens; none for a choice the user has to make. A setting with no value yet is left out.
+    fn opens_with(&self) -> Option<Given> {
+        match &self.input {
+            Input::Choice(choice) => choice.chosen.clone().map(Given::Picked),
+            Input::Choices { chosen, .. } => Some(Given::Chosen(chosen.clone())),
+            Input::Text(text) => Some(Given::Text(text.value.clone())),
+            Input::Settings { settings } => Some(Given::Settings(
+                settings
+                    .iter()
+                    .filter_map(|setting| Some((setting.id.clone(), setting.choice.chosen.clone()?)))
+                    .collect(),
+            )),
+        }
+    }
+
     /// The options `given` has chosen: what they reveal shows with the field. None when `given` isn't this field's kind.
     fn chosen<'a>(&'a self, given: &Given) -> Vec<&'a Choosable> {
         match (&self.input, given) {

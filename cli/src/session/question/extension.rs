@@ -15,7 +15,7 @@ use super::{
 use crate::session::file_review::ReviewTitle;
 
 /// The one field of a dialog that has one.
-const FIELD: &str = super::LONE_TEXT;
+const FIELD: &str = "value";
 
 /// A dialog pi asked.
 #[derive(Debug, Clone, PartialEq)]

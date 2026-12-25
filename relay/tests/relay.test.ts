@@ -22,7 +22,7 @@ const show = (body = "Done."): Push => ({
     title: "Fix the login",
     subtitle: "app · #12",
     body,
-    action: { kind: "answer", dialog: "d1" },
+    action: { kind: "approve", question: "q1" },
 })
 const to = { token: "0aff", topic: "com.x", environment: "development" }
 
@@ -37,7 +37,7 @@ describe("the interface", () => {
             { to: { ...to, token: "a/../b" }, push: show() },
             { to: { ...to, topic: "a\nb" }, push: show() },
             { to: { ...to, environment: "staging" }, push: show() },
-            { to, push: { ...show(), action: { kind: "answer" } } },
+            { to, push: { ...show(), action: { kind: "approve" } } },
             { to, push: { ...show(), session: "7" } },
             { to, push: { kind: "other" } },
             { push: show() },
@@ -80,16 +80,18 @@ describe("Apple's side", () => {
     })
 
     it("carries what the app acts on, within Apple's limit", () => {
-        const sent = JSON.parse(payload(show("Name?"), 3))
+        const sent = JSON.parse(payload(show("Push it?"), 3))
         assert.equal(sent.aps.badge, 3)
-        assert.equal(sent.aps.alert.body, "Name?")
-        assert.equal(sent.aps.category, "answer")
-        assert.deepEqual(sent.piton.action, { kind: "answer", dialog: "d1" })
+        assert.equal(sent.aps.alert.body, "Push it?")
+        assert.equal(sent.aps.category, "approve")
+        assert.deepEqual(sent.piton.action, { kind: "approve", question: "q1" })
         for (const wide of ["🙂", "\u0001", "é"]) {
             const text = payload(show(wide.repeat(5000)), 3)
             const size = Buffer.byteLength(text)
             assert.ok(size <= PAYLOAD_MAX && size > PAYLOAD_MAX - 10, `${size}`)
-            assert.ok(!JSON.parse(text).aps.alert.body.includes("\ufffd"), "no character cut in half")
+            const { body } = JSON.parse(text).aps.alert
+            assert.ok(!body.includes("\ufffd"), "no character cut in half")
+            assert.ok(body.endsWith("…"), "it shows that it's cut")
         }
         const silent = JSON.parse(payload({ kind: "handled", host: "h1", session: 7, at: 9 }, 2))
         assert.deepEqual(silent.aps, { "content-available": 1 }, "nothing that shows, a badge included")

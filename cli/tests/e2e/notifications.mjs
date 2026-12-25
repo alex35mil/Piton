@@ -69,7 +69,7 @@ async function pushService() {
 }
 
 /// `options.notifications` replaces the host file's `[notifications]`: on, with the relay. `options.hold` is how long a
-/// notification is held while the user seems to be there.
+/// notification is held while the user seems to be there, `options.approvals` how long an approval waits for its answer.
 function setup(service, options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
     const projects = join(dir, "Projects");
@@ -95,6 +95,7 @@ function setup(service, options = {}) {
             development: { socket, notification_hold: options.hold ?? "60s" },
             logging: { file: join(dir, "piton.log") },
             notifications: options.notifications ?? { enabled: true, relay: service.relay },
+            ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
         },
@@ -182,19 +183,37 @@ function agentRequest(relay, token, request) {
         const sock = net.connect(relay);
         let buf = "";
         sock.on("data", (chunk) => (buf += chunk));
-        sock.on("end", () => resolve(JSON.parse(buf)));
+        // A session that stops closes it with no answer.
+        sock.on("end", () => (buf ? resolve(JSON.parse(buf)) : reject(new Error("closed with no answer"))));
         sock.on("error", reject);
         sock.write(JSON.stringify({ token, request }) + "\n");
     });
 }
 
-/// Requests as session `key`'s pi, whose first prompt was `env`.
+/// Requests as session `key`'s pi, whose last prompt was `env`.
 async function asPi(c, key) {
     const { items } = await c.req("conversation.history", { session: key, before: 1000, limit: 50 });
-    const call = items.find((i) => i.type === "tool");
+    const call = items.findLast((i) => i.type === "tool");
     const output = await c.req("session.tool_output", { session: key, call_id: call.call_id });
     const { token, relay } = JSON.parse(output.content[0].text);
     return (request) => agentRequest(relay, token, request);
+}
+
+/// A live session a phone was told of, whose pi asks for approvals: `approve` asks one and gives its outcome.
+async function approving(ctx, service) {
+    const phone = viewClient(ctx, "phone", "iphone");
+    await register(phone, "phone", "aa01");
+    const { key, error } = await liveSession(phone, ctx.ws, { title: "Approves", prompt: "env" });
+    assert.ok(key, error);
+    await service.wait(shows(key));
+    const pi = await asPi(phone, key);
+    return {
+        phone,
+        key,
+        approve: (title, command) =>
+            pi({ type: "approve", title, asker: { kind: "agent", reason: "hooks" }, subject: { kind: "command", command } }),
+        unread: async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === key).unread === true,
+    };
 }
 
 /// Waits until `check` returns something.
@@ -572,8 +591,96 @@ const tests = {
         await send(phone, key, "ask");
         const push = await service.wait(shows(key), from);
         assert.equal(push.body.aps.category, "open");
+        assert.deepEqual(push.body.piton.action, { kind: "open" });
         assert.ok(push.body.aps.alert.body.length > 0);
         phone.close();
+    },
+    async "an approval is approved from its notification, and a late yes does nothing"(ctx, service) {
+        const { phone, key, approve, unread } = await approving(ctx, service);
+        const mac = viewClient(ctx, "mac", "mac");
+        await register(mac, "mac", "bb02");
+        let from = service.pushes.length;
+        const first = approve("Push it?", "git push");
+        const push = await service.wait(shows(key), from);
+        const { action } = push.body.piton;
+        assert.equal(push.body.aps.category, "approve");
+        assert.deepEqual(Object.keys(action), ["kind", "question"]);
+        assert.equal(push.body.aps.alert.body, "Push it?\nhooks\ngit push");
+
+        // Another waits behind it: it shows once the first is answered, and its own notification stays.
+        const second = approve("Tag it?", "git tag v1");
+        await sleep(300);
+        from = service.pushes.length;
+        const yes = (question) => phone.reqRaw("session.approve", { session: key, question });
+        assert.ok((await yes(action.question)).ok);
+        assert.equal((await first).outcome, "approved");
+        const next = await service.wait((p) => shows(key)(p) && p.token === "bb02", from);
+        assert.match(next.body.aps.alert.body, /^Tag it\?/);
+        const late = await yes(action.question);
+        assert.equal(late.ok, false);
+        assert.match(late.error, /already answered or expired/);
+        await sleep(1000);
+        const back = service.pushes.slice(from).filter(handled(key));
+        assert.ok(back.every((p) => p.body.piton.at < next.body.piton.at), "the second's isn't taken back");
+        assert.equal(await unread(), true);
+        assert.deepEqual((await register(phone, "phone", "aa01")).open, [key]);
+        assert.ok((await yes(next.body.piton.action.question)).ok);
+        assert.equal((await second).outcome, "approved");
+        assert.equal(await unread(), false);
+
+        // A session that stops takes its question along.
+        from = service.pushes.length;
+        approve("Never mind?", "git gc").catch(() => {});
+        const open = await service.wait(shows(key), from);
+        await phone.req("session.stop", { session: key });
+        assert.equal((await service.wait(handled(key), from)).body.piton.at, open.body.piton.at);
+
+        // Resumed, it asks the same kind of question again: a yes from an old notification isn't one to it.
+        const session = async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === key);
+        await until(async () => (await session()).state !== "live", "stopped");
+        await phone.req("session.resume", { session: key });
+        await until(async () => (await session()).status === "idle", "resumed");
+        from = service.pushes.length;
+        await send(phone, key, "env");
+        await service.wait(shows(key), from);
+        from = service.pushes.length;
+        const again = (await asPi(phone, key))({
+            type: "approve",
+            title: "Wipe it?",
+            asker: { kind: "agent" },
+            subject: { kind: "command", command: "rm -r build" },
+        });
+        const { question } = (await service.wait(shows(key), from)).body.piton.action;
+        for (const old of [action, next.body.piton.action, open.body.piton.action]) assert.equal((await yes(old.question)).ok, false);
+        assert.equal((await session()).status, "needs_input", "still open");
+        assert.ok((await yes(question)).ok);
+        assert.equal((await again).outcome, "approved");
+        phone.close();
+        mac.close();
+    },
+    "an approval nobody answers takes its notification back, and the session stays unread": {
+        options: { approvals: "2s" },
+        async run(ctx, service) {
+            const { phone, key, approve, unread } = await approving(ctx, service);
+            const from = service.pushes.length;
+            const outcome = approve("Push it?", "git push");
+            const push = await service.wait(shows(key), from);
+            assert.deepEqual((await register(phone, "phone", "aa01")).open, [key]);
+            assert.equal((await outcome).outcome, "not_answered");
+            const back = await service.wait(handled(key), from);
+            assert.equal(back.body.piton.at, push.body.piton.at);
+            assert.equal(back.body.piton.badge, 1);
+            assert.equal(await unread(), true);
+            // A device that missed that push hears it as it connects.
+            assert.deepEqual((await register(phone, "phone", "aa01")).open, []);
+            const late = await phone.reqRaw("session.approve", { session: key, question: push.body.piton.action.question });
+            assert.equal(late.ok, false);
+            assert.equal(await unread(), true, "a late yes does nothing");
+            await send(phone, key, "hello");
+            await service.wait(shows(key), service.pushes.length);
+            assert.deepEqual((await register(phone, "phone", "aa01")).open, [key], "the next one stands");
+            phone.close();
+        },
     },
     async "pi exiting by itself is told"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Exits");

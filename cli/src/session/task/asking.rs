@@ -223,6 +223,12 @@ impl SessionTask {
         done
     }
 
+    /// A plain yes to question `id` (`session.approve`): its first answer, as it was asked.
+    pub(super) fn approve_question(&mut self, id: &str) -> Result<(), Refused> {
+        let yes = self.questions.plain_yes(id)?;
+        self.answer_question(id, yes)
+    }
+
     /// Stops the run going on, as the user's abort does: its calls end, and what they asked with them.
     fn stop_run(&mut self) {
         if self.replay.run_active() && !self.replay.aborting() {
