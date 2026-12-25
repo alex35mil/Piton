@@ -1796,6 +1796,27 @@ is open or another field (a question's pattern) is being edited; on iOS the keyb
 longer than the box's line limit scrolls with the trackpad and the mouse wheel while the pointer is over it, and a
 scroll over a prompt that fits goes on to the conversation.
 
+**The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
+the conversation and the prompt box, the same for every kind:
+
+- **What it shows:** how many wait and the time left; the question; the agent's reason, never folded; the subject; notes (before
+  a diff, which can be long) and lists, folded unless a yes approves them; then the answers. The title and the answers stay
+  in place and the rest scrolls. The card is never taller than the room above the box; when the title and the answers
+  alone don't fit there, all of it scrolls. Red is only for losing work.
+- **Its rows** (`OpenQuestion` in PitonKit, over `QuestionForm`): the fields, the first answer, the one that says no, the rest,
+  then what only looks (Open Full Diff, Copy Link). A choice of two or three short options is a switch; any other is a row with its
+  value, whose options open in a step inside the card. A question that's one choice is answered by choosing. Always allow opens a
+  step with what it saves; a denial that takes a reason opens one that asks for it: with a reason the agent goes on, without
+  one the run stops. An answer with something missing highlights that instead of being sent.
+- **With keys** (the Mac, an iPad with a keyboard) the rows are one numbered list, with the keys that work now under it. By touch
+  the first answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
+- **The keys go to it only when the user moves them there** (⇥, or a click in it): the box gives up its focus, as under the
+  Inspector, and gets it back with ⇥, Esc, or the last answer (`ActionHandler.answering`). An approval opens with nothing highlighted, and ⌘↩ never
+  gives its answer, so ↩ and ⌘↩ alone never approve. For its first 0.4 s a question takes no answer, by key or touch: what's
+  pressed as one replaces another was meant for the first.
+- **A question that an approval pushed aside** comes back as the user left it: the store keeps each open one by its session and
+  id (`Store.openQuestion`), and starts over when what it asks changed.
+
 Window layout (`SessionLayout`): the session list is the split view's sidebar at the window's left edge. Beside it,
 the conversation and the prompt box keep to one conversation column, at most `[workspace.conversation] max_width` wide (the host's
 `config.client.toml`, per device; unset 860 pt; Settings > Workspace > Conversation), so a wide window leaves room around
@@ -2143,7 +2164,7 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
   beside the text, folded gaps, and sideways scrolling. A selection spans the whole file or diff; numbers, markers, and
   gaps are never part of it or of a copy. Tool diffs and the file review card use PitonUI's `PitonCode`; a message's
   code block is drawn natively inside the message's text (`CodeBlockView`). PitonKit's `CodeRow` turns a `code.highlight` reply or a review's diff into its rows.
-  The file review card shows the path at once and the diff when it arrives; Accept and Reject work while it loads or
+  A question about a change shows its path at once and the diff when it arrives, long lines wrapped; its answers work while it loads or
   when it fails.
 
 ### Remote access (tailnet WebSocket)
@@ -2457,7 +2478,8 @@ parse error) shows as code with a short note after its label. Neovim shows the s
 
 The Inspector: one part of a session looked into on its own, in a view that takes the whole window: the sidebar is
 hidden and the conversation is under it, still watched (`SessionInspector`: the session and what it inspects, a
-diagram now; code at the session's checkout and diffs are later kinds). It's pushed on the detail column's navigation
+diagram or the whole diff of the change a question is about; code at the session's checkout is a later kind). A diff's long lines wrap, and ↑ and ↓
+scroll it. It's pushed on the detail column's navigation
 stack, so the system's back closes it (iPhone's button and edge swipe), as do its bar's back button, Esc, and ⌘W;
 showing another session closes it too. Its bar has a quiet back button, the kind's view switch
 centered (a diagram's Diagram | Source, ⇥), and its actions at the end, drawn as the back button is (copy, ⌘C). The diagram opens at its natural size, the message's, from its top-left
@@ -2623,7 +2645,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
   control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
-  Change Runtime ⇧⌘R). Other contexts are `inspector` (the Inspector, active while it shows whatever focus says: Close Inspector on Esc, Toggle
+  Change Runtime ⇧⌘R). `question`, also under `conversation`, is the question's while it has the keys, and `question_rows` inside
+  it while none of its text fields is typed in, so its keys can be letters and digits. Other contexts are `inspector` (the Inspector, active while it shows whatever focus says: Close Inspector on Esc, Toggle
   Inspector View on ⇥; ⌘W closes it, and on the Mac ⌘C copies what it shows unless text is selected (then the Edit
   menu copies the selection), both before the window and Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
@@ -2677,6 +2700,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
   ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
+  Answer Question ⇥ there too, only while the session asks something; in `question`, Return to Prompt ⇥, the rows ↑ and ↓,
+  Choose Row ↩, Send Form ⌘↩, Go Back Esc, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page Down); in `question_rows`, the switch ← and →,
+  Unfold or Fold Details D, and the rows by number, 1 to 9.
   In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O; ↩ in `session_picker`. In `project_picker`, a project's
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
   Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new

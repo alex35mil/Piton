@@ -181,7 +181,8 @@ name ([One-time setup](#one-time-setup)). It keeps its own settings: enter the M
 ### Seeds
 
 A seed says what a run starts with. It's a TOML file, checked before anything is replaced; without one there's a single
-empty project, `scratch`. `--seed <name>` takes one from `cli/seeds/` (`many-sessions`, `long-conversation`, `live`);
+empty project, `scratch`. `--seed <name>` takes one from `cli/seeds/` (`many-sessions`, `long-conversation`, `live`, `questions`: a session for every
+kind of question, to try the card and its keys);
 `--seed <path>` takes any file. Write one for the change you made, in the worker's `.piton/.local/`, and commit a seed
 only when it's useful again.
 
@@ -208,7 +209,7 @@ live = "ask"                                # instead of `turns`: running, with 
 
 - A session is stopped with `turns`, or running with `live`. Both use the scripted model `faux/faux-1`, which costs
   nothing; what a prompt makes it do is listed at the top of `cli/tests/fixtures/faux-extension.ts` (`slow 500`,
-  `bash sleep 900`, `ask`).
+  `bash sleep 900`, `ask`, `call <tool> <json>` for any tool, `again` for the prompt before).
 - What the sidebar shows: running sessions; stopped ones with a `worker`, under the project's "stopped" fold. A stopped
   thread (no `worker`) is only in the project's History, and `piton dev check` says so.
 - A project whose files have a `.piton/` folder (an empty `.piton/config.toml` will do) counts as set up; without one its
@@ -521,6 +522,11 @@ use the attempt stages, error codes, event timestamps, and collector freshness a
   asks the kernel; each such task depends on `cli:build`), never the installed `piton`, which may predate the code.
   Inside one, the Swift tasks turn off SwiftPM's and the compiler's own sandboxes (`--disable-sandbox`,
   `OTHER_SWIFT_FLAGS=-disable-sandbox`), since macOS doesn't nest sandboxes, and host-only tasks refuse.
+- `mise.toml` sets `IBToolNeverDeque`, so each Xcode build compiles its assets in its own process. By default `actool`
+  hands them to `ibtoold`, which outlives a build and serves every build of the user. One started in a sandbox can't write
+  another build's folder, which fails there with "You don't have permission to save the file
+  'GeneratedAssetSymbols.swift'". An `xcodebuild` run without mise's environment can still leave or meet one: it exits
+  by itself after a few idle minutes.
 - `[sandbox]` in `.piton/config.toml` turns on the `swift`, `rust`, and `node` presets: SwiftPM's and clang's caches,
   Xcode's DerivedData, cargo's registry and locks, and npm's cache and logs (for `pi/`). Everything else this project
   needs (Xcode's preferences, Piton's logs) is readable by default; the daemon's sockets and database stay closed. It's

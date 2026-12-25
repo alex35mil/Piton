@@ -9,6 +9,7 @@ struct InspectorView: View {
     var body: some View {
         switch inspector.subject {
         case .diagram(let diagram, let page): DiagramInspector(diagram: diagram, page: page)
+        case .change(let change): ChangeInspector(change: change)
         }
     }
 }

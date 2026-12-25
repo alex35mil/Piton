@@ -40,6 +40,25 @@ public enum CodeRow: Sendable, Hashable {
     }
 }
 
+extension CodeRow {
+    /// A diff's rows as text: each line after its marker, a gap as `⋯`.
+    public static func text(_ rows: [CodeRow]) -> String {
+        rows.map { row in
+            switch row {
+            case .gap: return "⋯"
+            case .line(let line):
+                let text = line.runs.map(\.text).joined()
+                switch line.change {
+                case .none: return " " + text
+                case .added: return "+" + text
+                case .removed: return "-" + text
+                }
+            }
+        }
+        .joined(separator: "\n")
+    }
+}
+
 public struct CodeLine: Sendable, Hashable {
     /// A line's number: in one text, or a diff's old and new (nil on the side that lacks it).
     public enum Number: Sendable, Hashable {

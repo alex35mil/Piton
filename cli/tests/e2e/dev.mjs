@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
 import { requireHost, testEnv } from "./config.mjs";
+import { asksAsSeeded, seeded } from "./questions.mjs";
 import { viewClient } from "./worker-fixture.mjs";
 
 const piton = join(resolve(import.meta.dirname, "../.."), "target/debug/piton");
@@ -111,6 +112,26 @@ const tests = {
                 status(all, "Idle in a worker") === "idle" &&
                 all.find((s) => s.title === "Stopped")?.state === "stopped",
         );
+        c.close();
+    },
+
+    // What the user tries the question card with: every session asks what it's named for.
+    async "the questions seed asks every kind of question"(ctx) {
+        const up = dev(ctx, "up", "--seed", "questions");
+        assert.equal(up.code, 0, up.err);
+        const c = viewClient(ctx.socket);
+        const titles = Object.keys(seeded);
+        const sessions = await listed(c, (all) => titles.every((title) => all.some((s) => s.title === title && s.state === "live")));
+        const missing = [];
+        for (const title of titles) {
+            const { key } = sessions.find((s) => s.title === title);
+            await c.req("session.watch", { session: key });
+            const shown = (m) => (m.session !== key ? undefined : m.type === "snapshot" ? m.state : m.change?.op === "state" ? m.change.state : undefined);
+            await c.wait((m) => asksAsSeeded(title, shown(m)?.question), 60000).catch(() => {
+                missing.push([title, c.lines.map((m) => shown(m)?.question).filter(Boolean).at(-1)?.title]);
+            });
+        }
+        assert.deepEqual(missing, []);
         c.close();
     },
 };

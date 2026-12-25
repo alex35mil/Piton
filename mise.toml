@@ -4,6 +4,12 @@
 rust = { version = "1.99.0", components = "clippy,rustfmt,rust-analyzer,rust-src" }
 xcodegen = "2.46.0"
 
+[env]
+# Each Xcode build compiles its assets in its own process. By default `actool` hands them to `ibtoold`, which stays running
+# after a build and serves every build of the user: one that a sandboxed build started is sandboxed too, so a build
+# elsewhere that picks it up can't write its own build folder (#916).
+IBToolNeverDeque = "1"
+
 # Whether a task runs inside a sandbox (a sandboxed agent session) is asked of the kernel by this checkout's own build,
 # `cli/target/debug/piton sandbox inside` (each such task depends on `cli:build`), never the installed piton. In a
 # sandbox, SwiftPM and the Swift compiler can't start their own (macOS doesn't nest them), so the Swift tasks turn
@@ -105,7 +111,7 @@ node ../scripts/tests.mjs need cli:test:sockets
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in attach worker view notifications websocket logging fnox; do
+for suite in attach worker seed view notifications websocket logging fnox; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''

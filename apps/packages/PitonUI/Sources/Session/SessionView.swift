@@ -107,7 +107,11 @@ struct ConversationView: View {
     @State private var listCommand: ConversationListCommand?
     @State private var listScrolled: CGFloat = 0
     @State private var boxHeight: CGFloat?
+    /// The conversation's area and the prompt box alone: what's left between them is a question's.
+    @State private var areaHeight: CGFloat?
+    @State private var promptHeight: CGFloat?
     @Environment(ActionHandler.self) private var actions
+    @Environment(\.inModal) private var inModal
     @Environment(\.typography) private var typography
     #if os(iOS)
         @Environment(\.horizontalSizeClass) private var width
@@ -164,6 +168,11 @@ struct ConversationView: View {
             case .position(let position): listMoved(position)
             case .scrolled(let y): listScrolled = y
             }
+        }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            areaHeight = $0
         }
         // On iOS, a tap on the history, or a drag from it that reaches the box, hides the on-screen keyboard (not with a
         // hardware keyboard).
@@ -256,21 +265,24 @@ struct ConversationView: View {
     static let entrySpacing: CGFloat = 14
 
     private var box: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: theme.space.s) {
             if let question = model?.state?.question {
                 QuestionCard(
-                    question: question, diff: { try await store.fileReview(session, question: question.id) }
-                ) { answer in
-                    actions.run("Answer wasn't sent") {
-                        try await store.answer(session, question: question.id, with: answer)
-                    }
-                }
+                    model: QuestionCardModel(question, at: questionPlace, store: store, actions: actions),
+                    question: question, room: questionRoom,
+                    diff: { try await store.fileReview(session, question: question.id) }
+                )
                 // Another question is another card: nothing typed or opened in one stays for the next.
                 .id(question.id)
             }
             // Its own view, its inputs the session and its draft: this view redraws as the conversation scrolls (the
             // scroll state is its), and the box's text field was laid out again each time (`piton-bench --draft`).
             LiveBox(store: store, session: session, draft: draft, attachments: attachments)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    promptHeight = $0
+                }
                 // Above the box, as far above it as the send button is inside it (`prompt.padding`): shown while the user
                 // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
                 // overlay of the box, so it takes no room.
@@ -286,6 +298,10 @@ struct ConversationView: View {
                 }
                 .animation(.easeInOut(duration: 0.15), value: offersBottom)
         }
+        // The last question answered: its keys go back to the box.
+        .onChange(of: model?.state?.question == nil) { _, none in
+            if none { actions.noQuestion(at: questionPlace) }
+        }
         .padding(.horizontal, theme.space.l)
         // Lined up with the conversation's cards: the same column in the same area.
         .inConversationColumn()
@@ -297,6 +313,14 @@ struct ConversationView: View {
         } action: {
             boxTop = $0
         }
+    }
+
+    private var questionPlace: QuestionPlace { QuestionPlace(session: session, modal: inModal) }
+
+    /// The room above the prompt box, with a gap over the card as under it; nil until it's measured.
+    private var questionRoom: CGFloat? {
+        guard let areaHeight, let promptHeight else { return nil }
+        return max(areaHeight - promptHeight - 3 * theme.space.s, 0)
     }
 
     /// Where the ↓ button sits across the box, by the window's width, as the app's layout goes (`RemoteRoot`):
