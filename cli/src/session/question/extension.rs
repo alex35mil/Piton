@@ -3,7 +3,7 @@
 //! are.
 //!
 //! pi's dialog says everything in its title. What the model has a place for is taken out of it: the first line is what's
-//! asked, a last line that's an `https://` address is the page to open (a sign-in's), and the rest is a note. A file
+//! asked, a last line that's an `https://` address is the page to open, and the rest is a note. A file
 //! review (`file_review.rs`) is a change to look at, with yes and no.
 
 use serde_json::{Map, Value, json};
@@ -15,14 +15,13 @@ use super::{
 use crate::session::file_review::ReviewTitle;
 
 /// The one field of a dialog that has one.
-const FIELD: &str = "value";
+const FIELD: &str = super::LONE_TEXT;
 
 /// A dialog pi asked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dialog {
     pub id: String,
-    /// The title as pi has it: how pi's extension names a dialog it closed.
-    pub title: String,
+    title: String,
     kind: DialogKind,
 }
 
@@ -288,7 +287,6 @@ mod tests {
         assert_eq!(question.title, "Waiting for you");
         assert_eq!(question.notes, [Note::plain("Paste it here")]);
         assert_eq!(question.link.as_deref(), Some("https://a.example/x?y=1"));
-        assert_eq!(sign_in.title.lines().count(), 3, "pi's own title stays whole");
         let talks = dialog(json!({"method": "input", "title": "See\nhttps://a.example is down"}));
         assert_eq!(talks.question().link, None);
     }

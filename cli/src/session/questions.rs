@@ -54,6 +54,8 @@ pub enum Ask {
     Lift(PendingLift),
     /// Anything else code in pi's process asks to approve (`agent.sock` `approve`): a permission prompt, a file review.
     Approval(PendingApproval),
+    /// A form code in pi's process sent: the agent's `ask` tool, an extension.
+    Form(agent::form::Asked),
     /// pi's own dialog, from an extension: pi takes its answer.
     Extension(PiDialog),
 }
@@ -182,6 +184,7 @@ impl Ask {
             Ask::SessionStart(_) => "start",
             Ask::Lift(_) => "lift",
             Ask::Approval(_) => "approval",
+            Ask::Form(_) => "form",
             Ask::Extension(_) => "extension",
         }
     }
@@ -195,7 +198,7 @@ impl Ask {
             | Ask::SessionStart(_)
             | Ask::Lift(_)
             | Ask::Approval(_) => Class::Approval,
-            Ask::Extension(_) => Class::Input,
+            Ask::Form(_) | Ask::Extension(_) => Class::Input,
             Ask::Process(_) => Class::Notice,
         }
     }
@@ -214,13 +217,14 @@ impl Ask {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
-                | Ask::Approval(_),
+                | Ask::Approval(_)
+                | Ask::Form(_),
             ) => None,
         }
     }
 
     /// Whether whoever asked stopped waiting. A network question drops the connections that stopped waiting, and is
-    /// abandoned when none is left. pi says when it drops a dialog ([`Questions::close_pi`]).
+    /// abandoned when none is left. pi doesn't say when it drops a dialog early.
     fn abandoned(&mut self) -> bool {
         match self {
             Ask::Protected(change) => change.abandoned(),
@@ -231,6 +235,34 @@ impl Ask {
             Ask::SessionStart(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
             Ask::Approval(approval) => approval.reply.is_closed(),
+            Ask::Form(asked) => asked.abandoned(),
+        }
+    }
+
+    /// Whether it ends with the run that asked it: code of the run's waits on it. A connection and a block outlive it.
+    fn ends_with_run(&self) -> bool {
+        match self {
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_)
+            | Ask::Approval(_)
+            | Ask::Form(_)
+            | Ask::Extension(_) => true,
+            Ask::Process(_) | Ask::Network(_) => false,
+        }
+    }
+
+    /// One the run asks after the user aborted it: it ends at once, with its asker told. Given back when it doesn't end
+    /// with the run.
+    pub fn too_late(self) -> Option<Ask> {
+        match self.ends_with_run() {
+            true => {
+                self.unanswered(Unanswered::RunEnded);
+                None
+            }
+            false => Some(self),
         }
     }
 
@@ -281,6 +313,8 @@ impl Ask {
                 });
                 Left::Nothing
             }
+            // Dropping it closes its reply: its asker hears it closed.
+            (Ask::Form(_), _) => Left::Nothing,
             // pi stopped waiting by itself.
             (Ask::Extension(_), _) => Left::Nothing,
         }
@@ -361,7 +395,8 @@ impl Shown {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
-                | Ask::Approval(_),
+                | Ask::Approval(_)
+                | Ask::Form(_),
             ) => unreachable!("only pi's dialogs go out as pi's record"),
         }
     }
@@ -504,6 +539,7 @@ impl Questions {
             | Ask::SessionStart(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
+            | Ask::Form(_)
             | Ask::Extension(_)) => ask,
         };
         self.asked += 1;
@@ -529,6 +565,7 @@ impl Questions {
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
+                | Ask::Form(_)
                 | Ask::Extension(_) => None,
             })
     }
@@ -544,12 +581,10 @@ impl Questions {
 
     /// Shows the next question when it's another one's turn: nothing shows, or one of a later class. `render` says what
     /// it asks now, or answers it without asking (`None`). Questions whose asker stopped waiting are dropped on the way.
-    /// `aborting`: the run is being stopped, so nothing it asked shows; that ends with the calls that asked.
     pub fn next(
         &mut self,
         now: Instant,
         approval: crate::config::Timeout,
-        aborting: bool,
         mut render: impl FnMut(Ask) -> Option<(Ask, Rendered)>,
     ) -> Option<Showed> {
         self.waiting.retain_mut(|entry| !entry.ask.abandoned());
@@ -558,7 +593,6 @@ impl Questions {
                 .waiting
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| !(aborting && entry.in_run))
                 .min_by_key(|(_, entry)| entry.place())
                 .map(|(at, entry)| (at, entry.ask.class()))?;
             if self
@@ -595,7 +629,8 @@ impl Questions {
                         | Ask::Worker(_)
                         | Ask::SessionStart(_)
                         | Ask::Lift(_)
-                        | Ask::Approval(_)) => self.next_id(ask.kind()),
+                        | Ask::Approval(_)
+                        | Ask::Form(_)) => self.next_id(ask.kind()),
                     };
                     let rpc = self.rpc(&ask, &id, &rendered, true);
                     let deadline = ask.deadline(now, approval).map(|at| Deadline {
@@ -677,7 +712,8 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_)
-            | Ask::Approval(_) => false,
+            | Ask::Approval(_)
+            | Ask::Form(_) => false,
         })
     }
 
@@ -774,7 +810,9 @@ impl Questions {
     /// The run settled: what it asked of the user ends with it. A process or a network question it asked is asked again,
     /// since the block and the connections stay.
     pub fn run_settled(&mut self) -> Option<Ended> {
-        self.waiting.retain(|entry| !entry.pi_in_run());
+        for entry in self.waiting.extract_if(.., |entry| entry.held_by_run()) {
+            entry.ask.unanswered(Unanswered::RunEnded);
+        }
         let showing = self.showing.as_ref()?;
         match showing.in_run {
             true => self.end(Unanswered::RunEnded),
@@ -782,46 +820,20 @@ impl Questions {
         }
     }
 
-    /// The user aborted the run: takes pi's dialogs it asked, wherever they are, and returns their ids, for pi to be told
-    /// they're cancelled. The session's own questions end when the call that asked stops waiting.
+    /// The user aborted the run: ends everything it holds, wherever it is, since the code that asked may not hear the
+    /// abort, and pi waits for it. Askers hear the run ended; the ids of pi's dialogs are returned, for pi to be told
+    /// they're cancelled.
     pub fn abort_run(&mut self) -> Vec<String> {
-        let showing = self.showing.take_if(|entry| entry.pi_in_run());
-        let waiting = self.waiting.extract_if(.., |entry| entry.pi_in_run());
-        showing
-            .into_iter()
-            .chain(waiting)
-            .filter_map(|entry| match entry.ask {
-                Ask::Extension(pi) => Some(pi.dialog.id),
-                Ask::Protected(_)
-                | Ask::Command(_)
-                | Ask::Process(_)
-                | Ask::Network(_)
-                | Ask::Worker(_)
-                | Ask::SessionStart(_)
-                | Ask::Lift(_)
-                | Ask::Approval(_) => None,
-            })
-            .collect()
-    }
-
-    /// pi closed its own dialog with this title without an answer: whether one was there. pi's extension names it by its
-    /// title, since pi gives it no id.
-    pub fn close_pi(&mut self, title: &str) -> bool {
-        let is = |entry: &Entry| match &entry.ask {
-            Ask::Extension(pi) => pi.dialog.title == title,
-            Ask::Protected(_)
-            | Ask::Command(_)
-            | Ask::Process(_)
-            | Ask::Network(_)
-            | Ask::Worker(_)
-            | Ask::SessionStart(_)
-            | Ask::Lift(_)
-            | Ask::Approval(_) => false,
-        };
-        let showed = self.showing.take_if(|entry| is(entry)).is_some();
-        let before = self.waiting.len();
-        self.waiting.retain(|entry| !is(entry));
-        showed || self.waiting.len() < before
+        let showing = self.showing.take_if(|entry| entry.held_by_run());
+        let waiting = self.waiting.extract_if(.., |entry| entry.held_by_run());
+        let mut dialogs = Vec::new();
+        for entry in showing.into_iter().chain(waiting) {
+            if let Ask::Extension(pi) = &entry.ask {
+                dialogs.push(pi.dialog.id.clone());
+            }
+            entry.ask.unanswered(Unanswered::RunEnded);
+        }
+        dialogs
     }
 
     /// Ends the showing question when it's past its deadline, and drops pi's dialogs pi stopped waiting for.
@@ -870,19 +882,9 @@ impl Questions {
 }
 
 impl Entry {
-    /// Whether it's a dialog of pi's that the run asked.
-    fn pi_in_run(&self) -> bool {
-        match self.ask {
-            Ask::Extension(_) => self.in_run,
-            Ask::Protected(_)
-            | Ask::Command(_)
-            | Ask::Process(_)
-            | Ask::Network(_)
-            | Ask::Worker(_)
-            | Ask::SessionStart(_)
-            | Ask::Lift(_)
-            | Ask::Approval(_) => false,
-        }
+    /// Whether the run asked it and it ends with the run.
+    fn held_by_run(&self) -> bool {
+        self.in_run && self.ask.ends_with_run()
     }
 
     fn pi_expires(&self) -> Option<Instant> {
@@ -895,7 +897,8 @@ impl Entry {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_)
-            | Ask::Approval(_) => None,
+            | Ask::Approval(_)
+            | Ask::Form(_) => None,
         }
     }
 }
@@ -977,10 +980,17 @@ mod tests {
         })
     }
 
+    fn form(title: &str) -> (Ask, oneshot::Receiver<agent::form::FormAnswer>) {
+        let form = serde_json::from_value(json!({"title": title, "asker": "agent"})).unwrap();
+        let (asked, answer) = agent::form::Asked::new(form).unwrap();
+        (Ask::Form(asked), answer)
+    }
+
     /// What the session asks, made short: a title that names the kind, once or not.
     fn render(ask: Ask) -> Option<(Ask, Rendered)> {
         let question = match &ask {
             Ask::Extension(pi) => pi.dialog.question(),
+            Ask::Form(asked) => asked.question(),
             Ask::Protected(_)
             | Ask::Command(_)
             | Ask::Process(_)
@@ -998,7 +1008,7 @@ mod tests {
     }
 
     fn show_at(questions: &mut Questions, now: Instant, approval: Timeout) -> Option<Showed> {
-        questions.next(now, approval, false, render)
+        questions.next(now, approval, render)
     }
 
     /// Shows the next question: its id.
@@ -1169,24 +1179,26 @@ mod tests {
         assert!(show(&mut questions).unwrap().starts_with("piton:process:"));
     }
 
-    /// While the run is being stopped, nothing it asked shows, so the user isn't asked, or told, about what's going away;
-    /// what it didn't ask does.
-    #[test]
-    fn a_run_being_stopped_asks_nothing_more() {
+    /// An abort ends the run's approvals wherever they are, and one asked after it: their askers are told at once, since
+    /// pi waits for them. A connection stays: it ends when the gate lets go.
+    #[tokio::test]
+    async fn an_abort_ends_the_runs_approvals() {
         let mut questions = Questions::default();
-        let ((w, _w), (l, _l)) = (write(), lift());
+        let ((w, written), (l, lifted), (other, _other)) = (write(), lift(), lift());
+        let (c, _verdict) = connection("a.com:443");
         questions.enqueue(w, true);
-        questions.enqueue(l, false);
-        let stopping = |questions: &mut Questions| questions.next(Instant::now(), NEVER, true, render).is_some();
-        assert!(stopping(&mut questions));
-        let lift = questions.view().unwrap();
-        assert_eq!((lift.question.title.as_str(), lift.waiting), ("lift", 1));
-        questions.answer(&lift.id, answer("once")).ok().unwrap();
-        assert!(!stopping(&mut questions));
-        assert!(
-            show(&mut questions).is_some(),
-            "once it settled, if its asker still waits"
-        );
+        show(&mut questions);
+        for (ask, in_run) in [(l, true), (c, true), (other, false)] {
+            questions.enqueue(ask, in_run);
+        }
+        assert!(questions.abort_run().is_empty(), "pi has nothing to cancel");
+        assert!(matches!(written.await, Ok(WriteOutcome::Refused { reason }) if reason.contains("the run ended")));
+        assert!(matches!(lifted.await, Ok(LiftDecision::Refused { .. })));
+        assert!(show(&mut questions).unwrap().starts_with("piton:network:"));
+        assert_eq!(questions.view().unwrap().waiting, 1, "and what the run didn't ask");
+        let (late, refused) = lift();
+        assert!(late.too_late().is_none());
+        assert!(matches!(refused.await, Ok(LiftDecision::Refused { .. })));
     }
 
     /// A dialog of a question with a deadline carries what's left of it, each time it's sent; pi closes its own.
@@ -1281,11 +1293,6 @@ mod tests {
         questions.enqueue(pi("command", None), false);
         assert_eq!(questions.abort_run(), ["aside", "waiting"]);
         assert!(questions.has_pi("command"));
-        assert_eq!(
-            questions.view().unwrap().question.title,
-            "write",
-            "it ends with its call"
-        );
 
         let mut questions = Questions::default();
         questions.enqueue(pi("showing", None), true);
@@ -1309,16 +1316,34 @@ mod tests {
         assert_eq!(questions.expire(now + Duration::from_millis(100)).unwrap().id, "d1");
     }
 
-    /// A dialog pi closed itself (a sign-in the browser completed) leaves by its title.
-    #[test]
-    fn pi_closes_its_dialog_by_title() {
+    /// A form waits like pi's dialogs: an approval goes ahead, an abort and the run's end close the run's, wherever it is,
+    /// and one a command asked stays until its asker leaves.
+    #[tokio::test]
+    async fn a_form_ends_with_its_run_and_a_commands_stays() {
         let mut questions = Questions::default();
-        questions.enqueue(pi("d1", None), false);
-        questions.enqueue(pi("d2", None), false);
+        let (sign_in, waits) = form("Sign in");
+        let ((aside, aside_closed), (behind, behind_closed)) = (form("First"), form("Second"));
+        questions.enqueue(aside, true);
         show(&mut questions);
-        assert!(!questions.close_pi("Pick"));
-        assert!(questions.close_pi("Pick d2") && questions.close_pi("Pick d1"));
-        assert!(!questions.showing() && !questions.has_pi("d2"));
+        assert_eq!(questions.deadline(), None, "it never times out");
+        let (w, _outcome) = write();
+        questions.enqueue(w, false);
+        let approval = show(&mut questions).unwrap();
+        assert!(approval.starts_with("piton:write:"));
+        questions.enqueue(sign_in, false);
+        questions.enqueue(behind, true);
+        assert!(questions.abort_run().is_empty(), "pi has nothing to cancel");
+        assert!(aside_closed.await.is_err() && behind_closed.await.is_err());
+        questions.answer(&approval, answer("deny")).ok().unwrap();
+        show(&mut questions);
+        assert_eq!(questions.view().unwrap().question.title, "Sign in");
+        let (last, last_closed) = form("Third");
+        questions.enqueue(last, true);
+        assert_eq!(questions.run_settled(), None);
+        assert!(last_closed.await.is_err());
+        assert!(questions.showing(), "the command's outlives the run");
+        drop(waits);
+        assert_eq!(questions.settle().unwrap().why, Unanswered::AskerLeft);
     }
 
     /// A connection joins the question for its destination, showing or waiting; another destination waits its turn.

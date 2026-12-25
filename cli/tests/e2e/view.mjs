@@ -15,6 +15,7 @@ const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
+const askExt = join(rootPackage, "extensions/ask/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The conversation's messages, without each run's closing line (`run`: "Cooked in 1m 3s").
 const messages = (items) => items.filter((i) => i.type !== "run");
@@ -79,7 +80,7 @@ function setup(options = {}) {
             logging: { file: join(dir, "piton.log") },
             ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
-            pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []),
+            pi: { args: ["-e", ext, "-e", askExt, ...(options.queue ? ["-e", queueExt] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
             // fnox off: no test resolves the user's secrets (the tracker test's credential lookup stops at the environment).
@@ -214,7 +215,8 @@ function viewClient(ctx, name, device = "mac") {
 }
 
 /// One request on the daemon's agent socket (or the faux extension's relay to it, which sends from pi's process).
-function agentRequest(socket, token, request) {
+/// `onSent` gets the open connection, to close it early.
+function agentRequest(socket, token, request, onSent) {
     return new Promise((resolve, reject) => {
         const sock = net.connect(socket);
         let buf = "";
@@ -228,6 +230,7 @@ function agentRequest(socket, token, request) {
         });
         sock.on("error", reject);
         sock.write(JSON.stringify({ token, request }) + "\n");
+        onSent?.(sock);
     });
 }
 
@@ -385,7 +388,8 @@ const tests = {
         await answer(over, "deny", { reason: "not now" });
         assert.deepEqual(await ahead, { type: "write", outcome: "rejected", reason: "not now", notes: [] });
         await c.wait(() => question()?.id === byPi.id);
-        assert.equal(editor.dialogs.filter((d) => d.id === byPi.id).length, 2, "sent again under its id");
+        // Sent again under its id, on the editor's own connection.
+        await editor.dialog((d) => d.id === byPi.id && editor.dialogs.filter((sent) => sent.id === d.id).length === 2);
         await c.req("session.answer", { session: key, question: byPi.id, answer: picking(question(), "alpha") });
         await c.wait(() => !question() && c.model(key).state.status === "idle", 20000);
         editor.close();
@@ -542,14 +546,11 @@ const tests = {
         const from = c.lines.length;
         await answer(question(), "deny");
         assert.equal((await stopped).outcome, "denied");
-        const later = await shows();
-        assert.equal(later.title, "And this?");
+        assert.equal((await behind).outcome, "not_answered", "what else the run asked ended with it");
+        await c.wait((m) => c.lines.indexOf(m) >= from && m.change?.item?.type === "run" && m.change.item.outcome === "aborted");
+        await idle();
         const news = c.lines.slice(from).filter((m) => m.type === "change").map((m) => m.change);
-        const ended = news.findIndex((change) => change.item?.type === "run" && change.item.outcome === "aborted");
-        const next = news.findIndex((change) => change.state?.question?.title === "And this?");
-        assert.ok(ended >= 0 && ended < next, "the run stopped, and only then did another question show");
-        await answer(later, "deny");
-        assert.equal((await behind).outcome, "denied");
+        assert.ok(!news.some((change) => change.state?.question?.title === "And this?"), "and never showed");
         await c.wait(() => !question());
 
         // The editor: Deny asks why. A change opens as its diff, which the editor writes itself as the user accepts it.
@@ -761,7 +762,7 @@ const tests = {
         c.close();
     },
 
-    async "MCP servers: pi's report shows in the context, an action reaches pi, and a question pi dropped closes"(ctx) {
+    async "MCP servers: pi's report shows in the context, and an action reaches pi"(ctx) {
         const c = viewClient(ctx, "mac");
         const key = (await live(c, ctx.ws, { prompt: "env" })).key;
         await c.req("session.watch", { session: key });
@@ -786,16 +787,14 @@ const tests = {
         assert.equal((await act("chat", "sign_in")).ok, true);
         const question = () => c.model(key).state?.question;
         await c.wait(() => question(), 10000);
-        // The page is the question's link; the extension names its dialog by the whole title.
+        // A page on the title's last line is the question's link.
         assert.equal(question().title, "Waiting: sign_in chat");
         assert.equal(question().link, "https://example.invalid/start");
-        const title = "Waiting: sign_in chat\nhttps://example.invalid/start";
         // The command added no message, and a prompt goes through while its question waits.
         const users = c.model(key).items.filter((i) => i.type === "user").length;
         await c.req("session.send", { session: key, message_id: "during", text: "hello" });
         await c.wait(() => c.model(key).items.filter((i) => i.type === "user").length === users + 1, 20000);
-        assert.ok(question());
-        assert.equal((await agentRequest(relay, token, { type: "dialog_closed", title })).type, "ok");
+        await c.req("session.answer", { session: key, question: question().id, answer: answering(question(), "dismiss") });
         await c.wait(() => !question(), 10000);
         assert.equal((await act("other", "turn_off")).ok, false);
         assert.equal((await act("chat", "remove")).ok, false);
@@ -940,6 +939,127 @@ const tests = {
         await c.wait(() => !question());
         c.close();
     },
+    async "a form: asked by the agent's tool and by an extension, answered in the app or pi's dialogs, or not at all"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = (await live(c, ctx.ws, { prompt: "env" })).key;
+        await c.req("session.watch", { session: key });
+        const tool = (name) => c.model(key).items.findLast((i) => i.type === "tool" && i.name === name && i.status === "done");
+        const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+        const output = async (name) => (await c.req("session.tool_output", { session: key, call_id: tool(name).call_id })).content[0].text;
+        await c.wait(() => tool("faux_env"), 20000);
+        await idle();
+        const { token, relay, childRelay } = JSON.parse(await output("faux_env"));
+        const question = () => c.model(key).state?.question;
+        const shows = (title) => c.wait(() => question()?.title === title);
+        const answer = (kind, more) => c.req("session.answer", { session: key, question: question().id, answer: answering(question(), kind, more) });
+        const ask = (form, onSent, owner = "run") => agentRequest(relay, token, { type: "form", owner, form: { asker: "extension", ...form } }, onSent);
+
+        // The agent's tool: the run waits, and the typed answer is its result.
+        const asks = {
+            question: "Which first?",
+            explanation: "Both are unblocked.",
+            fields: [{ kind: "choice", id: "task", options: [{ label: "Parser", description: "The rest needs it." }, { label: "CLI" }], recommended: "Parser" }],
+        };
+        const editor = attachedDialogs(ctx);
+        await c.req("session.send", { session: key, message_id: "m-form", text: `form ${JSON.stringify(asks)}` });
+        await shows("Which first?");
+        assert.equal(c.model(key).state.status, "needs_input");
+        const asked = question();
+        assert.deepEqual([asked.class, asked.asker, asked.deadline], ["input", { kind: "agent", reason: "Both are unblocked." }, undefined]);
+        assert.deepEqual(asked.answers.map((a) => a.answer), ["send", "dismiss"]);
+        const dialog = await editor.dialog((d) => d.id === asked.id);
+        assert.match(dialog.title, /Parser \(recommended\): The rest needs it\./);
+        // An approval goes ahead of it, and it comes back as it was.
+        const writing = agentRequest(relay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
+        await shows("Write config.toml?");
+        await answer("deny", { reason: "not now" });
+        assert.equal((await writing).outcome, "rejected");
+        await shows("Which first?");
+        assert.equal(question().id, asked.id);
+        await answer("send", { fields: { task: { own: "Docs" } } });
+        await c.wait(() => tool("ask"));
+        assert.equal(await output("ask"), '{"task":{"own":"Docs"}}');
+        await idle();
+
+        // An extension's, answered through pi's dialogs, one field at a time.
+        const filled = ask({ title: "Sign in", link: "https://a.example/x", fields: [
+            { id: "where", kind: "choice", options: [{ id: "new", label: "New", reveals: { fields: [{ id: "name", kind: "text" }] } }] },
+        ] });
+        const where = await editor.dialog((d) => d.title.startsWith("Sign in"));
+        assert.match(where.title, /https:\/\/a\.example\/x$/);
+        assert.equal(question().link, "https://a.example/x");
+        editor.respond(where.id, { value: "New" });
+        const name = await editor.dialog((d) => d.title.startsWith("Sign in") && d.method === "input");
+        editor.respond(name.id, { value: "Piton" });
+        assert.deepEqual(await filled, { type: "answered", fields: { where: { option: "new" }, name: "Piton" } });
+
+        // Skipped; and one that can't be answered is refused without showing.
+        const skipped = ask({ title: "Go on?", dismiss: "Later" });
+        await shows("Go on?");
+        await answer("dismiss");
+        assert.deepEqual(await skipped, { type: "skipped" });
+        const refused = await ask({ title: "Pick", fields: [{ id: "f", kind: "choice", options: [] }] });
+        assert.equal(refused.type, "form_refused");
+        assert.match(refused.message, /`f` has nothing to choose from/);
+        const child = await agentRequest(childRelay, token, { type: "form", owner: "run", form: { title: "x", asker: "agent" } });
+        assert.deepEqual([child.type, child.why], ["refused", "not_allowed"]);
+
+        // Whoever asked stops waiting (a sign-in the browser completed): it leaves.
+        let connection;
+        ask({ title: "Withdrawn" }, (sock) => (connection = sock), "command").catch(() => {});
+        await shows("Withdrawn");
+        connection.destroy();
+        await c.wait(() => !question());
+        editor.close();
+        c.close();
+    },
+
+    async "cancelling a run closes its form, and the ones it still asks; a command's stays"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = (await live(c, ctx.ws, { prompt: "env" })).key;
+        await c.req("session.watch", { session: key });
+        const env = () => c.model(key).items.find((i) => i.type === "tool" && i.name === "faux_env" && i.status === "done");
+        const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+        await c.wait(() => env(), 20000);
+        await idle();
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: env().call_id })).content[0].text);
+        const question = () => c.model(key).state?.question;
+        const ask = (title, owner) => agentRequest(relay, token, { type: "form", owner, form: { title, asker: "extension" } });
+
+        // The agent's own tool.
+        const asks = { question: "Which first?", fields: [{ kind: "text", id: "task" }] };
+        await c.req("session.send", { session: key, message_id: "m-tool", text: `form ${JSON.stringify(asks)}` });
+        await c.wait(() => question()?.title === "Which first?");
+        await c.req("session.abort", { session: key });
+        await idle();
+        assert.equal(question(), null);
+
+        // Code that doesn't hear the cancel: the tool keeps trying to write into a folder that isn't there.
+        const folder = join(ctx.ws, "later");
+        await c.req("session.send", { session: key, message_id: "m-write", text: `write ${join(folder, "x")}` });
+        await c.wait(() => c.model(key).items.some((i) => i.type === "tool" && i.name === "faux_write"));
+        const runs = ask("The run's", "run");
+        await c.wait(() => question()?.title === "The run's");
+        const commands = ask("The command's", "command");
+        await c.wait(() => question()?.waiting === 1);
+        // Answered once the run ended, which the tool holds up.
+        const aborted = c.req("session.abort", { session: key });
+        assert.deepEqual(await runs, { type: "closed" });
+        await c.wait(() => question()?.title === "The command's");
+        assert.deepEqual(await ask("Too late", "run"), { type: "closed" });
+        assert.ok(!c.lines.some((l) => l.change?.state?.question?.title === "Too late"), "it never showed");
+        mkdirSync(folder);
+        await aborted;
+        // The run ends, and another answers: the command's is still there.
+        await c.req("session.send", { session: key, message_id: "m-after", text: "after" });
+        await c.wait(() => /echo: after/.test(JSON.stringify(c.model(key).items)), 20000);
+        assert.equal(question()?.title, "The command's");
+        await c.req("session.answer", { session: key, question: question().id, answer: answering(question(), "send") });
+        assert.deepEqual(await commands, { type: "answered", fields: {} });
+        await c.wait(() => !question());
+        c.close();
+    },
+
     async "an edit call carries its kind, and session.tool_diff returns its diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);

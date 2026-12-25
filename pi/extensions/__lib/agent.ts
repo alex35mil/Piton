@@ -348,14 +348,6 @@ export function reportMcpServers(session: SessionChannel, servers: McpServerRepo
     return send<{ type: "ok" }, void>(session, { type: "mcp_servers", servers }, () => ({ done: undefined }))
 }
 
-/**
- * Tells the daemon that pi closed its pending dialog titled `title` without an answer (its signal aborted): pi tells
- * its RPC clients nothing, so the daemon would keep showing it.
- */
-export function reportDialogClosed(session: SessionChannel, title: string): Promise<void> {
-    return send<{ type: "ok" }, void>(session, { type: "dialog_closed", title }, () => ({ done: undefined }))
-}
-
 /** What the daemon did with a protected write. */
 export type ProtectedOutcome =
     | { outcome: "approved"; modified: boolean; content: string; notes: unknown[] }

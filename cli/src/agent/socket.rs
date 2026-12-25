@@ -23,6 +23,7 @@ use super::{
 fn asking(asks: Asks) -> &'static str {
     match asks {
         Asks::Always(_) => "asks the user",
+        Asks::Form => "asks the user a form",
         Asks::When(_) => "may ask the user",
         Asks::Never => "asks no one",
     }
@@ -176,6 +177,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::Form { session, request } => {
+            // Closing the connection withdraws the form: the asker stopped waiting.
+            tokio::select! {
+                response = super::form::serve(&daemon, session, request) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::Lifts { session } => lifts(&daemon, session, &peer, &mut write, &mut lines).await,
         Authorized::Changed { session, server } => {
             daemon.context_changed(session, server);
@@ -184,12 +194,6 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::McpServers { session, servers } => {
             if let Some(handle) = daemon.session(session) {
                 let _ = handle.tx.send(crate::session::SessionCmd::McpServers(servers));
-            }
-            send(&mut write, &ChangedResponse::Ok).await;
-        }
-        Authorized::DialogClosed { session, title } => {
-            if let Some(handle) = daemon.session(session) {
-                let _ = handle.tx.send(crate::session::SessionCmd::DialogClosed { title });
             }
             send(&mut write, &ChangedResponse::Ok).await;
         }
@@ -252,7 +256,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     }
 }
 
-/// What `changed`, `mcp_servers`, and `dialog_closed` answer: noted, whatever the daemon does with it.
+/// What `changed` and `mcp_servers` answer: noted, whatever the daemon does with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ChangedResponse {

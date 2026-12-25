@@ -75,6 +75,7 @@ import { mergeSkillAllowRules, skillGrants } from "./skill-grants.js"
 import { PROTECTED_TOOLS, registerProtectedTools } from "./protected.js"
 import { registerCodemode } from "./codemode.js"
 import { registerSandboxBash } from "./sandbox.js"
+import { ASK_TOOL } from "../__lib/form.js"
 import { WORKER_TOOLS } from "../__lib/workers.js"
 import { channel, type LiftsStream } from "../__lib/agent.js"
 import { holdLifts, LIFT_GRANTED_EVENT } from "../__lib/lift.js"
@@ -90,9 +91,12 @@ interface ResolvedPermissions {
 
 type SettingsResult = ResolvedPermissions | { error: Error }
 
-/** Tools whose calls piton's daemon decides itself: the workers extension's, and the protected-file tools. */
+/**
+ * Tools whose calls piton's daemon decides itself: the workers extension's, and the protected-file tools. `ask` is one
+ * too: it's a question for the user, who isn't asked whether they may be asked.
+ */
 export function daemonDecides(toolName: string): boolean {
-    return [...WORKER_TOOLS, ...PROTECTED_TOOLS].some((tool) => tool === toolName)
+    return [...WORKER_TOOLS, ...PROTECTED_TOOLS, ASK_TOOL].some((tool) => tool === toolName)
 }
 
 // Runtime mode overrides (toggled by user during session, not persisted)

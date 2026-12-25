@@ -14,22 +14,13 @@ use crate::{
     },
     session::{
         question::{
-            Class, Question,
+            Class, Owner, Question,
             answer::{Answer, Checked, Kind, Unfit},
             extension,
         },
         questions::{PendingApproval, Refused, Rendered, Responded, Showed, Taken},
     },
 };
-
-/// Whose dialog pi asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DialogOwner {
-    /// Whatever runs: the run's, during one.
-    Run,
-    /// A command the user ran: it stays when a run ends or is aborted.
-    Command,
-}
 
 /// Whether `answer` to a question of `class` stops the run: an approval denied without a reason.
 fn stops_the_run(class: Class, answer: &Checked) -> bool {
@@ -53,11 +44,42 @@ fn stops_the_run(class: Class, answer: &Checked) -> bool {
 impl SessionTask {
     /// A question waits its turn, and shows at once when it's its own.
     pub(super) fn enqueue(&mut self, ask: Ask) {
+        self.enqueue_of(ask, Owner::Run);
+    }
+
+    fn enqueue_of(&mut self, ask: Ask, owner: Owner) {
+        let ask = match self.aborted(owner) {
+            true => ask.too_late(),
+            false => Some(ask),
+        };
+        let Some(ask) = ask else { return };
         crate::log!("session {}: asking a {} question", lock(&self.shared).key, ask.kind());
-        self.questions.enqueue(ask, self.replay.run_active());
+        self.questions.enqueue(ask, self.in_run(owner));
         self.ask_next();
         self.sync_shared();
         self.publish_view_state();
+    }
+
+    /// Whether a question of `owner`'s is the run's now, so it ends with it.
+    fn in_run(&self, owner: Owner) -> bool {
+        match owner {
+            Owner::Run => self.replay.run_active(),
+            Owner::Command => false,
+        }
+    }
+
+    /// Whether a question of `owner`'s comes too late: the user aborted the run, which asks nothing more. pi's abort waits
+    /// for the run, and the run for its answer.
+    pub(super) fn aborted(&self, owner: Owner) -> bool {
+        match owner {
+            Owner::Run => self.replay.aborting(),
+            Owner::Command => false,
+        }
+    }
+
+    /// Code in pi's process asks a form.
+    pub(super) fn ask_form(&mut self, asked: crate::agent::form::Asked, owner: Owner) {
+        self.enqueue_of(Ask::Form(asked), owner);
     }
 
     /// pi asks `dialog`, in its record `line`: it waits its turn like every question.
@@ -66,28 +88,21 @@ impl SessionTask {
         dialog: extension::Dialog,
         record: &Map<String, Value>,
         line: Arc<str>,
-        owner: DialogOwner,
+        owner: Owner,
     ) {
         let expires = record
             .get("timeout")
             .and_then(Value::as_u64)
             .map(|ms| Instant::now() + Duration::from_millis(ms));
-        let in_run = match owner {
-            DialogOwner::Run => self.replay.run_active(),
-            DialogOwner::Command => false,
-        };
         let ask = Ask::Extension(PiDialog { dialog, line, expires });
-        self.questions.enqueue(ask, in_run);
+        self.questions.enqueue(ask, self.in_run(owner));
     }
 
     /// Shows the next question when it's another one's turn. Called after everything that can change whose it is.
     pub(super) fn ask_next(&mut self) {
         // Out of the task while its questions are rendered from the rest of it.
         let mut questions = std::mem::take(&mut self.questions);
-        let aborting = self.replay.aborting();
-        let showed = questions.next(Instant::now(), self.config.approval_timeout, aborting, |ask| {
-            self.render(ask)
-        });
+        let showed = questions.next(Instant::now(), self.config.approval_timeout, |ask| self.render(ask));
         self.questions = questions;
         if let Some(Showed { dialog, first }) = showed {
             self.send_dialog(&dialog);
@@ -181,6 +196,10 @@ impl SessionTask {
                 let question = approval.request.question(self.scope_files().as_ref());
                 (Ask::Approval(approval), question)
             }
+            Ask::Form(asked) => {
+                let question = asked.question();
+                (Ask::Form(asked), question)
+            }
             Ask::Extension(pi) => {
                 let question: Question = pi.dialog.question();
                 (Ask::Extension(pi), question)
@@ -256,6 +275,7 @@ impl SessionTask {
                     | Ask::Worker(_)
                     | Ask::SessionStart(_)
                     | Ask::Lift(_)
+                    | Ask::Form(_)
                     | Ask::Extension(_) => {}
                 }
                 if stops {
@@ -340,6 +360,13 @@ impl SessionTask {
                     Ok(())
                 }
                 Err(unfit) => Err((Ask::Approval(approval), unfit)),
+            },
+            Ask::Form(asked) => match crate::agent::form::read_answer(answer) {
+                Ok(answer) => {
+                    asked.answer(answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::Form(asked), unfit)),
             },
             Ask::Extension(pi) => match pi.dialog.response(answer) {
                 Ok(response) => {

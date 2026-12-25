@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::{
     SessionKey,
-    question::{Input, Shown, Subject, answer::Kind},
+    question::{Input, LONE_TEXT, Shown, Subject, answer::Kind},
     runs::Outcome,
     user_request::UserRequest,
 };
@@ -93,7 +93,7 @@ impl Asked {
             (_, Some(Subject::Change { .. })) => Answered::InApp,
             ([], _) if question.offers(Kind::Yes).is_some() => Answered::YesOrNo,
             ([field], _) => match &field.input {
-                Input::Text(text) if !text.multiline => Answered::Text,
+                Input::Text(text) if !text.multiline && field.id == LONE_TEXT => Answered::Text,
                 Input::Text(_) | Input::Choice(_) | Input::Choices { .. } | Input::Settings { .. } => Answered::InApp,
             },
             _ => Answered::InApp,
@@ -447,6 +447,13 @@ mod tests {
         ] {
             assert_eq!(asked_by_pi(in_app).action, Action::Open);
         }
+        // The app sends a typed text under one id: a text with another is answered in the app.
+        let named: crate::session::question::Question = serde_json::from_value(json!({
+            "class": "input", "title": "Name?", "asker": {"kind": "agent"},
+            "fields": [{"id": "name", "kind": "text"}], "answers": [{"answer": "send", "label": "Send"}]
+        }))
+        .unwrap();
+        assert_eq!(asked(named).action, Action::Open);
         let approval = asked(
             serde_json::from_value(json!({
                 "class": "approval", "title": "Run this again?", "asker": {"kind": "agent", "reason": "hooks"},
