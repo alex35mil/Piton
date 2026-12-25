@@ -2208,7 +2208,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **Every device is told the same way,** by push: a Mac too, whether it runs the daemon or is a client of another host.
 - **The user seems to be there** while an app shows the session in use (`presence`, until the app says otherwise or its
   connection ends), or a `piton attach` client sent it something in the last 2 minutes. Being in another session doesn't
-  count. What happens then is held (`notifications/held.rs`), in memory, the session's newest. Leaving the
+  count. What happens then is held (`notifications/held.rs`), in memory: each open question, and the newest of the rest. Leaving the
   session doesn't deal with a question (a dialog), only an answer does. For anything else, what decides is whether they
   used the device after it happened, not why the session left the screen, since another app can take the front with nobody
   there:

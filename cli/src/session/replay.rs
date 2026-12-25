@@ -185,6 +185,16 @@ impl Replay {
         self.dialogs.iter().filter(move |d| d.pending(now)).map(|d| &d.line)
     }
 
+    /// The pending dialogs' ids.
+    pub fn pending_dialog_ids(&self) -> Vec<String> {
+        let now = Instant::now();
+        self.dialogs
+            .iter()
+            .filter(|d| d.pending(now))
+            .map(|d| d.id.clone())
+            .collect()
+    }
+
     /// The pending dialog `id`'s `extension_ui_request` record.
     pub fn pending_dialog(&self, id: &str) -> Option<&Arc<str>> {
         let now = Instant::now();

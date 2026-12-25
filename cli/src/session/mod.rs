@@ -504,6 +504,8 @@ pub struct Shared {
     pub id: Option<String>,
     pub file: Option<String>,
     pub status: SessionStatus,
+    /// The ids of the dialogs that wait for the user.
+    pub dialogs: Vec<String>,
     /// Unix milliseconds of `status`'s last change, or the launch.
     pub active_at: u64,
     pub clients: usize,

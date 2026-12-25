@@ -105,12 +105,13 @@ impl Daemon {
 
     /// App connection `client` shows `session` from now on, or none, its user's last input at `input` when that's known.
     fn shows(self: &Arc<Self>, client: ClientId, session: Option<SessionKey>, input: Option<Instant>) {
-        let again = {
-            let mut notifier = lock(&self.notifier);
-            let left = notifier.presence.shows(client, session);
-            left.and_then(|left| Some((left, notifier.held.left(left, input, Instant::now())?)))
+        let mut notifier = lock(&self.notifier);
+        let Some(left) = notifier.presence.shows(client, session) else {
+            return;
         };
-        if let Some((left, id)) = again {
+        let waits = notifier.held.left(left, input, Instant::now());
+        drop(notifier);
+        for id in waits {
             self.tell_when_due(left, id);
         }
     }
@@ -140,7 +141,7 @@ impl Daemon {
             match notifier.presence.at(key, now) {
                 true => Some(notifier.held.hold(key, event.clone(), now)),
                 false => {
-                    notifier.held.forget(key);
+                    notifier.held.forget_news(key);
                     None
                 }
             }
@@ -155,13 +156,11 @@ impl Daemon {
         let daemon = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(daemon.config().notification_hold).await;
-            let asking = daemon
-                .session(key)
-                .is_some_and(|s| s.snapshot().status == session::SessionStatus::NeedsInput);
+            let open = daemon.session(key).map(|s| s.snapshot().dialogs).unwrap_or_default();
             let due = {
                 let mut notifier = lock(&daemon.notifier);
                 let there = notifier.presence.at(key, Instant::now());
-                notifier.held.due(key, id, there, asking)
+                notifier.held.due(key, id, there, &open)
             };
             if let Some(event) = due {
                 daemon.tell(key, &event);
@@ -234,7 +233,7 @@ impl Daemon {
     /// The user sent or answered session `key` something, on `device` when that's known: nothing held for it is told,
     /// and it's read.
     pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
-        lock(&self.notifier).held.forget(key);
+        lock(&self.notifier).held.forget_news(key);
         self.read(key, device);
     }
 
@@ -244,7 +243,7 @@ impl Daemon {
             return Err(RouteError::Unknown { key });
         }
         // They were there: what's held for them isn't told later.
-        lock(&self.notifier).held.forget(key);
+        lock(&self.notifier).held.forget_all(key);
         let state = lock(&self.state);
         // One that's unread keeps its time: a notification on its way is known by it.
         if state.unread_at(key)?.is_none() {

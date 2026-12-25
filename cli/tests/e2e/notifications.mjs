@@ -472,6 +472,21 @@ const tests = {
             await service.wait(shows(key), from);
             await sleep(4000);
             assert.equal(came(from), 1, "once");
+
+            // Two at once, one answered: the other is still told.
+            const answer = (dialog) => phone.req("session.answer", { session: key, request_id: dialog.id, answer: { value: dialog.options[0] } });
+            await answer(phone.dialogs.get(key)[0]);
+            await until(async () => (await status()) === "idle", "answered");
+            await here({ at: key });
+            from = service.pushes.length;
+            await send(phone, key, "ask twice");
+            await until(() => phone.dialogs.get(key)?.length === 2, "both asked");
+            await answer(phone.dialogs.get(key)[0]);
+            await here({ left: { idle_ms: 0 } });
+            const push = await service.wait(shows(key), from);
+            assert.match(push.body.aps.alert.body, /Second/);
+            await sleep(1500);
+            assert.equal(came(from), 1, "not the answered one");
             phone.close();
             mac.close();
         },
