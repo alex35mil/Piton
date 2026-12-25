@@ -1,4 +1,5 @@
 {
+  "state": "ready",
   "worker": {
     "name": "fix-login",
     "path": "/Users/me/Projects/app.workers/fix-login",

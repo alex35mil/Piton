@@ -230,9 +230,30 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
     public let seen: JSON
 }
 
-/// A worker deletion's outcome: done, or refused with a reason to show (`changed`: check again).
+/// What the host says about deleting a worker, before the user confirms it.
+public enum WorkerDeleteReply: Decodable, Sendable, Hashable {
+    case ready(WorkerDeleteCheck)
+    /// It's being deleted already.
+    case deleting
+    /// There's no such worker any more.
+    case gone
+
+    private enum Keys: String, CodingKey { case state }
+
+    public init(from decoder: Decoder) throws {
+        switch try decoder.container(keyedBy: Keys.self).decode(String.self, forKey: .state) {
+        case "ready": self = .ready(try WorkerDeleteCheck(from: decoder))
+        case "deleting": self = .deleting
+        case "gone": self = .gone
+        case let state: throw UnknownVariant(kind: "worker deletion", value: state)
+        }
+    }
+}
+
+/// What a confirmed deletion came to: accepted, or refused with a reason to show (`changed`: check again).
 public enum WorkerDeleteOutcome: Sendable, Hashable {
-    case deleted
+    /// It goes on at the host, shown in the session list; or the worker was gone already.
+    case accepted
     /// The worker changed since the check: show the confirmation again.
     case changed
     case refused(String)

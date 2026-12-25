@@ -183,7 +183,14 @@ export async function runTests(tests) {
     let failed = 0;
     for (const [name, fn] of Object.entries(tests)) {
         const ctx = setup();
-        const daemon = await startDaemon(ctx);
+        let daemon = await startDaemon(ctx);
+        /// Stops the daemon, runs `meanwhile`, and starts it again.
+        ctx.restart = async (meanwhile) => {
+            daemon.kill("SIGTERM");
+            await daemon.exited;
+            meanwhile?.();
+            daemon = await startDaemon(ctx);
+        };
         try {
             await fn(ctx);
             console.log(`ok   ${name}`);

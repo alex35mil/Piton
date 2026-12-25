@@ -500,15 +500,20 @@ public actor Connection {
         try await send(.sessionDeleteFile(project: project, file: file))
     }
 
-    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteCheck {
-        try decode(try await send(.workerDeleteCheck(path: path)), as: WorkerDeleteCheck.self)
+    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteReply {
+        try decode(try await send(.workerDeleteCheck(path: path)), as: WorkerDeleteReply.self)
     }
 
-    /// Deletes a worker the user confirmed from `check`.
+    /// Keeps a worker whose deletion failed.
+    public func keepWorker(_ path: String) async throws {
+        try await send(.workerKeep(path: path))
+    }
+
+    /// Deletes a worker the user confirmed from `check`: answered once the host accepted it.
     public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
         let reply = try await send(
             .workerDelete(path: check.worker.path, seen: check.seen, deleteSessions: deleteSessions))
-        guard let refused = reply["refused"] else { return .deleted }
+        guard let refused = reply["refused"] else { return .accepted }
         if refused["kind"]?.string == "changed" { return .changed }
         return .refused(reply["message"]?.string ?? refused["kind"]?.string ?? "refused")
     }

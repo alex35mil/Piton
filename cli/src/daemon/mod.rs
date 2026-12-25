@@ -31,6 +31,7 @@ mod source_updates;
 mod titles;
 mod tracker;
 mod watch;
+mod worker_deletions;
 mod workers;
 
 use std::{
@@ -59,10 +60,10 @@ pub use self::{
         PROTOCOL_VERSION, WorkerEntry,
     },
     refusals::Refusal,
-    route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError, WorkerSessions},
+    route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
-    workers::{DeleteConsent, DeleteSeen, Deleted},
+    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted},
 };
 #[cfg(test)]
 pub use self::{
@@ -75,8 +76,9 @@ pub use self::{
         Projects, TrackerState, WorkflowsState,
     },
     restart::Restarted,
-    workers::{
-        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckSession, DeleteCheckWorker, SeenWorker, SessionFate,
+    worker_deletions::{
+        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
+        SeenWorker, SessionFate,
     },
 };
 use crate::{
@@ -125,8 +127,10 @@ pub struct Daemon {
     logging_changed: Arc<Notify>,
     /// Every live token for `agent.sock`: sessions', calls', and launch helpers'.
     agent_tokens: Arc<crate::agent::Tokens>,
-    /// One lock per source checkout: worker operations there run one at a time, whoever asks.
+    /// One lock per source checkout: worker creations and source updates there run one at a time, whoever asks.
     worker_locks: workers::SourceLocks,
+    /// The worker deletions that aren't over.
+    deletions: Mutex<worker_deletions::Deletions>,
     /// Which model each pi model pattern names, and its provider's extension (`pi::providers`).
     providers: crate::pi::providers::Cache,
     /// The models a workspace's new sessions can use (`pi::models`).
@@ -267,6 +271,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         logging_changed: Arc::new(Notify::new()),
         agent_tokens: Arc::new(crate::agent::Tokens::default()),
         worker_locks: workers::SourceLocks::default(),
+        deletions: Mutex::new(worker_deletions::Deletions::default()),
         providers: crate::pi::providers::Cache::default(),
         models: crate::pi::models::Cache::default(),
         attachments,
@@ -278,11 +283,13 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
     });
+    daemon.load_deletions()?;
     daemon.load_sessions()?;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
     daemon.ensure_listed_chats();
+    daemon.continue_deletions();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));

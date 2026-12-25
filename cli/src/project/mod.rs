@@ -5,6 +5,7 @@
 //! the worker's local git config (`agent.source`), which lives in `.git/` and is checked against the folder layout
 //! (`<parent>/<repo>.workers/<name>` next to `<parent>/<repo>`).
 
+pub mod deletion;
 pub mod diff;
 pub mod git;
 pub mod name;
@@ -19,10 +20,9 @@ use std::{
 };
 
 pub use self::worker::{
-    Base, CreateRequest, Mise, Removal, WorkerInfo, WorkerItem, WorkerRefusal, clone as clone_worker,
+    Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerRefusal, check_removable, clone as clone_worker,
     containing as worker_containing, default_branch, info as worker_info, items as worker_items,
-    leftovers as worker_leftovers, list as list_workers, plan_removal, protected_files_rule, remove as remove_worker,
-    source_of,
+    leftovers as worker_leftovers, list as list_workers, protected_files_rule, refuse_leftovers, source_of,
 };
 
 /// The only path a worker shares with its source, as a symlink (the pi package's workflow artifacts).
@@ -117,6 +117,19 @@ pub fn worker_name(worker: &Path, source: &Path) -> Option<String> {
     }
     let name = worker.file_name()?.to_string_lossy().into_owned();
     (!name.is_empty()).then_some(name)
+}
+
+/// The source whose worker `path` was, when nothing is there any more: `<parent>/<repo>.workers/<name>` with a checkout
+/// at `<parent>/<repo>`. `None` while something is there, and for any other path.
+pub fn gone_worker_source(path: &Path) -> Option<PathBuf> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) | Err(_) => return None,
+    }
+    let container = path.parent()?;
+    let repo = container.file_name()?.to_str()?.strip_suffix(WORKERS_SUFFIX)?;
+    let source = container.parent()?.join(repo);
+    (is_worker_layout(path, &source) && source.join(".git").exists()).then_some(source)
 }
 
 /// `worker` is laid out as a worker of `source`: `<parent>/<repo>.workers/<name>` next to `<parent>/<repo>`.

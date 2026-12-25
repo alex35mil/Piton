@@ -76,6 +76,8 @@ public enum Request: Sendable, Hashable {
     case workerDeleteCheck(path: String)
     /// Deletes a worker the user confirmed, with the check's `seen`.
     case workerDelete(path: String, seen: JSON, deleteSessions: Bool)
+    /// Keep a worker whose deletion failed.
+    case workerKeep(path: String)
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
     case trustDecide(workspace: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
@@ -156,7 +158,8 @@ public enum Request: Sendable, Hashable {
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
-            .workerDelete, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch, .sessionUnwatch,
+            .workerDelete, .workerKeep, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch,
+            .sessionUnwatch,
             .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
@@ -366,6 +369,9 @@ public enum Request: Sendable, Hashable {
             fields["path"] = .string(path)
             fields["seen"] = seen
             fields["delete_sessions"] = .bool(deleteSessions)
+        case .workerKeep(let path):
+            fields["type"] = .string("worker.keep")
+            fields["path"] = .string(path)
         case .trustDecide(let workspace, let decision, let grants):
             fields["type"] = .string("trust.decide")
             fields["workspace"] = .string(workspace)

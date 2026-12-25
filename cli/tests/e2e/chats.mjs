@@ -803,6 +803,7 @@ const tests = {
         assert.deepEqual(check.children.map((child) => [child.reference, child.worker.path, child.unfinished]), [["#21", childWorker, true]]);
         assert.deepEqual(check.seen.children.map((child) => child.path), [childWorker]);
         await c.req("worker.delete", { path: worker, seen: check.seen });
+        await until(() => existsSync(worker), (there) => !there, "the Epic's worker is still there");
         assert.ok(!existsSync(childWorker), "the child's worker is deleted with its Epic's");
         assert.ok(!existsSync(worker));
         await until(() => list(c), (l) => !l.chats.some((chat) => chat.chat === opened.chat), "the chat is still listed");

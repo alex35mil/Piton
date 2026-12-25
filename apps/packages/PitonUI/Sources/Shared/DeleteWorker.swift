@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The worker deletion's confirmation, in the window's dialog: what the deletion stops, archives, and loses, from the
 /// host's check, and for a parent's worker each child's worker deleted with it. Plain when nothing else is affected;
-/// otherwise each affected thing is named and the confirm button warns. Deleting with a stale check is refused by the
-/// host, and the dialog checks again.
+/// otherwise each affected thing is named and the confirm button warns. It closes once the host accepts the deletion,
+/// which goes on there and shows in the session list; also when the worker is being deleted already, or gone. Deleting
+/// with a stale check is refused by the host, and the dialog checks again.
 struct DeleteWorkerDialog: View {
     let store: Store
     /// The worker's folder.
@@ -137,8 +138,12 @@ struct DeleteWorkerDialog: View {
 
     private func load() async {
         do {
-            check = try await store.workerDeleteCheck(path)
-            failed = nil
+            switch try await store.workerDeleteCheck(path) {
+            case .ready(let ready):
+                check = ready
+                failed = nil
+            case .deleting, .gone: done()
+            }
         } catch {
             failed = String(describing: error)
         }
@@ -150,7 +155,7 @@ struct DeleteWorkerDialog: View {
         defer { busy = false }
         do {
             switch try await store.deleteWorker(check, deleteSessions: deleteSessions) {
-            case .deleted: done()
+            case .accepted: done()
             case .changed:
                 // Checked again first: a reload that worked clears the failure, so the reason is said after it.
                 await load()

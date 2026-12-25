@@ -1826,6 +1826,15 @@ const tests = {
 
         // Deleting a worker: the check lists its sessions and what the deletion does to each; the deletion archives a
         // stopped session (out of the list, into History, not resumable) and stops a live one first.
+        // Gone from its place, then from the list: the deletion goes on after its answer.
+        const gonePath = async (path) => {
+            for (let i = 0; i < 400; i++) {
+                const { sessions } = await c.req("sessions.list");
+                if (!existsSync(path) && !sessions.some((s) => s.workspace === path)) return;
+                await sleep(50);
+            }
+            assert.fail(`${path} is still there`);
+        };
         const fixWorker = join(ctx.root, "repo.workers", "fix-login");
         await c.req("session.stop", { session: second.key });
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === second.key)?.state !== "stopped"; i++) await sleep(50);
@@ -1842,7 +1851,8 @@ const tests = {
         assert.ok(existsSync(fixWorker));
         const fresh = await c.req("worker.delete_check", { path: fixWorker });
         const deleted = await c.req("worker.delete", { path: fixWorker, seen: fresh.seen });
-        assert.equal(deleted.refused, undefined, JSON.stringify(deleted));
+        assert.deepEqual(deleted, { state: "deleting" });
+        await gonePath(fixWorker);
         assert.ok(!existsSync(fixWorker));
         const listed = (await c.req("sessions.list")).sessions;
         for (const key of [created.key, second.key, late.key]) assert.ok(!listed.some((s) => s.key === key), `session ${key} left the list`);
@@ -1860,6 +1870,7 @@ const tests = {
         const itemFile = itemSession.pi_file;
         const itemCheck = await c.req("worker.delete_check", { path: itemPath });
         await c.req("worker.delete", { path: itemPath, seen: itemCheck.seen, delete_sessions: true });
+        await gonePath(itemPath);
         assert.ok(!existsSync(itemPath));
         assert.ok(!existsSync(itemFile), "the session's conversation went with it");
         assert.ok(!(await c.req("project.sessions", { project: repo })).sessions.some((s) => s.key === drafted.key));
@@ -1887,7 +1898,8 @@ const tests = {
         const raceCheck = await c.req("worker.delete_check", { path: racePath });
         await c.req("session.resume", { session: race.key });
         const raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
-        assert.equal(raced.refused, undefined, JSON.stringify(raced));
+        assert.deepEqual(raced, { state: "deleting" });
+        await gonePath(racePath);
         assert.ok(!existsSync(racePath));
         const after = (await c.req("sessions.list")).sessions;
         assert.ok(!after.some((s) => s.key === race.key), "no live pi left for it");

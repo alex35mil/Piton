@@ -229,6 +229,24 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     #expect(actions.dialog != nil, "it opens the worker's deletion")
 }
 
+/// While its worker is being deleted, a chat offers nothing that acts on its session; after a failure, keeping the worker
+/// or deleting it again.
+@MainActor
+@Test func aChatInDeletionOffersNothingToDoToIt() throws {
+    let actions = handler()
+    let item = SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic")
+    let ids = { (state: [String: JSON]) in
+        let chat = ChatEntry(
+            chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic,
+            session: try sessionEntry(state))
+        return ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id)
+    }
+    #expect(try ids(["state": .string("deleting")]) == ["memory", "floating"])
+    let failed = try ids(["state": .string("delete_failed"), "message": .string("no")])
+    #expect(failed.contains("keep-worker") && failed.contains("delete-worker"))
+    #expect(!(try ids(["state": .string("stopped")])).contains("keep-worker"))
+}
+
 /// Stop Session's key asks only about the active session: with none, no dialog opens.
 @MainActor
 @Test func stopSessionNeedsAnActiveSession() {

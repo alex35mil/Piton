@@ -4,12 +4,20 @@ import SwiftUI
 /// What can be done to a session, in a menu: the session view's toolbar and the list's context menu show the same
 /// items. Each acts through the window's actions (confirmations included) or the store. An entry that asks first (a
 /// dialog, a confirmation) ends with …; a session in a worker ends with the worker's entries, titled with its name.
+/// Nothing can be done to one whose worker is being deleted.
 struct SessionMenuItems: View {
     let store: Store
     let session: SessionEntry
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
+        switch session.state {
+        case .deleting: Text("Deleting its worker\u{2026}")
+        case .creating, .live, .failed, .stopped, .deleteFailed: items
+        }
+    }
+
+    @ViewBuilder private var items: some View {
         Button("Rename\u{2026}", systemImage: "pencil") { actions.rename(session) }
         if !session.unread {
             Button("Mark as Unread", systemImage: "bell.badge") { actions.markUnread(session.key) }
@@ -35,7 +43,9 @@ struct SessionMenuItems: View {
             Button("Cancel Resume", systemImage: "xmark") {
                 actions.run("Resume didn't cancel") { try await store.discardSession(session.key) }
             }
-        case .creating:
+        case .deleteFailed:
+            Button("Keep Worker", systemImage: "arrow.uturn.backward") { actions.keepWorker(of: session) }
+        case .creating, .deleting:
             EmptyView()
         }
         switch session.state {
@@ -44,7 +54,7 @@ struct SessionMenuItems: View {
             Button("Delete Session\u{2026}", systemImage: "trash", role: .destructive) {
                 actions.confirmDelete(session)
             }
-        case .creating, .live:
+        case .creating, .live, .deleting, .deleteFailed:
             EmptyView()
         }
         switch session.checkout {

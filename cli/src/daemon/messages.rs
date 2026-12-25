@@ -325,7 +325,13 @@ impl Daemon {
                 SessionStatus::Working | SessionStatus::NeedsInput | SessionStatus::Stopping => AgentState::Working,
             },
             Some(session::ListedState::Creating { .. }) => AgentState::Working,
-            Some(session::ListedState::Failed { .. } | session::ListedState::Stopped) | None => AgentState::Stopped,
+            Some(
+                session::ListedState::Failed { .. }
+                | session::ListedState::Stopped
+                | session::ListedState::Deleting
+                | session::ListedState::DeleteFailed { .. },
+            )
+            | None => AgentState::Stopped,
         };
         self.ensure_project_chat(&project);
         let mut agents: Vec<AgentEntry> = self
@@ -413,6 +419,10 @@ impl Daemon {
             return;
         };
         let Some(record) = self.records.get(key) else { return };
+        // Its worker is being deleted, or the user decides about one whose deletion failed: a message doesn't wake it.
+        if self.session_deletion(&record).is_some() {
+            return;
+        }
         let stopped = match record.placement.lifecycle() {
             Some(Lifecycle::Stopped { .. }) => true,
             Some(Lifecycle::Live { .. }) => false,

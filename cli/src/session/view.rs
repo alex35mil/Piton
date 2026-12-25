@@ -3911,6 +3911,19 @@ mod tests {
                 None,
                 None,
             );
+            // Two whose worker's deletion goes on, or failed (the daemon says so over their own state).
+            let in_deletion = |key, name: &str, state| {
+                let record = record(key, worker(name, Lifecycle::Stopped { file: file() }));
+                SessionEntry::of(&record, None, None, None).map(|entry| SessionEntry { state, ..entry })
+            };
+            let deleting = in_deletion(14, "going", crate::session::ListedState::Deleting);
+            let delete_failed = in_deletion(
+                15,
+                "kept",
+                crate::session::ListedState::DeleteFailed {
+                    message: "can't move /Users/me/Projects/app.workers/kept aside: Permission denied".into(),
+                },
+            );
             // The project chat's session: live in the source, its owner the chat; listed only in the chat's entry.
             let mut chatting = record(13, source(Lifecycle::Live { file: file() }));
             chatting.owner = crate::session::Owner::Chat { chat: 2 };
@@ -3918,10 +3931,19 @@ mod tests {
             chatting.message_at = Some(1_793_350_000_000);
             let chat_session = SessionEntry::of(&chatting, None, Some(info.clone()), None);
             (
-                [live, draft, creating, failed, stopped, failed_resume]
-                    .into_iter()
-                    .map(Option::unwrap)
-                    .collect::<Vec<_>>(),
+                [
+                    live,
+                    draft,
+                    creating,
+                    failed,
+                    stopped,
+                    failed_resume,
+                    deleting,
+                    delete_failed,
+                ]
+                .into_iter()
+                .map(Option::unwrap)
+                .collect::<Vec<_>>(),
                 chat_session,
             )
         };
@@ -4438,7 +4460,7 @@ mod tests {
             ),
             (
                 "worker-delete-check.json",
-                json!(crate::daemon::DeleteCheck {
+                json!(crate::daemon::DeleteCheckReply::Ready(Box::new(crate::daemon::DeleteCheck {
                     worker: crate::daemon::DeleteCheckWorker {
                         name: "fix-login".into(),
                         path: "/Users/me/Projects/app.workers/fix-login".into(),
@@ -4491,7 +4513,7 @@ mod tests {
                             leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
                         }],
                     },
-                })
+                })))
                 .to_string(),
             ),
             (

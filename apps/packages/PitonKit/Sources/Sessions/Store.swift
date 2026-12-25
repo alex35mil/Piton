@@ -1542,13 +1542,19 @@ public final class Store {
     }
 
     /// What deleting the worker at `path` would do, for the confirmation.
-    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteCheck {
+    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteReply {
         try await read { try await $0.workerDeleteCheck(path) }
     }
 
-    /// Deletes a worker the user confirmed: its outcome; throws when the request failed.
+    /// Deletes a worker the user confirmed: whether the host accepted it. Sent once more when its connection is lost, as
+    /// a read is: sent again, it joins the same deletion or finds the worker gone.
     public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
-        try await require().deleteWorker(check, deleteSessions: deleteSessions)
+        try await read { try await $0.deleteWorker(check, deleteSessions: deleteSessions) }
+    }
+
+    /// Keeps a worker whose deletion failed: its sessions are as they were, stopped.
+    public func keepWorker(_ path: String) async throws {
+        try await require().keepWorker(path)
     }
 
     /// Favorites and recent projects. Throws when the daemon refuses or isn't connected.
@@ -1663,7 +1669,7 @@ public final class Store {
     /// `readWait` for one.
     ///
     /// What a request lost with its connection becomes is decided where the store makes it ("Lost replies" in
-    /// docs/design.md): reads go through `read`; changes through `require`, failing `notSent` or `unconfirmed`; text
+    /// docs/design.md): reads go through `read`, and a worker's deletion, which is safe to repeat; other changes through `require`, failing `notSent` or `unconfirmed`; text
     /// saves through `saveDraft`, kept and sent again; messages through the outbox, sent again by id. Watches are
     /// redone by every reconnect (`prepare`).
     private func read<T: Sendable>(_ body: @escaping (Connection) async throws -> T) async throws -> T {
@@ -2304,8 +2310,8 @@ extension SessionEntry {
             case .needsInput: .needsInput
             case .idle, .working, .stopping: nil
             }
-        case .failed: .failed
-        case .creating, .stopped: nil
+        case .failed, .deleteFailed: .failed
+        case .creating, .stopped, .deleting: nil
         }
     }
 }

@@ -915,8 +915,15 @@ private let decoder = JSONDecoder()
     }
     let sessions = list.sessions
     // Every state: live (with a composer draft), one waiting for its new worker for a tracker item, creating, a failed
-    // new worker with its protected files, a stopped one in a worker, and a failed resume.
-    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12])
+    // new worker with its protected files, a stopped one in a worker, a failed resume, and two whose worker's deletion
+    // goes on or failed.
+    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12, 14, 15])
+    #expect(sessions[6].state == .deleting && sessions[6].waitReason == nil)
+    guard case .deleteFailed(let why) = sessions[7].state else {
+        Issue.record("a failed deletion: \(sessions[7].state)")
+        return
+    }
+    #expect(why.contains("Permission denied") && sessions[7].waitReason == .failed)
     let live = sessions[0]
     #expect(live.live?.status == .working)
     #expect(live.live?.piFile == "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl")
@@ -1016,7 +1023,16 @@ private let decoder = JSONDecoder()
                 updatedAt: 3),
             .chat(chat: 4, name: "Endless chats", parent: .epic, updatedAt: 2),
         ])
-    let check = try decoder.decode(WorkerDeleteCheck.self, from: fixture("worker-delete-check.json"))
+    guard case .ready(let check) = try decoder.decode(WorkerDeleteReply.self, from: fixture("worker-delete-check.json"))
+    else {
+        Issue.record("no check")
+        return
+    }
+    let bare = { (state: String) in
+        try JSON.object(["state": .string(state)]).decode(WorkerDeleteReply.self)
+    }
+    #expect(try bare("deleting") == .deleting)
+    #expect(try bare("gone") == .gone)
     #expect(check.worker.name == "fix-login")
     #expect(check.sessions.map(\.fate) == [.stops, .archived, .removed])
     #expect(check.chat == WorkerDeleteCheck.Chat(chat: 4, name: "Fix login"), "the parent's chat moves to History")

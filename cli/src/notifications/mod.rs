@@ -48,6 +48,8 @@ pub enum Trigger {
     Settled(RunEnd),
     /// pi exited by itself.
     Exited,
+    /// The deletion of the worker it runs in failed.
+    DeleteFailed { message: String },
 }
 
 /// A dialog, as far as a notification cares.
@@ -151,6 +153,10 @@ impl Trigger {
             Trigger::Settled(end) => end.message(),
             Trigger::Exited => Some(Message {
                 body: "pi exited".into(),
+                action: Action::Open,
+            }),
+            Trigger::DeleteFailed { message } => Some(Message {
+                body: cut(&format!("Worker wasn't deleted: {message}")),
                 action: Action::Open,
             }),
         }

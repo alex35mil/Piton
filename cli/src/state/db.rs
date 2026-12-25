@@ -127,6 +127,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 21: the same sessions, kept whether or not a device was told: the ones where something happened the user hasn't
     // seen, with when the newest did (Unix ms).
     "ALTER TABLE open_notifications RENAME TO unread_sessions;",
+    // 22: the worker deletions that aren't over (`state/worker_deletions.rs`), each by where its clone is moved (JSON
+    // `project::deletion::WorkerDeletion`).
+    "CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

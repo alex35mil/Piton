@@ -56,7 +56,7 @@ impl Mise {
 
     /// Whether mise trusts the config files in `dir` itself. `false` when `dir` has none, or they're untrusted or
     /// ignored. Parses `mise trust --show`, which lists `<dir>: <status>` for each config folder from `dir` upward.
-    fn trusts(&self, dir: &Path) -> std::result::Result<bool, String> {
+    pub(super) fn trusts(&self, dir: &Path) -> std::result::Result<bool, String> {
         let out = self.run(&["trust".as_ref(), "--show".as_ref(), "-C".as_ref(), dir.as_os_str()])?;
         Ok(out.lines().any(|line| {
             line.rsplit_once(": ").is_some_and(|(path, status)| {
@@ -65,12 +65,12 @@ impl Mise {
         }))
     }
 
-    fn trust(&self, dir: &Path) -> std::result::Result<(), String> {
+    pub(super) fn trust(&self, dir: &Path) -> std::result::Result<(), String> {
         self.run(&["trust".as_ref(), "--quiet".as_ref(), dir.as_os_str()])
             .map(drop)
     }
 
-    fn untrust(&self, dir: &Path) -> std::result::Result<(), String> {
+    pub(super) fn untrust(&self, dir: &Path) -> std::result::Result<(), String> {
         self.run(&[
             "trust".as_ref(),
             "--quiet".as_ref(),
@@ -595,7 +595,7 @@ const FINDER_STATE: &str = ".DS_Store";
 
 /// Removes the folder a source's workers live in once it holds none: empty, or holding only Finder's `.DS_Store`. A
 /// folder with anything else in it stays, and a failure is only logged: an empty folder left behind is harmless.
-fn remove_if_empty(container: &Path) {
+pub(super) fn remove_if_empty(container: &Path) {
     let entries = match std::fs::read_dir(container) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -865,27 +865,21 @@ pub fn leftovers(path: &Path) -> Vec<String> {
     lines
 }
 
-/// A worker deletion checked before anything changes: [`remove`] carries it out.
-#[derive(Debug, Clone)]
-pub struct Removal {
-    pub worker: WorkerInfo,
-    force: bool,
-}
-
-/// Checks a deletion, changing nothing: refuses with leftovers unless `force`.
-pub fn plan_removal(worker: WorkerInfo, force: bool) -> Result<Removal> {
+/// Checks that `worker` can be deleted, changing nothing: refuses what isn't a worker, and leftovers unless `force`.
+pub fn check_removable(worker: &WorkerInfo, force: bool) -> Result<()> {
     if !project::is_worker_layout(&worker.path, &worker.source) || !worker.path.join(".git").is_dir() {
         return Err(WorkerRefusal::NotAWorker {
             path: worker.path.clone(),
         });
     }
-    if !force {
-        refuse_leftovers(&worker.path)?;
-    }
-    Ok(Removal { worker, force })
+    refuse_leftovers(&worker.path, force)
 }
 
-fn refuse_leftovers(path: &Path) -> Result<()> {
+/// Refuses a deletion that would lose work, unless `force`.
+pub fn refuse_leftovers(path: &Path, force: bool) -> Result<()> {
+    if force {
+        return Ok(());
+    }
     let lines = leftovers(path);
     match lines.is_empty() {
         true => Ok(()),
@@ -894,46 +888,6 @@ fn refuse_leftovers(path: &Path) -> Result<()> {
             lines,
         }),
     }
-}
-
-/// Deletes the worker's files (its sessions must already be stopped): unlinks the shared folder as a link, removes
-/// the folder without following symlinks. With `mise`, also drops mise's trust in the folder.
-pub fn remove(removal: &Removal, mise: Option<&Mise>) -> Result<()> {
-    let worker = &removal.worker;
-    // The sessions just stopped may have left work behind.
-    if !removal.force {
-        refuse_leftovers(&worker.path)?;
-    }
-    let link = worker.path.join(SHARED_PATH);
-    if link
-        .symlink_metadata()
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        std::fs::remove_file(&link).map_err(|e| failed(format!("can't remove {}: {e}", link.display())))?;
-    }
-    // Before deleting: mise resolves the path, so it must still exist. A leftover trust entry is harmless, so a
-    // failure is only logged.
-    if let Some(mise) = mise
-        && let Err(e) = mise.untrust(&worker.path)
-    {
-        crate::log!("warning: can't drop mise trust for {}: {e}", worker.path.display());
-    }
-    // remove_dir_all doesn't follow symlinks.
-    std::fs::remove_dir_all(&worker.path)
-        .map_err(|e| failed(format!("can't delete {}: {e}", worker.path.display())))?;
-    if !worker.source.join(SHARED_PATH).exists() && link.parent().is_some() {
-        crate::log!(
-            "warning: {} is missing after deleting {}",
-            SHARED_PATH,
-            worker.path.display()
-        );
-    }
-    crate::log!("worker deleted: {}", worker.path.display());
-    if let Some(container) = worker.path.parent() {
-        remove_if_empty(container);
-    }
-    Ok(())
 }
 
 use super::git::read as git_ok;
@@ -987,7 +941,13 @@ mod tests {
 
     /// Plans and carries out a deletion, the way the daemon does.
     fn remove_now(worker: &WorkerInfo, force: bool, mise: Option<&Mise>) -> Result<()> {
-        remove(&plan_removal(worker.clone(), force)?, mise)
+        use crate::project::deletion;
+        check_removable(worker, force)?;
+        let aside = deletion::aside_of(&worker.path, 1).unwrap();
+        deletion::move_aside(&worker.path, &aside, mise).unwrap();
+        deletion::clear(&aside).unwrap();
+        deletion::tidy(&aside);
+        Ok(())
     }
 
     fn git(dir: &Path, args: &[&str]) {

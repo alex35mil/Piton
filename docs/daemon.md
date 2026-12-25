@@ -35,7 +35,11 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with all its sessions. See "Sessions" in [design.md](design.md).
+file, and can delete a worker with all its sessions.
+
+The apps don't wait for a worker's deletion: its sessions show "Deleting" until they leave the list, and a restart of the
+daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
+session, which shows why, with Keep Worker and Retry. See "Sessions" in [design.md](design.md).
 
 ## Workers
 
@@ -114,8 +118,9 @@ the apps ask, and `piton worker create` refuses (`protected_files_update`) and p
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves your checkout as it is after shipping.
 
-Operations on one source run one at a time, whoever asks: a second create, delete, or update there waits for
-the first.
+Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
+for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
+files removed from there; anything left is removed when the daemon next starts.
 
 ## pi.nvim
 

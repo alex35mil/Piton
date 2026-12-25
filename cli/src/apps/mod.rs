@@ -566,8 +566,8 @@ fn handle(
             Handled::Later(
                 async move {
                     let path = checked_worker(&daemon, &path)?;
-                    let check = daemon.worker_delete_check(path).await.map_err(|e| e.to_string())?;
-                    Ok(json!(check))
+                    let reply = daemon.worker_delete_reply(path).await.map_err(|e| e.to_string())?;
+                    Ok(json!(reply))
                 }
                 .boxed(),
             )
@@ -583,12 +583,14 @@ fn handle(
                 async move {
                     let path = checked_worker(&daemon, &path)?;
                     let sessions = match delete_sessions {
-                        true => crate::daemon::WorkerSessions::Delete,
-                        false => crate::daemon::WorkerSessions::Archive,
+                        true => crate::project::deletion::WorkerSessions::Delete,
+                        false => crate::project::deletion::WorkerSessions::Archive,
                     };
                     let consent = crate::daemon::DeleteConsent::Confirmed { seen, sessions };
-                    match daemon.delete_worker(path, consent).await {
-                        Ok(crate::daemon::Deleted { stopped }) => Ok(json!({"stopped": stopped})),
+                    match daemon.accept_deletion(path, consent).await {
+                        // The session list shows how it goes on.
+                        Ok(crate::daemon::DeletionAccepted::Deleting(_)) => Ok(json!({"state": "deleting"})),
+                        Ok(crate::daemon::DeletionAccepted::Gone) => Ok(json!({"state": "gone"})),
                         // `changed`: the client asks and sends again.
                         Err(refusal) => Ok(json!({"refused": refusal, "message": refusal.to_string()})),
                     }
@@ -596,6 +598,10 @@ fn handle(
                 .boxed(),
             )
         }
+        ViewRequest::WorkerKeep { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
+            daemon.keep_worker(&path);
+            json!({})
+        })),
         ViewRequest::SessionStop { session } => {
             let handle = match find(session) {
                 Ok(handle) => handle,
@@ -974,7 +980,10 @@ fn handle(
 /// A worker the apps may delete: under the roots, as every path they send.
 fn checked_worker(daemon: &Daemon, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let roots = crate::apps::workspace_roots(&daemon.config().roots);
-    crate::apps::check_workspace(&roots, path).map_err(|e| e.to_string())
+    // One that's gone is known by its source.
+    let there = crate::project::gone_worker_source(path).unwrap_or_else(|| path.to_path_buf());
+    crate::apps::check_workspace(&roots, &there).map_err(|e| e.to_string())?;
+    Ok(path.to_path_buf())
 }
 
 /// A route operation's reply: `{}` once it's done (or, for steps, started).

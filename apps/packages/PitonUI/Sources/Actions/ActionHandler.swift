@@ -544,6 +544,13 @@ public final class ActionHandler {
         }
     }
 
+    /// Keeps the worker of a session whose deletion failed.
+    func keepWorker(of session: SessionEntry) {
+        guard let workspace = session.workspace else { return }
+        let store = store
+        run("Worker's failed deletion wasn't dismissed") { try await store.keepWorker(workspace) }
+    }
+
     /// Opens Refresh Credentials.
     func refreshCredentials() {
         showDialog { [store] close in CredentialRefreshDialog(store: store, done: close) }

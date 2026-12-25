@@ -59,7 +59,7 @@ struct ChatContent: View {
 
 /// What can be done to a chat: its memory, the floating chat on it, Mark as Unread, Clear Context (the Assistant's or a project's that ran), Compact
 /// Context while it's idle, Restart and Stop while it runs, and for a parent's chat whose session runs in a worker, Delete Worker (the chat moves to History with
-/// it). A chat is always there: no rename, discard, or delete; its session resumes with its next message. The chat's
+/// it), or Keep Worker after a deletion that failed; while the worker is being deleted, only its memory and the floating chat. A chat is always there: no rename, discard, or delete; its session resumes with its next message. The chat's
 /// heading menu and a sidebar row's context menu show them (`ChatMenuItems`).
 enum ChatMenu {
     @MainActor static func entries(store: Store, chat: ChatEntry, actions: ActionHandler) -> [MenuEntry] {
@@ -75,17 +75,22 @@ enum ChatMenu {
                     actions.floating = chat.chat
                 })
         }
-        if let session = chat.session, !session.unread {
+        let session: SessionEntry? =
+            switch chat.session?.state {
+            case .deleting?: nil
+            case .creating?, .live?, .failed?, .stopped?, .deleteFailed?, nil: chat.session
+            }
+        if let session, !session.unread {
             entries.append(
                 MenuEntry(id: "unread", title: "Mark as Unread", systemImage: "bell.badge") {
                     actions.markUnread(session.key)
                 })
         }
-        if chat.scope.rotates, chat.session != nil {
+        if chat.scope.rotates, session != nil {
             entries.append(
                 MenuEntry(id: "clear", title: "Clear Context…", systemImage: "eraser") { actions.confirmClear(chat) })
         }
-        if let session = chat.session, let live = session.live {
+        if let session, let live = session.live {
             if live.status == .idle {
                 entries.append(
                     MenuEntry(
@@ -101,7 +106,13 @@ enum ChatMenu {
                     actions.run("Chat didn't stop") { try await store.stopChat(chat.chat) }
                 })
         }
-        if let session = chat.session, case .worker = session.checkout, session.workspace != nil {
+        if let session, case .deleteFailed = session.state {
+            entries.append(
+                MenuEntry(id: "keep-worker", title: "Keep Worker", systemImage: "arrow.uturn.backward") {
+                    actions.keepWorker(of: session)
+                })
+        }
+        if let session, case .worker = session.checkout, session.workspace != nil {
             entries.append(
                 MenuEntry(id: "delete-worker", title: "Delete Worker…", systemImage: "trash.square", role: .danger) {
                     actions.confirmDeleteWorker(of: session)
