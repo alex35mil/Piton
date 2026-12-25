@@ -52,6 +52,8 @@ public final class ActionHandler {
     var palette: [KeymapContext]?
     /// The session picker (⌘T) is open.
     var switchingSession = false
+    /// The session action picker (⌘K), while it's open: the session or chat it acts on.
+    var choosingSessionAction: SessionMenuTarget?
     /// The innermost context keyboard focus is in (`app` when it's in none).
     var focused: KeymapContext = .app {
         didSet { if focused != oldValue { matcher.cancel() } }
@@ -116,6 +118,16 @@ public final class ActionHandler {
     /// the selected one.
     var sessionInFront: SessionEntry? {
         if let floating { store.chat(floating)?.session } else { selectedSession }
+    }
+
+    /// What the session action picker opens for: the floating chat while it's open, else the selected session or chat.
+    var sessionMenuTarget: SessionMenuTarget? {
+        if let floating { return .chat(floating) }
+        switch selected {
+        case .session(let key): return .session(key)
+        case .chat(let chat): return .chat(chat)
+        case .newSession, nil: return nil
+        }
     }
 
     /// The session in front, while it's live: what Restart Session and Compact Context act on.
@@ -249,6 +261,9 @@ public final class ActionHandler {
         case .refreshCredentials: return store.link == .connected
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
+        case .showSessionActions:
+            guard choosingSessionAction == nil, let target = sessionMenuTarget else { return false }
+            return !SessionMenu.entries(for: target, actions: self).isEmpty
         case .selectNextSession, .selectPreviousSession: return !sessionOrder.isEmpty
         // The session list on screen, with nothing over it.
         case .scrollSidebarUp, .scrollSidebarDown: return modals.isEmpty && inspector == nil && sidebar.canScroll
@@ -262,7 +277,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand:
+            .runCommand, .runSessionAction:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
         // (The floating chat's box counts: it's the screen in front.)
@@ -307,7 +322,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand:
+            .runCommand, .runSessionAction:
             activePicker?.model.run(action)
         case .renameSession: if let session = selectedStandaloneSession { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
@@ -325,6 +340,7 @@ public final class ActionHandler {
         case .refreshCredentials: refreshCredentials()
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
+        case .showSessionActions: choosingSessionAction = sessionMenuTarget
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
         case .scrollSidebarUp: sidebar.scroll(lines: -AppAction.scrollStep)
@@ -554,7 +570,9 @@ public final class ActionHandler {
         picking = PickerStart(goal: .defaults, start: .projects(selected: project))
     }
 
+    /// Opens a new session's prompt in `worker`. The floating chat closes: the flow and its prompt are under it.
     func newPrompt(in worker: String, project: String) {
+        floating = nil
         picking = PickerStart(goal: .prompt(.worker(worker)), start: .currentProject(project))
     }
 

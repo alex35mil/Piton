@@ -292,7 +292,7 @@ struct SessionListView: View {
                 ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(RowKey.chat(chat.chat))
             #endif
         }
-        .contextMenu { ChatMenuItems(store: store, chat: chat) }
+        .contextMenu { SessionMenuItems(target: .chat(chat.chat)) }
         .cardMenuPreview(cardShape)
         .id(RowKey.chat(chat.chat))
     }
@@ -314,7 +314,7 @@ struct SessionListView: View {
                     .tag(RowKey.session(session.key))
             #endif
         }
-        .contextMenu { SessionMenuItems(store: store, session: session) }
+        .contextMenu { SessionMenuItems(target: .session(session.key)) }
         .cardMenuPreview(cardShape)
         .id(session.key)
     }

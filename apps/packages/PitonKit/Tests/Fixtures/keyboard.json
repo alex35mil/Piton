@@ -11,6 +11,7 @@
     "tracker_picker",
     "worker_picker",
     "command_palette",
+    "session_action_picker",
     "floating_chat"
   ],
   "row_kinds": {
@@ -42,6 +43,7 @@
     "app.refresh_credentials",
     "app.open_command_palette",
     "app.switch_session",
+    "app.show_session_actions",
     "app.select_next_session",
     "app.select_previous_session",
     "app.scroll_sidebar_up",
@@ -76,6 +78,7 @@
     "tracker_picker.select_previous_tab",
     "worker_picker.open_prompt",
     "command_palette.run_command",
+    "session_action_picker.run_action",
     "prompt.open_models",
     "prompt.open_gates",
     "prompt.change_model",
@@ -173,6 +176,10 @@
     "app.switch_session": {
       "context": "app",
       "description": "Opens the session picker: chats, sessions, and drafts."
+    },
+    "app.show_session_actions": {
+      "context": "app",
+      "description": "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu."
     },
     "app.select_next_session": {
       "context": "app",
@@ -309,6 +316,10 @@
     "command_palette.run_command": {
       "context": "command_palette",
       "description": "Runs the selected command."
+    },
+    "session_action_picker.run_action": {
+      "context": "session_action_picker",
+      "description": "Runs the selected action on the session or chat."
     },
     "prompt.open_models": {
       "context": "prompt",

@@ -488,17 +488,18 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 /// A recording asks about another action on the same key in the same context, or on a sequence one starts there, on
 /// every device the scope covers; either in a context outside or inside it is shadowing, recorded without asking.
 @Test func aRecordingIsCheckedForTheDevicesItCovers() throws {
-    let keymap = Keymap(file: [wire(device: "mac", [("command+k", .action("app.open_command_palette"))])], device: .mac)
+    let keymap = Keymap(
+        file: [wire(device: "mac", [("shift+command+k", .action("app.open_command_palette"))])], device: .mac)
     func others(_ check: BindingCheck) -> [AppAction] {
         switch check {
         case .conflicts(let places, _): places.map(\.action)
         case .ok, .outsideContext, .systemKey, .fieldKey: []
         }
     }
-    // ⌘K in the window: every picker's ⌘K is inside it, shadowing; the Mac's block has it in the window itself.
-    #expect(keymap.check(try seq("command+k"), for: .startSession, in: .app, on: [.ipad]) == .ok)
+    // ⇧⌘K in the window: every picker's ⇧⌘K is inside it, shadowing; the Mac's block has it in the window itself.
+    #expect(keymap.check(try seq("shift+command+k"), for: .startSession, in: .app, on: [.ipad]) == .ok)
     #expect(
-        others(keymap.check(try seq("command+k"), for: .startSession, in: .app, on: [.mac]))
+        others(keymap.check(try seq("shift+command+k"), for: .startSession, in: .app, on: [.mac]))
             == [.openCommandPalette])
     #expect(
         others(keymap.check(try seq("command+p"), for: .startSession, in: .app, on: ClientDevice.allCases))
@@ -591,7 +592,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .stopSession,
             .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
-            .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp,
+            .openCommandPalette, .switchSession, .showSessionActions, .selectNextSession, .selectPreviousSession,
+            .scrollSidebarUp,
             .scrollSidebarDown,
         ])
     #expect(

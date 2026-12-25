@@ -12,7 +12,8 @@ import SwiftUI
 struct SessionHeading: View {
     let project: String?
     let title: String
-    let menu: AnyView
+    /// What its menu is for.
+    let target: SessionMenuTarget
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
@@ -34,7 +35,7 @@ struct SessionHeading: View {
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: theme.space.m)
-            menu
+            HeadingMenu(target: target)
         }
         // The cards' and the box's inset in the column, so the title and the menu line up with them.
         .padding(.horizontal, theme.space.l)
@@ -45,16 +46,12 @@ struct SessionHeading: View {
     static func projectName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
 }
 
-/// What a screen puts in the detail's heading: its project, its title, and its menu.
+/// What a screen puts in the detail's heading: its project, its title, and what its menu is for. Never a built menu: the
+/// heading takes new content only when it differs, and a view can't say whether it does.
 struct HeadingContent: Equatable {
-    let id: String
     let project: String?
     let title: String
-    let menu: AnyView
-
-    static func == (a: HeadingContent, b: HeadingContent) -> Bool {
-        a.id == b.id && a.project == b.project && a.title == b.title
-    }
+    let target: SessionMenuTarget
 }
 
 /// The shown screen's heading, handed up to the detail's top row.
@@ -76,12 +73,9 @@ struct ScrolledFromTopKey: PreferenceKey {
 
 extension View {
     /// This screen's heading (the Mac's detail draws it, over the conversation and the widgets): its project, title,
-    /// and menu. `id` tells two screens' menus apart (a session's key, a chat's id).
-    func sessionHeading<Menu: View>(
-        id: String, project: String?, title: String, @ViewBuilder menu: () -> Menu
-    ) -> some View {
-        preference(
-            key: HeadingKey.self, value: HeadingContent(id: id, project: project, title: title, menu: AnyView(menu())))
+    /// and the session or chat its menu is for.
+    func sessionHeading(_ target: SessionMenuTarget, project: String?, title: String) -> some View {
+        preference(key: HeadingKey.self, value: HeadingContent(project: project, title: title, target: target))
     }
 }
 
@@ -107,7 +101,7 @@ extension View {
                 // and the toggle (the sidebar hidden) sit over the row, not before the heading.
                 WindowHeader(toggle: !sidebarShown) {
                     if let heading {
-                        SessionHeading(project: heading.project, title: heading.title, menu: heading.menu)
+                        SessionHeading(project: heading.project, title: heading.title, target: heading.target)
                             .environment(\.conversationColumn, column)
                     } else {
                         Spacer(minLength: 0)
@@ -135,24 +129,32 @@ extension View {
     }
 #endif
 
-/// The heading's menu button: Piton's glyph, opening the system menu (a presentation, as a context menu is) with
-/// `items`.
-struct HeadingMenu<Items: View>: View {
-    @ViewBuilder var items: () -> Items
+/// The heading's menu button: opens the session menu's entries (`SessionMenu`) in Piton's menu, as they are when it's
+/// clicked. Nothing for a session that's gone.
+struct HeadingMenu: View {
+    let target: SessionMenuTarget
+    @State private var frame: CGRect = .zero
+    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
-        Menu {
-            items()
-        } label: {
-            Image(systemName: "ellipsis")
+        if !SessionMenu.entries(for: target, actions: actions).isEmpty {
+            Button("Actions", systemImage: "ellipsis", action: open)
+                .buttonStyle(PitonButton(.glyph, role: .quiet))
+                .focusable(false)
+                .fixedSize()
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .global)
+                } action: {
+                    frame = $0
+                }
+                .pitonTooltip("Actions", tap: .containerTaps)
         }
-        .menuStyle(.button)
-        .buttonStyle(PitonButton(.glyph, role: .quiet))
-        #if os(macOS)
-            .menuIndicator(.hidden)
-        #endif
-        .fixedSize()
-        .help("Actions")
-        .accessibilityLabel("Actions")
+    }
+
+    private func open() {
+        let entries = SessionMenu.entries(for: target, actions: actions)
+        // Never a search field: the session action picker is the searchable list.
+        let list = PitonMenuList(entries: entries, search: .never, width: .actions, close: { actions.menu = nil })
+        actions.menu = WindowMenu(anchor: frame, side: .below, content: AnyView(list))
     }
 }
