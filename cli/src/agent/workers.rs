@@ -275,6 +275,10 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
             Ok(workers) => WorkerResponse::Workers { workers },
             Err(refusal) => WorkerResponse::WorkerRefused { refusal },
         },
+        // Deleted already: nothing to ask or do.
+        WorkerRequest::Delete { path } if crate::project::gone_worker_source(&path).as_ref() == Some(&source) => {
+            WorkerResponse::WorkerDeleted { stopped: 0 }
+        }
         WorkerRequest::Delete { path } => {
             let worker = match tokio::task::spawn_blocking({
                 let daemon = daemon.clone();

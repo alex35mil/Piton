@@ -229,10 +229,10 @@ impl Daemon {
 
     /// Deletes a worker and waits until it's gone; its files may still be going.
     pub async fn delete_worker(self: &Arc<Self>, path: PathBuf, consent: DeleteConsent) -> Result<Deleted> {
-        let mut outcome = match self.accept_deletion(path.clone(), consent).await? {
+        let mut outcome = match self.accept_deletion(path, consent).await? {
             Accepted::Deleting(outcome) => outcome,
-            // Whoever asks this way named it by its path: most likely a wrong one.
-            Accepted::Gone => return Err(WorkerRefusal::NotAWorker { path }),
+            // Deleted already, from another client say: what was asked for.
+            Accepted::Gone => return Ok(Deleted { stopped: 0 }),
         };
         let done = outcome.wait_for(Option::is_some).await.map(|done| done.clone());
         match done {

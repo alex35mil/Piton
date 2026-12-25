@@ -67,6 +67,11 @@ await runTests({
         assert.equal(deleted.code, 0, deleted.err);
         assert.equal(deleted.json.stopped, 0);
         assert.ok(!existsSync(worker));
+        // Deleted already (from another client, say): done, not a refusal. Any other missing path still refuses.
+        const again = await cli(ctx, ["worker", "delete", worker, "--json"]);
+        assert.deepEqual([again.code, again.json], [0, { type: "worker_deleted", stopped: 0 }], again.err);
+        const wrong = await cli(ctx, ["worker", "delete", join(ctx.dir, "nowhere"), "--json"]);
+        assert.equal(wrong.json.refusal.kind, "not_a_worker");
         assert.ok(existsSync(join(ctx.source, ".piton/.local")), "source's artifacts survive");
         const after = await cli(ctx, ["ls", "--json"]);
         assert.equal(after.json.length, 0);
@@ -220,6 +225,8 @@ await runTests({
         // For this session: no more questions for deleting.
         assert.equal((await remove("five")).type, "worker_deleted");
 
+        // Gone already: done, without asking.
+        assert.deepEqual(await remove("five"), { type: "worker_deleted", stopped: 0 });
         // Outside the project: refused without asking.
         const outside = await ask({ type: "worker_delete", path: ctx.source });
         assert.equal(outside.type, "worker_refused");
