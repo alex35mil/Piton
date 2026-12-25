@@ -280,7 +280,7 @@ const tests = {
         assert.deepEqual(reply.restarted, [key]);
         assert.deepEqual(reply.failed, []);
         assert.equal(await a.exited, 1, a.stderr);
-        assert.match(a.stderr, /restarting for new credentials/);
+        assert.match(a.stderr, /session restarting/);
         // pi.nvim reconnects at once: it joins the session resuming there, never "nothing to join" (exit 3).
         const back = attach(ctx);
         const joined = await back.call({ type: "get_state" }, 30000);

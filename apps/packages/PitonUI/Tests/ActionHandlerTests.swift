@@ -163,16 +163,25 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
 }
 
 /// A stopped session in a worker, as the host lists it.
-private func stoppedSession() throws -> SessionEntry {
-    try JSON.object([
+private func stoppedSession() throws -> SessionEntry { try sessionEntry(["state": .string("stopped")]) }
+
+private func liveSession(_ status: SessionStatus) throws -> SessionEntry {
+    try sessionEntry([
+        "state": .string("live"), "status": .string(status.rawValue), "active_at": .integer(7), "clients": .integer(0),
+    ])
+}
+
+private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
+    let session: [String: JSON] = [
         "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
         "reviewer": .object(["kind": .string("follow")]),
         "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
-        "created_at": .integer(7), "updated_at": .integer(7), "state": .string("stopped"),
+        "created_at": .integer(7), "updated_at": .integer(7),
         "title": .string("Fix login"),
         "workspace": .string("/p/app.workers/fix"),
         "checkout": .object(["kind": .string("worker"), "name": .string("fix")]),
-    ]).decode(SessionEntry.self)
+    ]
+    return try JSON.object(session.merging(state) { $1 }).decode(SessionEntry.self)
 }
 
 /// Each question about a session opens in the window's dialog, and closing it leaves none: stop, rename, delete, the
@@ -183,6 +192,7 @@ private func stoppedSession() throws -> SessionEntry {
     let session = try stoppedSession()
     let opens: [() -> Void] = [
         { actions.confirmStop(session) },
+        { actions.confirmRestart(session, losing: Unfinished(working: true, needsInput: false, queued: 0)) },
         { actions.rename(session) },
         { actions.confirmDelete(session) },
         { actions.confirmDeleteWorker(of: session) },
@@ -226,6 +236,31 @@ private func stoppedSession() throws -> SessionEntry {
     #expect(!actions.canRun(.stopSession))
     actions.perform(.stopSession, on: actions.path)
     #expect(actions.dialog == nil)
+}
+
+/// A live chat offers Restart, and Compact Context only while it's idle: pi's compaction would abort its turn. A stopped
+/// one offers neither.
+@MainActor
+@Test func aLiveChatOffersRestartAndCompactsWhenIdle() throws {
+    let actions = handler()
+    let ids = { (session: SessionEntry) in
+        let chat = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app", session: session)
+        return Set(ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id))
+    }
+    #expect(ids(try liveSession(.idle)).isSuperset(of: ["restart", "compact"]))
+    #expect(ids(try liveSession(.working)).contains("restart"))
+    #expect(!ids(try liveSession(.working)).contains("compact"))
+    #expect(ids(try stoppedSession()).isDisjoint(with: ["restart", "compact"]))
+}
+
+/// The question before a restart names only what it loses.
+@Test func aRestartsQuestionNamesWhatItLoses() {
+    #expect(
+        Unfinished(working: true, needsInput: false, queued: 0).losses == "the agent's current work stops")
+    #expect(
+        Unfinished(working: true, needsInput: true, queued: 2).losses
+            == "the agent's current work stops, its open question closes, and 2 queued messages are dropped")
+    #expect(Unfinished(working: false, needsInput: false, queued: 1).losses == "a queued message is dropped")
 }
 
 /// Marking the session on screen unread closes it: left there, coming back to the app would read it again. Marking

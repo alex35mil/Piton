@@ -118,6 +118,11 @@ public final class ActionHandler {
         if let floating { store.chat(floating)?.session } else { selectedSession }
     }
 
+    /// The session in front, while it's live: what Restart Session and Compact Context act on.
+    private var liveInFront: (session: SessionEntry, live: LiveSession)? {
+        sessionInFront.flatMap { session in session.live.map { (session, $0) } }
+    }
+
     /// The selected standalone session: what the session-only actions act on (Rename). A chat's session is reached
     /// only through its chat, which the daemon names.
     var selectedStandaloneSession: SessionEntry? {
@@ -220,6 +225,9 @@ public final class ActionHandler {
         case .renameSession: return store.link == .connected && selectedStandaloneSession != nil
         case .markSessionUnread: return store.link == .connected && sessionInFront?.unread == false
         case .stopSession: return activeSession != nil
+        case .restartSession: return store.link == .connected && liveInFront != nil
+        // pi's compaction would abort a running turn: the host refuses it then.
+        case .compactContext: return store.link == .connected && liveInFront?.live.status == .idle
         // The Assistant's or a project's chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
         case .clearContext:
             return modals.isEmpty && selectedChat.map { $0.scope.rotates && $0.session != nil } ?? false
@@ -304,6 +312,8 @@ public final class ActionHandler {
         case .renameSession: if let session = selectedStandaloneSession { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
         case .stopSession: if let session = activeSession { confirmStop(session) }
+        case .restartSession: if let front = liveInFront { restart(front.session) }
+        case .compactContext: if let front = liveInFront { compact(front.session.key) }
         case .clearContext: if let chat = selectedChat { confirmClear(chat) }
         case .editChatMemory: editingMemory = selectedChat
         case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
@@ -453,6 +463,40 @@ public final class ActionHandler {
                     self?.run("Session didn't stop") { try await store.stopSession(session.key) }
                 }
             ])
+    }
+
+    /// Restarts a live session on its conversation: its extensions, settings, and environment are read again. When that would
+    /// lose something, the host says what and changes nothing, and the user is asked first.
+    func restart(_ session: SessionEntry) {
+        let store = store
+        run("Session didn't restart") { [weak self] in
+            switch try await store.restartSession(session.key, interrupt: false) {
+            case .restarted: break
+            case .unfinished(let unfinished): self?.confirmRestart(session, losing: unfinished)
+            }
+        }
+    }
+
+    /// Asks before a restart that loses `unfinished`.
+    func confirmRestart(_ session: SessionEntry, losing unfinished: Unfinished) {
+        let store = store
+        showDialog(
+            title: "Restart this session now?",
+            message: "\(session.quotedTitle) keeps its conversation, but \(unfinished.losses).",
+            actions: [
+                DialogAction(title: "Restart Session", role: .danger, primary: true) { [weak self] in
+                    self?.dialog = nil
+                    self?.run("Session didn't restart") {
+                        _ = try await store.restartSession(session.key, interrupt: true)
+                    }
+                }
+            ])
+    }
+
+    /// Has pi summarize a session's conversation now. Its progress and how it ends show in the conversation.
+    func compact(_ session: SessionKey) {
+        let store = store
+        run("Context wasn't compacted") { try await store.compactSession(session) }
     }
 
     /// Asks for a session's new title. Any session the host keeps can be renamed, in any state; a live one's pi gets the
@@ -923,6 +967,19 @@ extension FocusedValues {
     @Entry var actionHandler: ActionHandler?
     /// The innermost keymap context keyboard focus is in; nil: only the window's.
     @Entry var keymapContext: KeymapContext?
+}
+
+extension Unfinished {
+    /// What a restart does to it, for the question before one.
+    var losses: String {
+        var losses: [String] = []
+        if working { losses.append("the agent's current work stops") }
+        if needsInput { losses.append("its open question closes") }
+        if queued > 0 {
+            losses.append(queued == 1 ? "a queued message is dropped" : "\(queued) queued messages are dropped")
+        }
+        return losses.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+    }
 }
 
 extension View {

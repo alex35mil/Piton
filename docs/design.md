@@ -230,10 +230,18 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
   (`Event::PiRestarting`, so a client reconnecting meanwhile finds it starting, never stopped) and runs the launch,
   so the conversation and MCP servers pi starts come back behind a new proxy. A session not live again within 2
   minutes, or whose launch fails, is listed as failed. While it stops, a prompt sent through the daemon (`session.send`,
-  or `prompt`, `steer`, `follow_up`, `bash` from an attached client) is refused with "restarting for new
-  credentials" instead of reaching a pi that's stopping. Attached clients end with `EndReason::Restart`, which
+  or `prompt`, `steer`, `follow_up`, `bash` from an attached client) is refused with "this session is
+  restarting" instead of reaching a pi that's stopping. Attached clients end with `EndReason::Restart`, which
   `piton attach` maps to exit 1, so pi.nvim reconnects and joins the resumed session. A turn pi or an extension
   starts on its own between the all-idle check and the stop is lost: it doesn't pass through the daemon.
+
+**Restarting a session** (`daemon/restart.rs`): the user restarts one live session the same way (`session.restart`), to
+read its extensions, settings, environment, credentials, and sandbox again. It isn't pi's `/reload`, which RPC mode
+doesn't have and which would keep the process. The session task decides in one step whether a restart would lose
+something (`Unfinished`) and begins the stop: a run or a compaction, a prompt pi has whose run hasn't started, a question
+for the user, or queued messages, since the queue goes with pi. Then nothing changes and the app asks the user, and sends
+it again with `interrupt`. Compact Context uses the same check, queued messages aside. When a compaction ends between
+runs, the task offers the other agents' messages that waited for it, since pi refuses prompts while it compacts.
 
 Sessions started from nvim and from the phone get identical environments, and each worker clone gets its own mise
 environment (today a `:tcd` worker inherits the Neovide launch folder's environment).
@@ -1007,8 +1015,8 @@ chat extension registers there:
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
 its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
 reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu: Edit
-Memory, Open Floating, Clear Context for the Assistant's or a project's chat that has a session, and Stop through `chat.stop`
-while it runs; none of a session's actions: rename, delete, or the worker's) (`ChatView`). Once the chat has a
+Memory, Open Floating, Clear Context for the Assistant's or a project's chat that has a session, Compact Context while its
+session is idle, and Restart (`session.restart`) and Stop (`chat.stop`) while it runs; none of a session's actions: rename, delete, or the worker's) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, its progress, Resume); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
 `/project-setup`) when the project's workflows are `not_set_up`; that box's message goes through `chat.send`, asking
@@ -1244,7 +1252,7 @@ can't open `:PiResume` there: resume from the apps first.
 | --- | --- |
 | 0 | its stdin closed (detach); within a second or two |
 | 3 | nothing to join: this session's pi ended (terminated or crashed; pi's last stderr lines are written to stderr first), or the checkout has no running session |
-| other non-zero | connection lost: the daemon stopped or restarted, the session is restarting for new credentials ("Credential proxy"), the socket dropped, or the daemon isn't running (fails fast) |
+| other non-zero | connection lost: the daemon stopped or restarted, the session is restarting ("Restarting a session"), the socket dropped, or the daemon isn't running (fails fast) |
 
 pi.nvim reconnects on anything but 3 when it didn't ask to detach or terminate. A daemon shutdown or restart, or a
 session's restart, must therefore never use 3, so pi.nvim reconnects and joins the session the restart resumes.
@@ -1501,6 +1509,8 @@ arrive out of request order.
 | `worker.delete {path, seen, delete_sessions?, update?}` | `{stopped, warning?}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, or a child's worker came or went (check again), or a protected-files question about the source's update. Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
 | `session.stop {session}` | `{forced}` |
+| `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
+| `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
 | `session.watch {session, from?, limit?}` | `{}`; then a `snapshot` (or, with `from: {view, seq}`, a `catch_up` when it can) and every change, and for a live session its `context` lines |
 | `session.unwatch {session}` | `{}` |
 | `conversation.history {session, before, limit?}` | `{items, has_more}`: items before item id `before` |
@@ -1980,7 +1990,7 @@ the box kept its own key: attaching an image on the iPad to a draft started on t
 the Mac's, its text gone and the Mac's thumbnails asking for images no longer there. The session's heading menu (on the
 Mac `SessionHeading`: the project over the title, in the conversation column, with the menu at the column's trailing
 edge; on iOS the navigation bar's) and the list's context menu offer what applies to
-the session: Rename…; Stop Session…, Resume, Discard, or Cancel Resume; Delete Session…; and for a session in a
+the session: Rename…; Compact Context (idle) and Restart Session, which asks only when it would lose something; Stop Session…, Resume, Discard, or Cancel Resume; Delete Session…; and for a session in a
 worker, under a "Worker ‹name›" title, New Session Here and Delete Worker…. A parent's chat whose session runs in a
 worker offers Delete Worker… in its own menu (its session has no row of its own). A chat has the same heading on the Mac,
 with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
@@ -2604,8 +2614,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
   one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
-  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Clear Context, Edit Chat Memory, and Workstream Chat have no key:
-  the chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
+  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
+  the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
   `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on

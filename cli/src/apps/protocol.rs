@@ -229,6 +229,17 @@ pub enum ViewRequest {
     },
     #[serde(rename = "session.stop")]
     SessionStop { session: u64 },
+    /// Restarts a live session's pi on its file: `{state: "restarted"}` once it's live again. Without `interrupt`, one
+    /// that would lose something isn't touched: `{state: "unfinished", working, needs_input, queued}`.
+    #[serde(rename = "session.restart")]
+    SessionRestart {
+        session: u64,
+        #[serde(default)]
+        interrupt: bool,
+    },
+    /// pi summarizes the conversation now: `{}` once pi has it. Refused while the session works or asks something.
+    #[serde(rename = "session.compact")]
+    SessionCompact { session: u64 },
     /// Watch one session: a snapshot (or, with `from`, a catch-up from the client's copy), then every change. One watch
     /// per session per connection; watching again replaces it.
     #[serde(rename = "session.watch")]

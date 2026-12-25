@@ -15,7 +15,13 @@ struct SessionMenuItems: View {
             Button("Mark as Unread", systemImage: "bell.badge") { actions.markUnread(session.key) }
         }
         switch session.state {
-        case .live:
+        case .live(let live):
+            if live.status == .idle {
+                Button("Compact Context", systemImage: "arrow.down.right.and.arrow.up.left") {
+                    actions.compact(session.key)
+                }
+            }
+            Button("Restart Session", systemImage: "arrow.clockwise") { actions.restart(session) }
             Button("Stop Session\u{2026}", systemImage: "stop.fill") { actions.confirmStop(session) }
         case .stopped:
             Button("Resume", systemImage: "play") {

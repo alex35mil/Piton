@@ -109,7 +109,7 @@ pub async fn run(socket: &Path) -> ExitCode {
                                     ExitCode::from(EXIT_CONNECTION_LOST)
                                 }
                                 EndReason::Restart => {
-                                    eprintln!("piton attach: session restarting for new credentials");
+                                    eprintln!("piton attach: session restarting");
                                     ExitCode::from(EXIT_CONNECTION_LOST)
                                 }
                             };

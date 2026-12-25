@@ -1,0 +1,11 @@
+{
+  "restarted": {
+    "state": "restarted"
+  },
+  "unfinished": {
+    "state": "unfinished",
+    "working": true,
+    "needs_input": false,
+    "queued": 2
+  }
+}

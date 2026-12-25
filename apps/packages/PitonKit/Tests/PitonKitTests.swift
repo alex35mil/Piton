@@ -587,6 +587,15 @@ private let decoder = JSONDecoder()
                 sessions: [CredentialSession(session: 2, title: "Fix login", status: .working)]))
 }
 
+/// What a restart answers, as the daemon's tests write it.
+@Test func decodesRestartReplies() throws {
+    let json = try decoder.decode(JSON.self, from: fixture("restart.json"))
+    #expect(try #require(json["restarted"]).decode(RestartReply.self) == .restarted)
+    #expect(
+        try #require(json["unfinished"]).decode(RestartReply.self)
+            == .unfinished(Unfinished(working: true, needsInput: false, queued: 2)))
+}
+
 /// The credential refresh's wire shapes, as the daemon's tests write them.
 @Test func decodesCredentialRefresh() throws {
     let json = try decoder.decode(JSON.self, from: fixture("credentials.json"))
@@ -1161,6 +1170,11 @@ private let decoder = JSONDecoder()
     #expect(Request.sessionRename(3, title: "x").json(id: "r")["title"]?.string == "x")
     let mark = Request.sessionMarkUnread(3).json(id: "u")
     #expect(mark["type"]?.string == "session.mark_unread" && mark["session"]?.uint64 == 3)
+    let restart = Request.sessionRestart(3, interrupt: true).json(id: "s")
+    #expect(restart["type"]?.string == "session.restart" && restart["session"]?.uint64 == 3)
+    #expect(restart["interrupt"] == .bool(true))
+    let compact = Request.sessionCompact(3).json(id: "c")
+    #expect(compact["type"]?.string == "session.compact" && compact["session"]?.uint64 == 3)
     #expect(Request.projectSessions(project: "/p", before: 20, limit: nil).json(id: "r")["before"] == .integer(20))
     let trust = Request.trustDecide(workspace: "/r", decision: .declined, grants: ["a", "b"]).json(id: "t")
     #expect(trust["type"]?.string == "trust.decide")
