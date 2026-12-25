@@ -7,15 +7,36 @@ import Testing
 
 private let endpoint = Endpoint.remote(url: URL(string: "ws://127.0.0.1:1")!)
 
+/// A session list with these sessions, live: what a test that watches some needs, and waits for
+/// (`store.sessions.count`). The link reads connected just before the list is applied, and applying one without a
+/// watched session forgets it, as one that ended.
+private func liveSessions(_ keys: Int64...) -> JSON {
+    .object([
+        "type": .string("sessions"), "drafts": .array([]), "groups": .array([]),
+        "sessions": .array(
+            keys.map { key in
+                .object([
+                    "key": .integer(key), "kind": .string("session"), "project": .string("/p/app"),
+                    "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+                    "gates": Gates.defaults.json, "created_at": .integer(key), "updated_at": .integer(key),
+                    "checkout": .object(["kind": .string("worker"), "name": .string("w\(key)")]),
+                    "state": .string("live"), "status": .string("idle"), "active_at": .integer(0),
+                    "clients": .integer(0),
+                ])
+            }),
+    ])
+}
+
 /// A daemon that pushes the session list after `sessions.subscribe`, and answers the rest with `rest`.
-private func daemon(_ rest: @escaping @Sendable (String, JSON) -> FakeTransport.Answer = FakeTransport.standard)
-    -> FakeConnector
-{
+private func daemon(
+    sessions: JSON = emptySessions,
+    _ rest: @escaping @Sendable (String, JSON) -> FakeTransport.Answer = FakeTransport.standard
+) -> FakeConnector {
     FakeConnector {
         let transport = FakeTransport()
         await transport.setAnswer { type, json in
             if type == "sessions.subscribe" {
-                Task { await transport.push(emptySessions) }
+                Task { await transport.push(sessions) }
                 return .ok(.object([:]))
             }
             return rest(type, json)
@@ -122,13 +143,13 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
 
 /// A refused watch is kept for its session only, for its conversation to show, until it's watched again.
 @Test @MainActor func aRefusedWatchIsKeptForItsSessionUntilWatchedAgain() async throws {
-    let fake = daemon { type, json in
+    let fake = daemon(sessions: liveSessions(7, 8)) { type, json in
         type == "session.watch" && json["session"] == .integer(7) ? .refused("invalid config") : .ok(.object([:]))
     }
     let store = store(fake)
     store.start()
     defer { store.stop() }
-    try await until { store.link == .connected }
+    try await until { store.link == .connected && store.sessions.count == 2 }
     store.watch(7)
     store.watch(8)
     try await until("\(store.watchFailures)") { store.watchFailures[7] != nil }
@@ -190,11 +211,11 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
 /// A watch lost with its connection (the phone, 2026-12-11 09:37:49: the drop came 20 ms after the watch was written)
 /// leaves no error: the reconnect watches again.
 @Test @MainActor func aLostWatchLeavesNoError() async throws {
-    let fake = daemon()
+    let fake = daemon(sessions: liveSessions(7))
     let store = store(fake)
     store.start()
     defer { store.stop() }
-    try await until { store.link == .connected }
+    try await until { store.link == .connected && store.sessions.count == 1 }
     // The first connection takes the watch and dies before answering it.
     let first = try #require(fake.last)
     await first.setAnswer { _, _ in .none }
@@ -248,9 +269,12 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     await fake.last?.setSilent(true)
     let started = ContinuousClock.now
     store.wake(.foreground)
-    try await until("\(store.link) \(fake.transports.count)") { store.link == .connected && fake.transports.count == 2 }
+    // The second transport is there as soon as it opens, before it takes over: the first one closes when it does.
+    try await until("\(store.link) \(fake.transports.count)") {
+        guard fake.transports.count == 2, store.link == .connected else { return false }
+        return await fake.transports[0].closed
+    }
     #expect(started.duration(to: .now) < .seconds(1), "replaced without waiting for the probe")
-    #expect(await fake.transports[0].closed)
 }
 
 /// The first ping after the phone wakes its radio is often slow: an answer later than `replaceAfter` but within

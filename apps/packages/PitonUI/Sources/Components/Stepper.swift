@@ -178,7 +178,7 @@ struct PitonStepper: View {
 
 extension SettingTrailing where Control == PitonStepper {
     /// A whole-number setting's control, changed as the host says (`SettingValueType.amount`).
-    static func number(_ label: String, value: Binding<Int>, amount: SettingAmount) -> SettingTrailing {
+    @MainActor static func number(_ label: String, value: Binding<Int>, amount: SettingAmount) -> SettingTrailing {
         let number = Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0) })
         return .wide(
             PitonStepper(label, value: number, amount: amount), value: .text(amount.text(number.wrappedValue)))

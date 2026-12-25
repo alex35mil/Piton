@@ -187,12 +187,12 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
-    // Mark as Unread is in a card's menu and swipe.
+    // Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
     #expect(
         bound
             == Set(AppAction.allCases).subtracting([
                 .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite,
-                .openWorkstreamChat, .markSessionUnread,
+                .openWorkstreamChat, .markSessionUnread, .restartSession, .compactContext,
                 .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
@@ -588,8 +588,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         AppAction.available(on: window, device: .mac) == [
             .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
-            .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .stopSession, .clearContext,
-            .editChatMemory,
+            .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .stopSession,
+            .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp,
             .scrollSidebarDown,

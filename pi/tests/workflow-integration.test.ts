@@ -382,6 +382,15 @@ describe("workflow-source queue context", () => {
             "enabled",
         )
 
+        // Enabled by the configuration, but its server is down: the agent hears it here, not from a missing tool.
+        const adopt = { operation: "adopt" as const, entity: "task" as const }
+        assert.equal("unavailable" in (await buildIntegrationContext(ctx, adopt, mcpTools)), false)
+        const down = await buildIntegrationContext(ctx, adopt, new Map())
+        assert.match(
+            JSON.stringify("unavailable" in down && down.unavailable),
+            /isn't connected.*\/mcp reconnect github/,
+        )
+
         // The source checkout keeps its real folder and addresses entities.
         assert.equal(
             (await buildIntegrationContext(f.ctx, { operation: "adopt", entity: "task" }, mcpTools)).state,
@@ -1373,6 +1382,16 @@ describe("workflow integration configuration", () => {
                 reason: "This Task is local: it has no tracker item.",
             })
             assert.ok(!("phase" in resumed))
+            // Its tracker's server being down is nothing to it; its forge's is.
+            writeProjectConfig(cwd, { tracker: linearConfig() })
+            const down = async (...connected: string[]) => {
+                const catalog = workflowMcpCatalog(...connected)
+                const context = await buildIntegrationContext(ctx, { operation: "resume", entityDir }, catalog)
+                return JSON.stringify("unavailable" in context ? context.unavailable : [])
+            }
+            assert.equal(await down("github"), "[]")
+            assert.match(await down("linear"), /github/)
+            writeProjectConfig(cwd, { tracker: config() })
             assert.equal(
                 (await buildIntegrationContext(ctx, { operation: "pullRequest", entityDir }, mcpTools)).forge.state,
                 "enabled",

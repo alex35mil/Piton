@@ -733,6 +733,9 @@ impl SessionTask {
                 let _ = reply.send(self.queue_change(command));
             }
             SessionCmd::Messages { waiting } => self.messages_waiting(waiting),
+            SessionCmd::Restart { interrupt, begun } => {
+                let _ = begun.send(self.restart(interrupt));
+            }
             SessionCmd::Stop { .. } => unreachable!("handled in run"),
         }
     }
@@ -740,7 +743,11 @@ impl SessionTask {
     fn internal(&mut self, command: Internal) {
         match command {
             Internal::Entries => self.view.begin_reset(),
-            Internal::State | Internal::SessionStats | Internal::SetModel(_) | Internal::SetThinking(_) => {}
+            Internal::State
+            | Internal::SessionStats
+            | Internal::SetModel(_)
+            | Internal::SetThinking(_)
+            | Internal::Compact => {}
         }
         self.next_internal += 1;
         let id = format!("piton:i:{}", self.next_internal);

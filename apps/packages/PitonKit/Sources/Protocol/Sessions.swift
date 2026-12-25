@@ -363,6 +363,49 @@ public struct LiveSession: Decodable, Sendable, Hashable {
     }
 }
 
+/// What ending a session's pi now would lose.
+public struct Unfinished: Decodable, Sendable, Hashable {
+    /// The agent works, compacts, or has a message it's about to start on.
+    public let working: Bool
+    /// A question waits for the user.
+    public let needsInput: Bool
+    /// The queued messages: the queue goes with pi.
+    public let queued: Int
+
+    public init(working: Bool, needsInput: Bool, queued: Int) {
+        self.working = working
+        self.needsInput = needsInput
+        self.queued = queued
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case working, queued
+        case needsInput = "needs_input"
+    }
+}
+
+/// `session.restart`.
+public enum RestartReply: Sendable, Hashable {
+    /// The session is live again, on its conversation.
+    case restarted
+    /// Nothing changed: a restart would lose this. Ask, then send with `interrupt`.
+    case unfinished(Unfinished)
+}
+
+extension RestartReply: Decodable {
+    private enum Keys: String, CodingKey { case state }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .state) {
+        case "restarted": self = .restarted
+        case "unfinished": self = .unfinished(try Unfinished(from: decoder))
+        case let state:
+            throw DecodingError.dataCorruptedError(forKey: .state, in: c, debugDescription: "unknown reply \(state)")
+        }
+    }
+}
+
 /// Which run of the steps: the first, which ends by sending the draft, or a resume.
 public enum SessionRun: String, Decodable, Sendable {
     case first

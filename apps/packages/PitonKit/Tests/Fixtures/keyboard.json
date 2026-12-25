@@ -31,6 +31,8 @@
     "app.rename_session",
     "app.mark_session_unread",
     "app.stop_session",
+    "app.restart_session",
+    "app.compact_context",
     "app.clear_context",
     "app.edit_chat_memory",
     "app.open_floating_chat",
@@ -127,6 +129,14 @@
     "app.stop_session": {
       "context": "app",
       "description": "Stops the selected session (or chat's session), after asking."
+    },
+    "app.restart_session": {
+      "context": "app",
+      "description": "Restarts the live session or chat in front (the floating chat, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something."
+    },
+    "app.compact_context": {
+      "context": "app",
+      "description": "Has the live session or chat in front (the floating chat, else the selected one) summarize its conversation now, to free its context. Only between runs."
     },
     "app.clear_context": {
       "context": "app",

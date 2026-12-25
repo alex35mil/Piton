@@ -106,6 +106,11 @@ impl Arrivals {
         self.run = true;
     }
 
+    /// Whether a run may be active, before its `agent_start` arrives too.
+    pub fn run_may_be_active(&self) -> bool {
+        self.run
+    }
+
     /// A live user message with `text` (as the user typed it) joined the view: the send it was, if one matches.
     pub fn item_landed(&mut self, text: &str) -> Option<String> {
         self.land(text, |stage| match stage {
@@ -214,6 +219,20 @@ mod tests {
         );
         assert!(!a.answered("m2", Answer::Handled), "already landed");
         assert!(a.ids().is_empty());
+    }
+
+    /// pi's `started` answer says a run comes, before its `agent_start`; a command it handled while idle starts none.
+    #[test]
+    fn a_run_may_be_active_from_pis_answer_until_it_settles() {
+        let mut a = Arrivals::default();
+        written(&mut a, "c", "/command");
+        a.answered("c", Answer::Handled);
+        assert!(!a.run_may_be_active());
+        written(&mut a, "m", "hi");
+        a.answered("m", Answer::Started);
+        assert!(a.run_may_be_active());
+        a.settled();
+        assert!(!a.run_may_be_active());
     }
 
     /// Two sends in a row while idle: pi answers the second `handled` (its run is active from its answer to the first)

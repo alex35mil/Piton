@@ -188,11 +188,8 @@ export async function startTask(cwd: string, input: StartTaskInput, tools: McpTo
             detail: roles.tracker.reason,
         }
     const tracker = roles.tracker.config
-    const missing = missingOperations(tracker, tools)
-    if (missing.length)
-        throw new Error(
-            `starting a Task needs ${missing.join(", ")} from the "${tracker.mcpServer}" MCP server, which isn't connected; run /mcp reconnect ${tracker.mcpServer}`,
-        )
+    const missing = missingOperation(tracker, tools)
+    if (missing) throw new Error(`starting a Task needs the tracker: ${missing}`)
     assertEarlierReads(tracker, input.reads)
     const gates = await sessionGates()
     switch (tracker.provider) {
@@ -219,13 +216,17 @@ function assertEarlierReads(tracker: TrackerConfig, reads: StartTaskInput["reads
         throw new Error(`reads need the earlier rounds' ${missing.join(", ")} too: pass every read so far`)
 }
 
-/** The operations a start can't do without. `get_me` isn't one: without it, the start skips the assignee. */
-function missingOperations(tracker: TrackerConfig, tools: McpToolCatalog): string[] {
+/** Why an operation a start can't do without is missing, if one is. `get_me` isn't one: the start skips the assignee. */
+function missingOperation(tracker: TrackerConfig, tools: McpToolCatalog): string | undefined {
     const needed =
         tracker.provider === "github"
             ? ["issue_read", "projects_list", "projects_write", "issue_write"]
             : ["get_issue", "list_comments", "save_issue"]
-    return needed.filter((operation) => resolveMcpTool(tracker.mcpServer, operation, tools).state === "unavailable")
+    for (const operation of needed) {
+        const address = resolveMcpTool(tracker.mcpServer, operation, tools)
+        if (address.state === "unavailable") return address.reason
+    }
+    return undefined
 }
 
 const call = (

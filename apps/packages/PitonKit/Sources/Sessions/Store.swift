@@ -1128,6 +1128,17 @@ public final class Store {
         try await require().stop(session)
     }
 
+    /// Restarts a live session on its conversation, once it's live again. Without `interrupt`, one that would lose
+    /// something isn't touched, and the reply says what.
+    public func restartSession(_ session: SessionKey, interrupt: Bool) async throws -> RestartReply {
+        try await require().restart(session, interrupt: interrupt)
+    }
+
+    /// Has pi summarize a session's conversation now; how it goes shows in the conversation.
+    public func compactSession(_ session: SessionKey) async throws {
+        try await require().compact(session)
+    }
+
     /// The secrets the live sessions' fnox proxies use. Throws when the request failed.
     public func credentials() async throws -> CredentialListing {
         try await read { try await $0.credentials() }

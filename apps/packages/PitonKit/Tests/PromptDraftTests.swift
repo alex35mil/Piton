@@ -78,7 +78,7 @@ private func ticking() -> @MainActor () -> UInt64 {
     await draft.commit()
     #expect(draft.state == .saving(onHost: false, again: true))
     host.release()
-    await first.value
+    _ = await first.value
     #expect(host.saves.map(\.text) == ["f", "fix"], "one key, the pending text sent once the first returns")
     #expect(host.drafts.count == 1)
     #expect(host.drafts["k"]?.text == "fix")
@@ -149,7 +149,7 @@ private func ticking() -> @MainActor () -> UInt64 {
     draft.edit("")
     await draft.commit()
     host.release()
-    await first.value
+    _ = await first.value
     #expect(host.drafts.isEmpty, "emptied: no draft left")
     #expect(draft.state == .synced(onHost: false))
     // Nothing typed and nothing saved: nothing to send.
@@ -199,7 +199,7 @@ private func ticking() -> @MainActor () -> UInt64 {
     // Typed while it saves; the debounced commit hasn't fired yet.
     draft.edit("one two")
     host.release()
-    await first.value
+    _ = await first.value
     #expect(draft.state == .edited(onHost: true))
     draft.follow("one")
     #expect(draft.text == "one two")
@@ -375,7 +375,7 @@ private func ticking() -> @MainActor () -> UInt64 {
     draft.follow(session: HostDraft(key: "other", text: "elsewhere"))
     #expect(draft.key == "mac", "the save in flight decides")
     host.release()
-    await saving.value
+    _ = await saving.value
     #expect(host.saves.map(\.key) == ["mac"])
 }
 

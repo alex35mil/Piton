@@ -22,6 +22,7 @@ mod projects;
 mod protocol;
 mod refusals;
 mod relations;
+mod restart;
 mod route;
 mod rpc;
 mod session_starts;
@@ -71,6 +72,7 @@ pub use self::{
         OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
         Projects, TrackerState, WorkflowsState,
     },
+    restart::Restarted,
     workers::{
         DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckSession, DeleteCheckWorker, SeenWorker, SessionFate,
     },

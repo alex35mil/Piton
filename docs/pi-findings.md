@@ -210,6 +210,9 @@ Checked with one ephemeral `gpt-6.3-astra` turn per provider, filtering `after_p
   `firstKeptEntryId`, `tokensBefore`) appended on the active branch; the view rebuilds from it. The entry has no count
   after: `estimatedTokensAfter` is only on `compaction_end` (pi 1.5.2's `CompactionEntry` type and its `compact` code,
   read 2026-12-08; not run in the probe).
+- `compact` aborts a running turn first (`AgentSession.compact` awaits `abort()`), and answers only when the compaction
+  ended (pi 1.11.0's code, read 2026-12-25).
+- RPC mode has no reload command: `/reload` is interactive mode's, and extensions' (`ctx.reload()`) (same reading).
 - Short sessions don't compact (keepRecentTokens, default 20k); the probe sets `compaction.keepRecentTokens: 1` in
   the scratch agent dir's `settings.json`.
 

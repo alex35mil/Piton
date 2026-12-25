@@ -183,6 +183,12 @@ impl SessionTask {
         if rewrites_conversation(&kind, &record) {
             self.internal(Internal::Entries);
         }
+        if kind == "compaction_end" {
+            // pi refuses prompts while it compacts, and a compaction between runs has no boundary after it: what other
+            // agents sent meanwhile is offered again, which does nothing during a run.
+            let waiting = self.view.waiting_messages().to_vec();
+            self.messages_waiting(waiting);
+        }
         // A question whose dialog left with the run, or a dialog of pi's that closed, frees the slot.
         self.settle();
     }
@@ -427,7 +433,7 @@ impl SessionTask {
                 self.restored();
                 self.internal(Internal::State);
             }
-            (Internal::State | Internal::Entries | Internal::SessionStats, Ok(_) | Err(_)) => {}
+            (Internal::State | Internal::Entries | Internal::SessionStats | Internal::Compact, Ok(_) | Err(_)) => {}
         }
     }
 }

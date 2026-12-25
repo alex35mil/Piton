@@ -151,6 +151,9 @@ pub enum ViewCommand {
         from: SentBy,
     },
     Abort,
+    /// pi summarizes the conversation now (`session.compact`). Refused with [`COMPACT_BUSY`] while pi works or asks
+    /// something: its `compact` aborts a running turn first. Answered once pi has it; how it goes shows in the view.
+    Compact,
     Answer {
         request_id: String,
         answer: Value,
@@ -239,6 +242,8 @@ pub enum Internal {
     SetModel(crate::pi::models::ModelRef),
     /// The session's thinking level again, after [`Internal::SetModel`] (which clamps the level to the model's).
     SetThinking(crate::pi::models::ThinkingLevel),
+    /// The user's compaction ([`ViewCommand::Compact`]): `compaction_start` and `compaction_end` say how it goes.
+    Compact,
 }
 
 impl Internal {
@@ -250,12 +255,13 @@ impl Internal {
             Internal::SessionStats => "get_session_stats",
             Internal::SetModel(_) => "set_model",
             Internal::SetThinking(_) => "set_thinking_level",
+            Internal::Compact => "compact",
         }
     }
 
     fn rpc(&self, id: String) -> Value {
         match self {
-            Internal::State | Internal::Entries | Internal::SessionStats => {
+            Internal::State | Internal::Entries | Internal::SessionStats | Internal::Compact => {
                 json!({"id": id, "type": self.kind()})
             }
             Internal::SetModel(model) => {
@@ -350,6 +356,11 @@ pub enum SessionCmd {
     Stop {
         reason: StopReason,
         done: Option<oneshot::Sender<StopOutcome>>,
+    },
+    /// The user restarts it: refused with what it would lose, unless `interrupt`. Answered as the stop begins.
+    Restart {
+        interrupt: bool,
+        begun: oneshot::Sender<Result<(), Unfinished>>,
     },
     /// A change to a protected file the agent asked for (agent.sock): asked of the user in every client, made on
     /// approval.
@@ -457,8 +468,8 @@ pub enum StopReason {
     /// A client stopped it: `piton stop`, the apps, a worker's deletion.
     Requested,
     DaemonShutdown,
-    /// The daemon restarts it on its file (a credential refresh): attached clients reconnect, and prompts sent while
-    /// it stops are refused with [`RESTARTING`].
+    /// The daemon restarts it on its file (a credential refresh, the user's restart): attached clients reconnect, and
+    /// prompts sent while it stops are refused with [`RESTARTING`].
     Restart,
 }
 
@@ -484,10 +495,24 @@ impl PiEnd {
 }
 
 /// The refusal of a prompt sent to a session the daemon is restarting.
-pub const RESTARTING: &str = "this session is restarting for new credentials; send again in a moment";
+pub const RESTARTING: &str = "this session is restarting; send again in a moment";
+
+/// The refusal of a compaction while pi works or asks something.
+pub const COMPACT_BUSY: &str = "the session is working: it compacts only between runs";
 
 /// The refusal of a new conversation while pi works or holds messages: it starts only between runs.
 pub const BUSY: &str = "the session is working: a new conversation starts only between runs";
+
+/// What ending pi now would lose: nothing, by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Unfinished {
+    /// A run or a compaction, or a prompt pi has whose run didn't start yet.
+    pub working: bool,
+    /// A question waiting for the user.
+    pub needs_input: bool,
+    /// The queued messages: the queue goes with pi.
+    pub queued: usize,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct StopOutcome {
@@ -573,6 +598,13 @@ impl SessionHandle {
                 done: Some(done),
             })
             .ok()?;
+        wait.await.ok()
+    }
+
+    /// Begins the user's restart, or says what it would lose (never with `interrupt`). `None` when the session ended.
+    pub async fn restart(&self, interrupt: bool) -> Option<Result<(), Unfinished>> {
+        let (begun, wait) = oneshot::channel();
+        self.tx.send(SessionCmd::Restart { interrupt, begun }).ok()?;
         wait.await.ok()
     }
 }
