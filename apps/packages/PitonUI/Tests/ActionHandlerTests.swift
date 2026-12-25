@@ -228,6 +228,29 @@ private func stoppedSession() throws -> SessionEntry {
     #expect(actions.dialog == nil)
 }
 
+/// Marking the session on screen unread closes it: left there, coming back to the app would read it again. Marking
+/// another leaves the screen as it is.
+@MainActor
+@Test func markingASessionUnreadClosesIt() {
+    let actions = handler()
+    #expect(!actions.canRun(.markSessionUnread), "none selected")
+    actions.select(7)
+    actions.markUnread(8)
+    #expect(actions.selection == 7)
+    actions.markUnread(7)
+    #expect(actions.selected == nil)
+}
+
+/// A chat that ran and is read offers Mark as Unread; one that never ran doesn't.
+@MainActor
+@Test func aChatOffersMarkAsUnread() throws {
+    let actions = handler()
+    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
+    let project = ChatScope.project(source: "/p/app")
+    #expect(ids(ChatEntry(chat: 2, scope: project, name: "app", session: try stoppedSession())).contains("unread"))
+    #expect(!ids(ChatEntry(chat: 2, scope: project, name: "app")).contains("unread"))
+}
+
 /// Showing another session closes the Inspector; showing the same one keeps it.
 @MainActor
 @Test func anotherSessionClosesTheInspector() {

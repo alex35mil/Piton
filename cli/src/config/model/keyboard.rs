@@ -223,6 +223,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     ("app.rename_session", "Renames the selected session."),
     (
+        "app.mark_session_unread",
+        "Marks the selected session (or chat) unread, to keep it for later, and closes it.",
+    ),
+    (
         "app.stop_session",
         "Stops the selected session (or chat's session), after asking.",
     ),

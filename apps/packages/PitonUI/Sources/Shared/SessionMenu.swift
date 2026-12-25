@@ -11,6 +11,9 @@ struct SessionMenuItems: View {
 
     var body: some View {
         Button("Rename\u{2026}", systemImage: "pencil") { actions.rename(session) }
+        if !session.unread {
+            Button("Mark as Unread", systemImage: "bell.badge") { actions.markUnread(session.key) }
+        }
         switch session.state {
         case .live:
             Button("Stop Session\u{2026}", systemImage: "stop.fill") { actions.confirmStop(session) }

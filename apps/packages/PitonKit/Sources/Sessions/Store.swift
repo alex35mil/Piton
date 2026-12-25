@@ -1491,6 +1491,11 @@ public final class Store {
         try await require().rename(session, title: title)
     }
 
+    /// Marks a session unread, to keep it for later. A screen that shows it leaves it first (`ActionHandler.markUnread`).
+    public func markUnread(_ session: SessionKey) async throws {
+        try await require().markUnread(session)
+    }
+
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
     public func models(for target: ModelsFor) async throws -> ModelList {
         let list = try await read { try await $0.models(for: target) }

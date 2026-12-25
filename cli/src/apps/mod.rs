@@ -474,6 +474,11 @@ fn handle(
             let daemon = daemon.clone();
             route(async move { daemon.rename_session(session, &title).await })
         }
+        ViewRequest::SessionMarkUnread { session } => daemon
+            .mark_unread(session)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
         ViewRequest::ModelsList(ModelsFor::Session { session }) => {
             let daemon = daemon.clone();
             Handled::Later(

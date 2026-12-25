@@ -186,6 +186,10 @@ pub enum ViewRequest {
     /// Renames a session in any state.
     #[serde(rename = "session.rename")]
     SessionRename { session: u64, title: String },
+    /// Marks a session (a chat's too) unread, to keep it for later: `{}`. No device is notified. An app that shows it
+    /// leaves it first, since a session on screen is read again when its user comes back.
+    #[serde(rename = "session.mark_unread")]
+    SessionMarkUnread { session: u64 },
     /// Deletes a session for good (its record and pi's file), or a pi session file of a project that no record has.
     #[serde(rename = "session.delete")]
     SessionDelete(ResumeTarget),

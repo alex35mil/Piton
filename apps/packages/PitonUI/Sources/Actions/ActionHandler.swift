@@ -212,6 +212,7 @@ public final class ActionHandler {
         case .startSessionInCurrentProject, .startSessionFromTrackerInCurrentProject:
             return store.link == .connected && shownProject != nil
         case .renameSession: return store.link == .connected && selectedStandaloneSession != nil
+        case .markSessionUnread: return store.link == .connected && selectedSession?.unread == false
         case .stopSession: return activeSession != nil
         // The Assistant's or a project's chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
         case .clearContext:
@@ -295,6 +296,7 @@ public final class ActionHandler {
             .runCommand:
             activePicker?.model.run(action)
         case .renameSession: if let session = selectedStandaloneSession { rename(session) }
+        case .markSessionUnread: if let selection { markUnread(selection) }
         case .stopSession: if let session = activeSession { confirmStop(session) }
         case .clearContext: if let chat = selectedChat { confirmClear(chat) }
         case .editChatMemory: editingMemory = selectedChat
@@ -457,6 +459,15 @@ public final class ActionHandler {
                 self?.run("Rename didn't run") { try await store.rename(session.key, title: title) }
             }
         }
+    }
+
+    /// Marks a session unread, to keep it for later. Closed where it's on screen: left there, coming back to the app would
+    /// read it again.
+    func markUnread(_ session: SessionKey) {
+        if let shown = floating, store.chat(shown)?.session?.key == session { floating = nil }
+        if selection == session { selected = nil }
+        let store = store
+        run("Session wasn't marked unread") { try await store.markUnread(session) }
     }
 
     /// Asks before deleting a session for good: its record and pi's conversation file.
