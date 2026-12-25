@@ -70,7 +70,8 @@ extension OpenQuestion {
     open.changeSwitch(by: 1)
     #expect(open.form.picked("runtime") == .option("host"))
     #expect(open.title.contains("on the host"))
-    #expect(try open.choose("Allow once") == .answer(QuestionAnswer(.once, fields: ["runtime": .picked(.option("host"))])))
+    #expect(
+        try open.choose("Allow once") == .answer(QuestionAnswer(.once, fields: ["runtime": .picked(.option("host"))])))
 }
 
 @Test func alwaysAllowIsAStepThatShowsWhatItSaves() throws {
@@ -273,11 +274,12 @@ extension OpenQuestion {
     var open = store.openQuestion(7, try json("Notes", 0))
     open.setText(.field("value"), "half")
     store.keep(7, open)
-    let approval = OpenQuestion(try made(
-        """
-        {"id": "p", "class": "approval", "title": "Run?", "asker": {"kind": "agent"}, "waiting": 1,
-         "answers": [{"label": "Allow", "answer": "once", "loses_work": false}]}
-        """))
+    let approval = OpenQuestion(
+        try made(
+            """
+            {"id": "p", "class": "approval", "title": "Run?", "asker": {"kind": "agent"}, "waiting": 1,
+             "answers": [{"label": "Allow", "answer": "once", "loses_work": false}]}
+            """))
     store.keep(7, approval)
     #expect(store.openQuestion(7, try json("Notes", 3)).text(.field("value")) == "half")
     #expect(store.openQuestion(8, try json("Notes", 0)).text(.field("value")) == "", "another session's")

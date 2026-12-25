@@ -16,8 +16,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Chats`, `Notifications`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`: each
-    feature's models. A question as the user fills it in is `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard`
-    draws every question.
+    feature's models. A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
+    over what's filled in, `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard` draws every question, with
+    `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
     registering, the system's notification center). What only an app delegate hears is each app target's

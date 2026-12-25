@@ -176,13 +176,6 @@ public struct Question: Decodable, Sendable, Hashable, Identifiable {
         public let multiline: Bool
         /// Whether an empty one is refused.
         public let required: Bool
-
-        init(value: String, placeholder: String?, multiline: Bool, required: Bool) {
-            self.value = value
-            self.placeholder = placeholder
-            self.multiline = multiline
-            self.required = required
-        }
     }
 
     public struct Setting: Sendable, Hashable, Identifiable {

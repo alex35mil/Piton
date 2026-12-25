@@ -14,7 +14,8 @@
             func wait() { now += QuestionCardModel.settling }
         }
 
-        static func command(_ text: String = "git push origin main", id: String = "c", waiting: Int = 0) throws -> Question
+        static func command(_ text: String = "git push origin main", id: String = "c", waiting: Int = 0) throws
+            -> Question
         {
             let side = { (id: String, label: String) -> JSON in
                 .object(["id": .string(id), "label": .string(label), "recommended": .bool(false)])
@@ -211,16 +212,59 @@
                         }
                     Spacer(minLength: 0)
                 }
-                .environment(actions), size: CGSize(width: 375, height: 700))
+                .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
             #expect(sized.height <= room + 0.5)
             #expect(sized.height > room - 2)
             clock.wait()
             _ = actions.press(KeyChord(.tab))
             #expect(model.overflows)
             let scroll = try #require(window.contentView.flatMap(Self.scroll))
-            for _ in 0..<60 { model.press(.scroll(1)); await window.settle() }
+            for _ in 0..<60 {
+                model.press(.scroll(1))
+                await window.settle()
+            }
             let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
             #expect(abs(scroll.contentView.bounds.minY - end) < 2, "\(scroll.contentView.bounds.minY) of \(end)")
+        }
+
+        /// A long diff with a line wider than the card: it wraps, so the keys that scroll down read all of it.
+        @Test func aLongDiffIsReadToItsEnd() async throws {
+            let actions = handler()
+            let lines = (1...80).map { n in
+                #"{"kind": "added", "new": \#(n), "runs": [{"text": "\#(String(repeating: "word ", count: n == 9 ? 60 : 2))"}]}"#
+            }
+            let change = try JSONDecoder().decode(
+                FileDiff.self,
+                from: Data(
+                    #"{"path": "/w/a.toml", "diff": {"kind": "files", "lines": [\#(lines.joined(separator: ","))]}}"#
+                        .utf8))
+            let question = try JSON.object([
+                "id": .string("w"), "class": .string("approval"), "title": .string("Write a.toml?"),
+                "asker": .object(["kind": .string("agent")]), "waiting": .integer(0),
+                "subject": .object(["kind": .string("change"), "path": .string("/w/a.toml")]),
+                "answers": .array([
+                    .object(["label": .string("Write"), "answer": .string("once"), "loses_work": .bool(false)])
+                ]),
+            ]).decode(Question.self)
+            let model = QuestionCardModel(
+                question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
+                layout: { .keys })
+            let window = await FieldTypingTests.KeyWindow.showing(
+                VStack {
+                    QuestionCard(model: model, question: question, room: 400, diff: { change })
+                    Spacer(minLength: 0)
+                }
+                .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
+            let scroll = try #require(window.contentView.flatMap(Self.scroll))
+            #expect(model.overflows)
+            #expect(
+                (scroll.documentView?.frame.width ?? .infinity) <= scroll.contentView.bounds.width, "nothing sideways")
+            for _ in 0..<30 {
+                model.press(.scroll(1))
+                await window.settle()
+            }
+            let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+            #expect(end > 800 && abs(scroll.contentView.bounds.minY - end) < 2)
         }
 
         private final class Sized { var height: CGFloat = 0 }
@@ -228,6 +272,56 @@
         private static func scroll(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView { return scroll }
             return view.subviews.lazy.compactMap(scroll).first
+        }
+    }
+
+    extension FieldTypingTests {
+        /// The question's card over a real prompt box: where the caret goes as the keys move between them.
+        @MainActor @Suite struct QuestionAndPrompt {
+            @Test func theCaretFollowsTheKeys() async throws {
+                let actions = handler()
+                let draft = PromptDraft(target: .session(7), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
+                let question = try QuestionCardTests.command()
+                let model = QuestionCardModel(
+                    question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
+                    layout: { .keys })
+                var sent: [String] = []
+                let window = await KeyWindow.showing(
+                    VStack {
+                        QuestionCard(model: model, question: question, room: 500, diff: { throw CancellationError() })
+                        PromptBox(
+                            store: actions.store, draft: draft,
+                            images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
+                            send: .live(
+                                working: true, send: { _, text in sent.append(text) }, abort: {}, editing: nil,
+                                editLast: nil)
+                        ) { EmptyView() }
+                    }
+                    .environment(actions), size: CGSize(width: 600, height: 700))
+                try await Task.sleep(for: QuestionCardModel.settling)
+                actions.focused = .prompt
+                func editing() -> NSTextView? { window.firstResponder as? NSTextView }
+                #expect(editing() != nil, "the box has the caret as the question appears")
+                editing()?.insertText("half", replacementRange: NSRange(location: 0, length: 0))
+                await window.settle()
+
+                #expect(actions.press(KeyChord(.tab)) == .run(.answerQuestion))
+                await window.settle()
+                #expect(editing() == nil, "typing reaches nothing")
+                #expect(actions.press(KeyChord(.digit3)) == .run(.chooseQuestionRow3))
+                await window.settle()
+                try #require(editing()).insertText("not yet", replacementRange: NSRange(location: 0, length: 0))
+                await window.settle()
+                #expect(model.open.text(.reason) == "not yet", "the caret is in the reason")
+
+                #expect(actions.press(KeyChord(.tab)) == .run(.returnToPrompt))
+                await window.settle()
+                #expect(editing()?.string == "half", "back in the box, its text kept")
+                _ = actions.press(KeyChord(.tab))
+                await window.settle()
+                #expect(editing()?.string == "not yet", "and the reason's")
+                #expect(sent.isEmpty)
+            }
         }
     }
 #endif

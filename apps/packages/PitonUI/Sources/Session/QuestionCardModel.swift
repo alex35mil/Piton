@@ -34,7 +34,7 @@ final class QuestionCardModel {
     enum Layout {
         case keys, touch
 
-        static var current: Layout {
+        @MainActor static var current: Layout {
             #if os(macOS)
                 .keys
             #else

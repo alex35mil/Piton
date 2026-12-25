@@ -67,7 +67,7 @@ struct QuestionCard: View {
                 .scrolls(by: model.scroll) { model.overflows = $0 }
                 .onChange(of: model.open.highlighted) { _, row in
                     guard let row, model.hasKeys else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(row) }
+                    proxy.scrollTo(row)
                 }
             }
             .frame(height: heights.scrolled(in: room))

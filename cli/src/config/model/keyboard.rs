@@ -507,7 +507,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     ("inspector.copy", "Copies what the Inspector shows."),
     ("inspector.scroll_up", "Scrolls a change's diff in the Inspector up."),
-    ("inspector.scroll_down", "Scrolls a change's diff in the Inspector down."),
+    (
+        "inspector.scroll_down",
+        "Scrolls a change's diff in the Inspector down.",
+    ),
     (
         "floating_chat.switch_chat",
         "In the floating chat: picks another chat to show, nearest first.",

@@ -39,9 +39,16 @@ extension View {
     }
 }
 
+extension EnvironmentValues {
+    /// Whether a key's scroll glides, unless Reduce Motion is on. A test turns it off: nothing animates while the display
+    /// sleeps.
+    @Entry var keyScrollAnimates = true
+}
+
 private struct ScrolledByKeys: ViewModifier {
     let request: KeyScroll
     let overflows: (Bool) -> Void
+    @Environment(\.keyScrollAnimates) private var animates
     @State private var position = ScrollPosition(edge: .top)
     @State private var shown = Shown()
 
@@ -68,7 +75,7 @@ private struct ScrolledByKeys: ViewModifier {
                 case .by(let direction):
                     let furthest = max(shown.content - shown.height, 0)
                     let step = max(shown.height * 0.7, 40) * CGFloat(direction)
-                    withAnimation(.easeOut(duration: 0.15)) {
+                    withAnimation(animates && !ScrollGlider.systemReducesMotion() ? .easeOut(duration: 0.15) : nil) {
                         position.scrollTo(y: min(max(shown.offset + step, 0), furthest))
                     }
                 }
