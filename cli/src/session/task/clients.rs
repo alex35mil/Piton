@@ -226,7 +226,10 @@ impl SessionTask {
                 (json!({"type": "new_session"}), Pending::NewConversation { main, reply })
             }
             ViewCommand::Answer { question, answer } => {
-                let answered = self.answer_question(&question, answer);
+                let answered = match answer {
+                    GivenAnswer::Filled(answer) => self.answer_question(&question, answer),
+                    GivenAnswer::PlainYes => self.approve_question(&question),
+                };
                 if answered.is_ok() {
                     self.writer = Some(watcher);
                 }

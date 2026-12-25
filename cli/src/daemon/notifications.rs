@@ -2,7 +2,7 @@
 //! see it, the devices it goes to, and trying again.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -35,6 +35,8 @@ pub enum Attention {
     Happened(Trigger),
     /// An attached client sent the session something: its user is there.
     AttachedClientSent,
+    /// Questions the user saw, by id, aren't open any more: answered, or ended without an answer.
+    QuestionsClosed(Vec<String>),
 }
 
 /// Where an app's user is.
@@ -49,7 +51,7 @@ pub enum UserAt {
 /// What a device hears when it registers, on every connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Registered {
-    /// The unread sessions: the app removes any other's notifications it still shows.
+    /// The unread sessions whose newest notification still stands: the app removes any other's it still shows.
     pub open: Vec<SessionKey>,
     /// The number for the app's icon, which a push may have changed since the app last heard it.
     pub badge: usize,
@@ -68,8 +70,27 @@ pub enum DeviceError {
 pub(super) struct Notifier {
     presence: Presence,
     held: Held,
+    /// The sessions whose newest notification is about a question.
+    asked: BTreeMap<SessionKey, AskedNotification>,
     /// The log has said there's no relay to send to.
     said_no_relay: bool,
+}
+
+/// A notification about a question. It stands while the question is open; the session stays unread after that, since
+/// something happened there that the user hasn't seen.
+struct AskedNotification {
+    question: String,
+    at: u64,
+    open: bool,
+}
+
+impl Notifier {
+    /// Whether `session`'s notification of `at` still says something true.
+    fn stands(&self, session: SessionKey, at: u64) -> bool {
+        self.asked
+            .get(&session)
+            .is_none_or(|asked| asked.open || asked.at != at)
+    }
 }
 
 impl Daemon {
@@ -80,7 +101,28 @@ impl Daemon {
                 lock(&self.notifier).presence.sent(key, Instant::now());
                 self.dealt_with(key, None);
             }
+            Attention::QuestionsClosed(questions) => self.questions_closed(key, &questions),
         }
+    }
+
+    /// `questions` of session `key` closed: a notification about one of them goes from every device. After an answer the
+    /// session is read already, and it went with that.
+    fn questions_closed(self: &Arc<Self>, key: SessionKey, questions: &[String]) {
+        let at = {
+            let mut notifier = lock(&self.notifier);
+            let asked = notifier.asked.get_mut(&key);
+            let Some(asked) = asked.filter(|asked| asked.open && questions.contains(&asked.question)) else {
+                return;
+            };
+            asked.open = false;
+            asked.at
+        };
+        let push = Push::Handled {
+            host: self.host_id.clone(),
+            session: key,
+            at,
+        };
+        self.push(self.notified_devices(), push);
     }
 
     /// App connection `client`, on `device` when it registered one, says where its user is. A session that comes on
@@ -178,6 +220,25 @@ impl Daemon {
                 return;
             }
         };
+        {
+            let asked = &mut lock(&self.notifier).asked;
+            match event {
+                Trigger::Asked(question) => {
+                    let question = question.id.clone();
+                    asked.insert(
+                        key,
+                        AskedNotification {
+                            question,
+                            at,
+                            open: true,
+                        },
+                    );
+                }
+                Trigger::Settled(_) | Trigger::Exited | Trigger::ProcessLeft { .. } => {
+                    asked.remove(&key);
+                }
+            }
+        }
         let _ = self.list_changed.send(());
         let devices = self.notified_devices();
         if devices.is_empty() {
@@ -260,6 +321,7 @@ impl Daemon {
             crate::log!("session {key}: can't mark it read: {e}");
             None
         });
+        lock(&self.notifier).asked.remove(&key);
         let Some(at) = unread else { return };
         let _ = self.list_changed.send(());
         let mut devices = self.notified_devices();
@@ -285,11 +347,15 @@ impl Daemon {
         if !address.valid() || id.is_empty() || id.len() > 100 {
             return Err(DeviceError::Address);
         }
-        let open = {
+        let mut open = {
             let state = lock(&self.state);
             state.put_device(&NotifiedDevice { id, address }, session::now_ms())?;
             state.unread_sessions()?
         };
+        {
+            let notifier = lock(&self.notifier);
+            open.retain(|session| notifier.asked.get(session).is_none_or(|asked| asked.open));
+        }
         Ok(Registered {
             open,
             badge: self.icon_badge(),
@@ -319,14 +385,15 @@ impl Daemon {
         }
     }
 
-    /// A device was told what happened in `session` at `at`. Read while that was on its way: it's taken back.
+    /// A device was told what happened in `session` at `at`. Read while that was on its way, or its question closed: it's
+    /// taken back.
     fn shown(&self, session: SessionKey, at: u64) -> Option<Push> {
         match self.unread_at(session) {
-            Some(_) => {
+            Some(_) if lock(&self.notifier).stands(session, at) => {
                 crate::log!("session {session}: a device was notified");
                 None
             }
-            None => Some(Push::Handled {
+            Some(_) | None => Some(Push::Handled {
                 host: self.host_id.clone(),
                 session,
                 at,
@@ -425,8 +492,10 @@ impl Daemon {
             crate::log!("notifications: trying again in {}s: {reason}", pause.as_secs());
             tokio::time::sleep(pause).await;
             let wanted = match push {
-                // Replaced by a newer one, or read.
-                Push::Show(n) => self.unread_at(n.session) == Some(n.at),
+                // Replaced by a newer one, read, or about a question that closed.
+                Push::Show(n) => {
+                    self.unread_at(n.session) == Some(n.at) && lock(&self.notifier).stands(n.session, n.at)
+                }
                 Push::Handled { .. } => true,
             };
             if !wanted {

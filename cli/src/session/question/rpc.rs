@@ -112,7 +112,7 @@ impl Steps {
                 .fields(question)
                 .into_iter()
                 .filter(|field| !self.values.contains_key(&field.id))
-                .filter_map(|field| Some((field.id.clone(), opens_with(field)?)))
+                .filter_map(|field| Some((field.id.clone(), field.opens_with()?)))
                 .collect();
             if opened.is_empty() {
                 return;
@@ -522,7 +522,7 @@ impl Steps {
         })?;
         let mut values = self.values.clone();
         for field in fields {
-            if let (false, Some(opens)) = (values.contains_key(&field.id), opens_with(field)) {
+            if let (false, Some(opens)) = (values.contains_key(&field.id), field.opens_with()) {
                 values.insert(field.id.clone(), opens);
             }
         }
@@ -765,21 +765,6 @@ impl Choice {
             None if self.own && value == OWN => Some(None),
             None => None,
         }
-    }
-}
-
-/// What a field holds as it opens; none for a choice the user has to make. A setting with no value yet is left out.
-fn opens_with(field: &Field) -> Option<Given> {
-    match &field.input {
-        Input::Choice(choice) => choice.chosen.clone().map(Given::Picked),
-        Input::Choices { chosen, .. } => Some(Given::Chosen(chosen.clone())),
-        Input::Text(text) => Some(Given::Text(text.value.clone())),
-        Input::Settings { settings } => Some(Given::Settings(
-            settings
-                .iter()
-                .filter_map(|setting| Some((setting.id.clone(), setting.choice.chosen.clone()?)))
-                .collect(),
-        )),
     }
 }
 

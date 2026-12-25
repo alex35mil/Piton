@@ -168,10 +168,11 @@ extension OpenQuestion {
     }
     var line = OpenQuestion(try text(false))
     #expect(line.isTyping)
-    #expect(line.choose(.field("value")) == .answer(.text("a")))
+    let sent = QuestionAnswer(.send, fields: ["value": .text("a")])
+    #expect(line.choose(.field("value")) == .answer(sent))
     var lines = OpenQuestion(try text(true))
     #expect(lines.choose(.field("value")) == .newline)
-    #expect(lines.accept() == .answer(.text("a")))
+    #expect(lines.accept() == .answer(sent))
 }
 
 /// A sign-in opens on its page, and what's pasted back is sent.
@@ -182,7 +183,8 @@ extension OpenQuestion {
     #expect(open.choose(.link) == .open("https://example.com/start"))
     #expect(open.choose(.copyLink) == .copy("https://example.com/start"))
     open.setText(.field("value"), "http://127.0.0.1/")
-    #expect(open.choose(.field("value")) == .answer(.text("http://127.0.0.1/")))
+    let pasted = QuestionAnswer(.send, fields: ["value": .text("http://127.0.0.1/")])
+    #expect(open.choose(.field("value")) == .answer(pasted))
 }
 
 /// A form's rows have their values; choosing one opens its options and comes back to it.

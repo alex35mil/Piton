@@ -104,6 +104,8 @@ public enum Request: Sendable, Hashable {
     /// A change to a queued message (the state's `queue`).
     case queue(SessionKey, QueueChange)
     case sessionAnswer(SessionKey, question: String, answer: QuestionAnswer)
+    /// A plain yes to a question, from its notification: the host gives its first answer, as it was asked.
+    case sessionApprove(SessionKey, question: String)
     /// The secrets the live sessions' fnox proxies use.
     case credentialsList
     /// Clears `secrets` from fnox's daemon and restarts the sessions that use them; `wait` once the user agreed to wait
@@ -159,7 +161,7 @@ public enum Request: Sendable, Hashable {
             .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
-            .sessionAnswer, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
+            .sessionAnswer, .sessionApprove, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
             .chatSend, .chatStop, .chatClear, .chatSetGates, .chatChoose, .chatMemory, .chatMemoryChange,
             .chatMemorySource, .chatRestore,
             .chatDelete, .presence, .devicesRegister, .devicesUnregister:
@@ -491,6 +493,10 @@ public enum Request: Sendable, Hashable {
             session(key)
             fields["question"] = .string(question)
             fields["answer"] = answer.json
+        case .sessionApprove(let key, let question):
+            fields["type"] = .string("session.approve")
+            session(key)
+            fields["question"] = .string(question)
         case .credentialsList:
             fields["type"] = .string("credentials.list")
         case .credentialsRefresh(let secrets, let wait):

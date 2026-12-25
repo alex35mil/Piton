@@ -68,6 +68,13 @@ impl SessionTask {
         self.tell(Attention::Happened(Trigger::Asked(Asked::of(question))));
     }
 
+    /// `questions` aren't open any more, answered or not: what the user was told of them goes.
+    pub(super) fn tell_closed(&self, questions: Vec<String>) {
+        if !questions.is_empty() {
+            self.tell(Attention::QuestionsClosed(questions));
+        }
+    }
+
     pub(super) fn tell(&self, attention: Attention) {
         // The key first: the hook runs with no lock of the session's held.
         let key = lock(&self.shared).key;

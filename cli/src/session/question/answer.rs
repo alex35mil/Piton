@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Field, Input, Offer, Picked, Question, visible};
+use super::{Class, Field, Input, Offer, Picked, Question, Subject, visible};
 
 /// Which answer it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +96,58 @@ pub enum Unfit {
 }
 
 impl Question {
+    /// What a plain yes gives, from where the question can't be filled in (a notification): its first answer, with what
+    /// its fields open with. None when a yes isn't enough, or would save something.
+    pub fn plain_yes(&self) -> Option<Answer> {
+        let answer = self.answers.first()?.answer.kind();
+        let applies = match (self.class, answer) {
+            (Class::Approval, Kind::Once | Kind::UntilSettled | Kind::Session) => true,
+            (Class::Approval, Kind::Always | Kind::Deny | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => false,
+            // The one exception: pi's own `confirm`. Its file review says yes too, but its change has to be seen.
+            (Class::Input, Kind::Yes) => match &self.subject {
+                Some(Subject::Change { .. }) => false,
+                Some(
+                    Subject::Command { .. } | Subject::Host { .. } | Subject::ToolCall { .. } | Subject::Text { .. },
+                )
+                | None => true,
+            },
+            (
+                Class::Input,
+                Kind::Once
+                | Kind::UntilSettled
+                | Kind::Session
+                | Kind::Always
+                | Kind::Deny
+                | Kind::No
+                | Kind::Send
+                | Kind::Dismiss,
+            )
+            | (Class::Notice, _) => false,
+        };
+        if !applies {
+            return None;
+        }
+        let mut fields = BTreeMap::new();
+        // Each round opens the fields the last one's options reveal.
+        loop {
+            let opened: Vec<(String, Given)> = visible(&self.fields, &fields)
+                .into_iter()
+                .filter(|field| !fields.contains_key(&field.id))
+                .filter_map(|field| Some((field.id.clone(), field.opens_with()?)))
+                .collect();
+            if opened.is_empty() {
+                break;
+            }
+            fields.extend(opened);
+        }
+        let yes = Answer {
+            answer,
+            fields,
+            reason: None,
+        };
+        self.check(yes.clone()).is_ok().then_some(yes)
+    }
+
     /// `answer`, when it fits: one the question offers, with a value for exactly the fields that show.
     pub fn check(&self, answer: Answer) -> Result<Checked, Unfit> {
         let offered = self.offers(answer.answer).ok_or(Unfit::NotOffered(answer.answer))?;
@@ -333,5 +385,47 @@ mod tests {
             Err(Unfit::NoReason)
         );
         assert!(serde_json::from_value::<Answer>(json!({"answer": "once", "extra": 1})).is_err());
+    }
+
+    /// The first answer as the question was asked; none that saves, or that needs something only the user can say.
+    #[test]
+    fn a_plain_yes_is_an_approvals_first_answer_as_it_was_asked() {
+        let asks = |class: &str, first: &str, more: Value| {
+            let mut asked = json!({"class": class, "title": "Go?", "asker": {"kind": "piton"},
+                "answers": [{"answer": first, "label": "Go", "fields": []}, {"answer": "deny", "label": "Deny"}]});
+            asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            question(asked)
+        };
+        let kind = |asked: Question| asked.plain_yes().map(|yes| yes.answer);
+        assert_eq!(kind(asks("approval", "once", json!({}))), Some(Kind::Once));
+        assert_eq!(kind(asks("approval", "session", json!({}))), Some(Kind::Session));
+        assert_eq!(kind(asks("approval", "always", json!({}))), None, "it would be saved");
+        assert_eq!(kind(asks("notice", "until_settled", json!({}))), None);
+        assert_eq!(kind(form()), None);
+        assert_eq!(kind(asks("input", "yes", json!({}))), Some(Kind::Yes), "pi's confirm");
+        let review = json!({"subject": {"kind": "change", "path": "/a"}});
+        assert_eq!(kind(asks("input", "yes", review.clone())), None, "pi's file review");
+        assert_eq!(kind(asks("approval", "once", review)), Some(Kind::Once));
+
+        let choice = |chosen: Value| {
+            json!({"fields": [{"id": "where", "kind": "choice", "chosen": chosen, "options": [
+                {"id": "sandbox", "label": "Sandbox"},
+                {"id": "host", "label": "Host", "reveals": {"fields": [{"id": "why", "kind": "text", "value": "x"}]}}
+            ]}]})
+        };
+        let yes = asks("approval", "once", choice(json!({"option": "host"})))
+            .plain_yes()
+            .unwrap();
+        assert_eq!(yes.fields["where"], Given::Picked(Picked::Option("host".into())));
+        assert_eq!(
+            yes.fields["why"],
+            Given::Text("x".into()),
+            "what the option reveals too"
+        );
+        assert_eq!(
+            kind(asks("approval", "once", choice(Value::Null))),
+            None,
+            "the user has to choose"
+        );
     }
 }

@@ -262,7 +262,7 @@ describe("MCP actions from the apps", () => {
 
         const pasted = ui.input("Waiting", "http://127.0.0.1/…")
         assert.deepEqual([asked[0].title, asked[0].link, asked[0].asker], ["Waiting", page, "extension"])
-        answer({ kind: "answered", fields: { value: "http://127.0.0.1/callback" } })
+        answer({ kind: "answered", fields: { [asked[0].fields?.[0].id ?? ""]: "http://127.0.0.1/callback" } })
         assert.equal(await pasted, "http://127.0.0.1/callback")
 
         const skipped = ui.input("Waiting")

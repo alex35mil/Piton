@@ -139,6 +139,15 @@ impl From<StartedBy> for SentBy {
     }
 }
 
+/// How a native client answers a question.
+#[derive(Debug, Clone)]
+pub enum GivenAnswer {
+    /// One of its answers, filled in (`session.answer`).
+    Filled(question::answer::Answer),
+    /// Just yes (`session.approve`): the daemon knows what that gives.
+    PlainYes,
+}
+
 /// A command from a native client, turned into pi RPC by the session task.
 #[derive(Debug, Clone)]
 pub enum ViewCommand {
@@ -155,10 +164,10 @@ pub enum ViewCommand {
     /// pi summarizes the conversation now (`session.compact`). Refused with [`COMPACT_BUSY`] while pi works or asks
     /// something: its `compact` aborts a running turn first. Answered once pi has it; how it goes shows in the view.
     Compact,
-    /// The user's answer to a question (`session.answer`), checked against it.
+    /// The user's answer to a question, checked against it.
     Answer {
         question: String,
-        answer: question::answer::Answer,
+        answer: GivenAnswer,
     },
     /// pi's session name (`session.rename`).
     Rename {

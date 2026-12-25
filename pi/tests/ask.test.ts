@@ -72,12 +72,12 @@ describe("ask", () => {
         assert.deepEqual(JSON.parse(text).task, { own: "Docs" })
     })
 
-    it("sends a lone text under the id a notification answers, and reads it back under the agent's", async () => {
+    it("asks a lone text under the agent's id", async () => {
         const { sent, details } = await call(
             { question: "Name?", fields: [{ kind: "text", id: "name" }] },
-            answered({ value: "Piton" }),
+            answered({ name: "Piton" }),
         )
-        assert.equal(sent[0].form.fields?.[0].id, "value")
+        assert.equal(sent[0].form.fields?.[0].id, "name")
         assert.deepEqual(details, { outcome: "answered", answer: { name: "Piton" } })
     })
 

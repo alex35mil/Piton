@@ -37,7 +37,8 @@ private func offered(_ kind: QuestionAnswer.Kind, in question: Question) throws 
     #expect(signIn.link == "https://example.com/start")
     var form = QuestionForm(signIn)
     form.set("value", .text("http://127.0.0.1/"))
-    #expect(form.answer(try offered(.send, in: signIn)) == .text("http://127.0.0.1/"))
+    let pasted = QuestionAnswer(.send, fields: ["value": .text("http://127.0.0.1/")])
+    #expect(form.answer(try offered(.send, in: signIn)) == pasted)
 }
 
 @Test func aChangeNamesItsFileAndWarns() throws {

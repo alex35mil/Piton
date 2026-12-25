@@ -4,7 +4,7 @@
 //! One question shows at a time. The next is the oldest of the first class that has any: approvals, then input questions,
 //! then notices ([`Class`]). A question takes the place of a showing one of a later class, so an approval never waits
 //! behind something that doesn't time out; that one comes back in its turn, with its id, its deadline, and as far as its
-//! steps got.
+//! steps got. When what it asks changed meanwhile, it's a new question to the user: it keeps only its deadline.
 //!
 //! ```text
 //!   enqueue ──▶ waiting ──next (nothing showing, or a later class)──▶ showing ──answered──▶ (gone)
@@ -173,7 +173,7 @@ pub enum Unanswered {
 }
 
 impl Ask {
-    /// The kind's name, in ids (`piton:<kind>:<n>`) and the daemon log.
+    /// The kind's name, in ids (`piton:<kind>:<random>`) and the daemon log.
     pub fn kind(&self) -> &'static str {
         match self {
             Ask::Protected(change) => change.kind(),
@@ -349,7 +349,7 @@ enum Rpc {
 
 /// What a question has once it was shown.
 struct Shown {
-    /// What clients answer: the same however often it shows.
+    /// What clients answer: the same however often it shows, until it asks something else.
     id: String,
     question: Question,
     rpc: Rpc,
@@ -400,6 +400,12 @@ impl Shown {
             ) => unreachable!("only pi's dialogs go out as pi's record"),
         }
     }
+}
+
+/// A new id for a question of `kind`, or for one of its dialogs. Never one used before, by an earlier pi of the session
+/// either: a notification keeps an id for longer than its question lasts, and a yes to it mustn't reach another one.
+fn new_id(kind: &str) -> String {
+    format!("piton:{kind}:{}", crate::agent::random_hex(8))
 }
 
 struct Entry {
@@ -496,6 +502,8 @@ pub struct Ended {
 pub enum Refused {
     #[error("that question was already answered or expired")]
     Gone,
+    #[error("that question needs more than a yes")]
+    NoPlainYes,
     #[error(transparent)]
     Unfit(#[from] Unfit),
 }
@@ -505,7 +513,7 @@ pub enum Refused {
 pub struct Showed {
     /// Its dialog, for `rpc` clients.
     pub dialog: Arc<str>,
-    /// Whether it's the first time: the user hears about it once.
+    /// Whether it's the first time it asks this: the user hears about it once.
     pub first: bool,
 }
 
@@ -516,8 +524,6 @@ pub struct Questions {
     waiting: Vec<Entry>,
     /// Counts what's asked, for each one's place.
     asked: u64,
-    /// Counts ids.
-    ids: u64,
 }
 
 impl Questions {
@@ -574,11 +580,6 @@ impl Questions {
         self.showing.iter().chain(&self.waiting)
     }
 
-    fn next_id(&mut self, kind: &str) -> String {
-        self.ids += 1;
-        format!("piton:{kind}:{}", self.ids)
-    }
-
     /// Shows the next question when it's another one's turn: nothing shows, or one of a later class. `render` says what
     /// it asks now, or answers it without asking (`None`). Questions whose asker stopped waiting are dropped on the way.
     pub fn next(
@@ -607,19 +608,10 @@ impl Questions {
             let Some((ask, rendered)) = render(entry.ask) else {
                 continue;
             };
-            let first = entry.shown.is_none();
-            let shown = match entry.shown {
-                // As it was, unless what it asks changed meanwhile.
-                Some(shown) if shown.question == rendered.question => shown,
-                Some(shown) => {
-                    let rpc = self.rpc(&ask, &shown.id, &rendered, false);
-                    Shown {
-                        question: rendered.question,
-                        rpc,
-                        ..shown
-                    }
-                }
-                None => {
+            let (shown, first) = match entry.shown {
+                Some(shown) if shown.question == rendered.question => (shown, false),
+                // New to the user, one that asks something else than before too: a yes to that isn't one to this.
+                before => {
                     let id = match &ask {
                         Ask::Extension(pi) => pi.dialog.id.clone(),
                         ask @ (Ask::Protected(_)
@@ -630,19 +622,23 @@ impl Questions {
                         | Ask::SessionStart(_)
                         | Ask::Lift(_)
                         | Ask::Approval(_)
-                        | Ask::Form(_)) => self.next_id(ask.kind()),
+                        | Ask::Form(_)) => new_id(ask.kind()),
                     };
-                    let rpc = self.rpc(&ask, &id, &rendered, true);
-                    let deadline = ask.deadline(now, approval).map(|at| Deadline {
-                        at,
-                        unix_ms: super::now_ms() + at.saturating_duration_since(now).as_millis() as u64,
-                    });
-                    Shown {
+                    let rpc = Self::rpc(&ask, &id, &rendered);
+                    let deadline = match before {
+                        Some(before) => before.deadline,
+                        None => ask.deadline(now, approval).map(|at| Deadline {
+                            at,
+                            unix_ms: super::now_ms() + at.saturating_duration_since(now).as_millis() as u64,
+                        }),
+                    };
+                    let shown = Shown {
                         id,
                         question: rendered.question,
                         rpc,
                         deadline,
-                    }
+                    };
+                    (shown, true)
                 }
             };
             let dialog = shown.dialog(&ask);
@@ -657,17 +653,14 @@ impl Questions {
         }
     }
 
-    /// How `rpc` clients get question `id`. Its first dialog has the question's id, a later one its own.
-    fn rpc(&mut self, ask: &Ask, id: &str, rendered: &Rendered, first: bool) -> Rpc {
+    /// How `rpc` clients get question `id` at first. Its first dialog has the question's id, a later one its own.
+    fn rpc(ask: &Ask, id: &str, rendered: &Rendered) -> Rpc {
         match (ask, &rendered.review) {
             (Ask::Extension(_), _) => Rpc::Pi,
             (_, Some(review)) => Rpc::Review(review.clone()),
             (_, None) => Rpc::Steps {
                 steps: Steps::new(&rendered.question),
-                dialog: match first {
-                    true => id.to_string(),
-                    false => self.next_id(ask.kind()),
-                },
+                dialog: id.to_string(),
             },
         }
     }
@@ -741,6 +734,16 @@ impl Questions {
         })
     }
 
+    /// What a plain yes to question `id` gives.
+    pub fn plain_yes(&self, id: &str) -> Result<Answer, Refused> {
+        let shown = self
+            .entries()
+            .filter_map(|entry| entry.shown.as_ref())
+            .find(|shown| shown.id == id)
+            .ok_or(Refused::Gone)?;
+        shown.question.plain_yes().ok_or(Refused::NoPlainYes)
+    }
+
     /// Takes question `id` with a `view` client's `answer`, when it fits. One that was pushed aside is answered too: the
     /// user saw it, and the answer names it.
     pub fn answer(&mut self, id: &str, answer: Answer) -> Result<(Taken, Checked), Refused> {
@@ -793,7 +796,7 @@ impl Questions {
         };
         shown.rpc = Rpc::Steps {
             steps,
-            dialog: self.next_id(kind),
+            dialog: new_id(kind),
         };
         let showing = taken.showing;
         self.put_back(taken);
@@ -866,7 +869,7 @@ impl Questions {
                 // The run it showed in is over: a new dialog, the question itself unchanged. No run asks it any more.
                 shown.rpc = Rpc::Steps {
                     steps: Steps::new(&shown.question),
-                    dialog: self.next_id(kind),
+                    dialog: new_id(kind),
                 };
                 self.waiting.push(Entry {
                     ask: *ask,
@@ -1133,6 +1136,45 @@ mod tests {
         ));
         assert_eq!(questions.view().unwrap().id, id);
         assert!(matches!(questions.answer("other", answer("once")), Err(Refused::Gone)));
+    }
+
+    /// A session that starts again asks in a new queue: a notification of the last one's question names nothing there.
+    #[test]
+    fn no_other_queue_gives_the_same_id() {
+        let ask = || {
+            let mut questions = Questions::default();
+            let (w, _outcome) = write();
+            questions.enqueue(w, true);
+            show(&mut questions).unwrap()
+        };
+        assert_ne!(ask(), ask());
+    }
+
+    /// A yes to what a question asked before it changed isn't one to what it asks now.
+    #[test]
+    fn one_that_asks_something_else_is_a_new_question() {
+        let approval = Timeout::After(ConfigDuration::from_millis(60_000));
+        let mut questions = Questions::default();
+        questions.enqueue(process("/a"), true);
+        let notice = show(&mut questions).unwrap();
+        assert_eq!(questions.plain_yes(&notice), Err(Refused::NoPlainYes));
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let over = show(&mut questions).unwrap();
+        questions.answer(&over, answer("once")).ok().unwrap();
+        let changed = |ask| {
+            let (ask, mut rendered) = render(ask)?;
+            rendered.question.title = "something else".into();
+            Some((ask, rendered))
+        };
+        let back = questions.next(Instant::now(), approval, changed).unwrap();
+        assert!(back.first, "the user hears about it");
+        let shown = questions.view().unwrap();
+        assert_ne!(shown.id, notice);
+        assert_eq!(shown.deadline, None, "the time it had");
+        assert_eq!(questions.plain_yes(&notice), Err(Refused::Gone));
+        assert!(matches!(questions.answer(&notice, answer("once")), Err(Refused::Gone)));
+        assert_eq!(questions.open(), [shown.id]);
     }
 
     /// Each step is a new dialog of the same question; an old one's answer is nobody's.

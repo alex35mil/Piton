@@ -46,7 +46,7 @@ public struct PushAddress: Codable, Sendable, Hashable {
 
 /// What the host says when this device registers, on every connection.
 public struct Registered: Decodable, Sendable, Hashable {
-    /// The unread sessions.
+    /// The unread sessions whose notification still stands.
     public let open: Set<SessionKey>
     /// The number for the app's icon, which a push may have changed since the app last heard it.
     public let badge: Int
@@ -105,10 +105,8 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
     public enum Action: Sendable, Hashable {
         /// Send the session a message.
         case reply
-        /// Answer a question with text.
-        case answer(question: String)
-        /// Answer a question with yes or no.
-        case confirm(question: String)
+        /// Say yes to a question.
+        case approve(question: String)
         /// Only in the app.
         case open
     }
@@ -116,22 +114,19 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
 
 extension ShownNotification.Action: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case kind, dialog
+        case kind, question
     }
 
     private enum Kind: String, Decodable {
-        case reply, answer, confirm, open
+        case reply, approve, open
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        // The relay's name for it.
-        func question() throws -> String { try container.decode(String.self, forKey: .dialog) }
         self =
             switch try container.decode(Kind.self, forKey: .kind) {
             case .reply: .reply
-            case .answer: .answer(question: try question())
-            case .confirm: .confirm(question: try question())
+            case .approve: .approve(question: try container.decode(String.self, forKey: .question))
             case .open: .open
             }
     }

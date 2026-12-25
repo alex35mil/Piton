@@ -734,10 +734,10 @@ public final class Store {
         return .waiting
     }
 
-    /// Answers a question from its notification, once connected within `limit`. Never kept for later: the question may be
-    /// gone by then.
-    public func reply(
-        to session: NotificationReply.ShownSession, question: String, _ answer: QuestionAnswer, within limit: Duration
+    /// Says yes to a question from its notification, once connected within `limit`. Never kept for later: the question may
+    /// be gone by then.
+    public func approve(
+        _ session: NotificationReply.ShownSession, question: String, within limit: Duration
     ) async -> Sent {
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
@@ -746,7 +746,7 @@ public final class Store {
                 continue
             }
             do {
-                try await connection.answer(session.key, question: question, with: answer)
+                try await connection.approve(session.key, question: question)
                 return .delivered
             } catch Connection.RequestError.refused(let reason) {
                 return .refused(reason)

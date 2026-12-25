@@ -10,7 +10,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { type Static, Type } from "typebox"
 
 import { channel, type SessionChannel } from "../__lib/agent.js"
-import { ASK_TOOL, askForm, type Field, type Form, type Given, LONE_TEXT, type Option } from "../__lib/form.js"
+import { ASK_TOOL, askForm, type Field, type Form, type Option } from "../__lib/form.js"
 
 const kind = <K extends string>(name: K) => Type.Enum([name], { type: "string" })
 
@@ -132,19 +132,9 @@ function fieldOf(field: AskField): Field {
     }
 }
 
-/** The form for what the agent asks, and its answer under the agent's own ids. */
-export function formOf({ question, explanation, fields }: AskParameters): {
-    form: Form
-    read: (answered: Record<string, Given>) => Record<string, Given>
-} {
-    const form = (fields: Field[]): Form => ({ title: question, asker: "agent", reason: explanation, fields })
-    const [only, ...others] = fields
-    if (only?.kind !== "text" || others.length > 0) return { form: form(fields.map(fieldOf)), read: (given) => given }
-    // A lone text can be answered from a notification, under the id the apps send it with.
-    return {
-        form: form([{ ...fieldOf(only), id: LONE_TEXT }]),
-        read: (given) => ({ [only.id]: given[LONE_TEXT] }),
-    }
+/** The form for what the agent asks. */
+function formOf({ question, explanation, fields }: AskParameters): Form {
+    return { title: question, asker: "agent", reason: explanation, fields: fields.map(fieldOf) }
 }
 
 export function registerAskTool(
@@ -159,12 +149,11 @@ export function registerAskTool(
             "Ask the user when a few concrete answers settle it now: they pick or fill in a short form, and their answer is the result. Your run waits for it, however long they take, and they may skip it. Ask only what you can't find out yourself and what changes what you do next, everything at once. When you stop and they have to look at something first, use request_user; when it's a conversation, write plain text and end the turn. It approves nothing: never ask here for what a permission rule or a workflow gate decides (running a command, submitting, merging).",
         parameters: Parameters,
         async execute(_id, params, signal) {
-            const { form, read } = formOf(params)
-            const outcome = await ask(session, "run", form, signal)
+            const outcome = await ask(session, "run", formOf(params), signal)
             const result = (text: string, details: object) => ({ content: [{ type: "text" as const, text }], details })
             switch (outcome.kind) {
                 case "answered": {
-                    const answer = read(outcome.fields)
+                    const answer = outcome.fields
                     return result(JSON.stringify(answer), { outcome: "answered", answer })
                 }
                 case "skipped":

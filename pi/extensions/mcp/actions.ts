@@ -6,7 +6,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 
-import { type Field, type Form, type FormOutcome, type Given, LONE_TEXT } from "../__lib/form.js"
+import { type Field, type Form, type FormOutcome, type Given } from "../__lib/form.js"
 import type { McpServer } from "./recovery.js"
 
 export const MCP_ACTION_COMMAND = "piton-mcp"
@@ -137,7 +137,7 @@ export function mcpCommandContext<C extends ExtensionContext>(
     const input: typeof shown.input = async (title, placeholder, options) => {
         const signal = until(options?.signal)
         if (questions.kind === "dialogs") return shown.input(title, placeholder, { ...options, signal })
-        const field: Field = { id: LONE_TEXT, kind: "text", placeholder, required: true }
+        const field: Field = { id: "pasted", kind: "text", placeholder, required: true }
         const given = await ask(questions, { title, link: page }, field, signal)
         return typeof given === "string" ? given : undefined
     }

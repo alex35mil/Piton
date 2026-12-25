@@ -578,6 +578,7 @@ impl SessionTask {
                 self.stderr_tail.len()
             );
         }
+        self.tell_closed(self.questions.open());
         (self.hooks.ended)(key, pi_end);
         self.hooks.status_changed.notify_one();
     }
@@ -799,7 +800,8 @@ impl SessionTask {
     fn sync_shared(&mut self) {
         let status = self.status();
         let clients = self.clients.len() + self.watchers.len();
-        let (status_changed, list_changed) = {
+        let open = self.questions.open();
+        let (status_changed, list_changed, closed) = {
             let mut shared = lock(&self.shared);
             let status_changed = shared.status != status;
             let list_changed = status_changed || shared.clients != clients;
@@ -807,10 +809,12 @@ impl SessionTask {
                 shared.active_at = super::now_ms();
             }
             shared.status = status;
-            shared.questions = self.questions.open();
+            let mut closed = std::mem::replace(&mut shared.questions, open.clone());
+            closed.retain(|question| !open.contains(question));
             shared.clients = clients;
-            (status_changed, list_changed)
+            (status_changed, list_changed, closed)
         };
+        self.tell_closed(closed);
         if status_changed {
             self.hooks.status_changed.notify_one();
             // A child waiting for the user tells its parent (`daemon/messages.rs`).

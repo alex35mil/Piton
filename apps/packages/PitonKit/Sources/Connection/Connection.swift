@@ -628,6 +628,10 @@ public actor Connection {
         try await send(.sessionAnswer(session, question: question, answer: answer))
     }
 
+    public func approve(_ session: SessionKey, question: String) async throws {
+        try await send(.sessionApprove(session, question: question))
+    }
+
     public func stop(_ session: SessionKey) async throws {
         try await send(.sessionStop(session))
     }

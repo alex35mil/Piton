@@ -275,11 +275,6 @@ public struct QuestionAnswer: Sendable, Hashable {
         self.reason = reason
     }
 
-    /// A text for a question that asks only that, from its notification: the daemon names a pi dialog's one field so.
-    public static func text(_ text: String) -> QuestionAnswer {
-        QuestionAnswer(.send, fields: ["value": .text(text)])
-    }
-
     var json: JSON {
         var object: [String: JSON] = ["answer": .string(kind.rawValue), "fields": .object(fields.mapValues(\.json))]
         if let reason { object["reason"] = .string(reason) }

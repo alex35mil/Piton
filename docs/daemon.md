@@ -616,6 +616,10 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
+- **What you can do from one:** Yes or Go to Chat when something needs your approval, Reply when a run finished, and Go to Chat
+  for any other question. Yes allows what was asked, once where that's offered, and never saves anything. To deny, go to the
+  chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
+  does nothing.
 - **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
   failed, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
