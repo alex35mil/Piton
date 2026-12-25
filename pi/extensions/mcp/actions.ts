@@ -13,6 +13,14 @@ export const MCP_ACTION_COMMAND = "piton-mcp"
 /** Shows a notice, as pi's `ui.notify` does. */
 export type Notify = (text: string, type?: "info" | "warning" | "error") => void
 
+/** What happens to the questions a command asks. */
+export interface CommandQuestions {
+    /** It's about to be asked: it's the command's, not a run's, though the command may have ended. */
+    asking: (title: string) => void
+    /** pi dropped it without an answer. */
+    closed: (title: string) => void
+}
+
 /** The daemon's words for the actions (`Action` in `cli/src/session/mcp_servers.rs`). */
 type McpAction = "reconnect" | "sign_in" | "turn_off" | "turn_on"
 
@@ -100,12 +108,12 @@ async function runAction(
  * A context for pi's `/mcp` outside a terminal. pi announces a sign-in page's address in a notice and then asks for the
  * redirected address, but the apps show only the question: its title gets the address. When the sign-in ends without an
  * answer (the browser completed it, it failed, or `cancel` ended it), pi drops the question without telling its clients:
- * `closed` hears it.
+ * `questions` hears it, and each question before it's asked.
  */
 export function mcpCommandContext<C extends ExtensionContext>(
     context: C,
     notify: Notify,
-    closed: (title: string) => void,
+    questions: CommandQuestions,
     cancel?: AbortSignal,
 ): C {
     const shown = context.ui
@@ -113,9 +121,14 @@ export function mcpCommandContext<C extends ExtensionContext>(
     const input: typeof shown.input = async (title, placeholder, options) => {
         const asked = page ? `${title}\n${page}` : title
         const signal = AbortSignal.any([options?.signal, cancel].filter((one) => one !== undefined))
+        questions.asking(asked)
         const answer = await shown.input(asked, placeholder, { ...options, signal })
-        if (signal.aborted) closed(asked)
+        if (signal.aborted) questions.closed(asked)
         return answer
+    }
+    const select: typeof shown.select = (title, choices, options) => {
+        questions.asking(title)
+        return shown.select(title, choices, options)
     }
     const ui = Object.create(shown, {
         notify: {
@@ -125,6 +138,7 @@ export function mcpCommandContext<C extends ExtensionContext>(
             },
         },
         input: { value: input },
+        select: { value: select },
     })
     // Never "tui", where `/mcp` opens its manager instead of reporting.
     return Object.create(context, { ui: { value: ui }, mode: { value: "rpc" } })

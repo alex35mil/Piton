@@ -265,6 +265,12 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
   `agent_end`, `agent_settled`), and only then comes the `switch_session` response (`cancelled: false`). The
   aborted run's events precede the response, so Piton's rebuild after the response starts from a settled pi.
 
+## Aborting with a dialog open (`view.mjs`, "an abort closes the run's questions")
+
+- `abort` answers only once the run is idle. A dialog resolves with it only when the extension passed `signal`;
+  otherwise the run, and the `abort` response, wait for its answer. An `extension_ui_response` with `cancelled: true`
+  after the `abort` ends both.
+
 ## Stopping (`stop`, `killed`)
 
 - Closing stdin exits pi with code 0: idle within ~5 ms; mid-stream within ~10 ms on 1.3.0, ~200–270 ms on 1.5.2, and

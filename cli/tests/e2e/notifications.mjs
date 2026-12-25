@@ -114,6 +114,10 @@ async function startDaemon(ctx) {
     return daemon;
 }
 
+/// How long a request may go without its reply, and a test may take: a hang fails there, naming itself.
+const REPLY_LIMIT = 10_000;
+const TEST_LIMIT = 60_000;
+
 function viewClient(ctx, name, device) {
     const sock = net.connect(ctx.socket);
     const replies = new Map();
@@ -126,14 +130,22 @@ function viewClient(ctx, name, device) {
             const msg = JSON.parse(buf.slice(0, nl));
             buf = buf.slice(nl + 1);
             if (msg.type === "reply") replies.get(msg.id)?.(msg);
+            const state = msg.type === "snapshot" ? msg.state : msg.change?.op === "state" ? msg.change.state : undefined;
+            if (state) c.dialogs.set(msg.session, state.dialogs);
         }
     });
     sock.write(JSON.stringify({ protocol: "view", version: 1, client: name, device }) + "\n");
     const c = {
+        /// The open questions of each session it watches.
+        dialogs: new Map(),
         reqRaw: (type, args = {}) =>
-            new Promise((res) => {
+            new Promise((res, rej) => {
                 const id = `${name}-${++n}`;
-                replies.set(id, res);
+                const late = setTimeout(() => rej(new Error(`${name}: no reply to ${type} in ${REPLY_LIMIT / 1000} s`)), REPLY_LIMIT);
+                replies.set(id, (reply) => {
+                    clearTimeout(late);
+                    res(reply);
+                });
                 sock.write(JSON.stringify({ id, type, ...args }) + "\n");
             }),
         req: async (type, args) => {
@@ -399,30 +411,84 @@ const tests = {
         phone.close();
     },
     "what happens while the user seems to be there is told once it's clear they weren't": {
-        options: { hold: "3s" },
+        // Seven runs, each waited out.
+        options: { hold: "5s", limit: 90_000 },
         async run(ctx, service) {
             const { phone, key } = await told(ctx, service, "Held");
             const mac = viewClient(ctx, "mac", "mac");
             const here = (user) => mac.req("presence", { user });
-            const HELD = 4500;
+            /// From sending to past when what the run ends with, about a second later, is due.
+            const DUE = 7500;
+            /// Its result was on screen long enough to be noticed.
+            const NOTICED = 4800;
             /// A run that ends with the user at the session, then `then`: how many notifications came by the time it's due.
-            const after = async (then) => {
+            const after = async (then, wait = QUIET) => {
                 await here({ at: key });
                 const from = service.pushes.length;
                 await send(phone, key, "hello");
-                await sleep(QUIET);
+                await sleep(wait);
                 assert.equal(service.pushes.slice(from).filter(shows(key)).length, 0, "held");
                 await then();
-                await sleep(HELD);
+                await sleep(DUE - wait);
                 return service.pushes.slice(from).filter(shows(key)).length;
             };
             assert.equal(await after(() => here({ left: { idle_ms: 60_000 } })), 1, "no input since, whatever took the front");
-            assert.equal(await after(() => here({ left: { idle_ms: 0 } })), 0, "they left it themselves, or quit");
-            assert.equal(await after(() => here({ at: key + 1000 })), 0, "they went to another session");
+            assert.equal(await after(() => here({ left: { idle_ms: 0 } })), 1, "it came as they left");
+            assert.equal(await after(() => here({ left: { idle_ms: 0 } }), NOTICED), 0, "they saw it, then left or quit");
+            assert.equal(await after(() => here({ at: key + 1000 }), NOTICED), 0, "they saw it and went to another session");
             assert.equal(await after(async () => {}), 0, "still at it");
             assert.equal(await after(() => phone.req("session.abort", { session: key })), 0, "they acted on it");
             assert.equal(await after(() => mac.close()), 1, "a lost connection says nothing about them");
             phone.close();
+        },
+    },
+    "a question the user leaves unanswered is told, whenever they leave": {
+        options: { hold: "3s" },
+        async run(ctx, service) {
+            const { phone, key } = await told(ctx, service, "Asks");
+            const mac = viewClient(ctx, "mac", "mac");
+            const here = (user) => mac.req("presence", { user });
+            const status = async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === key).status;
+            const came = (from) => service.pushes.slice(from).filter(shows(key)).length;
+            const ask = async () => {
+                await here({ at: key });
+                const from = service.pushes.length;
+                await send(phone, key, "ask");
+                await until(async () => (await status()) === "needs_input", "asked");
+                return from;
+            };
+            let from = await ask();
+            await here({ left: { idle_ms: 0 } });
+            await service.wait(shows(key), from);
+
+            await phone.req("session.watch", { session: key });
+            const dialog = await until(() => phone.dialogs.get(key)?.[0], "the open question");
+            await phone.req("session.answer", { session: key, request_id: dialog.id, answer: { value: dialog.options[0] } });
+            await until(async () => (await status()) === "idle", "answered");
+            from = await ask();
+            await sleep(5000);
+            assert.equal(came(from), 0, "they're still there");
+            await here({ left: { idle_ms: 0 } });
+            await service.wait(shows(key), from);
+            await sleep(4000);
+            assert.equal(came(from), 1, "once");
+
+            // Two at once, one answered: the other is still told.
+            const answer = (dialog) => phone.req("session.answer", { session: key, request_id: dialog.id, answer: { value: dialog.options[0] } });
+            await answer(phone.dialogs.get(key)[0]);
+            await until(async () => (await status()) === "idle", "answered");
+            await here({ at: key });
+            from = service.pushes.length;
+            await send(phone, key, "ask twice");
+            await until(() => phone.dialogs.get(key)?.length === 2, "both asked");
+            await answer(phone.dialogs.get(key)[0]);
+            await here({ left: { idle_ms: 0 } });
+            const push = await service.wait(shows(key), from);
+            assert.match(push.body.aps.alert.body, /Second/);
+            await sleep(1500);
+            assert.equal(came(from), 1, "not the answered one");
+            phone.close();
+            mac.close();
         },
     },
     async "the icon counts the sessions the user hasn't dealt with, and forgets a deleted one"(ctx, service) {
@@ -556,15 +622,24 @@ for (const [name, test] of Object.entries(tests)) {
     const ctx = setup(service, options);
     ctx.daemon = await startDaemon(ctx);
     console.log(`run  ${name}`);
+    let late;
     try {
-        await run(ctx, service);
+        const limit = new Promise((_, reject) => {
+            const most = options?.limit ?? TEST_LIMIT;
+            late = setTimeout(() => reject(new Error(`took over ${most / 1000} s`)), most);
+        });
+        await Promise.race([run(ctx, service), limit]);
         console.log(`ok   ${name}`);
     } catch (e) {
         failed++;
         console.log(`FAIL ${name}\n     ${e.stack}\n     daemon: ${ctx.daemon.err().slice(-1500)}`);
     } finally {
+        clearTimeout(late);
         ctx.daemon.kill("SIGTERM");
+        // One that doesn't stop is ended, so nothing is left running.
+        const stuck = setTimeout(() => ctx.daemon.kill("SIGKILL"), REPLY_LIMIT);
         await ctx.daemon.exited;
+        clearTimeout(stuck);
         service.close();
     }
 }

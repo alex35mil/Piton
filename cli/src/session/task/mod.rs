@@ -119,6 +119,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             SessionArg::Resume(file, _) => Some(file.to_string_lossy().into_owned()),
         },
         status: SessionStatus::Idle,
+        dialogs: Vec::new(),
         active_at: super::now_ms(),
         clients: 0,
         pid: child.id(),
@@ -196,6 +197,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         stderr_tail: Vec::new(),
         writer: None,
         stopping: None,
+        command_dialog: None,
         stop_waiters: Vec::new(),
         pgid: child.id().map(|pid| Pid::from_raw(pid as i32)),
         view,
@@ -328,6 +330,8 @@ struct SessionTask {
     stderr_tail: Vec<String>,
     writer: Option<ClientId>,
     stopping: Option<Stopping>,
+    /// The title of the dialog pi asks next for a command (`pi_io.rs`).
+    command_dialog: Option<String>,
     stop_waiters: Vec<oneshot::Sender<StopOutcome>>,
     pgid: Option<Pid>,
     view: View,
@@ -766,8 +770,8 @@ impl SessionTask {
         self.send_to_pi(&rpc);
     }
 
-    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>) {
-        self.replay.track(kind, record, line);
+    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>, owner: replay::Owner) {
+        self.replay.track_as(kind, record, line, owner);
         // Not `agent_end`: retries, compaction, steering, and follow-ups continue after it.
         if kind == "agent_settled" {
             self.lifts_settled();
@@ -810,6 +814,7 @@ impl SessionTask {
                 shared.active_at = super::now_ms();
             }
             shared.status = status;
+            shared.dialogs = self.replay.pending_dialog_ids();
             shared.clients = clients;
             (status_changed, list_changed)
         };

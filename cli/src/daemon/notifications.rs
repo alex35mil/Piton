@@ -15,7 +15,7 @@ use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
         Delivery, Notification, Trigger,
-        held::Held,
+        held::{Held, HeldId},
         presence::Presence,
         relay::{self, Address, Answer, Push},
     },
@@ -92,20 +92,28 @@ impl Daemon {
             UserAt::Session(session) => (Some(session), Some(now)),
             UserAt::Left { idle } => (None, now.checked_sub(idle)),
         };
-        {
-            let mut notifier = lock(&self.notifier);
-            if let (Some(left), Some(input)) = (notifier.presence.shows(client, session), input) {
-                notifier.held.left(left, input);
-            }
-        }
+        self.shows(client, session, input);
         if let Some(session) = session {
             self.read(session, device);
         }
     }
 
     /// App connection `client` ended, which says nothing about its user.
-    pub fn app_gone(&self, client: ClientId) {
-        lock(&self.notifier).presence.shows(client, None);
+    pub fn app_gone(self: &Arc<Self>, client: ClientId) {
+        self.shows(client, None, None);
+    }
+
+    /// App connection `client` shows `session` from now on, or none, its user's last input at `input` when that's known.
+    fn shows(self: &Arc<Self>, client: ClientId, session: Option<SessionKey>, input: Option<Instant>) {
+        let mut notifier = lock(&self.notifier);
+        let Some(left) = notifier.presence.shows(client, session) else {
+            return;
+        };
+        let waits = notifier.held.left(left, input, Instant::now());
+        drop(notifier);
+        for id in waits {
+            self.tell_when_due(left, id);
+        }
     }
 
     /// Session `key`'s pi exited by itself. A logout or a restart of the Mac ends every pi a moment before the daemon,
@@ -122,7 +130,7 @@ impl Daemon {
     }
 
     /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
-    /// clear they weren't.
+    /// clear they weren't or left a question unanswered.
     pub(super) fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
         if event.message().is_none() {
             return;
@@ -133,20 +141,26 @@ impl Daemon {
             match notifier.presence.at(key, now) {
                 true => Some(notifier.held.hold(key, event.clone(), now)),
                 false => {
-                    notifier.held.forget(key);
+                    notifier.held.forget_news(key);
                     None
                 }
             }
         };
         let Some(id) = id else { return self.tell(key, event) };
         crate::debug!("session {key}: a notification is held: the user seems to be there");
+        self.tell_when_due(key, id);
+    }
+
+    /// Comes back for what's held for session `key` when its wait `id` is over.
+    fn tell_when_due(self: &Arc<Self>, key: SessionKey, id: HeldId) {
         let daemon = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(daemon.config().notification_hold).await;
+            let open = daemon.session(key).map(|s| s.snapshot().dialogs).unwrap_or_default();
             let due = {
                 let mut notifier = lock(&daemon.notifier);
                 let there = notifier.presence.at(key, Instant::now());
-                notifier.held.due(key, id, there)
+                notifier.held.due(key, id, there, &open)
             };
             if let Some(event) = due {
                 daemon.tell(key, &event);
@@ -219,7 +233,7 @@ impl Daemon {
     /// The user sent or answered session `key` something, on `device` when that's known: nothing held for it is told,
     /// and it's read.
     pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
-        lock(&self.notifier).held.forget(key);
+        lock(&self.notifier).held.forget_news(key);
         self.read(key, device);
     }
 
@@ -229,7 +243,7 @@ impl Daemon {
             return Err(RouteError::Unknown { key });
         }
         // They were there: what's held for them isn't told later.
-        lock(&self.notifier).held.forget(key);
+        lock(&self.notifier).held.forget_all(key);
         let state = lock(&self.state);
         // One that's unread keeps its time: a notification on its way is known by it.
         if state.unread_at(key)?.is_none() {
