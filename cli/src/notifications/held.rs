@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Dialog, Trigger};
+use super::{Asked, Trigger};
 use crate::session::SessionKey;
 
 /// How long one is held: the 2 minutes a Mac without input counts as in use (`Presence.idleLimit` in the apps), and a few
@@ -35,7 +35,7 @@ struct News {
 
 #[derive(Debug)]
 struct Question {
-    dialog: Dialog,
+    asked: Asked,
     wait: Wait,
 }
 
@@ -67,8 +67,8 @@ impl Held {
         let id = HeldId(self.last);
         let held = self.sessions.entry(session).or_default();
         match trigger {
-            Trigger::Asked(dialog) => held.questions.push(Question {
-                dialog,
+            Trigger::Asked(asked) => held.questions.push(Question {
+                asked,
                 wait: Wait::Running(id),
             }),
             trigger @ (Trigger::Settled(_) | Trigger::Exited) => held.news = Some(News { id, happened, trigger }),
@@ -111,19 +111,19 @@ impl Held {
     }
 
     /// The wait `id` is over: what to tell, unless it was forgotten or replaced. `there`: the user is at the session.
-    /// `open`: the ids of the dialogs that show there; a question among them has no answer yet.
+    /// `open`: the ids of the questions seen there; one among them has no answer yet.
     pub fn due(&mut self, session: SessionKey, id: HeldId, there: bool, open: &[String]) -> Option<Trigger> {
         let held = self.sessions.get_mut(&session)?;
         let tell = if let Some(news) = held.news.take_if(|news| news.id == id) {
             (!there).then_some(news.trigger)
         } else {
             let at = held.questions.iter().position(|q| q.wait == Wait::Running(id))?;
-            match (open.contains(&held.questions[at].dialog.id), there) {
+            match (open.contains(&held.questions[at].asked.id), there) {
                 (true, true) => {
                     held.questions[at].wait = Wait::ForLeaving;
                     None
                 }
-                (true, false) => Some(Trigger::Asked(held.questions.remove(at).dialog)),
+                (true, false) => Some(Trigger::Asked(held.questions.remove(at).asked)),
                 (false, _) => {
                     held.questions.remove(at);
                     None
@@ -148,7 +148,7 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notifications::DialogKind;
+    use crate::notifications::Answered;
 
     const SESSION: SessionKey = 7;
 
@@ -157,9 +157,9 @@ mod tests {
     }
 
     fn question(id: &str) -> Trigger {
-        Trigger::Asked(Dialog {
+        Trigger::Asked(Asked {
             id: id.into(),
-            kind: DialogKind::InApp,
+            answered: Answered::InApp,
             text: "Run it?".into(),
         })
     }

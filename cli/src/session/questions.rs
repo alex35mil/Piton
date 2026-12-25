@@ -1,33 +1,47 @@
-//! The session's questions (#416): one scheduler for every question the daemon asks the user, whatever its kind.
+//! The session's questions (#416): one queue for everything the user is asked, whatever its kind, pi's own dialogs
+//! included.
 //!
-//! One question shows at a time, the rest wait in arrival order. A question waits while pi has a dialog of its own
-//! pending (a file review, an extension's prompt), so the daemon never opens one on top of it. Nothing is refused for
-//! a busy slot: a waiting question whose asker stopped waiting is dropped, and the showing one ends then.
+//! One question shows at a time. The next is the oldest of the first class that has any: approvals, then input questions,
+//! then notices ([`Class`]). A question takes the place of a showing one of a later class, so an approval never waits
+//! behind something that doesn't time out; that one comes back in its turn, with its id, its deadline, and as far as its
+//! steps got.
 //!
 //! ```text
-//!   enqueue ──▶ waiting ──next (slot free, no pi dialog)──▶ showing ──answered──▶ (gone)
-//!                  ▲  └──asker left──▶ (dropped)              │  └──reshown (ask again, next stage)──▶ showing
-//!                  └──────── its dialog left with the run (process, network) ◀┘
+//!   enqueue ──▶ waiting ──next (nothing showing, or a later class)──▶ showing ──answered──▶ (gone)
+//!                  ▲  └──asker left──▶ (dropped)                        │  └──another step──▶ showing
+//!                  ├──────── an earlier class took its place ◀──────────┤
+//!                  └──────── its run ended (process, network) ◀─────────┤
 //!                            asker left, timed out, run ended (the rest) ──▶ (gone, told)
 //! ```
 //!
-//! Each kind supplies its dialog (rendered by the session, which holds what the dialog names), how its answer is read
-//! (also the session's), its [`Timeout`], what it does when it ends unanswered ([`Question::unanswered`]), and whether
-//! its asker stopped waiting ([`Question::abandoned`]).
+//! Each kind supplies what it asks (a [`Question`], made by the session, which holds what it names), what it does when it
+//! ends unanswered ([`Ask::unanswered`]), and whether its asker stopped waiting ([`Ask::abandoned`]).
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{path::PathBuf, sync::Arc};
 
+use serde_json::{Map, Value};
 use tokio::{sync::oneshot, time::Instant};
 
-use super::{commands, network};
+use super::{
+    commands,
+    file_review::ReviewTitle,
+    network,
+    question::{
+        self, Class, Question,
+        answer::{Answer, Checked, Unfit},
+        extension,
+        rpc::{Next, Steps},
+    },
+};
 use crate::{agent, launch::sandbox::grant::LiveLift};
 
-/// A question for the user, of one of the kinds the session asks.
-pub enum Question {
+/// Something the user is asked, of one of the kinds a session asks.
+pub enum Ask {
     /// A change to a protected file the agent asked for (`agent.sock` `write`, `delete`, `rename`).
     Protected(PendingChange),
-    /// The block question for a bash call: the agent's rerun request, or Piton's own after the call failed on a block.
-    Block(Box<commands::PendingQuestion>),
+    /// Where a command runs: the agent's rerun request, Piton's own after the call failed on a block, or a run from
+    /// pi's process.
+    Command(Box<commands::PendingCommand>),
     /// A blocked process that isn't a bash call (an MCP server, an extension, pi).
     Process(commands::ProcessQuestion),
     /// A connection the gate holds, with every connection waiting on the same destination.
@@ -38,6 +52,18 @@ pub enum Question {
     SessionStart(agent::session_starts::Asked),
     /// An explicit lift from code in pi's process.
     Lift(PendingLift),
+    /// pi's own dialog, from an extension: pi takes its answer.
+    Extension(PiDialog),
+}
+
+/// A dialog pi asked, until it's answered.
+#[derive(Debug, Clone)]
+pub struct PiDialog {
+    pub dialog: extension::Dialog,
+    /// pi's record, as pi wrote it: what `rpc` clients get.
+    pub line: Arc<str>,
+    /// When pi stops waiting (its `timeout` option), counted from when it asked.
+    pub expires: Option<Instant>,
 }
 
 /// A change to a protected file waiting for the user, one per kind, each with where its outcome goes.
@@ -125,19 +151,10 @@ pub struct PendingLift {
     pub reply: oneshot::Sender<agent::lift::LiftDecision>,
 }
 
-/// Whether a kind's question times out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Timeout {
-    /// It pauses an action: `approvals.timeout` after it's shown, the action doesn't happen.
-    Approval,
-    /// Nothing waits on it: it shows until it's answered.
-    Never,
-}
-
 /// Why a question ended without an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unanswered {
-    /// Its dialog left with the run it showed in (pi's `agent_settled`): no client shows it any more.
+    /// The run that asked it settled.
     RunEnded,
     /// No answer within its deadline.
     TimedOut,
@@ -145,56 +162,68 @@ pub enum Unanswered {
     AskerLeft,
 }
 
-impl Question {
-    /// The kind's name, in dialog ids (`piton:<kind>:<n>`) and the daemon log.
+impl Ask {
+    /// The kind's name, in ids (`piton:<kind>:<n>`) and the daemon log.
     pub fn kind(&self) -> &'static str {
         match self {
-            Question::Protected(change) => change.kind(),
-            Question::Block(_) => "block",
-            Question::Process(_) => "process",
-            Question::Network(_) => "network",
-            Question::Worker(_) => "worker",
-            Question::SessionStart(_) => "start",
-            Question::Lift(_) => "lift",
+            Ask::Protected(change) => change.kind(),
+            Ask::Command(_) => "command",
+            Ask::Process(_) => "process",
+            Ask::Network(_) => "network",
+            Ask::Worker(_) => "worker",
+            Ask::SessionStart(_) => "start",
+            Ask::Lift(_) => "lift",
+            Ask::Extension(_) => "extension",
         }
     }
 
-    pub fn timeout(&self) -> Timeout {
+    pub fn class(&self) -> Class {
         match self {
-            Question::Protected(_)
-            | Question::Block(_)
-            | Question::Network(_)
-            | Question::Worker(_)
-            | Question::SessionStart(_)
-            | Question::Lift(_) => Timeout::Approval,
-            Question::Process(_) => Timeout::Never,
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_) => Class::Approval,
+            Ask::Extension(_) => Class::Input,
+            Ask::Process(_) => Class::Notice,
         }
     }
 
-    /// The deadline it gets when it's shown from the queue at `now`.
-    pub fn deadline(&self, now: Instant, approval: crate::config::Timeout) -> Option<Instant> {
-        match self.timeout() {
-            Timeout::Approval => approval.deadline(now),
-            Timeout::Never => None,
+    /// When it times out, when it first shows at `now`.
+    fn deadline(&self, now: Instant, approval: crate::config::Timeout) -> Option<Instant> {
+        match (self.class(), self) {
+            (Class::Approval, _) => approval.deadline(now),
+            (Class::Input | Class::Notice, Ask::Extension(pi)) => pi.expires,
+            (
+                Class::Input | Class::Notice,
+                Ask::Protected(_)
+                | Ask::Command(_)
+                | Ask::Process(_)
+                | Ask::Network(_)
+                | Ask::Worker(_)
+                | Ask::SessionStart(_)
+                | Ask::Lift(_),
+            ) => None,
         }
     }
 
     /// Whether whoever asked stopped waiting. A network question drops the connections that stopped waiting, and is
-    /// abandoned when none is left.
-    pub fn abandoned(&mut self) -> bool {
+    /// abandoned when none is left. pi says when it drops a dialog ([`Questions::close_pi`]).
+    fn abandoned(&mut self) -> bool {
         match self {
-            Question::Protected(change) => change.abandoned(),
-            Question::Block(block) => block.reply.is_closed(),
-            Question::Process(_) => false,
-            Question::Network(network) => network.prune(),
-            Question::Worker(asked) => asked.abandoned(),
-            Question::SessionStart(asked) => asked.abandoned(),
-            Question::Lift(lift) => lift.reply.is_closed(),
+            Ask::Protected(change) => change.abandoned(),
+            Ask::Command(command) => command.reply.is_closed(),
+            Ask::Process(_) | Ask::Extension(_) => false,
+            Ask::Network(network) => network.prune(),
+            Ask::Worker(asked) => asked.abandoned(),
+            Ask::SessionStart(asked) => asked.abandoned(),
+            Ask::Lift(lift) => lift.reply.is_closed(),
         }
     }
 
     /// Ends the question unanswered: its asker hears why, or, when it's asked again later, it comes back.
-    pub fn unanswered(self, why: Unanswered) -> Option<Question> {
+    fn unanswered(self, why: Unanswered) -> Option<Ask> {
         let ran_out = |what: &str| match why {
             Unanswered::RunEnded => format!("the run ended before the user answered; {what}"),
             Unanswered::TimedOut => format!("the user didn't answer in time; {what}"),
@@ -202,24 +231,24 @@ impl Question {
         };
         match (self, why) {
             // Nothing waits on its answer, and the block stays: it's asked again.
-            (question @ Question::Process(_), Unanswered::RunEnded) => Some(question),
-            (Question::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft) => None,
+            (ask @ Ask::Process(_), Unanswered::RunEnded) => Some(ask),
+            (Ask::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft) => None,
             // The connections keep waiting.
-            (question @ Question::Network(_), Unanswered::RunEnded) => Some(question),
-            (Question::Network(network), Unanswered::TimedOut | Unanswered::AskerLeft) => {
+            (ask @ Ask::Network(_), Unanswered::RunEnded) => Some(ask),
+            (Ask::Network(network), Unanswered::TimedOut | Unanswered::AskerLeft) => {
                 let verdict = network::refused(&network.to, "the user didn't answer in time");
                 network.settle(&verdict);
                 None
             }
-            (Question::Protected(change), why) => {
+            (Ask::Protected(change), why) => {
                 change.unanswered(|undone| match why {
                     Unanswered::TimedOut => ran_out(undone),
                     Unanswered::RunEnded | Unanswered::AskerLeft => ran_out("ask again if it's still needed"),
                 });
                 None
             }
-            (Question::Block(block), why) => {
-                let _ = block.reply.send(agent::RunDecision::NotRun {
+            (Ask::Command(command), why) => {
+                let _ = command.reply.send(agent::RunDecision::NotRun {
                     reason: match why {
                         Unanswered::TimedOut => ran_out("it didn't run"),
                         Unanswered::RunEnded | Unanswered::AskerLeft => "the run ended before the user answered".into(),
@@ -228,227 +257,592 @@ impl Question {
                 None
             }
             // Dropping it closes its reply: the operation doesn't happen.
-            (Question::Worker(_), Unanswered::RunEnded | Unanswered::TimedOut | Unanswered::AskerLeft) => None,
-            (Question::SessionStart(_), Unanswered::RunEnded | Unanswered::TimedOut | Unanswered::AskerLeft) => None,
-            (Question::Lift(lift), _) => {
+            (Ask::Worker(_) | Ask::SessionStart(_), _) => None,
+            (Ask::Lift(lift), _) => {
                 let _ = lift.reply.send(agent::lift::LiftDecision::Refused {
                     reason: ran_out("ask again if it's still needed"),
                 });
                 None
             }
+            // pi stopped waiting by itself.
+            (Ask::Extension(_), _) => None,
         }
     }
 }
 
-/// The question showing: its dialog, and when it times out.
-pub struct Showing {
+/// What a question asks, made as it shows, and how `rpc` clients get it.
+pub struct Rendered {
     pub question: Question,
-    /// The dialog showing it now: a fresh id each time it's shown.
-    pub dialog: String,
-    pub deadline: Option<Instant>,
+    /// A change `rpc` clients get in pi's file review format.
+    pub review: Option<ReviewTitle>,
 }
 
-/// A question that ended unanswered, for the session: its dialog closes in every client unless it already left.
+/// How a question looks to `rpc` clients.
+enum Rpc {
+    /// pi's dialogs, one step at a time: the step, and its dialog's id, new with each step.
+    Steps { steps: Steps, dialog: String },
+    /// pi's file review format, under the question's id.
+    Review(ReviewTitle),
+    /// pi's own record, under pi's id.
+    Pi,
+}
+
+/// What a question has once it was shown.
+struct Shown {
+    /// What clients answer: the same however often it shows.
+    id: String,
+    question: Question,
+    rpc: Rpc,
+    deadline: Option<Deadline>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Deadline {
+    at: Instant,
+    /// The same moment in Unix milliseconds, for clients.
+    unix_ms: u64,
+}
+
+impl Shown {
+    fn answers_to(&self, dialog: &str) -> bool {
+        match &self.rpc {
+            Rpc::Steps { dialog: step, .. } => step == dialog,
+            Rpc::Review(_) | Rpc::Pi => self.id == dialog,
+        }
+    }
+
+    /// The dialog `rpc` clients get now.
+    fn dialog(&self, ask: &Ask) -> Arc<str> {
+        match (&self.rpc, ask) {
+            (Rpc::Steps { steps, dialog }, _) => steps.dialog(&self.question, dialog).to_string().into(),
+            (Rpc::Review(review), _) => review.dialog(&self.id).to_string().into(),
+            (Rpc::Pi, Ask::Extension(pi)) => pi.line.clone(),
+            (
+                Rpc::Pi,
+                Ask::Protected(_)
+                | Ask::Command(_)
+                | Ask::Process(_)
+                | Ask::Network(_)
+                | Ask::Worker(_)
+                | Ask::SessionStart(_)
+                | Ask::Lift(_),
+            ) => unreachable!("only pi's dialogs go out as pi's record"),
+        }
+    }
+}
+
+struct Entry {
+    ask: Ask,
+    /// Its place among its class: when it was asked.
+    order: u64,
+    /// Whether the run asked it, so it can't outlive the run.
+    in_run: bool,
+    shown: Option<Shown>,
+}
+
+impl Entry {
+    fn place(&self) -> (Class, u64) {
+        (self.ask.class(), self.order)
+    }
+}
+
+/// A question taken out to be answered.
+pub struct Taken {
+    entry: Entry,
+    showing: bool,
+}
+
+/// Where a taken question was, to put it back there.
+pub struct Place {
+    order: u64,
+    in_run: bool,
+    shown: Option<Shown>,
+    showing: bool,
+}
+
+impl Taken {
+    pub fn into_ask(self) -> Ask {
+        self.entry.ask
+    }
+
+    pub fn split(self) -> (Ask, Place) {
+        let Entry {
+            ask,
+            order,
+            in_run,
+            shown,
+        } = self.entry;
+        let place = Place {
+            order,
+            in_run,
+            shown,
+            showing: self.showing,
+        };
+        (ask, place)
+    }
+}
+
+impl Place {
+    /// `ask`, taken from here, as it was.
+    pub fn with(self, ask: Ask) -> Taken {
+        Taken {
+            entry: Entry {
+                ask,
+                order: self.order,
+                in_run: self.in_run,
+                shown: self.shown,
+            },
+            showing: self.showing,
+        }
+    }
+}
+
+/// What an `rpc` client's answer to a dialog comes to.
+pub enum Responded {
+    /// No question has that dialog: it was answered, or it ended.
+    Unknown,
+    /// Its next step: the dialog to show, unless another question shows now.
+    Step(Option<Arc<str>>),
+    Answered(Taken, Checked),
+    /// A file review's answer, in pi.nvim's own format.
+    Reviewed(Taken),
+    /// pi's own dialog: pi takes the answer as it is.
+    Pi,
+}
+
+/// A question that ended unanswered, for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
-    pub dialog: String,
+    pub id: String,
     pub kind: &'static str,
     pub why: Unanswered,
 }
 
-/// A waiting question's deadline: none yet when it was never shown, else the one it got when it first showed (kept
-/// when it shows again after its dialog left with the run).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Deadline {
-    Unshown,
-    Shown(Option<Instant>),
+/// Why a `view` client's answer isn't taken.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Refused {
+    #[error("that question was already answered or expired")]
+    Gone,
+    #[error(transparent)]
+    Unfit(#[from] Unfit),
 }
 
-struct Queued {
-    question: Question,
-    deadline: Deadline,
+/// A question that shows now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Showed {
+    /// Its dialog, for `rpc` clients.
+    pub dialog: Arc<str>,
+    /// Whether it's the first time: the user hears about it once.
+    pub first: bool,
 }
 
-/// The session's questions: the one showing, and the ones waiting, oldest first.
+/// The session's questions: the one showing, and the ones waiting, those that were pushed aside included.
 #[derive(Default)]
 pub struct Questions {
-    showing: Option<Showing>,
-    waiting: VecDeque<Queued>,
+    showing: Option<Entry>,
+    waiting: Vec<Entry>,
+    /// Counts what's asked, for each one's place.
+    asked: u64,
+    /// Counts ids.
+    ids: u64,
 }
 
 impl Questions {
-    /// A question waits its turn at the back. A connection to a destination that already has a question, showing or
-    /// waiting, joins it.
-    pub fn enqueue(&mut self, question: Question) {
-        let question = match question {
-            Question::Network(mut asked) => {
-                let showing = self.showing.as_mut().map(|s| &mut s.question);
-                match showing
-                    .into_iter()
-                    .chain(self.waiting.iter_mut().map(|q| &mut q.question))
-                    .find_map(|q| match q {
-                        Question::Network(same) if same.to == asked.to => Some(same),
-                        Question::Network(_)
-                        | Question::Protected(_)
-                        | Question::Block(_)
-                        | Question::Process(_)
-                        | Question::Worker(_)
-                        | Question::SessionStart(_)
-                        | Question::Lift(_) => None,
-                    }) {
-                    Some(same) => {
-                        same.waiting.append(&mut asked.waiting);
-                        return;
-                    }
-                    None => Question::Network(asked),
+    /// A question waits its turn. `in_run`: the run asked it. A connection to a destination that already has a question
+    /// joins it.
+    pub fn enqueue(&mut self, ask: Ask, in_run: bool) {
+        let ask = match ask {
+            Ask::Network(mut asked) => match self.network(&asked.to) {
+                Some(same) => {
+                    same.waiting.append(&mut asked.waiting);
+                    return;
                 }
-            }
-            question @ (Question::Protected(_)
-            | Question::Block(_)
-            | Question::Process(_)
-            | Question::Worker(_)
-            | Question::SessionStart(_)
-            | Question::Lift(_)) => question,
+                None => Ask::Network(asked),
+            },
+            ask @ (Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_)
+            | Ask::Extension(_)) => ask,
         };
-        self.waiting.push_back(Queued {
-            question,
-            deadline: Deadline::Unshown,
+        self.asked += 1;
+        self.waiting.push(Entry {
+            ask,
+            order: self.asked,
+            in_run,
+            shown: None,
         });
     }
 
-    #[cfg(test)]
-    pub fn showing(&self) -> Option<&Showing> {
-        self.showing.as_ref()
+    fn network(&mut self, to: &crate::launch::sandbox::Destination) -> Option<&mut network::NetworkQuestion> {
+        self.showing
+            .iter_mut()
+            .chain(&mut self.waiting)
+            .find_map(|entry| match &mut entry.ask {
+                Ask::Network(network) if network.to == *to => Some(network),
+                Ask::Network(_)
+                | Ask::Protected(_)
+                | Ask::Command(_)
+                | Ask::Process(_)
+                | Ask::Worker(_)
+                | Ask::SessionStart(_)
+                | Ask::Lift(_)
+                | Ask::Extension(_) => None,
+            })
     }
 
-    /// The block question showing, for the session state's typed `questions`.
-    pub fn showing_block(&self) -> Option<(&commands::PendingQuestion, &str)> {
-        let showing = self.showing.as_ref()?;
-        match &showing.question {
-            Question::Block(block) => Some((block, showing.dialog.as_str())),
-            Question::Protected(_)
-            | Question::Process(_)
-            | Question::Network(_)
-            | Question::Worker(_)
-            | Question::SessionStart(_)
-            | Question::Lift(_) => None,
-        }
+    fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.showing.iter().chain(&self.waiting)
     }
 
-    /// Whether a question waits for the slot.
-    pub fn is_waiting(&self) -> bool {
-        !self.waiting.is_empty()
+    fn next_id(&mut self, kind: &str) -> String {
+        self.ids += 1;
+        format!("piton:{kind}:{}", self.ids)
     }
 
-    /// The next question to show, taken from the queue, when the slot is free: nothing showing, and no dialog of pi's
-    /// pending. Questions whose asker stopped waiting are dropped on the way. Returns its deadline: from `now` when
-    /// it's shown for the first time, the one it had otherwise. The caller renders it and calls [`Self::show`].
+    /// Shows the next question when it's another one's turn: nothing shows, or one of a later class. `render` says what
+    /// it asks now, or answers it without asking (`None`). Questions whose asker stopped waiting are dropped on the way.
     pub fn next(
         &mut self,
-        pi_dialog_pending: bool,
         now: Instant,
         approval: crate::config::Timeout,
-    ) -> Option<(Question, Option<Instant>)> {
-        if self.showing.is_some() || pi_dialog_pending {
-            return None;
-        }
-        while let Some(Queued { mut question, deadline }) = self.waiting.pop_front() {
-            if !question.abandoned() {
-                let deadline = match deadline {
-                    Deadline::Unshown => question.deadline(now, approval),
-                    Deadline::Shown(deadline) => deadline,
-                };
-                return Some((question, deadline));
+        mut render: impl FnMut(Ask) -> Option<(Ask, Rendered)>,
+    ) -> Option<Showed> {
+        self.waiting.retain_mut(|entry| !entry.ask.abandoned());
+        loop {
+            let (at, class) = self
+                .waiting
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.place())
+                .map(|(at, entry)| (at, entry.ask.class()))?;
+            if self
+                .showing
+                .as_ref()
+                .is_some_and(|showing| showing.ask.class() <= class)
+            {
+                return None;
             }
+            let entry = self.waiting.remove(at);
+            let (order, in_run) = (entry.order, entry.in_run);
+            let Some((ask, rendered)) = render(entry.ask) else {
+                continue;
+            };
+            let first = entry.shown.is_none();
+            let shown = match entry.shown {
+                // As it was, unless what it asks changed meanwhile.
+                Some(shown) if shown.question == rendered.question => shown,
+                Some(shown) => {
+                    let rpc = self.rpc(&ask, &shown.id, &rendered, false);
+                    Shown {
+                        question: rendered.question,
+                        rpc,
+                        ..shown
+                    }
+                }
+                None => {
+                    let id = match &ask {
+                        Ask::Extension(pi) => pi.dialog.id.clone(),
+                        ask @ (Ask::Protected(_)
+                        | Ask::Command(_)
+                        | Ask::Process(_)
+                        | Ask::Network(_)
+                        | Ask::Worker(_)
+                        | Ask::SessionStart(_)
+                        | Ask::Lift(_)) => self.next_id(ask.kind()),
+                    };
+                    let rpc = self.rpc(&ask, &id, &rendered, true);
+                    let deadline = ask.deadline(now, approval).map(|at| Deadline {
+                        at,
+                        unix_ms: super::now_ms() + at.saturating_duration_since(now).as_millis() as u64,
+                    });
+                    Shown {
+                        id,
+                        question: rendered.question,
+                        rpc,
+                        deadline,
+                    }
+                }
+            };
+            let dialog = shown.dialog(&ask);
+            let next = Entry {
+                ask,
+                order,
+                in_run,
+                shown: Some(shown),
+            };
+            self.waiting.extend(self.showing.replace(next));
+            return Some(Showed { dialog, first });
         }
-        None
     }
 
-    /// Shows `question` under `dialog`: a question from [`Self::next`] with its deadline, or one taken with
-    /// [`Self::take_answered`] shown again with the deadline it had.
-    pub fn show(&mut self, question: Question, dialog: String, deadline: Option<Instant>) {
-        debug_assert!(self.showing.is_none(), "one question shows at a time");
-        self.showing = Some(Showing {
-            question,
-            dialog,
-            deadline,
-        });
-    }
-
-    /// The showing question, when a client answered its dialog.
-    pub fn take_answered(&mut self, dialog: &str) -> Option<Showing> {
-        match &self.showing {
-            Some(showing) if showing.dialog == dialog => self.showing.take(),
-            Some(_) | None => None,
+    /// How `rpc` clients get question `id`. Its first dialog has the question's id, a later one its own.
+    fn rpc(&mut self, ask: &Ask, id: &str, rendered: &Rendered, first: bool) -> Rpc {
+        match (ask, &rendered.review) {
+            (Ask::Extension(_), _) => Rpc::Pi,
+            (_, Some(review)) => Rpc::Review(review.clone()),
+            (_, None) => Rpc::Steps {
+                steps: Steps::new(&rendered.question),
+                dialog: match first {
+                    true => id.to_string(),
+                    false => self.next_id(ask.kind()),
+                },
+            },
         }
     }
 
-    /// The showing block question, when a `view` client decided its typed question (`session.decide`), with the dialog
-    /// its `rpc` rendering showed.
-    pub fn take_decided(&mut self, question: &str) -> Option<(Box<commands::PendingQuestion>, String)> {
-        match self.showing_block() {
-            Some((block, _)) if block.question.id == question => {}
-            Some(_) | None => return None,
-        }
-        let showing = self.showing.take()?;
-        match showing.question {
-            Question::Block(block) => Some((block, showing.dialog)),
-            other @ (Question::Protected(_)
-            | Question::Process(_)
-            | Question::Network(_)
-            | Question::Worker(_)
-            | Question::SessionStart(_)
-            | Question::Lift(_)) => {
-                self.showing = Some(Showing {
-                    question: other,
-                    ..showing
-                });
-                None
-            }
+    /// The question that shows, as `view` clients get it.
+    pub fn view(&self) -> Option<question::Shown> {
+        let shown = self.showing.as_ref()?.shown.as_ref()?;
+        Some(question::Shown {
+            id: shown.id.clone(),
+            question: shown.question.clone(),
+            deadline: shown.deadline.map(|deadline| deadline.unix_ms),
+            waiting: self.waiting.len(),
+        })
+    }
+
+    /// The dialog that shows, for an `rpc` client that attaches.
+    pub fn dialog(&self) -> Option<Arc<str>> {
+        let entry = self.showing.as_ref()?;
+        Some(entry.shown.as_ref()?.dialog(&entry.ask))
+    }
+
+    /// Whether the user is asked something.
+    pub fn showing(&self) -> bool {
+        self.showing.is_some()
+    }
+
+    /// The ids of the questions the user saw and hasn't answered.
+    pub fn open(&self) -> Vec<String> {
+        self.entries()
+            .filter_map(|entry| Some(entry.shown.as_ref()?.id.clone()))
+            .collect()
+    }
+
+    /// Whether pi's dialog `id` is open.
+    pub fn has_pi(&self, id: &str) -> bool {
+        self.entries().any(|entry| match &entry.ask {
+            Ask::Extension(pi) => pi.dialog.id == id,
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_) => false,
+        })
+    }
+
+    /// The change question `id` is about, for its diff.
+    pub fn review(&self, id: &str) -> Option<&ReviewTitle> {
+        let entry = self
+            .entries()
+            .find(|entry| entry.shown.as_ref().is_some_and(|shown| shown.id == id))?;
+        match (&entry.ask, &entry.shown.as_ref()?.rpc) {
+            (Ask::Extension(pi), _) => pi.dialog.review(),
+            (_, Rpc::Review(review)) => Some(review),
+            (_, Rpc::Steps { .. } | Rpc::Pi) => None,
         }
     }
 
-    /// Drops waiting questions whose asker left, and ends the showing one when its dialog left with the run
-    /// (`has_dialog` says it's gone) or its asker left. A process or network question whose dialog left goes back to
-    /// the front, to be asked again.
-    pub fn settle(&mut self, has_dialog: impl Fn(&str) -> bool) -> Option<Ended> {
-        self.waiting.retain_mut(|q| !q.question.abandoned());
-        let showing = self.showing.as_mut()?;
-        let why = match (has_dialog(&showing.dialog), showing.question.abandoned()) {
-            (false, _) => Unanswered::RunEnded,
-            (true, true) => Unanswered::AskerLeft,
-            (true, false) => return None,
+    fn take(&mut self, is: impl Fn(&Shown) -> bool) -> Option<Taken> {
+        let is = |entry: &Entry| entry.shown.as_ref().is_some_and(&is);
+        if let Some(entry) = self.showing.take_if(|entry| is(entry)) {
+            return Some(Taken { entry, showing: true });
+        }
+        let at = self.waiting.iter().position(is)?;
+        Some(Taken {
+            entry: self.waiting.remove(at),
+            showing: false,
+        })
+    }
+
+    /// Takes question `id` with a `view` client's `answer`, when it fits. One that was pushed aside is answered too: the
+    /// user saw it, and the answer names it.
+    pub fn answer(&mut self, id: &str, answer: Answer) -> Result<(Taken, Checked), Refused> {
+        let taken = self.take(|shown| shown.id == id).ok_or(Refused::Gone)?;
+        let checked = match &taken.entry.shown {
+            Some(shown) => shown.question.check(answer),
+            None => return Err(Refused::Gone),
         };
-        self.end(why)
-    }
-
-    /// Ends the showing question when it's past its deadline.
-    pub fn expire(&mut self, now: Instant) -> Option<Ended> {
-        match self.showing.as_ref()?.deadline {
-            Some(deadline) if deadline <= now => self.end(Unanswered::TimedOut),
-            Some(_) | None => None,
+        match checked {
+            Ok(checked) => Ok((taken, checked)),
+            Err(unfit) => {
+                self.put_back(taken);
+                Err(unfit.into())
+            }
         }
     }
 
-    /// When the showing question times out.
+    /// A question whose kind didn't take the answer stays as it was.
+    pub fn put_back(&mut self, taken: Taken) {
+        match taken.showing && self.showing.is_none() {
+            true => self.showing = Some(taken.entry),
+            false => self.waiting.push(taken.entry),
+        }
+    }
+
+    /// An `rpc` client's answer to `dialog`.
+    pub fn respond(&mut self, dialog: &str, response: &Map<String, Value>) -> Responded {
+        let Some(mut taken) = self.take(|shown| shown.answers_to(dialog)) else {
+            return Responded::Unknown;
+        };
+        let kind = taken.entry.ask.kind();
+        let Some(shown) = &mut taken.entry.shown else {
+            return Responded::Unknown;
+        };
+        let next = match &shown.rpc {
+            Rpc::Pi => return Responded::Pi,
+            Rpc::Review(_) => return Responded::Reviewed(taken),
+            Rpc::Steps { steps, .. } => steps.clone().respond(&shown.question, response),
+        };
+        let steps = match next {
+            Next::Answered(answer) => match shown.question.check(answer) {
+                Ok(checked) => return Responded::Answered(taken, checked),
+                // The steps come only to what the question takes, so this is a bug of theirs: asked again, never guessed.
+                Err(unfit) => {
+                    crate::log!("a {kind} question's steps came to an answer it doesn't take: {unfit}");
+                    Steps::new(&shown.question)
+                }
+            },
+            Next::Ask(steps) => steps,
+        };
+        shown.rpc = Rpc::Steps {
+            steps,
+            dialog: self.next_id(kind),
+        };
+        let showing = taken.showing;
+        self.put_back(taken);
+        Responded::Step(self.dialog().filter(|_| showing))
+    }
+
+    /// Drops the waiting questions whose asker left, and ends the showing one when its asker did.
+    pub fn settle(&mut self) -> Option<Ended> {
+        self.waiting.retain_mut(|entry| !entry.ask.abandoned());
+        let left = self.showing.as_mut()?.ask.abandoned();
+        left.then(|| self.end(Unanswered::AskerLeft)).flatten()
+    }
+
+    /// The run settled: what it asked of the user ends with it. A process or a network question it asked is asked again,
+    /// since the block and the connections stay.
+    pub fn run_settled(&mut self) -> Option<Ended> {
+        self.waiting.retain(|entry| !entry.pi_in_run());
+        let showing = self.showing.as_ref()?;
+        match showing.in_run {
+            true => self.end(Unanswered::RunEnded),
+            false => None,
+        }
+    }
+
+    /// The user aborted the run: takes pi's dialogs it asked, wherever they are, and returns their ids, for pi to be told
+    /// they're cancelled. The session's own questions end when the call that asked stops waiting.
+    pub fn abort_run(&mut self) -> Vec<String> {
+        let showing = self.showing.take_if(|entry| entry.pi_in_run());
+        let waiting = self.waiting.extract_if(.., |entry| entry.pi_in_run());
+        showing
+            .into_iter()
+            .chain(waiting)
+            .filter_map(|entry| match entry.ask {
+                Ask::Extension(pi) => Some(pi.dialog.id),
+                Ask::Protected(_)
+                | Ask::Command(_)
+                | Ask::Process(_)
+                | Ask::Network(_)
+                | Ask::Worker(_)
+                | Ask::SessionStart(_)
+                | Ask::Lift(_) => None,
+            })
+            .collect()
+    }
+
+    /// pi closed its own dialog with this title without an answer: whether one was there. pi's extension names it by its
+    /// title, since pi gives it no id.
+    pub fn close_pi(&mut self, title: &str) -> bool {
+        let is = |entry: &Entry| match &entry.ask {
+            Ask::Extension(pi) => pi.dialog.title == title,
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_) => false,
+        };
+        let showed = self.showing.take_if(|entry| is(entry)).is_some();
+        let before = self.waiting.len();
+        self.waiting.retain(|entry| !is(entry));
+        showed || self.waiting.len() < before
+    }
+
+    /// Ends the showing question when it's past its deadline, and drops pi's dialogs pi stopped waiting for.
+    pub fn expire(&mut self, now: Instant) -> Option<Ended> {
+        self.waiting
+            .retain(|entry| entry.pi_expires().is_none_or(|expires| expires > now));
+        let deadline = self.showing.as_ref()?.shown.as_ref()?.deadline?;
+        (deadline.at <= now).then(|| self.end(Unanswered::TimedOut)).flatten()
+    }
+
+    /// When [`Self::expire`] has something to do.
     pub fn deadline(&self) -> Option<Instant> {
-        self.showing.as_ref()?.deadline
+        let showing = self.showing.as_ref().and_then(|entry| entry.shown.as_ref()?.deadline);
+        showing
+            .map(|deadline| deadline.at)
+            .into_iter()
+            .chain(self.waiting.iter().filter_map(Entry::pi_expires))
+            .min()
     }
 
     fn end(&mut self, why: Unanswered) -> Option<Ended> {
-        let showing = self.showing.take()?;
-        let ended = Ended {
-            dialog: showing.dialog,
-            kind: showing.question.kind(),
-            why,
-        };
-        if let Some(again) = showing.question.unanswered(why) {
-            self.waiting.push_front(Queued {
-                question: again,
-                deadline: Deadline::Shown(showing.deadline),
+        let entry = self.showing.take()?;
+        let kind = entry.ask.kind();
+        let mut shown = entry.shown?;
+        let id = shown.id.clone();
+        if let Some(ask) = entry.ask.unanswered(why) {
+            // The run it showed in is over: a new dialog, the question itself unchanged. No run asks it any more.
+            shown.rpc = Rpc::Steps {
+                steps: Steps::new(&shown.question),
+                dialog: self.next_id(kind),
+            };
+            self.waiting.push(Entry {
+                ask,
+                order: entry.order,
+                in_run: false,
+                shown: Some(shown),
             });
         }
-        Some(ended)
+        Some(Ended { id, kind, why })
+    }
+}
+
+impl Entry {
+    /// Whether it's a dialog of pi's that the run asked.
+    fn pi_in_run(&self) -> bool {
+        match self.ask {
+            Ask::Extension(_) => self.in_run,
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_) => false,
+        }
+    }
+
+    fn pi_expires(&self) -> Option<Instant> {
+        match &self.ask {
+            Ask::Extension(pi) => pi.expires,
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_) => None,
+        }
     }
 }
 
@@ -456,22 +850,23 @@ impl Questions {
 mod tests {
     use std::time::Duration;
 
+    use serde_json::json;
+
     use super::*;
     use crate::{
-        agent::{
-            ChangeOutcome, RunDecision, RunRequest, WriteOutcome,
-            block::{Live, NoLive},
-            lift::LiftDecision,
-            question::{Asker, Target},
-        },
+        agent::{WriteOutcome, lift::LiftDecision},
+        config::{ConfigDuration, Timeout},
         launch::sandbox::{
             Destination,
             network::{User, Verdict},
         },
     };
 
-    fn process(target: &str) -> Question {
-        Question::Process(commands::ProcessQuestion {
+    const NEVER: Timeout = Timeout::Never;
+
+    fn process(target: &str) -> Ask {
+        use crate::agent::block::{Live, NoLive};
+        Ask::Process(commands::ProcessQuestion {
             process: "node".into(),
             operation: "file-write-create".into(),
             target: target.into(),
@@ -482,90 +877,32 @@ mod tests {
         })
     }
 
-    fn write() -> (Question, oneshot::Receiver<WriteOutcome>) {
+    fn write() -> (Ask, oneshot::Receiver<WriteOutcome>) {
         let (reply, outcome) = oneshot::channel();
-        let question = Question::Protected(PendingChange::Write(PendingWrite {
+        let ask = Ask::Protected(PendingChange::Write(PendingWrite {
             root: "/w".into(),
             path: "/w/.piton/config.toml".into(),
             controls: agent::Controls::Sandbox,
             content: String::new(),
             reply,
         }));
-        (question, outcome)
+        (ask, outcome)
     }
 
-    fn delete() -> (Question, oneshot::Receiver<ChangeOutcome>) {
-        let (reply, outcome) = oneshot::channel();
-        let question = Question::Protected(PendingChange::Delete(PendingDelete {
-            root: "/w".into(),
-            path: "/w/.pi/settings.json".into(),
-            controls: agent::Controls::Code,
-            reply,
-        }));
-        (question, outcome)
-    }
-
-    fn rename() -> (Question, oneshot::Receiver<ChangeOutcome>) {
-        let (reply, outcome) = oneshot::channel();
-        let question = Question::Protected(PendingChange::Rename(PendingRename {
-            from_root: "/w".into(),
-            from: "/w/.pi/a".into(),
-            from_controls: agent::Controls::Other,
-            to_root: "/w".into(),
-            to: "/w/.pi/b".into(),
-            to_controls: agent::Controls::Other,
-            reply,
-        }));
-        (question, outcome)
-    }
-
-    fn lift() -> (Question, oneshot::Receiver<LiftDecision>) {
+    fn lift() -> (Ask, oneshot::Receiver<LiftDecision>) {
         let (reply, decision) = oneshot::channel();
-        let question = Question::Lift(PendingLift {
+        let ask = Ask::Lift(PendingLift {
             targets: vec![LiveLift::Write { path: "/w/.git".into() }],
             reason: "prune".into(),
             reply,
         });
-        (question, decision)
+        (ask, decision)
     }
 
-    fn block(id: &str) -> (Question, oneshot::Receiver<RunDecision>) {
-        let (reply, decision) = oneshot::channel();
-        let request = RunRequest {
-            origin: agent::run::Origin::BashCall {
-                call_id: "c1".into(),
-                command: "husky install".into(),
-                env: Default::default(),
-                rerun: None,
-            },
-            cwd: "/w".into(),
-            timeout: None,
-            reason: None,
-        };
-        let question = Question::Block(Box::new(commands::PendingQuestion {
-            question: agent::question::Question {
-                id: id.into(),
-                command: request.command_text(),
-                asker: Asker::Piton,
-                refusals: Vec::new(),
-                note: None,
-                writable_vars: Vec::new(),
-                runtime: Target::Sandbox,
-                widening: agent::question::Widening::All,
-            },
-            stage: commands::Stage::Choice,
-            request,
-            tag: "t-1".into(),
-            widen: commands::Widen::All,
-            reply,
-        }));
-        (question, decision)
-    }
-
-    fn connection(to: &str) -> (Question, oneshot::Receiver<Verdict>) {
+    fn connection(to: &str) -> (Ask, oneshot::Receiver<Verdict>) {
         let (reply, verdict) = oneshot::channel();
         let to = Destination::parse(to).unwrap();
-        let question = Question::Network(network::NetworkQuestion {
+        let ask = Ask::Network(network::NetworkQuestion {
             to: to.clone(),
             waiting: vec![network::Waiting {
                 user: User("pi".into()),
@@ -573,188 +910,302 @@ mod tests {
                 reply,
             }],
         });
-        (question, verdict)
+        (ask, verdict)
     }
 
-    const NEVER: crate::config::Timeout = crate::config::Timeout::Never;
-
-    /// The next question, without its deadline.
-    fn next(questions: &mut Questions, pi_dialog: bool) -> Option<Question> {
-        questions.next(pi_dialog, Instant::now(), NEVER).map(|(q, _)| q)
+    fn pi(id: &str, expires: Option<Instant>) -> Ask {
+        let record = json!({"type": "extension_ui_request", "id": id, "method": "select", "title": format!("Pick {id}"),
+            "options": ["alpha", "beta"]});
+        Ask::Extension(PiDialog {
+            dialog: extension::Dialog::of_record(record.as_object().unwrap()).unwrap(),
+            line: record.to_string().into(),
+            expires,
+        })
     }
 
-    /// Shows the next question under `dialog`, as the session does; its kind.
-    fn show(questions: &mut Questions, dialog: &str, pi_dialog: bool) -> Option<&'static str> {
-        let (question, deadline) = questions.next(pi_dialog, Instant::now(), NEVER)?;
-        let kind = question.kind();
-        questions.show(question, dialog.into(), deadline);
-        Some(kind)
+    /// What the session asks, made short: a title that names the kind, once or not.
+    fn render(ask: Ask) -> Option<(Ask, Rendered)> {
+        let question = match &ask {
+            Ask::Extension(pi) => pi.dialog.question(),
+            Ask::Protected(_)
+            | Ask::Command(_)
+            | Ask::Process(_)
+            | Ask::Network(_)
+            | Ask::Worker(_)
+            | Ask::SessionStart(_)
+            | Ask::Lift(_) => serde_json::from_value(json!({
+                "class": ask.class(), "title": ask.kind(), "asker": {"kind": "piton"},
+                "answers": [{"answer": "once", "label": "Allow"}, {"answer": "deny", "label": "Deny"}]
+            }))
+            .unwrap(),
+        };
+        Some((ask, Rendered { question, review: None }))
     }
 
-    fn target(question: &Question) -> String {
-        match question {
-            Question::Process(p) => p.target.clone(),
-            Question::Protected(_)
-            | Question::Block(_)
-            | Question::Network(_)
-            | Question::Worker(_)
-            | Question::SessionStart(_)
-            | Question::Lift(_) => String::new(),
+    fn show_at(questions: &mut Questions, now: Instant, approval: Timeout) -> Option<Showed> {
+        questions.next(now, approval, render)
+    }
+
+    /// Shows the next question: its id.
+    fn show(questions: &mut Questions) -> Option<String> {
+        show_at(questions, Instant::now(), NEVER)?;
+        Some(questions.view()?.id)
+    }
+
+    fn answer(kind: &str) -> Answer {
+        serde_json::from_value(json!({"answer": kind})).unwrap()
+    }
+
+    fn respond(questions: &mut Questions, dialog: &str, value: &str) -> Responded {
+        questions.respond(dialog, json!({"value": value}).as_object().unwrap())
+    }
+
+    /// Approvals first, then what waits for input, then notices; each class in the order it was asked.
+    #[test]
+    fn shows_by_class_then_in_arrival_order() {
+        let mut questions = Questions::default();
+        let ((w, _w), (l, _l)) = (write(), lift());
+        for ask in [process("/a"), pi("d1", None), w, process("/b"), l] {
+            questions.enqueue(ask, true);
         }
+        let mut kinds = Vec::new();
+        while let Some(id) = show(&mut questions) {
+            assert_eq!(show(&mut questions), None, "one at a time");
+            let kind = id.split(':').nth(1).unwrap_or(&id).to_string();
+            questions.take(|shown| shown.id == id);
+            kinds.push(kind);
+        }
+        assert_eq!(kinds, ["write", "lift", "d1", "process", "process"]);
     }
 
-    /// One question shows at a time, the rest in arrival order across kinds.
-    #[test]
-    fn shows_one_at_a_time_in_arrival_order() {
+    /// The hang: a notice never times out, so an approval behind it never showed and never timed out either.
+    #[tokio::test]
+    async fn an_approval_takes_a_notices_place_and_times_out() {
+        let approval = Timeout::After(ConfigDuration::from_millis(1000));
+        let now = Instant::now();
         let mut questions = Questions::default();
-        let (w, _w) = write();
-        let (l, _l) = lift();
-        questions.enqueue(process("/a"));
-        questions.enqueue(w);
-        questions.enqueue(l);
-        assert_eq!(show(&mut questions, "d1", false), Some("process"));
-        assert!(next(&mut questions, false).is_none(), "the slot is taken");
+        questions.enqueue(process("/a"), true);
+        show_at(&mut questions, now, approval).unwrap();
+        let notice = questions.view().unwrap();
+        assert_eq!((notice.deadline, notice.waiting), (None, 0));
+
+        let (w, outcome) = write();
+        questions.enqueue(w, true);
+        assert!(show_at(&mut questions, now, approval).unwrap().first);
+        let showing = questions.view().unwrap();
+        assert_eq!((showing.question.title.as_str(), showing.waiting), ("write", 1));
+        assert!(showing.deadline.is_some());
+        assert_eq!(questions.deadline(), Some(now + Duration::from_secs(1)));
+        assert_eq!(questions.expire(now), None, "not yet");
+        assert_eq!(questions.open().len(), 2, "both were seen");
+
+        let ended = questions.expire(now + Duration::from_secs(1)).unwrap();
+        assert_eq!((ended.kind, ended.why), ("write", Unanswered::TimedOut));
+        assert!(matches!(outcome.await, Ok(WriteOutcome::Refused { reason }) if reason.contains("in time")));
+        let back = show_at(&mut questions, now, approval).unwrap();
+        assert!(!back.first, "the user heard about it already");
+        assert_eq!(questions.view().unwrap().id, notice.id, "the same question");
+    }
+
+    /// pi's dialog shows over a notice, an approval over pi's dialog, and each comes back.
+    #[test]
+    fn a_question_pushed_aside_comes_back_as_it_was() {
+        let mut questions = Questions::default();
+        questions.enqueue(process("/a"), true);
+        let notice = show(&mut questions).unwrap();
+        questions.enqueue(pi("d1", None), true);
+        assert_eq!(show(&mut questions).as_deref(), Some("d1"));
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let approval = show(&mut questions).unwrap();
+        let (l, _decision) = lift();
+        questions.enqueue(l, true);
+        assert_eq!(show(&mut questions), None, "never one of its own class");
+        questions.answer(&approval, answer("deny")).ok().unwrap();
+        let lift = show(&mut questions).unwrap();
+        questions.answer(&lift, answer("once")).ok().unwrap();
+        let back = show_at(&mut questions, Instant::now(), NEVER).unwrap();
         assert!(
-            questions.take_answered("other").is_none(),
-            "only its own dialog answers it"
+            back.dialog.contains("\"id\":\"d1\""),
+            "pi's record under its id: {}",
+            back.dialog
         );
-        assert!(questions.take_answered("d1").is_some());
-        assert_eq!(show(&mut questions, "d2", false), Some("write"));
-        questions.take_answered("d2");
-        assert_eq!(show(&mut questions, "d3", false), Some("lift"));
-        questions.take_answered("d3");
-        assert!(next(&mut questions, false).is_none() && !questions.is_waiting());
+        assert!(questions.has_pi("d1"));
+        assert!(matches!(respond(&mut questions, "d1", "alpha"), Responded::Pi));
+        assert_eq!(show(&mut questions), Some(notice));
     }
 
-    /// A dialog of pi's holds the slot: the question waits until it closes.
+    /// The user answers what they saw, even when another question took its place meanwhile.
     #[test]
-    fn a_pi_dialog_holds_the_slot() {
+    fn one_pushed_aside_can_still_be_answered() {
         let mut questions = Questions::default();
-        questions.enqueue(process("/a"));
-        assert_eq!(show(&mut questions, "d1", true), None);
-        assert!(questions.is_waiting());
-        assert_eq!(show(&mut questions, "d1", false), Some("process"));
+        questions.enqueue(process("/a"), true);
+        let notice = show(&mut questions).unwrap();
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let approval = show(&mut questions).unwrap();
+        // Asked again: its dialog waits with it, so nothing shows over the approval.
+        assert!(matches!(
+            respond(&mut questions, &notice, crate::session::question::rpc::CHOOSE_BELOW),
+            Responded::Step(None)
+        ));
+        let (taken, checked) = questions.answer(&notice, answer("deny")).ok().unwrap();
+        assert!(matches!(taken.into_ask(), Ask::Process(_)));
+        assert_eq!(checked.answer, question::answer::Kind::Deny);
+        assert_eq!(questions.view().unwrap().id, approval);
+        assert!(matches!(questions.answer(&notice, answer("deny")), Err(Refused::Gone)));
     }
 
-    /// An asker that stops waiting: dropped from the queue without showing; the showing one ends, and its dialog
-    /// closes.
+    #[test]
+    fn an_answer_that_does_not_fit_leaves_the_question() {
+        let mut questions = Questions::default();
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let id = show(&mut questions).unwrap();
+        assert!(matches!(
+            questions.answer(&id, answer("always")),
+            Err(Refused::Unfit(_))
+        ));
+        assert_eq!(questions.view().unwrap().id, id);
+        assert!(matches!(questions.answer("other", answer("once")), Err(Refused::Gone)));
+    }
+
+    /// Each step is a new dialog of the same question; an old one's answer is nobody's.
+    #[test]
+    fn a_step_is_a_new_dialog_of_the_same_question() {
+        let mut questions = Questions::default();
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let id = show(&mut questions).unwrap();
+        let Responded::Step(Some(dialog)) = respond(&mut questions, &id, crate::session::question::rpc::CHOOSE_BELOW)
+        else {
+            panic!("asked again")
+        };
+        let again = serde_json::from_str::<Value>(&dialog).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(again, id);
+        assert_eq!(questions.dialog(), Some(dialog));
+        assert_eq!(questions.view().unwrap().id, id);
+        assert!(matches!(respond(&mut questions, &id, "Allow"), Responded::Unknown));
+        assert!(matches!(
+            respond(&mut questions, &again, "Allow"),
+            Responded::Answered(..)
+        ));
+        assert!(!questions.showing());
+    }
+
+    /// An asker that stops waiting: dropped from the queue without showing; the showing one ends.
     #[test]
     fn a_question_whose_asker_left_is_dropped() {
         let mut questions = Questions::default();
-        let (first, first_outcome) = write();
-        let (gone, gone_outcome) = lift();
-        questions.enqueue(first);
-        questions.enqueue(gone);
-        questions.enqueue(process("/a"));
-        show(&mut questions, "d1", false);
-        drop(gone_outcome);
-        assert_eq!(questions.settle(|_| true), None, "the showing one's asker still waits");
-        drop(first_outcome);
-        assert_eq!(
-            questions.settle(|_| true),
-            Some(Ended {
-                dialog: "d1".into(),
-                kind: "write",
-                why: Unanswered::AskerLeft
-            })
-        );
-        assert_eq!(
-            show(&mut questions, "d2", false),
-            Some("process"),
-            "the lift was dropped"
-        );
+        let ((w, first), (l, gone)) = (write(), lift());
+        questions.enqueue(w, true);
+        questions.enqueue(l, true);
+        questions.enqueue(process("/a"), true);
+        show(&mut questions);
+        drop(gone);
+        assert_eq!(questions.settle(), None, "the showing one's asker still waits");
+        assert_eq!(questions.view().unwrap().waiting, 1, "the lift was dropped");
+        drop(first);
+        let ended = questions.settle().unwrap();
+        assert_eq!((ended.kind, ended.why), ("write", Unanswered::AskerLeft));
+        assert!(show(&mut questions).unwrap().starts_with("piton:process:"));
     }
 
-    /// A dialog that left with the run: an approval is refused; a process or network question is asked again, first.
+    /// The run ends: an approval it asked is refused; a process or network question it asked is asked again; what a
+    /// command asked stays.
     #[tokio::test]
-    async fn a_dialog_that_left_with_the_run() {
+    async fn what_a_run_asked_ends_with_it() {
         let mut questions = Questions::default();
         let (w, outcome) = write();
-        questions.enqueue(w);
-        questions.enqueue(process("/a"));
-        show(&mut questions, "d1", false);
-        let ended = questions.settle(|_| false).unwrap();
-        assert_eq!(ended.why, Unanswered::RunEnded);
+        questions.enqueue(w, true);
+        questions.enqueue(pi("run", None), true);
+        questions.enqueue(pi("command", None), false);
+        show(&mut questions);
+        assert_eq!(questions.run_settled().unwrap().why, Unanswered::RunEnded);
         assert!(matches!(outcome.await, Ok(WriteOutcome::Refused { reason }) if reason.contains("the run ended")));
-
-        // A delete and a rename are refused the same way, each named by its kind.
-        let mut changes = Questions::default();
-        let (d, deleted) = delete();
-        let (r, renamed) = rename();
-        changes.enqueue(d);
-        changes.enqueue(r);
-        assert_eq!(show(&mut changes, "dd", false), Some("delete"));
-        changes.settle(|_| false);
-        assert!(matches!(deleted.await, Ok(ChangeOutcome::Refused { reason }) if reason.contains("the run ended")));
-        assert_eq!(show(&mut changes, "dr", false), Some("rename"));
-        drop(renamed);
         assert_eq!(
-            changes.settle(|_| true).map(|e| (e.kind, e.why)),
-            Some(("rename", Unanswered::AskerLeft))
+            show(&mut questions).as_deref(),
+            Some("command"),
+            "the run's dialog left with it"
         );
+        assert_eq!(questions.run_settled(), None);
+        assert!(questions.has_pi("command"));
 
-        questions.enqueue(process("/b"));
-        show(&mut questions, "d2", false);
-        questions.settle(|_| false);
-        let again = next(&mut questions, false).unwrap();
-        assert_eq!(target(&again), "/a", "asked again before the one behind it");
-        questions.show(again, "d3".into(), None);
-
-        questions.take_answered("d3");
-        let (c, verdict) = connection("example.com:443");
-        questions.enqueue(c);
-        // `/b` is first; the connection waits behind it.
-        show(&mut questions, "d4", false);
-        questions.take_answered("d4");
-        assert_eq!(show(&mut questions, "d5", false), Some("network"));
-        questions.settle(|_| false);
+        let mut questions = Questions::default();
+        let (c, verdict) = connection("a.com:443");
+        questions.enqueue(c, true);
+        let now = Instant::now();
+        let approval = Timeout::After(ConfigDuration::from_millis(1000));
+        let first = show_at(&mut questions, now, approval).unwrap();
+        let id = questions.view().unwrap().id;
+        questions.run_settled().unwrap();
+        let later = now + Duration::from_millis(600);
+        let again = show_at(&mut questions, later, approval).unwrap();
+        assert_ne!(again.dialog, first.dialog, "clients dropped the first with the run");
+        assert_eq!(questions.view().unwrap().id, id);
         assert_eq!(
-            show(&mut questions, "d6", false),
-            Some("network"),
-            "the connection keeps waiting"
+            questions.deadline(),
+            Some(now + Duration::from_secs(1)),
+            "kept, not restarted"
         );
+        assert_eq!(questions.run_settled(), None, "it's no run's now");
         drop(verdict);
     }
 
-    /// Approvals time out after their deadline; questions without one never do.
-    #[tokio::test]
-    async fn approvals_time_out() {
-        let approval = crate::config::Timeout::After(crate::config::ConfigDuration::from_millis(1000));
-        let now = Instant::now();
+    /// Aborting takes every dialog of pi's the run asked: showing, waiting, or pushed aside.
+    #[test]
+    fn an_abort_takes_the_runs_dialogs_wherever_they_are() {
         let mut questions = Questions::default();
-        let (b, decision) = block("piton:question:1");
-        assert_eq!(b.deadline(now, approval), Some(now + Duration::from_secs(1)));
-        assert_eq!(b.deadline(now, crate::config::Timeout::Never), None);
-        assert_eq!(process("/a").deadline(now, approval), None, "a notice never times out");
-        let deadline = b.deadline(now, approval);
-        questions.enqueue(b);
-        let (next, given) = questions.next(false, now, approval).unwrap();
-        assert_eq!(given, deadline, "first shown: from now");
-        questions.show(next, "d1".into(), given);
-        assert_eq!(questions.deadline(), deadline);
-        assert_eq!(questions.expire(now), None, "not yet");
-        // Shown again (the next stage) with the deadline it had.
-        let showing = questions.take_answered("d1").unwrap();
-        questions.show(showing.question, "d2".into(), showing.deadline);
-        let ended = questions.expire(now + Duration::from_secs(1)).unwrap();
-        assert_eq!((ended.dialog.as_str(), ended.why), ("d2", Unanswered::TimedOut));
-        assert!(matches!(decision.await, Ok(RunDecision::NotRun { reason }) if reason.contains("in time")));
-        assert!(questions.showing().is_none());
-
-        // A network question whose dialog left with the run goes back first, and shows again with the deadline it had.
-        let (c, _verdict) = connection("a.com:443");
-        questions.enqueue(c);
-        let (question, first) = questions.next(false, now, approval).unwrap();
-        questions.show(question, "d3".into(), first);
-        questions.settle(|_| false);
-        let later = now + Duration::from_millis(600);
-        let (question, again) = questions.next(false, later, approval).unwrap();
-        assert_eq!(again, first, "kept, not restarted");
-        questions.show(question, "d4".into(), again);
+        questions.enqueue(pi("aside", None), true);
+        show(&mut questions);
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        show(&mut questions);
+        questions.enqueue(pi("waiting", None), true);
+        questions.enqueue(pi("command", None), false);
+        assert_eq!(questions.abort_run(), ["aside", "waiting"]);
+        assert!(questions.has_pi("command"));
         assert_eq!(
-            questions.expire(now + Duration::from_secs(1)).map(|e| e.why),
-            Some(Unanswered::TimedOut)
+            questions.view().unwrap().question.title,
+            "write",
+            "it ends with its call"
         );
+
+        let mut questions = Questions::default();
+        questions.enqueue(pi("showing", None), true);
+        show(&mut questions);
+        assert_eq!(questions.abort_run(), ["showing"]);
+        assert!(!questions.showing());
+    }
+
+    /// pi's own timeout counts from when pi asked, so a dialog that waits runs out too.
+    #[test]
+    fn a_dialog_pi_stopped_waiting_for_is_dropped() {
+        let now = Instant::now();
+        let at = |ms| Some(now + Duration::from_millis(ms));
+        let mut questions = Questions::default();
+        questions.enqueue(pi("d1", at(100)), true);
+        questions.enqueue(pi("d2", at(50)), true);
+        show(&mut questions);
+        assert_eq!(questions.deadline(), at(50));
+        assert_eq!(questions.expire(now + Duration::from_millis(60)), None);
+        assert!(!questions.has_pi("d2") && questions.has_pi("d1"));
+        assert_eq!(questions.expire(now + Duration::from_millis(100)).unwrap().id, "d1");
+    }
+
+    /// A dialog pi closed itself (a sign-in the browser completed) leaves by its title.
+    #[test]
+    fn pi_closes_its_dialog_by_title() {
+        let mut questions = Questions::default();
+        questions.enqueue(pi("d1", None), false);
+        questions.enqueue(pi("d2", None), false);
+        show(&mut questions);
+        assert!(!questions.close_pi("Pick"));
+        assert!(questions.close_pi("Pick d2") && questions.close_pi("Pick d1"));
+        assert!(!questions.showing() && !questions.has_pi("d2"));
     }
 
     /// A connection joins the question for its destination, showing or waiting; another destination waits its turn.
@@ -765,46 +1216,22 @@ mod tests {
         let (b1, b1_verdict) = connection("b.com:443");
         let (a2, a2_verdict) = connection("a.com:443");
         let (b2, b2_verdict) = connection("b.com:443");
-        questions.enqueue(a1);
-        show(&mut questions, "d1", false);
-        questions.enqueue(b1);
-        questions.enqueue(a2);
-        questions.enqueue(b2);
-        let showing = questions.take_answered("d1").unwrap();
-        let Question::Network(a) = showing.question else {
+        questions.enqueue(a1, true);
+        let a = show(&mut questions).unwrap();
+        for ask in [b1, a2, b2] {
+            questions.enqueue(ask, true);
+        }
+        assert_eq!(questions.view().unwrap().waiting, 1, "one for each destination");
+        let (taken, _) = questions.answer(&a, answer("once")).ok().unwrap();
+        let Ask::Network(a) = taken.into_ask() else {
             panic!("a network question")
         };
-        assert_eq!(a.waiting.len(), 2, "joined the showing question");
         a.settle(&Verdict::Allow { literal: false });
         assert!(matches!(a1_verdict.await, Ok(Verdict::Allow { .. })));
         assert!(matches!(a2_verdict.await, Ok(Verdict::Allow { .. })));
-        let Some(Question::Network(b)) = next(&mut questions, false) else {
-            panic!("the other destination")
-        };
-        assert_eq!(b.waiting.len(), 2, "joined the waiting question");
-        assert!(!questions.is_waiting());
-        drop((b, b1_verdict, b2_verdict));
-    }
-
-    /// `session.decide` takes only the showing block question with that typed id.
-    #[test]
-    fn a_typed_answer_takes_only_its_block_question() {
-        let mut questions = Questions::default();
-        let (b, _decision) = block("piton:question:7");
-        assert!(questions.take_decided("piton:question:7").is_none(), "not showing yet");
-        questions.enqueue(b);
-        show(&mut questions, "piton:block:8", false);
-        assert!(questions.take_decided("piton:question:1").is_none());
-        let (taken, dialog) = questions.take_decided("piton:question:7").unwrap();
-        assert_eq!(
-            (taken.question.id.as_str(), dialog.as_str()),
-            ("piton:question:7", "piton:block:8")
-        );
-        assert!(questions.showing().is_none());
-
-        questions.enqueue(process("/a"));
-        show(&mut questions, "d1", false);
-        assert!(questions.take_decided("piton:question:7").is_none());
-        assert!(questions.showing().is_some(), "another kind stays showing");
+        let b = show(&mut questions).unwrap();
+        let (taken, _) = questions.answer(&b, answer("once")).ok().unwrap();
+        assert!(matches!(taken.into_ask(), Ask::Network(b) if b.waiting.len() == 2));
+        drop((b1_verdict, b2_verdict));
     }
 }

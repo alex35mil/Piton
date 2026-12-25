@@ -138,7 +138,6 @@ impl From<Result<Value, String>> for Handled {
 fn dealt_with(daemon: &Arc<Daemon>, notified: Option<&str>, request: &ViewRequest) {
     if let ViewRequest::SessionSend { session, .. }
     | ViewRequest::SessionAnswer { session, .. }
-    | ViewRequest::SessionDecide { session, .. }
     | ViewRequest::SessionAbort { session } = request
     {
         daemon.dealt_with(*session, notified);
@@ -727,13 +726,13 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::SessionFileReview { session, dialog } => {
+        ViewRequest::SessionFileReview { session, question } => {
             let handle = match find(session) {
                 Ok(handle) => handle,
                 Err(e) => return Err(e).into(),
             };
             let (tx, rx) = oneshot::channel();
-            if handle.tx.send(SessionCmd::FileReview { dialog, reply: tx }).is_err() {
+            if handle.tx.send(SessionCmd::FileReview { question, reply: tx }).is_err() {
                 return Err("session ended".to_string()).into();
             }
             // The session hands over the review; reading the file, diffing, and highlighting happen off its task.
@@ -885,14 +884,9 @@ fn handle(
         }
         ViewRequest::SessionAnswer {
             session,
-            request_id,
-            answer,
-        } => view_command(find(session), watcher, ViewCommand::Answer { request_id, answer }),
-        ViewRequest::SessionDecide {
-            session,
             question,
             answer,
-        } => view_command(find(session), watcher, ViewCommand::Decide { question, answer }),
+        } => view_command(find(session), watcher, ViewCommand::Answer { question, answer }),
         ViewRequest::CredentialsList => Ok(json!(daemon.credentials())).into(),
         ViewRequest::CredentialsRefresh { secrets, wait } => {
             crate::log!("view client {watcher}: refresh credentials {secrets:?} (wait: {wait})");

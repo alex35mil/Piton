@@ -19,7 +19,7 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
 
 @Test func payloadsDecode() throws {
     let dialog = try shown(["kind": "confirm", "dialog": "d1"], chat: 3)
-    #expect(dialog.action == .confirm(dialog: "d1"))
+    #expect(dialog.action == .confirm(question: "d1"))
     #expect(dialog.chat == 3)
     let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9, "badge": 2]
     #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9, badge: 2))
@@ -38,9 +38,9 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
 
     let confirm = try shown(["kind": "confirm", "dialog": "d1"])
     #expect(
-        NotificationReply(confirm, .no, host: "h1") == .answer(.session(7), dialog: "d1", .confirmed(false)))
+        NotificationReply(confirm, .no, host: "h1") == .answer(.session(7), question: "d1", QuestionAnswer(.no)))
     let input = try shown(["kind": "answer", "dialog": "d2"])
-    #expect(NotificationReply(input, .text(""), host: "h1") == .answer(.session(7), dialog: "d2", .value("")))
+    #expect(NotificationReply(input, .text(""), host: "h1") == .answer(.session(7), question: "d2", .text("")))
 
     #expect(NotificationReply(finished, .text("go"), host: "h2") == .otherHost)
     #expect(NotificationReply(finished, .tapped, host: nil) == .otherHost)
@@ -158,8 +158,9 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     #expect(chat?["chat"]?.uint64 == 3 && chat?["mode"]?.string == SendMode.followUp.rawValue)
     #expect(await store.reply(to: .session(7), text: "no", within: .seconds(5)) == .refused("it stopped"))
     #expect(
-        await store.reply(to: .session(7), dialog: "d1", .confirmed(true), within: .seconds(5)) == .delivered)
-    #expect(await sent(fake, "session.answer").first?["request_id"]?.string == "d1")
+        await store.reply(to: .session(7), question: "d1", QuestionAnswer(.yes), within: .seconds(5)) == .delivered)
+    let answer = await sent(fake, "session.answer").first
+    #expect(answer?["question"]?.string == "d1" && answer?["answer"]?["answer"]?.string == "yes")
 }
 
 @Test @MainActor func aReplyThatCannotGoYetWaitsInTheOutboxAndAnAnswerDoesNot() async throws {
@@ -170,6 +171,7 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     #expect(await store.reply(to: .session(7), text: "go", within: .milliseconds(200)) == .waiting)
     #expect(store.outbox.map(\.text) == ["go"])
     #expect(
-        await store.reply(to: .session(7), dialog: "d1", .confirmed(true), within: .milliseconds(200)) == .waiting)
+        await store.reply(to: .session(7), question: "d1", QuestionAnswer(.yes), within: .milliseconds(200))
+            == .waiting)
     #expect(store.outbox.count == 1)
 }

@@ -1,6 +1,6 @@
 // End-to-end tests of #228 on the host: a strict session's filtered network. A bash call connecting to a host no
-// [sandbox.network.connections] entry allows waits while the user is asked; allowing lets it through, "Not now" refuses
-// it (there's no Deny), and "allow in this project" saves the entry so later calls pass without asking. A listed host passes without a question. Real pi in
+// [sandbox.network.connections] entry allows waits while the user is asked; allowing lets it through, "Deny" refuses it
+// this time and saves nothing, and "Always allow in this project" saves the entry so later calls pass without asking. A listed host passes without a question. Real pi in
 // sandbox mode with Piton's pi package and the faux extension, as in blocks.mjs. It reaches public hosts (example.com,
 // www.iana.org) over plain HTTP: a local server wouldn't do, since the gate refuses names that resolve to this Mac.
 //
@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 
 import { attach, runSuite, setup } from "./sandboxed.mjs";
 
-const NETWORK = /wants to connect to/;
+const NETWORK = /^Let .* connect to /;
 
 /// The destinations: public hosts the test reaches through the gate. `example.com` is listed; the others are asked about.
 const LISTED = "example.com";
@@ -44,9 +44,9 @@ const tests = {
         const dialog = a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
         const done = a.bash(curl("www.iana.org"));
         const q = await dialog;
-        assert.match(q.title, /`curl .*` wants to connect to www\.iana\.org:80/, q.title);
+        assert.match(q.title, /^Let a command connect to www\.iana\.org\?\n\nwww\.iana\.org:80\n/, q.title);
+        assert.match(q.title, /The command:\n- curl /, q.title);
         assert.equal(q.options[0], "Choose an answer below");
-        assert.ok(!q.options.some((o) => o.startsWith("Deny")), q.options.join(", "));
         a.send({ type: "extension_ui_response", id: q.id, value: "Allow for this session" });
         const result = await done;
         assert.match(result, /code=(200|30\d)/, result);
@@ -64,7 +64,7 @@ const tests = {
         // `curl -f` fails on the gate's 403, so the call fails and its result lists the refusal.
         let done = a.bash("bash curl -sf -o /dev/null --max-time 20 http://www.iana.org/");
         let q = await dialog;
-        a.send({ type: "extension_ui_response", id: q.id, value: "Not now" });
+        a.send({ type: "extension_ui_response", id: q.id, value: "Deny" });
         const refused = await done;
         assert.match(refused, /exit code 22|code 22/, refused);
         assert.match(refused, /refused by the network gate/, "the agent sees why");
@@ -72,7 +72,7 @@ const tests = {
         dialog = a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
         done = a.bash(curl("www.iana.org"));
         q = await dialog;
-        a.send({ type: "extension_ui_response", id: q.id, value: "Allow in this project" });
+        a.send({ type: "extension_ui_response", id: q.id, value: "Always allow in this project" });
         const allowed = await done;
         assert.match(allowed, /code=(200|30\d)/, allowed);
         const saved = readFileSync(join(ctx.ws, ".piton/config.local.toml"), "utf8");

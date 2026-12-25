@@ -105,10 +105,10 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
     public enum Action: Sendable, Hashable {
         /// Send the session a message.
         case reply
-        /// Answer a dialog with text.
-        case answer(dialog: String)
-        /// Answer a dialog with yes or no.
-        case confirm(dialog: String)
+        /// Answer a question with text.
+        case answer(question: String)
+        /// Answer a question with yes or no.
+        case confirm(question: String)
         /// Only in the app.
         case open
     }
@@ -125,12 +125,13 @@ extension ShownNotification.Action: Decodable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        func dialog() throws -> String { try container.decode(String.self, forKey: .dialog) }
+        // The relay's name for it.
+        func question() throws -> String { try container.decode(String.self, forKey: .dialog) }
         self =
             switch try container.decode(Kind.self, forKey: .kind) {
             case .reply: .reply
-            case .answer: .answer(dialog: try dialog())
-            case .confirm: .confirm(dialog: try dialog())
+            case .answer: .answer(question: try question())
+            case .confirm: .confirm(question: try question())
             case .open: .open
             }
     }

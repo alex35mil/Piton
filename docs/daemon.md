@@ -1202,11 +1202,11 @@ gets a gate: a proxy on 127.0.0.1 that the sandbox's processes reach through the
 3. hosts you allowed for this session;
 4. a generic entry that matches (`*`, `*:PORT`, `localhost:…`): `"*" = "deny"` refuses without asking, but never cuts
    pi off from its own hosts;
-5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Allow in
-   this project** or **everywhere** (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
-   project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Not now** (refused this
-   time). There's no Deny: a host you never want is a `"deny"` you write. No answer within `approvals.timeout`
-   refuses it.
+5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Always
+   allow** in this project or everywhere (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
+   project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Deny** (refused this
+   time, with your reason if you give one). Deny saves nothing: a host you never want is a `"deny"` you write. No answer
+   within `approvals.timeout` refuses it.
 
 A refused connection gets `403` with the reason, which curl and most clients print, and a failed bash call lists it
 (`network-outbound host:port (refused by the network gate)`).
@@ -1409,10 +1409,11 @@ at most 50 ms after the failure for the kernel's record. A block it didn't see i
 the agent, which can ask to run the command again, hinting where (the sandbox or the host). Either way the agent's
 result lists the blocks Piton recorded.
 
-A session shows one question at a time. The others wait their turn, oldest first, whatever they're about (a command,
-a connection, a protected file, a worker, a blocked process), and none is refused because another is showing. A
-question also waits while one of pi's own dialogs is open (a file review, an extension's prompt), and shows once you've
-answered it.
+A session shows one question at a time and says how many wait behind it; none is refused because another is showing.
+What something waits for comes first: approvals (a command, a connection, a protected file, a worker, a session to
+start), then what an extension asks (a file review, a prompt, a sign-in), then blocked processes, which nothing waits
+for. The oldest goes first in each. An approval takes the place of one of the others when it's showing, and that one
+comes back once you've answered.
 
 Some blocks aren't asked about, only listed for the agent: credential reads (ssh opens your private keys on every SSH
 Git command and recovers), what the floor protects (signals to other processes and `sysctl` writes included: only a
@@ -1433,17 +1434,17 @@ again, then answer:
   files it runs and into the files that set its environment (`mise.toml` can set `PATH` or `BASH_ENV`). The question
   lists those variables, by file (folded in the apps).
 
-Then: **Allow once** (or **Run once on the host**); **for this session**, which runs it and then runs exactly this
-command there without failing or asking until the session ends, saving nothing; **Deny** (it stays failed); or
-**always** for this command or an edited pattern, in this project or everywhere, which saves a per-command entry for
-that runtime and runs it. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
+Then: **Allow once**; **Allow for this session**, which runs it and then runs exactly this command there without failing
+or asking until the session ends, saving nothing; **Deny** (it stays failed), with a reason for the agent if you like;
+or **Always allow** for a pattern you can edit (the command and its subcommand to start with), in this project or
+everywhere, which saves a per-command entry for that runtime and runs it. The question shows the exact entry and its
+file. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
 rerun's output and exit are the agent's result; after a denial, it gets the failed run's.
 
-The apps show a switch, **In Sandbox** or **On Host** (left and right arrows with a keyboard), the buttons **Allow
-Once** (**Run Once on Host**), **For This Session**, and **Deny**, and the pattern inline with **This Project** or
-**Everywhere** and **Save and Run**. pi.nvim shows pi's dialog: its
-first option, **Choose an answer below**, decides nothing and shows the question again, so Enter alone never answers;
-its last option switches to the other runtime and asks again.
+The apps show every question with one card: where it runs is a switch, **Always allow…** and **Deny with Reason…** open a
+step in the card. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
+question again, so Enter alone never answers; **Switch to: Host** (or **Sandbox**) shows it for the other side; and
+**Always allow in this project…** asks for the pattern next. A reason for Deny is only in the apps.
 
 No answer within `approvals.timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
 `osascript` is never offered, and neither is `open` of a file or app the sandbox could have written, as a path or a
@@ -1453,7 +1454,7 @@ process that isn't a command (an MCP server, an extension) is asked about with `
 `[sandbox.macos.services]`.
 
 An extension or workflow tool can ask to run a program outside the session's sandbox too: with a few `[sandbox]`
-entries added ("Run in a wider sandbox?", which names them), or on the host. The question says an extension asks, and
+entries added ("Run this in a wider sandbox?", which names them), or on the host. The question says an extension asks, and
 the answers are the same. **Always** saves a per-command entry whose `grant` is the entries it asked for (or
 `runtime = "host"`), and runs that exact command without asking for the rest of the session. A request that would
 reopen what your own entries close (a `false` switch, a path at or inside your `"deny"`, or a write inside your
@@ -1518,7 +1519,7 @@ each runs in a sandbox of its own.
 These two answers are offered only for pi's own process: a background job a bash call left running can't be widened
 while it runs.
 
-- **Always in this project / everywhere:** saves the entry that lifts it and opens it now; the session's later bash
+- **Always allow in this project / everywhere:** saves the entry that lifts it and opens it now; the session's later bash
   calls get it too, and new sessions read it. The entry: `"<path>" = "write"` in
   `[sandbox.filesystem]` for a file or folder it writes (what it writes inside isn't blocked again),
   `"<path>" = "allow"` in `[sandbox.network.unix_socket_connections]` for a socket it connects to (in a credential

@@ -131,7 +131,7 @@ pub enum Asked {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rerun {
-    pub runtime: super::question::Target,
+    pub runtime: super::command_question::Target,
 }
 
 impl RunRequest {

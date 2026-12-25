@@ -115,7 +115,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             SessionArg::Resume(file, _) => Some(file.to_string_lossy().into_owned()),
         },
         status: SessionStatus::Idle,
-        dialogs: Vec::new(),
+        questions: Vec::new(),
         active_at: super::now_ms(),
         clients: 0,
         pid: child.id(),
@@ -474,11 +474,6 @@ impl SessionTask {
             let stop_deadline = self.stopping.as_ref().map(|s| s.deadline);
             let question_deadline = self.questions.deadline();
             let settled_deadline = self.runs.deadline();
-            // A question waiting behind a dialog of pi's with a timeout shows when that dialog expires.
-            let pi_dialog_expiry = match self.questions.is_waiting() {
-                true => self.replay.pi_dialog_expiry(),
-                false => None,
-            };
             tokio::select! {
                 line = stdout.next_line(), if stdout_open => match line {
                     Ok(Some(line)) => self.on_pi_line(line),
@@ -512,11 +507,6 @@ impl SessionTask {
                 }
                 _ = sleep_until(settled_deadline.unwrap_or_else(Instant::now)), if settled_deadline.is_some() => {
                     self.tell_settled();
-                }
-                _ = sleep_until(pi_dialog_expiry.unwrap_or_else(Instant::now)), if pi_dialog_expiry.is_some() => {
-                    self.ask_next();
-                    self.sync_shared();
-                    self.publish_view_state();
                 }
             }
         }
@@ -583,7 +573,7 @@ impl SessionTask {
     fn on_cmd(&mut self, cmd: SessionCmd) {
         match cmd {
             SessionCmd::Attach { client, tx, done } => {
-                for line in self.replay.frames() {
+                for line in self.replay.frames(self.questions.dialog()) {
                     let _ = tx.send(Frame::Record(line));
                 }
                 // A client that attaches after the announcement gets the notification too.
@@ -689,18 +679,12 @@ impl SessionTask {
                         .ok_or_else(|| format!("no image {image}")),
                 );
             }
-            SessionCmd::FileReview { dialog, reply } => {
+            SessionCmd::FileReview { question, reply } => {
                 let review = self
-                    .replay
-                    .pending_dialog(&dialog)
-                    .ok_or_else(|| format!("no pending dialog {dialog}"))
-                    .and_then(|line| {
-                        serde_json::from_str::<serde_json::Value>(line)
-                            .ok()
-                            .and_then(|record| super::file_review::ReviewTitle::of_dialog(&record))
-                            .ok_or_else(|| format!("dialog {dialog} isn't a file review"))
-                    })
-                    .map(|review| (review, lock(&self.shared).workspace.clone()));
+                    .questions
+                    .review(&question)
+                    .ok_or_else(|| format!("no open question {question} about a file's change"))
+                    .map(|review| (review.clone(), lock(&self.shared).workspace.clone()));
                 let _ = reply.send(review);
             }
             SessionCmd::ToolDiff { call_id, reply } => {
@@ -718,7 +702,7 @@ impl SessionTask {
             } => self.view_command(watcher, command, reply),
             SessionCmd::Protected(ask) => self.protected(ask),
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
-            SessionCmd::StartQuestion { asked } => self.enqueue(Question::SessionStart(asked)),
+            SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
             SessionCmd::Settle => self.settle(),
             SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),
             SessionCmd::RunFailed { request, last, reply } => self.run_failed(request, last, reply),
@@ -759,10 +743,12 @@ impl SessionTask {
         self.send_to_pi(&rpc);
     }
 
-    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>, owner: replay::Owner) {
-        self.replay.track_as(kind, record, line, owner);
+    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>) {
+        self.replay.track(kind, record, line);
         // Not `agent_end`: retries, compaction, steering, and follow-ups continue after it.
         if kind == "agent_settled" {
+            let ended = self.questions.run_settled();
+            self.log_ended(ended);
             self.lifts_settled();
             self.context_moved();
             // An extension may have changed the model during the run (`pi.setModel`), which pi reports with no event:
@@ -783,7 +769,7 @@ impl SessionTask {
         if self.stopping.is_some() {
             return SessionStatus::Stopping;
         }
-        if self.replay.needs_input() {
+        if self.questions.showing() {
             return SessionStatus::NeedsInput;
         }
         if self.replay.working() {
@@ -803,7 +789,7 @@ impl SessionTask {
                 shared.active_at = super::now_ms();
             }
             shared.status = status;
-            shared.dialogs = self.replay.pending_dialog_ids();
+            shared.questions = self.questions.open();
             shared.clients = clients;
             (status_changed, list_changed)
         };

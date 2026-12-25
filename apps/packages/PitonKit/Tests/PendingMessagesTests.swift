@@ -32,7 +32,7 @@ private func state(arriving: [String] = [], queued: [(QueuedMessageID, String?)]
     }
     var fields: [String: JSON] = [
         "status": .string("working"), "workspace": .string("/w"), "runtime": .string("host"),
-        "queue": .object(["messages": .array(messages)]), "dialogs": .array([]), "questions": .array([]),
+        "queue": .object(["messages": .array(messages)]), "question": .null,
     ]
     if !arriving.isEmpty { fields["arriving"] = .array(arriving.map(JSON.string)) }
     return try JSON.object(fields).decode(ViewState.self)

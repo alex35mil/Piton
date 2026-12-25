@@ -5,14 +5,22 @@
 //! until the daemon restarts, so a chat's outlives its rotation to a new session.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use super::block::{CHOOSE_BELOW, PersistScope};
+use super::{
+    answer::denied,
+    block::{PersistScope, ScopeFiles, scope_of},
+};
 use crate::{
     config::{PermissionMode, SessionPermission},
     daemon::{Daemon, PlannedStart, StartRefusal, StartRequest, Started},
-    session::{SessionCmd, SessionKey, Starter},
+    session::{
+        SessionCmd, SessionKey, Starter,
+        question::{
+            Asker, Class, Note, Offer, Question, Subject,
+            answer::{Checked, Kind, Unfit},
+        },
+    },
 };
 
 /// What an agent asks.
@@ -32,7 +40,7 @@ pub enum Asking {
 }
 
 /// The user's answer to a start question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartAnswer {
     /// This start only.
     Once,
@@ -40,7 +48,8 @@ pub enum StartAnswer {
     Starter,
     /// Saved: `start_session = "allow"` in the project's `.piton/config.local.toml`, or the global `config.toml`.
     Always(PersistScope),
-    Deny,
+    /// With why, when the user said.
+    Deny(Option<String>),
 }
 
 /// The question in the agent's session, with who asks and where its answer goes. Dropping it unanswered closes its
@@ -49,79 +58,79 @@ pub enum StartAnswer {
 pub struct Asked {
     pub starter: Starter,
     pub asking: Asking,
+    /// Where "always" saves.
+    pub files: ScopeFiles,
     pub reply: oneshot::Sender<StartAnswer>,
 }
 
 impl Asked {
-    /// The options, in order, with what each answers. The first decides nothing, as in every Piton question. Asking
-    /// up front has no "once": there's nothing to start yet.
-    fn options(&self) -> Vec<(String, Option<StartAnswer>)> {
-        let mut options = vec![(CHOOSE_BELOW.to_string(), None)];
-        match self.asking {
-            Asking::Start(_) => options.push(("Allow once".into(), Some(StartAnswer::Once))),
-            Asking::Permission { .. } => {}
-        }
+    pub fn question(&self) -> Question {
+        let mut answers = Vec::new();
+        let (title, reason, subject, notes) = match &self.asking {
+            Asking::Start(planned) => {
+                answers.push(Offer::Once { loses_work: false }.labeled("Allow once"));
+                let mut lines = planned.lines().into_iter();
+                (
+                    "Start this session?",
+                    None,
+                    lines.next().map(|text| Subject::Text { text }),
+                    lines.map(Note::plain).collect(),
+                )
+            }
+            // Nothing to start yet, so no "once".
+            Asking::Permission { reason } => (
+                "Let the agent start the sessions you ask for without asking each time?",
+                Some(reason.clone()),
+                None,
+                Vec::new(),
+            ),
+        };
         let this = match self.starter {
             Starter::Chat { .. } => "Allow for this chat",
             Starter::Session { .. } => "Allow for this session",
         };
-        options.extend([
-            (this.into(), Some(StartAnswer::Starter)),
-            (
-                format!("Always allow {}", PersistScope::Project.label()),
-                Some(StartAnswer::Always(PersistScope::Project)),
-            ),
-            (
-                format!("Always allow {}", PersistScope::Global.label()),
-                Some(StartAnswer::Always(PersistScope::Global)),
-            ),
-            ("Deny".into(), Some(StartAnswer::Deny)),
-        ]);
-        options
-    }
-
-    fn title(&self) -> String {
-        match &self.asking {
-            Asking::Start(planned) => format!("The agent asks to start a session.\n\n{}", planned.lines().join("\n")),
-            Asking::Permission { reason } => {
-                format!("The agent asks to start sessions you ask it for, without asking each time.\n\n{reason}")
+        answers.extend([
+            Offer::Session.labeled(this),
+            Offer::Always {
+                fields: vec![self.files.permission_field(SessionPermission::StartSession)],
             }
+            .labeled("Always allow"),
+            Offer::Deny { reason: true }.labeled("Deny"),
+        ]);
+        Question {
+            class: Class::Approval,
+            title: title.into(),
+            asker: Asker::Agent { reason },
+            subject,
+            notes,
+            details: Vec::new(),
+            link: None,
+            fields: Vec::new(),
+            answers,
         }
-    }
-
-    /// The question as pi's dialog record.
-    pub fn dialog(&self, id: &str) -> Value {
-        let options: Vec<String> = self.options().into_iter().map(|(label, _)| label).collect();
-        json!({
-            "type": "extension_ui_request",
-            "id": id,
-            "method": "select",
-            "title": self.title(),
-            "options": options,
-        })
     }
 
     pub fn abandoned(&self) -> bool {
         self.reply.is_closed()
     }
 
-    /// A client's `extension_ui_response`: sends the answer, or returns the question to show again. A dismissal or an
-    /// unknown option denies.
-    pub fn answer(self, answer: &serde_json::Map<String, Value>) -> Option<Asked> {
-        let value = answer.get("value").and_then(Value::as_str);
-        let choice = value.and_then(|v| self.options().into_iter().find(|(label, _)| label == v));
-        match choice {
-            Some((_, None)) => Some(self),
-            Some((_, Some(answer))) => {
-                let _ = self.reply.send(answer);
-                None
-            }
-            None => {
-                let _ = self.reply.send(StartAnswer::Deny);
-                None
-            }
-        }
+    /// The user's answer goes to the asker.
+    pub fn answer(self, answer: StartAnswer) {
+        let _ = self.reply.send(answer);
     }
+}
+
+/// The user's answer to a start's question.
+pub fn read_answer(answer: &Checked) -> Result<StartAnswer, Unfit> {
+    Ok(match answer.answer {
+        Kind::Once => StartAnswer::Once,
+        Kind::Session => StartAnswer::Starter,
+        Kind::Always => StartAnswer::Always(scope_of(answer)?),
+        Kind::Deny => StartAnswer::Deny(answer.reason.clone()),
+        other @ (Kind::UntilSettled | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => {
+            return Err(Unfit::NotOffered(other));
+        }
+    })
 }
 
 /// What the agent gets back, one line.
@@ -181,7 +190,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
             if allowed {
                 return StartResponse::StartAllowed;
             }
-            match ask_user(&daemon, session, starter, Asking::Permission { reason }).await {
+            match ask_user(&daemon, session, &project, starter, Asking::Permission { reason }).await {
                 Ok(StartAnswer::Once) | Ok(StartAnswer::Starter) => {
                     daemon.start_grants().allow(starter);
                     StartResponse::StartAllowed
@@ -190,7 +199,7 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                     scope.allow_logged(&daemon, session, &project, SessionPermission::StartSession);
                     StartResponse::StartAllowed
                 }
-                Ok(StartAnswer::Deny) => denied(),
+                Ok(StartAnswer::Deny(reason)) => denied_by_user(reason.as_deref()),
                 Err(response) => response,
             }
         }
@@ -206,13 +215,14 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, ask: Sta
                 PermissionMode::Deny => return denied_by_setting(),
             };
             if !allowed {
-                match ask_user(&daemon, session, starter, Asking::Start(Box::new(planned.clone()))).await {
+                let asking = Asking::Start(Box::new(planned.clone()));
+                match ask_user(&daemon, session, &project, starter, asking).await {
                     Ok(StartAnswer::Once) => {}
                     Ok(StartAnswer::Starter) => daemon.start_grants().allow(starter),
                     Ok(StartAnswer::Always(scope)) => {
                         scope.allow_logged(&daemon, session, &project, SessionPermission::StartSession);
                     }
-                    Ok(StartAnswer::Deny) => return denied(),
+                    Ok(StartAnswer::Deny(reason)) => return denied_by_user(reason.as_deref()),
                     Err(response) => return response,
                 }
             }
@@ -241,8 +251,11 @@ fn describe(started: &Started) -> String {
     }
 }
 
-fn denied() -> StartResponse {
-    not_done("the user denied it; don't start sessions again unless they ask")
+fn denied_by_user(reason: Option<&str>) -> StartResponse {
+    not_done(denied(
+        "the user denied it; don't start sessions again unless they ask",
+        reason,
+    ))
 }
 
 fn denied_by_setting() -> StartResponse {
@@ -253,17 +266,24 @@ fn denied_by_setting() -> StartResponse {
 async fn ask_user(
     daemon: &Daemon,
     session: SessionKey,
+    project: &std::path::Path,
     starter: Starter,
     asking: Asking,
 ) -> Result<StartAnswer, StartResponse> {
     let Some(handle) = daemon.session(session) else {
         return Err(StartResponse::Ended);
     };
+    let files = ScopeFiles::of(&daemon.config().paths, project).map_err(not_done)?;
     let (reply, answer) = oneshot::channel();
     if handle
         .tx
         .send(SessionCmd::StartQuestion {
-            asked: Asked { starter, asking, reply },
+            asked: Asked {
+                starter,
+                asking,
+                files,
+                reply,
+            },
         })
         .is_err()
     {
@@ -278,11 +298,9 @@ async fn ask_user(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use serde_json::{Value, json};
 
-    fn answered(value: &str) -> serde_json::Map<String, Value> {
-        json!({ "value": value }).as_object().unwrap().clone()
-    }
+    use super::*;
 
     fn asked(asking: Asking) -> (Asked, oneshot::Receiver<StartAnswer>) {
         asked_by(Starter::Chat { chat: 1 }, asking)
@@ -290,7 +308,19 @@ mod tests {
 
     fn asked_by(starter: Starter, asking: Asking) -> (Asked, oneshot::Receiver<StartAnswer>) {
         let (reply, rx) = oneshot::channel();
-        (Asked { starter, asking, reply }, rx)
+        let files = ScopeFiles {
+            project: "/w/.piton/config.local.toml".into(),
+            global: "/g/config.toml".into(),
+        };
+        (
+            Asked {
+                starter,
+                asking,
+                files,
+                reply,
+            },
+            rx,
+        )
     }
 
     fn permission() -> Asking {
@@ -299,43 +329,45 @@ mod tests {
         }
     }
 
-    /// Each option answers what it says; the first asks again; a dismissal denies; asking up front has no "once".
+    /// Each answer reaches the asker as what it says; asking up front has no "once".
     #[test]
-    fn options_answer_what_they_say() {
-        for (label, expected) in [
-            ("Allow for this chat", StartAnswer::Starter),
+    fn answers_reach_the_asker() {
+        let always = |scope: &str| json!({"answer": "always", "fields": {"scope": {"option": scope}}});
+        for (answer, expected) in [
+            (json!({"answer": "session"}), StartAnswer::Starter),
+            (always("project"), StartAnswer::Always(PersistScope::Project)),
+            (always("global"), StartAnswer::Always(PersistScope::Global)),
             (
-                "Always allow in this project",
-                StartAnswer::Always(PersistScope::Project),
+                json!({"answer": "deny", "reason": "later"}),
+                StartAnswer::Deny(Some("later".into())),
             ),
-            ("Always allow everywhere", StartAnswer::Always(PersistScope::Global)),
-            ("Deny", StartAnswer::Deny),
         ] {
-            let (question, mut rx) = asked(permission());
-            assert!(question.answer(&answered(label)).is_none(), "{label}");
-            assert_eq!(rx.try_recv().unwrap(), expected, "{label}");
+            let (asked, mut rx) = asked(permission());
+            let checked = check(&asked, answer).unwrap();
+            asked.answer(read_answer(&checked).unwrap());
+            assert_eq!(rx.try_recv().unwrap(), expected);
         }
-        let (question, _rx) = asked(permission());
-        assert!(question.answer(&answered(CHOOSE_BELOW)).is_some());
-        let (question, mut rx) = asked(permission());
-        question.answer(&answered("Allow once"));
-        assert_eq!(rx.try_recv().unwrap(), StartAnswer::Deny, "no once without a start");
-        let (question, mut rx) = asked(permission());
-        question.answer(&json!({"cancelled": true}).as_object().unwrap().clone());
-        assert_eq!(rx.try_recv().unwrap(), StartAnswer::Deny);
-        let (question, _rx) = asked(permission());
-        let dialog = question.dialog("piton:start:1");
-        assert!(dialog["title"].as_str().unwrap().contains("Drive the Epic"));
+        let (asked, _rx) = asked(permission());
+        assert_eq!(asked.question().asker.reason(), Some("Drive the Epic"));
+        assert_eq!(
+            check(&asked, json!({"answer": "once"})),
+            Err(Unfit::NotOffered(Kind::Once))
+        );
+    }
+
+    fn check(asked: &Asked, answer: Value) -> Result<Checked, Unfit> {
+        asked.question().check(serde_json::from_value(answer).unwrap())
     }
 
     /// A session's question offers "for this session", not "for this chat".
     #[test]
     fn a_session_is_allowed_for_itself() {
-        let (question, mut rx) = asked_by(Starter::Session { session: 7 }, permission());
-        let options = question.dialog("piton:start:1")["options"].clone();
-        assert!(!options.as_array().unwrap().iter().any(|o| o == "Allow for this chat"));
-        assert!(question.answer(&answered("Allow for this session")).is_none());
-        assert_eq!(rx.try_recv().unwrap(), StartAnswer::Starter);
+        let label = |starter| {
+            let (asked, _rx) = asked_by(starter, permission());
+            asked.question().offers(Kind::Session).unwrap().label.clone()
+        };
+        assert_eq!(label(Starter::Session { session: 7 }), "Allow for this session");
+        assert_eq!(label(Starter::Chat { chat: 1 }), "Allow for this chat");
     }
 
     /// "Always" saves `allow` in the chosen file's `[sessions.permissions]`.

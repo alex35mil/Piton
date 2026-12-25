@@ -156,7 +156,7 @@ impl Daemon {
         let daemon = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(daemon.config().notification_hold).await;
-            let open = daemon.session(key).map(|s| s.snapshot().dialogs).unwrap_or_default();
+            let open = daemon.session(key).map(|s| s.snapshot().questions).unwrap_or_default();
             let due = {
                 let mut notifier = lock(&daemon.notifier);
                 let there = notifier.presence.at(key, Instant::now());

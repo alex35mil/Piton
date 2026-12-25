@@ -8,6 +8,7 @@ import { writeFileSync, readFileSync, existsSync, lstatSync, mkdirSync } from "n
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
+import { said } from "./questions.mjs";
 import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
 
 await runTests({
@@ -191,23 +192,25 @@ await runTests({
         // Asked: denied, then allowed once. A second request while the first question is open waits for it, and is
         // asked once it's answered.
         const denied = remove("one");
-        const first = await c.dialog();
-        assert.match(first.title, /delete a worker/);
+        const first = await c.question();
+        assert.equal(first.title, "Delete this worker?");
+        assert.match(said(first), /repo\.workers\/one/);
         const waiting = remove("two");
-        await sleep(300);
-        const shown = c.lines.filter((m) => m.type === "change" && m.change.op === "state").at(-1).change.state.dialogs;
-        assert.deepEqual(shown.map((d) => d.id), [first.id], "one question at a time");
-        await c.answer(key, first, "Deny");
-        assert.equal((await denied).type, "not_done");
-        const second = await c.dialog();
+        await c.wait((m) => m.change?.op === "state" && m.change.state.question?.id === first.id && m.change.state.question.waiting === 1);
+        // The user's reason reaches the agent.
+        await c.answer(key, first, "deny", { reason: "I still use it" });
+        const refused = await denied;
+        assert.equal(refused.type, "not_done");
+        assert.match(refused.reason, /denied it.*I still use it/);
+        const second = await c.question();
         assert.notEqual(second.id, first.id);
-        await c.answer(key, second, "Allow once");
+        await c.answer(key, second, "once");
         assert.equal((await waiting).type, "worker_deleted");
         assert.ok(existsSync(at("one")) && !existsSync(at("two")));
 
         // A call that stops waiting after the user approved still gets its worker deleted.
         const abandoned = remove("four", (sock) => (c.abandon = sock));
-        await c.answer(key, await c.dialog(), "Allow for this session");
+        await c.answer(key, await c.question(), "session");
         c.abandon.destroy();
         await abandoned;
         for (let i = 0; i < 100 && existsSync(at("four")); i++) await sleep(100);
@@ -223,9 +226,10 @@ await runTests({
         // Leftovers ask every time, "Delete anyway" or not, even when deletes are allowed.
         writeFileSync(join(at("three"), "wip"), "x");
         const deleting = remove("three");
-        const leftovers = await c.dialog();
-        assert.match(leftovers.title, /isn't pushed/);
-        await c.answer(key, leftovers, "Delete anyway (this work is lost)");
+        const leftovers = await c.question();
+        assert.match(said(leftovers), /isn't pushed/);
+        assert.equal(leftovers.answers[0].loses_work, true);
+        await c.answer(key, leftovers, "once");
         assert.equal((await deleting).type, "worker_deleted");
         assert.ok(!existsSync(at("three")));
 
@@ -251,11 +255,10 @@ await runTests({
         const start = () => agentRequest(relay, token, { type: "session_start", work: { kind: "prompt", text: "env", title: "Started" } });
 
         const asking = start();
-        const dialog = await c.dialog("piton:start:");
-        assert.match(dialog.title, /Prompt: env/);
-        assert.ok(dialog.options.includes("Allow for this session"), JSON.stringify(dialog.options));
-        assert.ok(!dialog.options.includes("Allow for this chat"));
-        await c.answer(key, dialog, "Allow for this session");
+        const question = await c.question("piton:start:");
+        assert.match(said(question), /Prompt: env/);
+        assert.equal(question.answers.find((a) => a.answer === "session").label, "Allow for this session");
+        await c.answer(key, question, "session");
         const started = await asking;
         assert.equal(started.type, "session_started", JSON.stringify(started));
         assert.deepEqual(started.started.session.started_by, { kind: "session", session: key });
@@ -278,9 +281,9 @@ await runTests({
         await c.req("draft.save", { draft: saved.key, target: saved.target, text: "", at: Date.now() + 1000 });
         const { key, token, relay } = await piSession(c, ctx.source, { worker: basename(worker) });
         const deleting = agentRequest(relay, token, { type: "worker_delete", path: worker });
-        const dialog = await c.dialog();
-        assert.match(dialog.title, /This session runs in it/);
-        await c.answer(key, dialog, "Allow once");
+        const question = await c.question();
+        assert.match(said(question), /This session runs in it/);
+        await c.answer(key, question, "once");
         // pi stops, so the agent may hear nothing; the worker goes anyway.
         await deleting.catch(() => null);
         for (let i = 0; i < 100 && existsSync(worker); i++) await sleep(100);

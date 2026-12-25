@@ -585,8 +585,8 @@ public actor Connection {
         try decode(try await send(.sessionImage(session, image: id)), as: ImageData.self)
     }
 
-    public func fileReview(_ session: SessionKey, dialog: String) async throws -> FileDiff {
-        try decode(try await send(.sessionFileReview(session, dialog: dialog)), as: FileDiff.self)
+    public func fileReview(_ session: SessionKey, question: String) async throws -> FileDiff {
+        try decode(try await send(.sessionFileReview(session, question: question)), as: FileDiff.self)
     }
 
     public func toolDiff(_ session: SessionKey, callID: String) async throws -> FileDiff {
@@ -624,12 +624,8 @@ public actor Connection {
         return .box(draft == .null ? nil : try decode(draft, as: Draft.self))
     }
 
-    public func answer(_ session: SessionKey, dialog: String, with answer: DialogAnswer) async throws {
-        try await send(.sessionAnswer(session, requestID: dialog, answer: answer))
-    }
-
-    public func decide(_ session: SessionKey, question: String, _ decision: Decision) async throws {
-        try await send(.sessionDecide(session, question: question, decision: decision))
+    public func answer(_ session: SessionKey, question: String, with answer: QuestionAnswer) async throws {
+        try await send(.sessionAnswer(session, question: question, answer: answer))
     }
 
     public func stop(_ session: SessionKey) async throws {

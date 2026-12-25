@@ -1,0 +1,276 @@
+[
+  {
+    "id": "q0",
+    "class": "input",
+    "title": "Pick one",
+    "asker": {
+      "kind": "extension"
+    },
+    "fields": [
+      {
+        "id": "value",
+        "label": "",
+        "kind": "choice",
+        "options": [
+          {
+            "id": "0",
+            "label": "alpha",
+            "recommended": false
+          },
+          {
+            "id": "1",
+            "label": "beta",
+            "recommended": false
+          }
+        ],
+        "own": false
+      }
+    ],
+    "answers": [
+      {
+        "label": "Send",
+        "answer": "send"
+      },
+      {
+        "label": "Dismiss",
+        "answer": "dismiss"
+      }
+    ],
+    "waiting": 0
+  },
+  {
+    "id": "q1",
+    "class": "input",
+    "title": "Delete it?",
+    "asker": {
+      "kind": "extension"
+    },
+    "notes": [
+      {
+        "text": "3 files",
+        "tone": "plain"
+      }
+    ],
+    "answers": [
+      {
+        "label": "Yes",
+        "answer": "yes"
+      },
+      {
+        "label": "No",
+        "answer": "no"
+      },
+      {
+        "label": "Dismiss",
+        "answer": "dismiss"
+      }
+    ],
+    "waiting": 0
+  },
+  {
+    "id": "q2",
+    "class": "input",
+    "title": "Sign in",
+    "asker": {
+      "kind": "extension"
+    },
+    "link": "https://example.com/start",
+    "fields": [
+      {
+        "id": "value",
+        "label": "",
+        "kind": "text",
+        "value": "",
+        "placeholder": "Address",
+        "multiline": false,
+        "required": false
+      }
+    ],
+    "answers": [
+      {
+        "label": "Send",
+        "answer": "send"
+      },
+      {
+        "label": "Dismiss",
+        "answer": "dismiss"
+      }
+    ],
+    "waiting": 0
+  },
+  {
+    "id": "q3",
+    "class": "approval",
+    "title": "Write config.toml?",
+    "asker": {
+      "kind": "agent"
+    },
+    "subject": {
+      "kind": "change",
+      "path": "/w/.piton/config.toml",
+      "language": "toml"
+    },
+    "notes": [
+      {
+        "text": "This file can loosen the sandbox.",
+        "tone": "warning"
+      }
+    ],
+    "answers": [
+      {
+        "label": "Write",
+        "answer": "once",
+        "loses_work": false
+      },
+      {
+        "label": "Deny",
+        "answer": "deny",
+        "reason": false
+      }
+    ],
+    "waiting": 0
+  },
+  {
+    "id": "q4",
+    "class": "input",
+    "title": "Use this setup?",
+    "asker": {
+      "kind": "agent",
+      "reason": "You asked me to set it up."
+    },
+    "subject": {
+      "kind": "tool_call",
+      "tool": "merge",
+      "server": "github",
+      "arguments": {
+        "number": "896"
+      }
+    },
+    "notes": [
+      {
+        "text": "Everything is filled in.",
+        "tone": "plain"
+      },
+      {
+        "text": "It loses work.",
+        "tone": "loss"
+      }
+    ],
+    "fields": [
+      {
+        "id": "project",
+        "label": "Project",
+        "kind": "choice",
+        "options": [
+          {
+            "id": "new",
+            "label": "New: Piton",
+            "description": "Private",
+            "recommended": true,
+            "reveals": {
+              "title": "Create this setup?",
+              "fields": [
+                {
+                  "id": "visible",
+                  "label": "Visible to",
+                  "kind": "choice",
+                  "options": [
+                    {
+                      "id": "added",
+                      "label": "Only people you add",
+                      "recommended": false
+                    }
+                  ],
+                  "chosen": {
+                    "option": "added"
+                  },
+                  "own": false
+                }
+              ]
+            }
+          },
+          {
+            "id": "roadmap",
+            "label": "Roadmap",
+            "recommended": false
+          }
+        ],
+        "chosen": {
+          "option": "new"
+        },
+        "own": true
+      },
+      {
+        "id": "labels",
+        "label": "Labels",
+        "kind": "choices",
+        "options": [
+          {
+            "id": "kind",
+            "label": "Kind of work",
+            "recommended": false
+          },
+          {
+            "id": "gate",
+            "label": "Gate",
+            "recommended": false
+          }
+        ],
+        "chosen": [
+          "kind"
+        ]
+      },
+      {
+        "id": "rules",
+        "label": "Rules",
+        "kind": "text",
+        "value": "",
+        "placeholder": "Your rules",
+        "multiline": true,
+        "required": false
+      },
+      {
+        "id": "statuses",
+        "label": "Statuses",
+        "kind": "settings",
+        "settings": [
+          {
+            "id": "done",
+            "label": "Done",
+            "options": [
+              {
+                "id": "d",
+                "label": "Done",
+                "recommended": false
+              }
+            ],
+            "chosen": {
+              "option": "d"
+            },
+            "own": false
+          },
+          {
+            "id": "review",
+            "label": "In review",
+            "options": [],
+            "chosen": {
+              "own": "Looking"
+            },
+            "own": true
+          }
+        ]
+      }
+    ],
+    "answers": [
+      {
+        "label": "Continue",
+        "answer": "send"
+      },
+      {
+        "label": "Set up later",
+        "answer": "dismiss"
+      }
+    ],
+    "waiting": 0
+  }
+]

@@ -19,7 +19,7 @@ public struct ResumePoint: Sendable, Hashable {
     }
 }
 
-public struct Snapshot: Codable, Sendable, Hashable {
+public struct Snapshot: Decodable, Sendable, Hashable {
     public let session: SessionKey
     public let view: ViewID
     public let seq: UInt64
@@ -40,7 +40,7 @@ public struct Snapshot: Codable, Sendable, Hashable {
 
 /// What a watcher coming back with a copy of the view gets instead of the changes it missed: the items changed since its
 /// `seq`, in their final form and in conversation order, and the state now. `seq` is the view's now.
-public struct CatchUp: Codable, Sendable, Hashable {
+public struct CatchUp: Decodable, Sendable, Hashable {
     public let session: SessionKey
     public let view: ViewID
     public let seq: UInt64
@@ -48,7 +48,7 @@ public struct CatchUp: Codable, Sendable, Hashable {
     public let state: ViewState?
 }
 
-public struct ChangeLine: Codable, Sendable, Hashable {
+public struct ChangeLine: Decodable, Sendable, Hashable {
     public let session: SessionKey
     public let seq: UInt64
     public let change: Change

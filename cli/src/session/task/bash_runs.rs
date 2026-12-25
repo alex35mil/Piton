@@ -1,7 +1,8 @@
-//! The session task's bash calls run by the daemon (`commands.rs`): running an approved call, the block question when
-//! one is refused, and the user's decision.
+//! The session task's bash calls run by the daemon (`commands.rs`): running an approved call, the question when one is
+//! refused, and the user's decision.
 
 use super::*;
+use crate::session::question::Asker;
 
 impl SessionTask {
     /// A run the agent or pi's process asks the daemon for: a bash call is refused unless it's a sandboxed session's
@@ -46,44 +47,28 @@ impl SessionTask {
             } => {
                 let reason = request.reason.clone();
                 let asker = match &request.origin {
-                    crate::agent::run::Origin::Pi { .. } => crate::agent::question::Asker::Pi { reason },
+                    crate::agent::run::Origin::Pi { .. } => Asker::Extension { reason },
                     crate::agent::run::Origin::BashCall { .. } | crate::agent::run::Origin::Typed { .. } => {
-                        crate::agent::question::Asker::Agent { reason }
+                        Asker::Agent { reason }
                     }
                 };
-                self.next_internal += 1;
-                let question = commands.question(
-                    format!("piton:question:{}", self.next_internal),
-                    &request,
-                    asker,
-                    refusals,
-                    note,
-                    &widen,
-                );
+                let question = match commands.question(&request, asker, refusals, note, &widen) {
+                    Ok(question) => question,
+                    Err(reason) => {
+                        let _ = reply.send(RunDecision::NotRun { reason });
+                        return;
+                    }
+                };
                 crate::log!("session {key}: asking to run a command outside the sandbox");
-                self.ask_question(question, request, tag, widen, reply);
+                self.enqueue(Ask::Command(Box::new(commands::PendingCommand {
+                    question,
+                    request,
+                    tag,
+                    widen,
+                    reply,
+                })));
             }
         }
-    }
-
-    /// The block question waits its turn: `rpc` clients get it as pi's dialog, kept for replay until answered; `view`
-    /// clients get the typed question in the state instead.
-    pub(super) fn ask_question(
-        &mut self,
-        question: crate::agent::question::Question,
-        request: crate::agent::RunRequest,
-        tag: String,
-        widen: commands::Widen,
-        reply: oneshot::Sender<crate::agent::RunDecision>,
-    ) {
-        self.enqueue(Question::Block(Box::new(commands::PendingQuestion {
-            question,
-            stage: commands::Stage::Choice,
-            request,
-            tag,
-            widen,
-            reply,
-        })));
     }
 
     /// A call that failed in the session's own sandbox: asked about when a block recorded for it is one an approved
@@ -122,73 +107,43 @@ impl SessionTask {
                 tag,
                 note,
             } => {
-                self.next_internal += 1;
-                let question = commands.question(
-                    format!("piton:question:{}", self.next_internal),
-                    &request,
-                    crate::agent::question::Asker::Piton,
-                    refusals,
-                    note,
-                    &commands::Widen::All,
-                );
+                let widen = commands::Widen::All;
+                let question = match commands.question(&request, Asker::Piton, refusals, note, &widen) {
+                    Ok(question) => question,
+                    Err(why) => {
+                        let _ = reply.send(Failed::Report {
+                            blocks,
+                            note: Some(why),
+                        });
+                        return;
+                    }
+                };
                 crate::log!(
                     "session {key}: a command failed on a block; asking to run it again: {}",
                     blocks.join("; ")
                 );
                 let (decided, decision) = oneshot::channel();
-                self.ask_question(question, request, tag, commands::Widen::All, decided);
+                self.enqueue(Ask::Command(Box::new(commands::PendingCommand {
+                    question,
+                    request,
+                    tag,
+                    widen,
+                    reply: decided,
+                })));
                 let _ = reply.send(Failed::Asked { blocks, decision });
             }
         }
     }
 
-    /// An `rpc` client's answer to the block question's dialog: show it again, switch the runtime, ask for the
-    /// pattern, or decide.
-    pub(super) fn answer_question(
+    /// The user's decision about a command: save the entry when asked, then run or refuse.
+    pub(super) fn decide_command(
         &mut self,
-        pending: Box<commands::PendingQuestion>,
-        deadline: Option<Instant>,
-        answer: &Map<String, Value>,
-    ) {
-        let next = commands::rpc_answer(pending.stage, &pending.question, answer);
-        let mut pending = pending;
-        match next {
-            commands::Next::Decided(answer) => return self.decide_question(*pending, answer),
-            commands::Next::AskAgain => pending.stage = commands::Stage::Choice,
-            commands::Next::Switch => {
-                pending.question = pending.question.switched();
-                pending.stage = commands::Stage::Choice;
-            }
-            commands::Next::AskPattern(target, scope) => pending.stage = commands::Stage::Pattern(target, scope),
-        }
-        self.show(Question::Block(pending), deadline);
-    }
-
-    /// A `view` client's typed answer to the block question (`session.decide`).
-    pub(super) fn decide(&mut self, question: &str, answer: &Value) -> Result<(), String> {
-        let gone = || "that question was already answered or expired".to_string();
-        match self.questions.showing_block() {
-            Some((block, _)) if block.question.id == question => {}
-            Some(_) | None => return Err(gone()),
-        }
-        let answer = crate::agent::question::parse_decision(answer)?;
-        let (pending, dialog) = self.questions.take_decided(question).ok_or_else(gone)?;
-        // The `rpc` rendering's dialog closes in every attached client.
-        self.replay.answer_dialog(&dialog);
-        self.decide_question(*pending, answer);
-        self.ask_next();
-        Ok(())
-    }
-
-    /// The user's decision, from either rendering: save the entry when asked, then run or refuse.
-    pub(super) fn decide_question(
-        &mut self,
-        pending: commands::PendingQuestion,
-        answer: crate::agent::question::Answer,
+        pending: commands::PendingCommand,
+        answer: crate::agent::command_question::Answer,
     ) {
         use crate::agent::{
             RunDecision,
-            question::{Answer, Target},
+            command_question::{Answer, Target},
         };
         let key = lock(&self.shared).key;
         let where_ = |target: Target| match target {
@@ -197,13 +152,13 @@ impl SessionTask {
         };
         if let crate::agent::run::Origin::BashCall { call_id, .. } = &pending.request.origin {
             match &answer {
-                Answer::Deny(()) => {}
+                Answer::Deny(_) => {}
                 Answer::Narrowest(_) => self.calls.approve(call_id, false),
                 Answer::Session(_) | Answer::Always(_) => self.calls.approve(call_id, true),
             }
         }
         let decision = match answer {
-            Answer::Deny(()) => {
+            Answer::Deny(why) => {
                 crate::log!("session {key}: the user denied running a command outside the sandbox");
                 // The agent mustn't ask again in this run for what the user just declined.
                 match &pending.request.origin {
@@ -211,7 +166,10 @@ impl SessionTask {
                     crate::agent::run::Origin::Typed { .. } | crate::agent::run::Origin::Pi { .. } => {}
                 }
                 RunDecision::NotRun {
-                    reason: "the user declined to run it outside the sandbox; don't ask again for this command".into(),
+                    reason: crate::agent::answer::denied(
+                        "the user declined to run it outside the sandbox; don't ask again for this command",
+                        why.as_deref(),
+                    ),
                 }
             }
             Answer::Narrowest(crate::agent::answer::Once(target)) => match &self.commands {

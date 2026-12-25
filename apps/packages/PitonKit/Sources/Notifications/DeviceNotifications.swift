@@ -199,9 +199,9 @@ public final class DeviceNotifications: NSObject {
             case .refused(let reason): say("Reply not sent", reason)
             case .waiting: say(waiting: Instance.current)
             }
-        case .answer(let session, let dialog, let answer):
+        case .answer(let session, let question, let answer):
             guard let store else { return }
-            switch await store.reply(to: session, dialog: dialog, answer, within: Self.replyLimit) {
+            switch await store.reply(to: session, question: question, answer, within: Self.replyLimit) {
             case .delivered: break
             case .refused(let reason): say("Answer not sent", reason)
             case .waiting: say("Answer not sent", "Piton can't be reached. Open it to answer.")

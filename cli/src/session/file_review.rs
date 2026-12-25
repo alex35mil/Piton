@@ -80,15 +80,24 @@ impl ReviewTitle {
         }
     }
 
-    /// What the session state shows for it: `{path, language?}`.
-    pub fn summary(&self) -> Value {
+    /// What its question is about.
+    pub fn subject(&self) -> super::question::Subject {
         let path = self.change.path();
-        let mut summary = serde_json::Map::new();
-        summary.insert("path".into(), Value::String(path.display().to_string()));
-        if let Some(language) = Language::from_path(path) {
-            summary.insert("language".into(), Value::String(language.name().into()));
+        super::question::Subject::Change {
+            path: path.display().to_string(),
+            language: Language::from_path(path).map(|language| language.name().to_string()),
         }
-        Value::Object(summary)
+    }
+
+    /// The dialog that shows it, in pi's format.
+    pub fn dialog(&self, id: &str) -> Value {
+        serde_json::json!({
+            "type": "extension_ui_request",
+            "id": id,
+            "method": "select",
+            "title": serde_json::to_string(self).expect("a review title serializes"),
+            "options": ["Accept", "Reject"],
+        })
     }
 
     /// The file's earlier version for the diff: what the dialog says, else the file now (the change isn't made yet).
@@ -99,17 +108,6 @@ impl ReviewTitle {
             Current::Known(text) => Before::Known(text.clone()),
         }
     }
-}
-
-/// A pending dialog's record for the view: a file review gets `review: {path, language?}`, so the apps show it as one
-/// without parsing its title.
-pub fn with_review(mut dialog: Value) -> Value {
-    if let Some(review) = ReviewTitle::of_dialog(&dialog)
-        && let Value::Object(map) = &mut dialog
-    {
-        map.insert("review".into(), review.summary());
-    }
-    dialog
 }
 
 /// `review`'s diff, as `session.file_review` replies. Synchronous, for a blocking thread.
@@ -162,9 +160,13 @@ mod tests {
                 }]
             }
         );
-        assert_eq!(edit.summary(), json!({"path": "/w/a.rs", "language": "rust"}));
+        let subject = |path: &str, language: Option<&str>| crate::session::question::Subject::Change {
+            path: path.into(),
+            language: language.map(str::to_string),
+        };
+        assert_eq!(edit.subject(), subject("/w/a.rs", Some("rust")));
         let write = pi_write(Path::new("/w/notes"), "x");
-        assert_eq!(write.summary(), json!({"path": "/w/notes"}));
+        assert_eq!(write.subject(), subject("/w/notes", None));
         let plain = json!({"method": "select", "title": "Allow?", "options": ["Allow", "Block"]});
         assert_eq!(ReviewTitle::of_dialog(&plain), None);
         let confirm = json!({"method": "confirm", "title": dialog(json!({})).get("title").unwrap()});
@@ -173,29 +175,6 @@ mod tests {
         assert_eq!(ReviewTitle::of_dialog(&other_tool), None);
         let no_edits = dialog(json!({"prompt": "p", "toolName": "edit", "toolInput": {"path": "/a", "edits": []}}));
         assert_eq!(ReviewTitle::of_dialog(&no_edits), None);
-    }
-
-    /// A review dialog gets `review` in the view's state; any other dialog is left as it is.
-    #[test]
-    fn the_view_marks_reviews() {
-        let review = with_review(dialog(json!({
-            "prompt": "edit: /w/a.rs", "toolName": "edit",
-            "toolInput": {"path": "/w/a.rs", "edits": [{"oldText": "a", "newText": "b"}]}
-        })));
-        assert_eq!(review["review"], json!({"path": "/w/a.rs", "language": "rust"}));
-        let protected = crate::agent::write_dialog(
-            "piton:w:1",
-            Path::new("/r/.piton/config.toml"),
-            crate::agent::Controls::Other,
-            None,
-            "x",
-        );
-        assert_eq!(
-            with_review(protected)["review"],
-            json!({"path": "/r/.piton/config.toml", "language": "toml"})
-        );
-        let plain = json!({"id": "d2", "method": "select", "title": "Allow?", "options": ["Allow"]});
-        assert_eq!(with_review(plain.clone()), plain);
     }
 
     /// The protected write's title (`current` null for a new file, the content otherwise) round-trips.
@@ -215,7 +194,7 @@ mod tests {
             assert_eq!(value["toolName"], "write");
             assert_eq!(value["toolInput"], json!({"path": "/r/x", "content": "new"}));
             assert!(value.as_object().unwrap().contains_key("current"));
-            assert_eq!(serde_json::from_str::<ReviewTitle>(&text).unwrap(), title);
+            assert_eq!(ReviewTitle::of_dialog(&title.dialog("d")), Some(title));
         }
     }
 

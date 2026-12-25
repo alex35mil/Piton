@@ -90,8 +90,8 @@ public enum Request: Sendable, Hashable {
     case sessionToolOutput(SessionKey, callID: String)
     /// One image's data, by the id in its reference block.
     case sessionImage(SessionKey, image: ImageID)
-    /// A pending file review's diff, highlighted, by the dialog's id.
-    case sessionFileReview(SessionKey, dialog: String)
+    /// The diff of the change a question is about, highlighted, by the question's id.
+    case sessionFileReview(SessionKey, question: String)
     /// An `edit` or `write` call's diff, highlighted, by its call id.
     case sessionToolDiff(SessionKey, callID: String)
     /// `code` highlighted as `language` (a fence's name); plain without one the core knows.
@@ -103,8 +103,7 @@ public enum Request: Sendable, Hashable {
     case sessionAbort(SessionKey)
     /// A change to a queued message (the state's `queue`).
     case queue(SessionKey, QueueChange)
-    case sessionAnswer(SessionKey, requestID: String, answer: DialogAnswer)
-    case sessionDecide(SessionKey, question: String, decision: Decision)
+    case sessionAnswer(SessionKey, question: String, answer: QuestionAnswer)
     /// The secrets the live sessions' fnox proxies use.
     case credentialsList
     /// Clears `secrets` from fnox's daemon and restarts the sessions that use them; `wait` once the user agreed to wait
@@ -160,7 +159,7 @@ public enum Request: Sendable, Hashable {
             .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
             .queue,
-            .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
+            .sessionAnswer, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
             .chatSend, .chatStop, .chatClear, .chatSetGates, .chatChoose, .chatMemory, .chatMemoryChange,
             .chatMemorySource, .chatRestore,
             .chatDelete, .presence, .devicesRegister, .devicesUnregister:
@@ -404,10 +403,10 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.image")
             session(key)
             fields["image"] = .integer(Int64(image))
-        case .sessionFileReview(let key, let dialog):
+        case .sessionFileReview(let key, let question):
             fields["type"] = .string("session.file_review")
             session(key)
-            fields["dialog"] = .string(dialog)
+            fields["question"] = .string(question)
         case .sessionToolDiff(let key, let callID):
             fields["type"] = .string("session.tool_diff")
             session(key)
@@ -487,16 +486,11 @@ public enum Request: Sendable, Hashable {
                 fields["type"] = .string("queue.cancel_edit")
                 fields["draft"] = .string(draft)
             }
-        case .sessionAnswer(let key, let requestID, let answer):
+        case .sessionAnswer(let key, let question, let answer):
             fields["type"] = .string("session.answer")
             session(key)
-            fields["request_id"] = .string(requestID)
-            fields["answer"] = answer.json
-        case .sessionDecide(let key, let question, let decision):
-            fields["type"] = .string("session.decide")
-            session(key)
             fields["question"] = .string(question)
-            fields["answer"] = decision.json
+            fields["answer"] = answer.json
         case .credentialsList:
             fields["type"] = .string("credentials.list")
         case .credentialsRefresh(let secrets, let wait):

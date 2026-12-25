@@ -628,7 +628,7 @@ impl Request {
             Request::ConfigSet(_) => Asks::When(super::write::WriteAnswer::OFFERED),
             // A plain call, a typed command, or a run in the session's own sandbox runs as the policy and saved entries
             // say; a rerun, or a widened or host run from pi's process, asks.
-            Request::Run { .. } => Asks::When(super::question::Answer::OFFERED),
+            Request::Run { .. } => Asks::When(super::command_question::Answer::OFFERED),
             Request::Launched { .. } => Asks::Never,
             // Asks as `[sessions.permissions]` says; listing never asks.
             Request::WorkerDelete { .. } => Asks::When(super::workers::WorkerAnswer::OFFERED),

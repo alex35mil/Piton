@@ -20,16 +20,16 @@ use tokio::sync::oneshot;
 use crate::{
     agent::{
         Approved, Matched, PiShell, RunDecision, RunRequest, Runtime, Why,
-        answer::Once,
-        block::PersistScope,
+        block::{PersistScope, ScopeFiles},
+        command_question::{self, Always, CommandQuestion, Target},
         grant_for,
-        question::{self, Always, Answer, Question, RpcChoice, Target},
     },
-    config::{AllGrant, CommandGrant, CommandPattern, CommandRuntime, ConfigFile, Grant, Paths, Sharing, WriteLevel},
+    config::{AllGrant, CommandGrant, CommandRuntime, ConfigFile, Grant, Paths},
     launch::{
         Env,
         sandbox::grant::{CommandPolicies, EntryRuntime},
     },
+    session::question::Asker,
 };
 
 /// A bash call pi is running.
@@ -166,13 +166,9 @@ impl Widening {
     }
 }
 
-/// A block question for the user, and where the decision goes. The session's questions (`questions.rs`) hold it, with
-/// the dialog its `rpc` rendering shows.
-pub struct PendingQuestion {
-    /// The typed question: its id is what `session.decide` names; its runtime is the one the `rpc` dialog shows.
-    pub question: Question,
-    /// Which `rpc` dialog shows it.
-    pub stage: Stage,
+/// A command's question for the user, and where the decision goes. The session's questions (`questions.rs`) hold it.
+pub struct PendingCommand {
+    pub question: CommandQuestion,
     /// The request, as the agent or the extension sent it.
     pub request: RunRequest,
     /// The tag the call's sandbox gets.
@@ -310,26 +306,13 @@ impl Commands {
     }
 
     fn file(&self, scope: PersistScope) -> ConfigFile {
-        match scope {
-            PersistScope::Global => ConfigFile {
-                level: WriteLevel::Global,
-                sharing: Sharing::Shared,
-            },
-            PersistScope::Project => ConfigFile {
-                level: WriteLevel::Repository {
-                    source: self.source.clone(),
-                },
-                sharing: Sharing::Local,
-            },
-        }
+        scope.file(&self.source)
     }
-}
 
-/// Which `rpc` dialog is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
-    Choice,
-    Pattern(Target, PersistScope),
+    /// The files a question's "always" saves in.
+    pub fn scope_files(&self) -> Result<ScopeFiles, String> {
+        ScopeFiles::of(&self.paths, &self.source)
+    }
 }
 
 /// The calls pi is running, from its events.
@@ -998,17 +981,16 @@ impl Commands {
         }
     }
 
-    /// The typed question for a rerun request (opens on the side the agent hinted), for Piton's own after a failed call
+    /// The question for a rerun request (opens on the side the agent hinted), for Piton's own after a failed call
     /// (opens in the sandbox), or for a run from pi's process (opens on the side it asked for).
     pub fn question(
         &self,
-        id: String,
         request: &RunRequest,
-        asker: question::Asker,
+        asker: Asker,
         refusals: Vec<String>,
         note: Option<String>,
         widen: &Widen,
-    ) -> Question {
+    ) -> Result<CommandQuestion, String> {
         use crate::agent::run::{Asked, Origin};
         let runtime = match &request.origin {
             Origin::BashCall { rerun, .. } => rerun.map_or(Target::Sandbox, |r| r.runtime),
@@ -1018,8 +1000,7 @@ impl Commands {
                 Asked::Sandbox {} | Asked::Widened { .. } => Target::Sandbox,
             },
         };
-        Question {
-            id,
+        Ok(CommandQuestion {
             command: request.command_text(),
             asker,
             refusals,
@@ -1027,10 +1008,11 @@ impl Commands {
             writable_vars: self.policies.writable_vars.clone(),
             runtime,
             widening: match widen {
-                Widen::All => question::Widening::All,
-                Widen::Grants { grants, .. } => question::Widening::Grants(grants.clone()),
+                Widen::All => command_question::Widening::All,
+                Widen::Grants { grants, .. } => command_question::Widening::Grants(grants.clone()),
             },
-        }
+            files: self.scope_files()?,
+        })
     }
 
     /// Saves a per-command entry for `always`'s pattern: `runtime = "host"`, or `runtime = "sandbox"` with `grant =
@@ -1069,48 +1051,15 @@ fn tagged(policy: &crate::launch::sandbox::Policy, tag: &str) -> crate::launch::
     policy
 }
 
-/// What an answer to an `rpc` dialog leads to.
-pub enum Next {
-    /// No answer yet (the first option, which decides nothing): show the question again.
-    AskAgain,
-    /// Show the question again in the other runtime.
-    Switch,
-    /// Ask the pattern dialog.
-    AskPattern(Target, PersistScope),
-    /// The user decided.
-    Decided(Answer),
-}
-
-/// Reads an answer to the `rpc` dialog at `stage`, shown for `question`.
-pub fn rpc_answer(stage: Stage, question: &Question, answer: &Map<String, Value>) -> Next {
-    let target = question.runtime;
-    match stage {
-        Stage::Choice => match question::read_rpc_choice(target, answer) {
-            RpcChoice::AskAgain => Next::AskAgain,
-            RpcChoice::Switch => Next::Switch,
-            RpcChoice::Once => Next::Decided(Answer::Narrowest(Once(target))),
-            RpcChoice::Session => Next::Decided(Answer::Session(target)),
-            RpcChoice::Deny => Next::Decided(Answer::Deny(())),
-            RpcChoice::Command(scope) => match CommandPattern::new(&question.command) {
-                Ok(pattern) => Next::Decided(Answer::Always(Always { target, scope, pattern })),
-                // A multi-line command can't be a pattern: run it once.
-                Err(_) => Next::Decided(Answer::Narrowest(Once(target))),
-            },
-            RpcChoice::Pattern(scope) => Next::AskPattern(target, scope),
-        },
-        Stage::Pattern(target, scope) => match question::read_pattern(answer) {
-            Some(pattern) => Next::Decided(Answer::Always(Always { target, scope, pattern })),
-            None => Next::Decided(Answer::Deny(())),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{config::Listed, launch::sandbox::Policy};
+    use crate::{
+        config::{CommandPattern, Listed},
+        launch::sandbox::Policy,
+    };
 
     fn policy() -> Policy {
         Policy {
@@ -1256,8 +1205,8 @@ mod tests {
         request_with(dir, id, command, sandbox_rerun(rerun))
     }
 
-    fn agent() -> question::Asker {
-        question::Asker::Agent { reason: None }
+    fn agent() -> Asker {
+        Asker::Agent { reason: None }
     }
 
     fn refusal(operation: &str, target: &str) -> CallRefusal {
@@ -1621,23 +1570,6 @@ mod tests {
         start_with(&mut calls, "1", "probe", Some(json!({"runtime": "host"})));
         let req = request_with(&dir, "1", "probe", host);
         assert_eq!(kind(&c.decide(&mut calls, &req)), "ask");
-        assert_eq!(
-            c.question("q".into(), &req, agent(), Vec::new(), None, &Widen::All)
-                .runtime,
-            Target::Host
-        );
-        assert_eq!(
-            c.question(
-                "q".into(),
-                &request(&dir, "2", "x", true),
-                agent(),
-                Vec::new(),
-                None,
-                &Widen::All
-            )
-            .runtime,
-            Target::Sandbox
-        );
 
         start_with(&mut calls, "3", "probe", Some(json!({"runtime": "sandbox"})));
         assert_eq!(
@@ -1818,83 +1750,21 @@ mod tests {
         assert!(blocks.first("node", "file-write-create", "/h/x"));
     }
 
-    /// Each `rpc` option leads to the same typed answer a `view` client sends, in the runtime the dialog showed.
+    /// A rerun's question opens on the side the agent hinted, and says where its "always" saves.
     #[test]
-    fn rpc_answers_map_to_typed_answers() {
+    fn a_rerun_s_question_opens_where_it_was_asked() {
         let dir = tempfile::tempdir().unwrap();
         let c = commands(dir.path(), &[]);
-        let mut req = request(dir.path(), "1", "husky install", true);
-        req.reason = Some("hooks".into());
-        let sandbox = c.question(
-            "q".into(),
-            &req,
-            question::Asker::Agent {
-                reason: req.reason.clone(),
-            },
-            Vec::new(),
-            None,
-            &Widen::All,
-        );
-        assert_eq!(sandbox.runtime, Target::Sandbox, "starts in the sandbox");
-        let host = sandbox.switched();
-        let labels = |q: &Question| -> Vec<String> {
-            question::rpc_dialog("d", q)["options"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap().to_string())
-                .collect()
+        let ask = |rerun| {
+            let request = request_with(dir.path(), "1", "husky install", rerun);
+            c.question(&request, agent(), Vec::new(), None, &Widen::All).unwrap()
         };
-        let a = |q: &Question, stage, value: &str| rpc_answer(stage, q, json!({"value": value}).as_object().unwrap());
-        let decided = |next: Next| match next {
-            Next::Decided(answer) => answer,
-            Next::AskAgain | Next::Switch | Next::AskPattern(..) => panic!("not decided"),
-        };
-        let (s, h) = (labels(&sandbox), labels(&host));
-        assert!(matches!(a(&sandbox, Stage::Choice, &s[0]), Next::AskAgain));
-        assert!(matches!(a(&sandbox, Stage::Choice, &s[8]), Next::Switch));
-        assert_eq!(
-            decided(a(&sandbox, Stage::Choice, &s[1])),
-            Answer::Narrowest(Once(Target::Sandbox))
-        );
-        assert_eq!(
-            decided(a(&host, Stage::Choice, &h[1])),
-            Answer::Narrowest(Once(Target::Host))
-        );
-        assert_eq!(s[2], "Allow this command for this session");
-        assert_eq!(h[2], "On the host: Allow this command for this session");
-        assert_eq!(
-            decided(a(&sandbox, Stage::Choice, &s[2])),
-            Answer::Session(Target::Sandbox)
-        );
-        assert_eq!(decided(a(&host, Stage::Choice, &h[2])), Answer::Session(Target::Host));
-        assert_eq!(decided(a(&host, Stage::Choice, &h[3])), Answer::Deny(()));
-        assert_eq!(
-            decided(a(&host, Stage::Choice, &h[4])),
-            Answer::Always(Always {
-                target: Target::Host,
-                scope: PersistScope::Project,
-                pattern: CommandPattern::new("husky install").unwrap(),
-            })
-        );
-        assert!(matches!(
-            a(&host, Stage::Choice, &h[7]),
-            Next::AskPattern(Target::Host, PersistScope::Global)
-        ));
-        assert_eq!(
-            decided(a(&host, Stage::Pattern(Target::Host, PersistScope::Global), "husky *")),
-            Answer::Always(Always {
-                target: Target::Host,
-                scope: PersistScope::Global,
-                pattern: CommandPattern::new("husky *").unwrap(),
-            })
-        );
-        assert_eq!(
-            decided(a(&host, Stage::Pattern(Target::Host, PersistScope::Global), "")),
-            Answer::Deny(())
-        );
-        // The sandbox dialog's labels don't approve a host run, nor the other way round.
-        assert_eq!(decided(a(&sandbox, Stage::Choice, &h[1])), Answer::Deny(()));
+        let sandbox = ask(sandbox_rerun(true));
+        assert_eq!(sandbox.runtime, Target::Sandbox);
+        assert_eq!(sandbox.files.global, dir.path().join("g/config.toml"));
+        assert_eq!(sandbox.files.project, dir.path().join(".piton/config.local.toml"));
+        let host = ask(Some(crate::agent::Rerun { runtime: Target::Host }));
+        assert_eq!(host.runtime, Target::Host);
     }
 
     /// An approved rerun runs where the user chose: at `all` with the launch environment, or on the host without the
@@ -1972,14 +1842,8 @@ mod tests {
             panic!("the grants' widening");
         };
         assert!(resolved.keychain, "resolved with the grants");
-        let q = c.question(
-            "q".into(),
-            &delete(),
-            question::Asker::Pi { reason: None },
-            Vec::new(),
-            None,
-            &widen,
-        );
+        let extension = || Asker::Extension { reason: None };
+        let q = c.question(&delete(), extension(), Vec::new(), None, &widen).unwrap();
         assert_eq!(q.command, "git branch -D x");
         assert_eq!(q.runtime, Target::Sandbox);
         let approved = c.approved_rerun(&delete(), &tag, Target::Sandbox, &widen);
@@ -1991,14 +1855,7 @@ mod tests {
         let First::Ask { widen: host_widen, .. } = c.decide(&mut calls, &host()) else {
             panic!("a host run asks");
         };
-        let q = c.question(
-            "q".into(),
-            &host(),
-            question::Asker::Pi { reason: None },
-            Vec::new(),
-            None,
-            &host_widen,
-        );
+        let q = c.question(&host(), extension(), Vec::new(), None, &host_widen).unwrap();
         assert_eq!(q.runtime, Target::Host);
 
         // Approved for the session: only that program with that widening runs without asking.

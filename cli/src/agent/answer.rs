@@ -86,6 +86,14 @@ impl<N: NarrowestKind, S: Offer, A: Offer, D> Answer<N, S, A, D> {
     };
 }
 
+/// What the agent reads about a denial: what `said` says, and why, when the user gave a reason.
+pub fn denied(said: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => format!("{said}. Their reason: {reason}"),
+        None => said.to_string(),
+    }
+}
+
 /// Whether a request asks the user before it's done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asks {

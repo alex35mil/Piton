@@ -140,11 +140,11 @@ public final class Store {
         guard let self else { throw Connection.RequestError.notSent }
         return try await self.read { try await $0.highlight(language: language, code: code) }
     }
-    /// Pending file reviews' diffs, by session and dialog (`fileReview`).
+    /// The diffs of the changes questions are about, by session and question (`fileReview`).
     @ObservationIgnored private var reviews: [ReviewKey: FileDiff] = [:]
     private struct ReviewKey: Hashable {
         let session: SessionKey
-        let dialog: String
+        let question: String
     }
     /// How many screens are watching each session. SwiftUI can show a new screen (watch) before it removes the old
     /// one (unwatch) for the same session, so a set would drop the newer screen's watch.
@@ -730,10 +730,10 @@ public final class Store {
         return .waiting
     }
 
-    /// Answers a dialog from a notification, once connected within `limit`. Never kept for later: the question may be
+    /// Answers a question from its notification, once connected within `limit`. Never kept for later: the question may be
     /// gone by then.
     public func reply(
-        to session: NotificationReply.ShownSession, dialog: String, _ answer: DialogAnswer, within limit: Duration
+        to session: NotificationReply.ShownSession, question: String, _ answer: QuestionAnswer, within limit: Duration
     ) async -> Sent {
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
@@ -742,7 +742,7 @@ public final class Store {
                 continue
             }
             do {
-                try await connection.answer(session.key, dialog: dialog, with: answer)
+                try await connection.answer(session.key, question: question, with: answer)
                 return .delivered
             } catch Connection.RequestError.refused(let reason) {
                 return .refused(reason)
@@ -1035,12 +1035,8 @@ public final class Store {
         try await require().changeQueue(session, change)
     }
 
-    public func answer(_ session: SessionKey, dialog: String, with answer: DialogAnswer) async throws {
-        try await require().answer(session, dialog: dialog, with: answer)
-    }
-
-    public func decide(_ session: SessionKey, question: String, _ decision: Decision) async throws {
-        try await require().decide(session, question: question, decision)
+    public func answer(_ session: SessionKey, question: String, with answer: QuestionAnswer) async throws {
+        try await require().answer(session, question: question, with: answer)
     }
 
     /// The host setting's key: whether the Mac is held awake while sessions are live.
@@ -1632,15 +1628,17 @@ public final class Store {
         await highlights.cached(language: language, code: code)
     }
 
-    /// A pending file review's highlighted diff, kept per dialog: a dialog's content never changes while it's pending.
-    public func fileReview(_ session: SessionKey, dialog: String) async throws -> FileDiff {
-        let key = ReviewKey(session: session, dialog: dialog)
+    /// The highlighted diff of the change a question is about, kept while the question shows: its content never changes
+    /// then.
+    public func fileReview(_ session: SessionKey, question: String) async throws -> FileDiff {
+        let key = ReviewKey(session: session, question: question)
         if let kept = reviews[key] { return kept }
-        let diff = try await read { try await $0.fileReview(session, dialog: dialog) }
-        // Answered dialogs leave the state; keep only the reviews still pending.
-        let pending = Set(
-            models.flatMap { key, model in model.state?.dialogs.map { ReviewKey(session: key, dialog: $0.id) } ?? [] })
-        reviews = reviews.filter { pending.contains($0.key) }
+        let diff = try await read { try await $0.fileReview(session, question: question) }
+        let shown = Set(
+            models.compactMap { key, model in
+                model.state?.question.map { ReviewKey(session: key, question: $0.id) }
+            })
+        reviews = reviews.filter { shown.contains($0.key) }
         reviews[key] = diff
         return diff
     }

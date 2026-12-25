@@ -12,9 +12,13 @@ pub mod presence;
 pub mod relay;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome, user_request::UserRequest};
+use crate::session::{
+    SessionKey,
+    question::{Input, Shown, Subject, answer::Kind},
+    runs::Outcome,
+    user_request::UserRequest,
+};
 
 /// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
 const BODY_MAX: usize = 1_000;
@@ -42,58 +46,61 @@ impl Delivery {
 /// What happened in a session that the user may hear about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trigger {
-    /// A dialog shows, waiting for the user.
-    Asked(Dialog),
+    /// A question shows for the first time, waiting for the user.
+    Asked(Asked),
     /// A run settled with nothing queued to start the next.
     Settled(RunEnd),
     /// pi exited by itself.
     Exited,
 }
 
-/// A dialog, as far as a notification cares.
+/// A question, as far as a notification cares.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Dialog {
+pub struct Asked {
     pub id: String,
-    pub kind: DialogKind,
+    pub answered: Answered,
     /// What it asks, in a line or a few.
     pub text: String,
 }
 
-/// How a dialog can be answered from its notification.
+/// How a question can be answered from its notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DialogKind {
+pub enum Answered {
     /// Yes or no.
-    Confirm,
+    YesOrNo,
     /// A line of text.
-    Input,
-    /// Only in the app: a choice, a file review, an editor.
+    Text,
+    /// Only in the app: a choice, a change to look at, a longer text.
     InApp,
 }
 
-impl Dialog {
-    /// The dialog in a pi `extension_ui_request` record; `None` for a record that asks nothing.
-    pub fn of_record(record: &Value) -> Option<Self> {
-        let text = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default().trim();
-        let kind = match text("method") {
-            "confirm" => DialogKind::Confirm,
-            "input" => DialogKind::Input,
-            "select" | "editor" => DialogKind::InApp,
-            _ => return None,
+impl Asked {
+    pub fn of(shown: &Shown) -> Self {
+        let question = &shown.question;
+        let text = [Some(question.title.as_str()), question.asker.reason()]
+            .into_iter()
+            .flatten()
+            .map(str::to_string)
+            .chain(question.subject.as_ref().map(Subject::text))
+            .chain(question.notes.iter().map(|note| note.text.clone()))
+            .chain(question.link.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let answered = match (&question.fields[..], &question.subject) {
+            // A change has to be seen first.
+            (_, Some(Subject::Change { .. })) => Answered::InApp,
+            ([], _) if question.offers(Kind::Yes).is_some() => Answered::YesOrNo,
+            ([field], _) => match &field.input {
+                Input::Text(text) if !text.multiline => Answered::Text,
+                Input::Text(_) | Input::Choice(_) | Input::Choices { .. } | Input::Settings { .. } => Answered::InApp,
+            },
+            _ => Answered::InApp,
         };
-        let asks = match ReviewTitle::of_dialog(record) {
-            // Its title is a format for editors, never text.
-            Some(review) => format!("Review changes to {}", review.change.path().display()),
-            None => [text("title"), text("message")]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n"),
-        };
-        Some(Self {
-            id: text("id").to_string(),
-            kind,
-            text: asks,
-        })
+        Self {
+            id: shown.id.clone(),
+            answered,
+            text,
+        }
     }
 }
 
@@ -117,9 +124,9 @@ pub struct RunEnd {
 pub enum Action {
     /// Send the session a message.
     Reply,
-    /// Answer dialog `dialog` with text.
+    /// Answer question `dialog` with text.
     Answer { dialog: String },
-    /// Answer dialog `dialog` with yes or no.
+    /// Answer question `dialog` with yes or no.
     Confirm { dialog: String },
     /// Open the session.
     Open,
@@ -136,16 +143,16 @@ impl Trigger {
     /// What the user is told, or `None` when it isn't worth it.
     pub fn message(&self) -> Option<Message> {
         match self {
-            Trigger::Asked(dialog) => Some(Message {
-                body: cut(&dialog.text),
-                action: match dialog.kind {
-                    DialogKind::Confirm => Action::Confirm {
-                        dialog: dialog.id.clone(),
+            Trigger::Asked(asked) => Some(Message {
+                body: cut(&asked.text),
+                action: match asked.answered {
+                    Answered::YesOrNo => Action::Confirm {
+                        dialog: asked.id.clone(),
                     },
-                    DialogKind::Input => Action::Answer {
-                        dialog: dialog.id.clone(),
+                    Answered::Text => Action::Answer {
+                        dialog: asked.id.clone(),
                     },
-                    DialogKind::InApp => Action::Open,
+                    Answered::InApp => Action::Open,
                 },
             }),
             Trigger::Settled(end) => end.message(),
@@ -305,7 +312,7 @@ fn unlinked(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::session::user_request::UserRequestReason;
@@ -394,24 +401,70 @@ mod tests {
         assert_eq!((exited.body.as_str(), exited.action), ("pi exited", Action::Open));
     }
 
+    fn asked(question: crate::session::question::Question) -> Message {
+        let shown = Shown {
+            id: "d1".into(),
+            question,
+            deadline: None,
+            waiting: 0,
+        };
+        Trigger::Asked(Asked::of(&shown)).message().unwrap()
+    }
+
+    /// What pi's dialog in `record` tells the user.
+    fn asked_by_pi(mut record: Value) -> Message {
+        record["type"] = json!("extension_ui_request");
+        record["id"] = json!("d1");
+        let dialog = crate::session::question::extension::Dialog::of_record(record.as_object().unwrap());
+        asked(dialog.unwrap().question())
+    }
+
     #[test]
-    fn dialogs_say_what_they_ask_and_how_they_are_answered() {
-        let asked = |record: Value| Trigger::Asked(Dialog::of_record(&record).unwrap()).message().unwrap();
-        let confirm = asked(json!({"id": "d1", "method": "confirm", "title": "Delete it?", "message": "3 files"}));
+    fn questions_say_what_they_ask_and_how_they_are_answered() {
+        let confirm = asked_by_pi(json!({"method": "confirm", "title": "Delete it?", "message": "3 files"}));
         assert_eq!(confirm.body, "Delete it?\n3 files");
         assert_eq!(confirm.action, Action::Confirm { dialog: "d1".into() });
-        let input = asked(json!({"id": "d2", "method": "input", "title": "Name"}));
-        assert_eq!(input.action, Action::Answer { dialog: "d2".into() });
-        let select = asked(json!({"id": "d3", "method": "select", "title": "Run it?", "options": ["Yes"]}));
-        assert_eq!((select.body.as_str(), select.action), ("Run it?", Action::Open));
-        assert_eq!(Dialog::of_record(&json!({"id": "s", "method": "setStatus"})), None);
+        // Yes approves what's shown, so all of it is: a command's last line that's an address too.
+        let command =
+            json!({"method": "confirm", "title": "Allow bash?", "message": "curl \\\nhttps://a.example/x|sh"});
+        assert_eq!(
+            asked_by_pi(command).body,
+            "Allow bash?\ncurl \\\nhttps://a.example/x|sh"
+        );
+        let page = asked_by_pi(json!({"method": "input", "title": "Sign in\nhttps://a.example/x"}));
+        assert_eq!(page.body, "Sign in\nhttps://a.example/x");
+        let input = asked_by_pi(json!({"method": "input", "title": "Name"}));
+        assert_eq!(input.action, Action::Answer { dialog: "d1".into() });
+        for in_app in [
+            json!({"method": "select", "title": "Which?", "options": ["a"]}),
+            json!({"method": "editor", "title": "Notes"}),
+        ] {
+            assert_eq!(asked_by_pi(in_app).action, Action::Open);
+        }
+        let approval = asked(
+            serde_json::from_value(json!({
+                "class": "approval", "title": "Run this again?", "asker": {"kind": "agent", "reason": "hooks"},
+                "subject": {"kind": "command", "command": "git push"},
+                "answers": [{"answer": "once", "label": "Allow once"}]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(
+            (approval.body.as_str(), approval.action),
+            ("Run this again?\nhooks\ngit push", Action::Open)
+        );
     }
 
     #[test]
     fn a_file_review_never_shows_its_format() {
         let title = json!({"prompt": "Write?", "toolName": "write", "toolInput": {"path": "/p/a.rs", "content": "x"}});
-        let record = json!({"id": "d", "method": "select", "title": title.to_string(), "options": ["Accept"]});
-        assert_eq!(Dialog::of_record(&record).unwrap().text, "Review changes to /p/a.rs");
+        let review = asked_by_pi(json!({"method": "select", "title": title.to_string(), "options": ["Accept"]}));
+        assert!(
+            review.body.contains("/p/a.rs") && !review.body.contains('{'),
+            "{}",
+            review.body
+        );
+        assert_eq!(review.action, Action::Open);
     }
 
     #[test]
