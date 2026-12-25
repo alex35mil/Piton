@@ -11,6 +11,7 @@ name = "questions"
 "README.md" = "# Questions\n\nOne paragraph.\n"
 ".piton/config.toml" = ""
 ".piton/old.toml" = "# Not used any more\n"
+".gitignore" = "target/\nnode_modules/\n"
 ".piton/config.local.toml" = """
 [tools.permissions]
 allow = ["start_session", "bash(touch *)"]
@@ -59,6 +60,17 @@ live = 'call edit {"path": "README.md", "edits": [{"oldText": "One paragraph.", 
 [[projects.sessions]]
 title = "Protected file, long diff"
 live = """call write {"path": ".piton/config.toml", "content": "# Swift builds need the swift preset; without it every build asks. This comment is one long line on purpose, so you can see how the card wraps a line that is wider than the phone, the card, and most windows.\\n[sandbox]\\npresets = [\\"swift\\", \\"rust\\", \\"node\\"]\\n\\n[tools.permissions]\\nallow = [\\n    \\"bash(cargo build*)\\",\\n    \\"bash(cargo test*)\\",\\n    \\"bash(cargo clippy*)\\",\\n    \\"bash(cargo fmt*)\\",\\n    \\"bash(swift build*)\\",\\n    \\"bash(swift test*)\\",\\n    \\"bash(npm test*)\\",\\n    \\"bash(npm run lint*)\\",\\n    \\"bash(git status*)\\",\\n    \\"bash(git diff*)\\",\\n    \\"bash(git log*)\\",\\n    \\"bash(git show*)\\",\\n    \\"bash(rg *)\\",\\n    \\"bash(ls *)\\",\\n]\\nask = [\\n    \\"bash(git push*)\\",\\n    \\"bash(ssh *)\\",\\n    \\"bash(curl *)\\",\\n]\\n\\n[workers.clone]\\nskipped_paths = [\\"target\\", \\"node_modules\\"]\\n"}"""
+
+# What project setup saves: protected files and others, one that can loosen the sandbox, a new workflow, long lines.
+[[projects.sessions]]
+title = "Save several files"
+live = """call faux_save {"title": "Save this setup?", "reason": "It's what you chose in the forms. Nothing is committed.", "files": [
+  {"path": ".piton/config.toml", "content": "[workflows.branches]\\nformat = \\"identifier-title\\"\\n\\n[workflows.tracker]\\nprovider = \\"github\\"\\nmcp_server = \\"github\\"\\n\\n[workflows.tracker.repository]\\nowner = \\"alex35mil\\"\\nrepo = \\"Piton\\"\\n\\n[workflows.tracker.project]\\nowner = \\"alex35mil\\"\\nowner_type = \\"user\\"\\nnumber = 2\\n\\n[workflows.tracker.labels.groups.kind]\\napplies_to = [\\"epic\\", \\"deliverable\\"]\\ncardinality = \\"exactlyOne\\"\\n\\n[workflows.tracker.labels.groups.kind.values.feature]\\nname = \\"Kind: Feature\\"\\ncolor = \\"#0969DA\\"\\ndescription = \\"New user-visible or system capability.\\"\\n\\n[workflows.tracker.labels.groups.kind.values.bugfix]\\nname = \\"Kind: Bugfix\\"\\ncolor = \\"#CF222E\\"\\ndescription = \\"Correction of defective behavior.\\"\\n\\n[workflows.forge]\\nprovider = \\"github\\"\\nmcp_server = \\"github\\"\\n"},
+  {"path": ".piton/config.local.toml", "content": "[tools.permissions]\\nallow = [\\"start_session\\", \\"bash(touch *)\\", \\"mcp(github, hint: readOnly)\\", \\"mcp(github, issue_write)\\"]\\nask = [\\"bash(ssh *)\\"]\\n\\n[workflows.branches]\\nusername = \\"alex\\"\\n"},
+  {"path": ".piton/POLICIES.md", "content": "# Project Policies\\n\\n- Every change to the API updates `docs/api.md` in the same pull request, and says in its description which clients have to change with it and by when.\\n- Tests stay local.\\n"},
+  {"path": ".gitignore", "content": "target/\\nnode_modules/\\n/.piton/.local\\n"},
+  {"path": ".github/workflows/fork-intake.yml", "content": "name: Fork intake\\non:\\n  pull_request_target:\\n    types: [opened, reopened]\\npermissions:\\n  issues: write\\n  pull-requests: read\\njobs:\\n  intake:\\n    if: github.event.pull_request.head.repo.fork\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: echo intake\\n"}
+]}"""
 
 [[projects.sessions]]
 title = "Delete protected file"

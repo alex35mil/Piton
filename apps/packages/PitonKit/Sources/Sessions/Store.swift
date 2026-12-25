@@ -143,8 +143,8 @@ public final class Store {
         guard let self else { throw Connection.RequestError.notSent }
         return try await self.read { try await $0.highlight(language: language, code: code) }
     }
-    /// The diffs of the changes questions are about, by session and question (`fileReview`).
-    @ObservationIgnored private var reviews: [ReviewKey: FileDiff] = [:]
+    /// The diffs of the files questions would change, by session and question (`fileReview`).
+    @ObservationIgnored private var reviews: [ReviewKey: [FileDiff]] = [:]
     private struct ReviewKey: Hashable {
         let session: SessionKey
         let question: String
@@ -1648,19 +1648,19 @@ public final class Store {
         await highlights.cached(language: language, code: code)
     }
 
-    /// The highlighted diff of the change a question is about, kept while the question shows: its content never changes
-    /// then.
-    public func fileReview(_ session: SessionKey, question: String) async throws -> FileDiff {
+    /// The highlighted diffs of the files a question would change, in its subject's order, kept while the question shows:
+    /// their content never changes then.
+    public func fileReview(_ session: SessionKey, question: String) async throws -> [FileDiff] {
         let key = ReviewKey(session: session, question: question)
         if let kept = reviews[key] { return kept }
-        let diff = try await read { try await $0.fileReview(session, question: question) }
+        let diffs = try await read { try await $0.fileReview(session, question: question) }
         let shown = Set(
             models.compactMap { key, model in
                 model.state?.question.map { ReviewKey(session: key, question: $0.id) }
             })
         reviews = reviews.filter { shown.contains($0.key) }
-        reviews[key] = diff
-        return diff
+        reviews[key] = diffs
+        return diffs
     }
 
     /// An `edit` or `write` call's highlighted diff. Not kept here: the view that shows it keeps it, and the core keeps

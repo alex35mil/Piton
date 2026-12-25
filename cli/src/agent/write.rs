@@ -22,7 +22,7 @@ use crate::{
         SessionCmd,
         file_review::{Current, ReviewTitle},
         question::{
-            Asker, Class, Note, Offer, Question, Subject,
+            Asker, ChangedFile, Class, Note, Offer, Question, Subject,
             answer::{Checked, Kind, Unfit},
         },
     },
@@ -307,7 +307,7 @@ fn change_question(verb: &str, path: &Path, subject: Subject, notes: Vec<Note>) 
 }
 
 /// What a file controls, as a warning; the same thing said once.
-fn controls_notes(controls: &[super::Controls]) -> Vec<Note> {
+pub(super) fn controls_notes(controls: &[super::Controls]) -> Vec<Note> {
     let mut labels: Vec<&str> = controls.iter().filter_map(|controls| controls.label()).collect();
     labels.dedup();
     labels
@@ -318,12 +318,12 @@ fn controls_notes(controls: &[super::Controls]) -> Vec<Note> {
 
 /// The question for `review`, a write's.
 pub fn write_question(review: &ReviewTitle, controls: super::Controls) -> Question {
-    change_question(
-        "Write",
-        review.change.path(),
-        review.subject(),
-        controls_notes(&[controls]),
-    )
+    let path = review.change.path();
+    let file = ChangedFile {
+        notes: controls_notes(&[controls]),
+        ..ChangedFile::at(path)
+    };
+    change_question("Write", path, Subject::Changes { files: vec![file] }, Vec::new())
 }
 
 /// A protected entry a delete or rename acts on, checked before the user is asked.
@@ -488,6 +488,30 @@ pub fn rename_question(
         text: format!("{} → {}", from.display(), to.display()),
     };
     change_question("Rename", from, subject, controls_notes(&[to_controls, from_controls]))
+}
+
+/// The text of the file at `path` (canonical), read from `root` without following any symlink at or below it; none when
+/// nothing is there. Anything but a regular file of UTF-8 text is an error.
+pub fn read_file(root: &Path, path: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+
+    use nix::{
+        fcntl::{OFlag, openat},
+        sys::stat::Mode,
+    };
+
+    let Some((name, dirs)) = walk(root, path, Walk::Existing)? else {
+        return Ok(None);
+    };
+    let dir = dirs.last().expect("the walk starts at the root");
+    if regular_file(dir, &name, path)?.is_none() {
+        return Ok(None);
+    }
+    // Never waits, should something else than a file have taken its place.
+    let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+    let mut text = String::new();
+    std::fs::File::from(openat(dir.as_fd(), name.as_os_str(), flags, Mode::empty())?).read_to_string(&mut text)?;
+    Ok(Some(text))
 }
 
 /// The permissions an approved write gives its file.
@@ -863,7 +887,11 @@ mod tests {
             Controls::Sandbox,
         );
         assert_eq!(question.title, "Write config.toml?");
-        assert_eq!(question.notes, [Note::warning("This file can loosen the sandbox.")]);
+        let Some(Subject::Changes { files }) = question.subject else {
+            panic!("a change")
+        };
+        assert_eq!(files[0].path, "/g/config.toml");
+        assert_eq!(files[0].notes, [Note::warning("This file can loosen the sandbox.")]);
         assert_eq!(
             prompt(Controls::Sandbox),
             "write (protected): /g/config.toml (can loosen the sandbox)"

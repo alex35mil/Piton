@@ -56,6 +56,7 @@ export const seeded = {
     "Tool call": { class: "approval", asks: /deploy_preview/ },
     "File review": { class: "approval", asks: /Edit README\.md/ },
     "Protected file, long diff": { class: "approval", asks: /config\.toml/ },
+    "Save several files": { class: "approval", asks: /Save this setup/ },
     "Delete protected file": { class: "approval", asks: /Delete old\.toml/ },
     "Delete worker, losing its work": { class: "approval", asks: /Delete this worker/ },
     "Start session": { class: "approval", asks: /session/ },
@@ -80,7 +81,9 @@ export function asksAsSeeded(title, question) {
 
 /// Everything the question says, in one text.
 export function said(question) {
-    const subject = question.subject ? Object.values(question.subject).join(" ") : "";
+    const { files, ...rest } = question.subject ?? {};
+    const changed = (files ?? []).flatMap((f) => [f.path, ...(f.notes ?? []).map((n) => n.text)]);
+    const subject = [...Object.values(rest), ...changed].join(" ");
     const notes = (question.notes ?? []).map((n) => n.text);
     const details = (question.details ?? []).flatMap((d) => [d.title, ...d.lines]);
     return [question.title, question.asker.reason, subject, ...notes, ...details].filter(Boolean).join("\n");

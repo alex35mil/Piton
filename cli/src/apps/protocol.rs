@@ -264,7 +264,8 @@ pub enum ViewRequest {
     /// One image's data, by the id in its reference block (items and tool outputs never carry image data).
     #[serde(rename = "session.image")]
     SessionImage { session: u64, image: u64 },
-    /// The diff of the change a question is about, highlighted (`session::file_change::FileDiff`), by the question's id.
+    /// The diffs of the file changes a question is about, in its subject's order, highlighted
+    /// (`session::file_change::FileDiff`), by the question's id.
     #[serde(rename = "session.file_review")]
     SessionFileReview { session: u64, question: String },
     /// An `edit` or `write` call's diff, highlighted (`session::file_change::FileDiff`), by its call id.

@@ -95,7 +95,21 @@ pub enum Before {
     Applied,
 }
 
-/// A change's diff, as `session.file_review` and `session.tool_diff` reply.
+/// A change nobody made yet, for its diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposed {
+    pub change: FileChange,
+    pub before: Before,
+}
+
+impl Proposed {
+    /// Its diff ([`diff`]).
+    pub fn diff(&self, workspace: &Path) -> FileDiff {
+        diff(&self.change, &self.before, workspace)
+    }
+}
+
+/// A change's diff, as `session.tool_diff` replies, and `session.file_review` for each file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileDiff {
     pub path: String,

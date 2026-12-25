@@ -10,6 +10,7 @@ mod handover;
 mod pi_io;
 mod protected_writes;
 mod sandbox_events;
+mod saves;
 mod stop;
 
 use super::*;
@@ -694,12 +695,12 @@ impl SessionTask {
                 );
             }
             SessionCmd::FileReview { question, reply } => {
-                let review = self
+                let changes = self
                     .questions
-                    .review(&question)
+                    .changes(&question)
                     .ok_or_else(|| format!("no open question {question} about a file's change"))
-                    .map(|review| (review.clone(), lock(&self.shared).workspace.clone()));
-                let _ = reply.send(review);
+                    .map(|changes| (changes.to_vec(), lock(&self.shared).workspace.clone()));
+                let _ = reply.send(changes);
             }
             SessionCmd::ToolDiff { call_id, reply } => {
                 let change = self
@@ -718,6 +719,7 @@ impl SessionTask {
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
+            SessionCmd::Save { request, reply } => self.save(request, reply),
             SessionCmd::Told { call, reply } => {
                 let _ = reply.send(self.calls.told(&call));
             }

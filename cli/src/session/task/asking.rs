@@ -18,7 +18,7 @@ use crate::{
             answer::{Answer, Checked, Kind, Unfit},
             extension,
         },
-        questions::{PendingApproval, Refused, Rendered, Responded, Showed, Taken},
+        questions::{Changes, PendingApproval, Refused, Rendered, Responded, Showed, Taken},
     },
 };
 
@@ -121,16 +121,18 @@ impl SessionTask {
 
     /// What `ask` asks now; none when it's answered without asking.
     fn render(&self, ask: Ask) -> Option<(Ask, Rendered)> {
-        let mut review = None;
+        let mut changes = Changes::None;
         let (ask, question) = match ask {
             Ask::Protected(change) => {
                 let question = match &change {
                     PendingChange::Write(write) => {
                         // The file as it is now, so the diff is against what the write replaces.
                         let before = std::fs::read_to_string(&write.path).ok();
-                        let change =
+                        let review =
                             crate::agent::write_review(&write.path, write.controls, before.as_deref(), &write.content);
-                        crate::agent::write_question(review.insert(change), write.controls)
+                        let question = crate::agent::write_question(&review, write.controls);
+                        changes = Changes::Review(review);
+                        question
                     }
                     PendingChange::Delete(delete) => {
                         let entry = crate::agent::Entry::at(&delete.path);
@@ -192,9 +194,17 @@ impl SessionTask {
                 return None;
             }
             Ask::Approval(approval) => {
-                review = approval.request.review();
+                changes = approval.request.review().map_or(Changes::None, Changes::Review);
                 let question = approval.request.question(self.scope_files().as_ref());
                 (Ask::Approval(approval), question)
+            }
+            Ask::Save(pending) => {
+                let question = pending.save.question();
+                changes = Changes::Together {
+                    changes: pending.save.changes(),
+                    diffs: pending.save.diffs(),
+                };
+                (Ask::Save(pending), question)
             }
             Ask::Form(asked) => {
                 let question = asked.question();
@@ -202,10 +212,11 @@ impl SessionTask {
             }
             Ask::Extension(pi) => {
                 let question: Question = pi.dialog.question();
+                changes = pi.dialog.review().cloned().map_or(Changes::None, Changes::Review);
                 (Ask::Extension(pi), question)
             }
         };
-        Some((ask, Rendered { question, review }))
+        Some((ask, Rendered { question, changes }))
     }
 
     /// Where this session's "always" answers save.
@@ -273,7 +284,8 @@ impl SessionTask {
                     Ask::Approval(approval) => {
                         let _ = approval.reply.send(answer.into());
                     }
-                    // Only a write and an approval of a change have a review; pi's are pi's dialogs.
+                    // Only a write and an approval of a change have a review; pi's are pi's dialogs, and a save's diffs
+                    // are text.
                     Ask::Protected(PendingChange::Delete(_) | PendingChange::Rename(_))
                     | Ask::Command(_)
                     | Ask::Process(_)
@@ -281,6 +293,7 @@ impl SessionTask {
                     | Ask::Worker(_)
                     | Ask::SessionStart(_)
                     | Ask::Lift(_)
+                    | Ask::Save(_)
                     | Ask::Form(_)
                     | Ask::Extension(_) => {}
                 }
@@ -366,6 +379,13 @@ impl SessionTask {
                     Ok(())
                 }
                 Err(unfit) => Err((Ask::Approval(approval), unfit)),
+            },
+            Ask::Save(pending) => match crate::agent::read_change_answer(answer) {
+                Ok(answer) => {
+                    self.finish_save(pending, answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::Save(pending), unfit)),
             },
             Ask::Form(asked) => match crate::agent::form::read_answer(answer) {
                 Ok(answer) => {

@@ -5,8 +5,8 @@ import SwiftUI
 /// lists.
 struct QuestionContent: View {
     let model: QuestionCardModel
-    /// The diff of the change it's about, from the core.
-    let diff: () async throws -> FileDiff
+    /// The diffs of the files it would change, from the core.
+    let diffs: () async throws -> [FileDiff]
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
@@ -33,15 +33,7 @@ struct QuestionContent: View {
         if let link = question.link { QuestionCode(link) }
     }
 
-    private var notes: some View {
-        ForEach(Array(model.open.form.notes.enumerated()), id: \.offset) { _, note in
-            Text(note.text)
-                .font(typography.content(.callout))
-                .foregroundStyle(color(note.tone))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
+    private var notes: some View { QuestionNotes(model.open.form.notes) }
 
     private var who: String {
         switch question.asker.kind {
@@ -50,24 +42,20 @@ struct QuestionContent: View {
         }
     }
 
-    private func color(_ tone: Question.Note.Tone) -> Color {
-        switch tone {
-        case .plain: theme.secondary
-        case .warning: theme.warning.fg
-        case .loss: theme.danger.fg
-        }
-    }
-
-    /// What it's about, then its notes: before a diff, which can be long, and under anything else.
+    /// What it's about, then its notes: before the diffs, which can be long, and under anything else.
     @ViewBuilder private func subjectView(_ subject: Question.Subject) -> some View {
         switch subject {
         case .command(let command):
             QuestionCode(command)
             notes
-        case .change(let path, _):
-            QuestionCode(path)
-            notes
-            ChangeDiff(diff: diff)
+        case .changes(let files):
+            // Several files' own notes sit with each: the question's come first, and how many there are, since the ones
+            // below may be out of sight.
+            if files.count > 1 {
+                notes
+                Text("\(files.count) files").font(typography.content(.caption)).foregroundStyle(theme.dim)
+            }
+            ChangeDiffs(files: files, more: files.count > 1 ? [] : model.open.form.notes, diffs: diffs)
         case .host(let host):
             QuestionCode(host)
             notes
@@ -78,6 +66,33 @@ struct QuestionContent: View {
         case .text(let text):
             QuestionCode(text)
             notes
+        }
+    }
+}
+
+/// Sentences that help to answer.
+private struct QuestionNotes: View {
+    let notes: [Question.Note]
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    init(_ notes: [Question.Note]) { self.notes = notes }
+
+    var body: some View {
+        ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+            Text(note.text)
+                .font(typography.content(.callout))
+                .foregroundStyle(color(note.tone))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func color(_ tone: Question.Note.Tone) -> Color {
+        switch tone {
+        case .plain: theme.secondary
+        case .warning: theme.warning.fg
+        case .loss: theme.danger.fg
         }
     }
 }
@@ -128,21 +143,44 @@ private struct QuestionDetail: View {
     }
 }
 
-/// The highlighted diff of the change a question is about, its long lines wrapped. The question can be answered while it
-/// loads or when it can't.
-private struct ChangeDiff: View {
-    let diff: () async throws -> FileDiff
+/// The files a question would change, one after another: each one's path, what to know about it, and its whole highlighted
+/// diff. The question can be answered while they load or when they can't.
+private struct ChangeDiffs: View {
+    let files: [Question.ChangedFile]
+    /// Notes after each file's own.
+    let more: [Question.Note]
+    let diffs: () async throws -> [FileDiff]
     @State private var loaded: Loaded = .loading
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
     private enum Loaded {
         case loading
-        case rows([CodeRow])
+        /// Each file's, in order.
+        case rows([[CodeRow]])
         case failed(String)
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.l) {
+            ForEach(Array(files.enumerated()), id: \.offset) { at, file in
+                VStack(alignment: .leading, spacing: theme.space.s) {
+                    QuestionCode(file.path)
+                    QuestionNotes(file.notes + more)
+                    diff(at)
+                }
+            }
+        }
+        .task {
+            do {
+                loaded = .rows(try await diffs().map { CodeRow.diff($0.diff) })
+            } catch {
+                loaded = .failed(String(describing: error))
+            }
+        }
+    }
+
+    private func diff(_ at: Int) -> some View {
         Group {
             switch loaded {
             case .loading:
@@ -150,20 +188,14 @@ private struct ChangeDiff: View {
                     PitonSpinner(.inline, tone: .accent, label: "Loading diff").padding(.leading, theme.space.s)
                     note("Loading diff…")
                 }
-            case .rows(let rows): PitonCode(rows, height: .whole, wraps: true)
+            case .rows(let files):
+                if files.indices.contains(at) { DiffRows(files[at]) } else { note("This file's diff is missing.") }
             case .failed(let error): note("Couldn't load the diff: \(error)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         .pitonShape(.s, fill: theme.base, border: theme.hairline)
-        .task {
-            do {
-                loaded = .rows(CodeRow.diff(try await diff().diff))
-            } catch {
-                loaded = .failed(String(describing: error))
-            }
-        }
     }
 
     private func note(_ text: String) -> some View {

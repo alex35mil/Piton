@@ -9,7 +9,10 @@
 //!
 //! Dismissing any step says no, without a reason.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use serde_json::{Map, Value, json};
 
@@ -38,6 +41,8 @@ pub struct Steps {
     /// The answer chosen, while its own fields are asked.
     answer: Option<Kind>,
     step: Step,
+    /// The diffs of the files it would change, after everything else the question says.
+    diffs: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,11 +93,26 @@ impl Steps {
             asked: BTreeSet::new(),
             answer: None,
             step: Step::Answers,
+            diffs: None,
         };
         match steps.clone().advance(question) {
             Next::Ask(first) => first,
             // Nothing to ask: its answers are shown all the same.
             Next::Answered(_) => steps,
+        }
+    }
+
+    /// With the `diffs` of the files the question would change, shown whole at every step.
+    pub fn with_diffs(mut self, diffs: &str) -> Self {
+        self.diffs = Some(diffs.into());
+        self
+    }
+
+    /// The first step again.
+    pub fn restarted(&self, question: &Question) -> Self {
+        Self {
+            diffs: self.diffs.clone(),
+            ..Self::new(question)
         }
     }
 
@@ -501,6 +521,7 @@ impl Steps {
         }));
         parts.extend(self.saved(question));
         parts.extend(question.link.clone());
+        parts.extend(self.diffs.as_deref().map(|diffs| diffs.trim_end().to_string()));
         parts.join("\n\n")
     }
 

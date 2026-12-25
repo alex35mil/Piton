@@ -367,6 +367,49 @@ export default async function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
+        name: "faux_save",
+        label: "Faux save",
+        description: "Save several files with one approval (test tool).",
+        parameters: {
+            type: "object",
+            properties: {
+                title: { type: "string" },
+                reason: { type: "string" },
+                files: {
+                    type: "array",
+                    items: {
+                        type: "object",
+                        properties: { path: { type: "string" }, content: { type: "string" } },
+                        required: ["path", "content"],
+                    },
+                },
+            },
+            required: ["title", "files"],
+        },
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            const { title, reason, files } = params as {
+                title: string;
+                reason?: string;
+                files: { path: string; content: string }[];
+            };
+            // Piton's pi package of this checkout.
+            const lib = new URL("../../../pi/extensions/__lib/", import.meta.url);
+            const { channel } = await import(new URL("agent.ts", lib).pathname);
+            const { requestSave } = await import(new URL("save.ts", lib).pathname);
+            const outcome = await requestSave(
+                channel(),
+                {
+                    title,
+                    asker: { kind: "extension", reason },
+                    files: files.map((file) => ({ ...file, path: path.resolve(ctx.cwd, file.path) })),
+                },
+                signal,
+            );
+            return { content: [{ type: "text", text: JSON.stringify(outcome) }], details: {} };
+        },
+    });
+
+    pi.registerTool({
         name: "faux_picture",
         label: "Faux picture",
         description: "Return a large image (test tool).",

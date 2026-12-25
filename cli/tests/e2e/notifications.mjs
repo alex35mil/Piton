@@ -212,6 +212,7 @@ async function approving(ctx, service) {
         key,
         approve: (title, command) =>
             pi({ type: "approve", title, asker: { kind: "agent", reason: "hooks" }, subject: { kind: "command", command } }),
+        save: (title, files) => pi({ type: "save", title, asker: { kind: "extension" }, files }),
         unread: async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === key).unread === true,
     };
 }
@@ -596,7 +597,7 @@ const tests = {
         phone.close();
     },
     async "an approval is approved from its notification, and a late yes does nothing"(ctx, service) {
-        const { phone, key, approve, unread } = await approving(ctx, service);
+        const { phone, key, approve, save, unread } = await approving(ctx, service);
         const mac = viewClient(ctx, "mac", "mac");
         await register(mac, "mac", "bb02");
         let from = service.pushes.length;
@@ -627,6 +628,16 @@ const tests = {
         assert.ok((await yes(next.body.piton.action.question)).ok);
         assert.equal((await second).outcome, "approved");
         assert.equal(await unread(), false);
+
+        // A save names every file its yes writes.
+        from = service.pushes.length;
+        const files = ["a.txt", "docs/b.txt"].map((path) => ({ path: join(realpathSync(ctx.ws), path), content: `${path}\n` }));
+        const saved = save("Save these?", files);
+        const saving = await service.wait(shows(key), from);
+        assert.equal(saving.body.aps.alert.body, ["Save these?", ...files.map((f) => f.path)].join("\n"));
+        assert.ok((await yes(saving.body.piton.action.question)).ok);
+        assert.equal((await saved).outcome, "saved");
+        for (const file of files) assert.equal(readFileSync(file.path, "utf8"), file.content);
 
         // A session that stops takes its question along.
         from = service.pushes.length;

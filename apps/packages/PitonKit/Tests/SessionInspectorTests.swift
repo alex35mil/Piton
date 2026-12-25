@@ -35,7 +35,9 @@ private let diagram = MarkdownDiagram(source: "graph TD\n A --> B")
                 {"kind": "removed", "old": 5, "runs": [{"text": "b"}]},
                 {"kind": "added", "new": 5, "runs": [{"text": "c"}, {"text": "d"}]}]}}
             """.utf8))
-    let inspector = SessionInspector(session: 7, subject: .change(change))
+    let inspector = SessionInspector(session: 7, subject: .changes([change]))
     #expect(inspector.toggled() == nil)
     #expect(inspector.copyText == "⋯\n a\n-b\n+cd")
+    let several = SessionInspector(session: 7, subject: .changes([change, change]))
+    #expect(several.copyText == "/w/a\n⋯\n a\n-b\n+cd\n\n/w/a\n⋯\n a\n-b\n+cd")
 }

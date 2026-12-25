@@ -8,13 +8,13 @@
 //! the file still shows a diff. [`ReviewTitle`] is the format's one definition: the protected write builds its title
 //! with it, and a pending dialog is a review when its title parses as one.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::file_change::{self, Before, FileChange, FileDiff};
-use crate::code::Language;
+use super::{
+    file_change::{Before, FileChange, Proposed},
+    question::{ChangedFile, Subject},
+};
 
 /// The review format's title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,11 +81,9 @@ impl ReviewTitle {
     }
 
     /// What its question is about.
-    pub fn subject(&self) -> super::question::Subject {
-        let path = self.change.path();
-        super::question::Subject::Change {
-            path: path.display().to_string(),
-            language: Language::from_path(path).map(|language| language.name().to_string()),
+    pub fn subject(&self) -> Subject {
+        Subject::Changes {
+            files: vec![ChangedFile::at(self.change.path())],
         }
     }
 
@@ -100,23 +98,24 @@ impl ReviewTitle {
         })
     }
 
-    /// The file's earlier version for the diff: what the dialog says, else the file now (the change isn't made yet).
-    fn before(&self) -> Before {
-        match &self.current {
-            Current::Unknown => Before::InFile,
-            Current::Absent => Before::Absent,
-            Current::Known(text) => Before::Known(text.clone()),
+    /// Its change, for the diff. The file's earlier version is what the dialog says, else the file now (the change isn't
+    /// made yet).
+    pub fn proposed(&self) -> Proposed {
+        Proposed {
+            change: self.change.clone(),
+            before: match &self.current {
+                Current::Unknown => Before::InFile,
+                Current::Absent => Before::Absent,
+                Current::Known(text) => Before::Known(text.clone()),
+            },
         }
     }
 }
 
-/// `review`'s diff, as `session.file_review` replies. Synchronous, for a blocking thread.
-pub fn diff(review: &ReviewTitle, workspace: &Path) -> FileDiff {
-    file_change::diff(&review.change, &review.before(), workspace)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use serde_json::json;
 
     use super::*;
@@ -160,9 +159,12 @@ mod tests {
                 }]
             }
         );
-        let subject = |path: &str, language: Option<&str>| crate::session::question::Subject::Change {
-            path: path.into(),
-            language: language.map(str::to_string),
+        let subject = |path: &str, language: Option<&str>| Subject::Changes {
+            files: vec![ChangedFile {
+                path: path.into(),
+                language: language.map(str::to_string),
+                notes: Vec::new(),
+            }],
         };
         assert_eq!(edit.subject(), subject("/w/a.rs", Some("rust")));
         let write = pi_write(Path::new("/w/notes"), "x");
@@ -210,7 +212,7 @@ mod tests {
             },
             current: Current::Known("a = 1\n".into()),
         };
-        let FileDiffBody::Files { lines } = diff(&title, dir.path()).diff else {
+        let FileDiffBody::Files { lines } = title.proposed().diff(dir.path()).diff else {
             panic!("files")
         };
         assert!(matches!(
@@ -219,9 +221,8 @@ mod tests {
         ));
         let workspace = dir.path().canonicalize().unwrap();
         std::fs::write(workspace.join("a.rs"), "fn a() {}\n").unwrap();
-        let FileDiffBody::Files { lines } =
-            diff(&pi_edit(&workspace.join("a.rs"), &[("fn a", "fn b")]), &workspace).diff
-        else {
+        let edit = pi_edit(&workspace.join("a.rs"), &[("fn a", "fn b")]);
+        let FileDiffBody::Files { lines } = edit.proposed().diff(&workspace).diff else {
             panic!("files")
         };
         assert!(matches!(&lines[..], [DiffLine::Removed { .. }, DiffLine::Added { .. }]));

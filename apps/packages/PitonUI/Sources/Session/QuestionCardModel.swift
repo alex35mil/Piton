@@ -215,8 +215,8 @@ final class QuestionCardModel {
         let id = open.question.id
         actions?.run("Diff didn't open") { [weak self] in
             guard let self else { return }
-            let change = try await store.fileReview(place.session, question: id)
-            actions?.inspect(.change(change), of: place.session)
+            let files = try await store.fileReview(place.session, question: id)
+            actions?.inspect(.changes(files), of: place.session)
         }
     }
 

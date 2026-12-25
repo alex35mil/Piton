@@ -9,7 +9,7 @@ struct QuestionCard: View {
     let question: Question
     /// The height there is above the prompt box; nil until it's measured.
     let room: CGFloat?
-    let diff: () async throws -> FileDiff
+    let diffs: () async throws -> [FileDiff]
     @State private var model: QuestionCardModel
     /// The parts' own heights, which don't change with what's pinned.
     @State private var heights = Heights()
@@ -42,10 +42,10 @@ struct QuestionCard: View {
         }
     }
 
-    init(model: QuestionCardModel, question: Question, room: CGFloat?, diff: @escaping () async throws -> FileDiff) {
+    init(model: QuestionCardModel, question: Question, room: CGFloat?, diffs: @escaping () async throws -> [FileDiff]) {
         self.question = question
         self.room = room
-        self.diff = diff
+        self.diffs = diffs
         _model = State(initialValue: model)
     }
 
@@ -130,7 +130,7 @@ struct QuestionCard: View {
     private func content(_ rows: [OpenQuestion.Row]) -> some View {
         let fields = rows.filter { $0.place == .content }
         return VStack(alignment: .leading, spacing: theme.space.s) {
-            if model.open.step == nil { QuestionContent(model: model, diff: diff) }
+            if model.open.step == nil { QuestionContent(model: model, diffs: diffs) }
             if !fields.isEmpty {
                 VStack(spacing: 2) { ForEach(fields) { row($0, in: rows) } }
                     // A row's own room reaches past the text's edge, so its label lines up with it.

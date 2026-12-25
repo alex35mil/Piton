@@ -24,6 +24,7 @@ use tokio::{sync::oneshot, time::Instant};
 
 use super::{
     commands,
+    file_change::Proposed,
     file_review::ReviewTitle,
     network,
     question::{
@@ -54,6 +55,8 @@ pub enum Ask {
     Lift(PendingLift),
     /// Anything else code in pi's process asks to approve (`agent.sock` `approve`): a permission prompt, a file review.
     Approval(PendingApproval),
+    /// Several files code in pi's process asks to save with one approval (`agent.sock` `save`).
+    Save(PendingSave),
     /// A form code in pi's process sent: the agent's `ask` tool, an extension.
     Form(agent::form::Asked),
     /// pi's own dialog, from an extension: pi takes its answer.
@@ -161,6 +164,12 @@ pub struct PendingApproval {
     pub reply: oneshot::Sender<agent::approval::ApprovalOutcome>,
 }
 
+/// Files to save, waiting for the user.
+pub struct PendingSave {
+    pub save: agent::save::Save,
+    pub reply: oneshot::Sender<agent::save::SaveOutcome>,
+}
+
 /// Why a question ended without an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unanswered {
@@ -184,6 +193,7 @@ impl Ask {
             Ask::SessionStart(_) => "start",
             Ask::Lift(_) => "lift",
             Ask::Approval(_) => "approval",
+            Ask::Save(_) => "save",
             Ask::Form(_) => "form",
             Ask::Extension(_) => "extension",
         }
@@ -197,7 +207,8 @@ impl Ask {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_)
-            | Ask::Approval(_) => Class::Approval,
+            | Ask::Approval(_)
+            | Ask::Save(_) => Class::Approval,
             Ask::Form(_) | Ask::Extension(_) => Class::Input,
             Ask::Process(_) => Class::Notice,
         }
@@ -218,6 +229,7 @@ impl Ask {
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
+                | Ask::Save(_)
                 | Ask::Form(_),
             ) => None,
         }
@@ -235,6 +247,7 @@ impl Ask {
             Ask::SessionStart(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
             Ask::Approval(approval) => approval.reply.is_closed(),
+            Ask::Save(save) => save.reply.is_closed(),
             Ask::Form(asked) => asked.abandoned(),
         }
     }
@@ -248,6 +261,7 @@ impl Ask {
             | Ask::SessionStart(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
+            | Ask::Save(_)
             | Ask::Form(_)
             | Ask::Extension(_) => true,
             Ask::Process(_) | Ask::Network(_) => false,
@@ -313,6 +327,12 @@ impl Ask {
                 });
                 Left::Nothing
             }
+            (Ask::Save(save), _) => {
+                let _ = save.reply.send(agent::save::SaveOutcome::NotAnswered {
+                    reason: ran_out("nothing was saved"),
+                });
+                Left::Nothing
+            }
             // Dropping it closes its reply: its asker hears it closed.
             (Ask::Form(_), _) => Left::Nothing,
             // pi stopped waiting by itself.
@@ -330,11 +350,33 @@ enum Left {
     Refused(network::RefusedConnections),
 }
 
-/// What a question asks, made as it shows, and how `rpc` clients get it.
+/// What a question asks, made as it shows, and the file changes it's about.
 pub struct Rendered {
     pub question: Question,
-    /// A change `rpc` clients get in pi's file review format.
-    pub review: Option<ReviewTitle>,
+    pub changes: Changes,
+}
+
+/// The file changes a question is about, as its subject lists them, and how `rpc` clients get them.
+pub enum Changes {
+    None,
+    /// One, in pi's file review format.
+    Review(ReviewTitle),
+    /// One answer makes them all: their diffs are text in the question's dialogs.
+    Together {
+        changes: Vec<Proposed>,
+        diffs: String,
+    },
+}
+
+impl Changes {
+    /// Each file's change, in the subject's order.
+    fn all(self) -> Vec<Proposed> {
+        match self {
+            Changes::None => Vec::new(),
+            Changes::Review(review) => vec![review.proposed()],
+            Changes::Together { changes, .. } => changes,
+        }
+    }
 }
 
 /// How a question looks to `rpc` clients.
@@ -352,6 +394,8 @@ struct Shown {
     /// What clients answer: the same however often it shows, until it asks something else.
     id: String,
     question: Question,
+    /// The file changes it's about, for their diffs.
+    changes: Vec<Proposed>,
     rpc: Rpc,
     deadline: Option<Deadline>,
 }
@@ -396,6 +440,7 @@ impl Shown {
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
+                | Ask::Save(_)
                 | Ask::Form(_),
             ) => unreachable!("only pi's dialogs go out as pi's record"),
         }
@@ -545,6 +590,7 @@ impl Questions {
             | Ask::SessionStart(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
+            | Ask::Save(_)
             | Ask::Form(_)
             | Ask::Extension(_)) => ask,
         };
@@ -571,6 +617,7 @@ impl Questions {
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
+                | Ask::Save(_)
                 | Ask::Form(_)
                 | Ask::Extension(_) => None,
             })
@@ -622,6 +669,7 @@ impl Questions {
                         | Ask::SessionStart(_)
                         | Ask::Lift(_)
                         | Ask::Approval(_)
+                        | Ask::Save(_)
                         | Ask::Form(_)) => new_id(ask.kind()),
                     };
                     let rpc = Self::rpc(&ask, &id, &rendered);
@@ -635,6 +683,7 @@ impl Questions {
                     let shown = Shown {
                         id,
                         question: rendered.question,
+                        changes: rendered.changes.all(),
                         rpc,
                         deadline,
                     };
@@ -655,13 +704,16 @@ impl Questions {
 
     /// How `rpc` clients get question `id` at first. Its first dialog has the question's id, a later one its own.
     fn rpc(ask: &Ask, id: &str, rendered: &Rendered) -> Rpc {
-        match (ask, &rendered.review) {
-            (Ask::Extension(_), _) => Rpc::Pi,
-            (_, Some(review)) => Rpc::Review(review.clone()),
-            (_, None) => Rpc::Steps {
-                steps: Steps::new(&rendered.question),
-                dialog: id.to_string(),
-            },
+        let steps = Steps::new(&rendered.question);
+        let steps = match (ask, &rendered.changes) {
+            (Ask::Extension(_), _) => return Rpc::Pi,
+            (_, Changes::Review(review)) => return Rpc::Review(review.clone()),
+            (_, Changes::None) => steps,
+            (_, Changes::Together { diffs, .. }) => steps.with_diffs(diffs),
+        };
+        Rpc::Steps {
+            steps,
+            dialog: id.to_string(),
         }
     }
 
@@ -706,20 +758,18 @@ impl Questions {
             | Ask::SessionStart(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
+            | Ask::Save(_)
             | Ask::Form(_) => false,
         })
     }
 
-    /// The change question `id` is about, for its diff.
-    pub fn review(&self, id: &str) -> Option<&ReviewTitle> {
-        let entry = self
-            .entries()
-            .find(|entry| entry.shown.as_ref().is_some_and(|shown| shown.id == id))?;
-        match (&entry.ask, &entry.shown.as_ref()?.rpc) {
-            (Ask::Extension(pi), _) => pi.dialog.review(),
-            (_, Rpc::Review(review)) => Some(review),
-            (_, Rpc::Steps { .. } | Rpc::Pi) => None,
-        }
+    /// The file changes question `id` is about, for their diffs; none when it's about something else.
+    pub fn changes(&self, id: &str) -> Option<&[Proposed]> {
+        self.entries()
+            .filter_map(|entry| entry.shown.as_ref())
+            .find(|shown| shown.id == id)
+            .map(|shown| shown.changes.as_slice())
+            .filter(|changes| !changes.is_empty())
     }
 
     fn take(&mut self, is: impl Fn(&Shown) -> bool) -> Option<Taken> {
@@ -778,18 +828,18 @@ impl Questions {
         let Some(shown) = &mut taken.entry.shown else {
             return Responded::Unknown;
         };
-        let next = match &shown.rpc {
+        let steps = match &shown.rpc {
             Rpc::Pi => return Responded::Pi,
             Rpc::Review(_) => return Responded::Reviewed(taken),
-            Rpc::Steps { steps, .. } => steps.clone().respond(&shown.question, response),
+            Rpc::Steps { steps, .. } => steps,
         };
-        let steps = match next {
+        let steps = match steps.clone().respond(&shown.question, response) {
             Next::Answered(answer) => match shown.question.check(answer) {
                 Ok(checked) => return Responded::Answered(taken, checked),
                 // The steps come only to what the question takes, so this is a bug of theirs: asked again, never guessed.
                 Err(unfit) => {
                     crate::log!("a {kind} question's steps came to an answer it doesn't take: {unfit}");
-                    Steps::new(&shown.question)
+                    steps.restarted(&shown.question)
                 }
             },
             Next::Ask(steps) => steps,
@@ -901,6 +951,7 @@ impl Entry {
             | Ask::SessionStart(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
+            | Ask::Save(_)
             | Ask::Form(_) => None,
         }
     }
@@ -1001,13 +1052,20 @@ mod tests {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_)
-            | Ask::Approval(_) => serde_json::from_value(json!({
+            | Ask::Approval(_)
+            | Ask::Save(_) => serde_json::from_value(json!({
                 "class": ask.class(), "title": ask.kind(), "asker": {"kind": "piton"},
                 "answers": [{"answer": "once", "label": "Allow"}, {"answer": "deny", "label": "Deny"}]
             }))
             .unwrap(),
         };
-        Some((ask, Rendered { question, review: None }))
+        Some((
+            ask,
+            Rendered {
+                question,
+                changes: Changes::None,
+            },
+        ))
     }
 
     fn show_at(questions: &mut Questions, now: Instant, approval: Timeout) -> Option<Showed> {
@@ -1175,6 +1233,55 @@ mod tests {
         assert_eq!(questions.plain_yes(&notice), Err(Refused::Gone));
         assert!(matches!(questions.answer(&notice, answer("once")), Err(Refused::Gone)));
         assert_eq!(questions.open(), [shown.id]);
+    }
+
+    /// A save's diffs are in every dialog of it, and its changes are there for the apps' diffs.
+    #[tokio::test]
+    async fn a_saves_dialogs_all_have_its_diffs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let protected = agent::Protected {
+            source: root.clone(),
+            checkout: root.clone(),
+            areas: Vec::new(),
+            global: root.join("global"),
+            excluded: Vec::new(),
+        };
+        let request = json!({"title": "Save these?", "asker": {"kind": "extension"}, "files": [
+            {"path": root.join("a"), "content": "first\n"}, {"path": root.join("b"), "content": "second\n"}]});
+        let save = agent::save::Save::plan(serde_json::from_value(request).unwrap(), &protected, |_| true).unwrap();
+        let (reply, outcome) = oneshot::channel();
+        let mut questions = Questions::default();
+        questions.enqueue(Ask::Save(PendingSave { save, reply }), true);
+        let render = |ask| {
+            let Ask::Save(pending) = ask else {
+                panic!("only a save was asked")
+            };
+            let rendered = Rendered {
+                question: pending.save.question(),
+                changes: Changes::Together {
+                    changes: pending.save.changes(),
+                    diffs: pending.save.diffs(),
+                },
+            };
+            Some((Ask::Save(pending), rendered))
+        };
+        let approval = Timeout::After(ConfigDuration::from_millis(1000));
+        let now = Instant::now();
+        let shown = questions.next(now, approval, render).unwrap();
+        let id = questions.view().unwrap().id;
+        assert_eq!(questions.changes(&id).unwrap().len(), 2);
+        let Responded::Step(Some(why)) = respond(&mut questions, &id, "Deny") else {
+            panic!("it asks why")
+        };
+        for dialog in [shown.dialog, why] {
+            assert!(dialog.contains("+first") && dialog.contains("+second"), "{dialog}");
+        }
+        questions.expire(now + Duration::from_secs(1)).unwrap();
+        assert!(matches!(
+            outcome.await,
+            Ok(agent::save::SaveOutcome::NotAnswered { reason }) if reason.contains("in time")
+        ));
     }
 
     /// Each step is a new dialog of the same question; an old one's answer is nobody's.

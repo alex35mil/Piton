@@ -742,13 +742,13 @@ fn handle(
             if handle.tx.send(SessionCmd::FileReview { question, reply: tx }).is_err() {
                 return Err("session ended".to_string()).into();
             }
-            // The session hands over the review; reading the file, diffing, and highlighting happen off its task.
+            // The session hands over the changes; reading the files, diffing, and highlighting happen off its task.
             Handled::Later(
                 async move {
-                    let (review, workspace) = rx.await.map_err(|_| "session ended".to_string())??;
+                    let (changes, workspace) = rx.await.map_err(|_| "session ended".to_string())??;
                     tokio::task::spawn_blocking(move || {
-                        serde_json::to_value(crate::session::file_review::diff(&review, &workspace))
-                            .map_err(|e| e.to_string())
+                        let files: Vec<_> = changes.iter().map(|change| change.diff(&workspace)).collect();
+                        Ok::<_, String>(serde_json::json!({ "files": files }))
                     })
                     .await
                     .map_err(|e| e.to_string())?

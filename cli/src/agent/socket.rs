@@ -131,6 +131,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::Save { session, request } => {
+            // As for an approval.
+            tokio::select! {
+                response = super::save::serve(&daemon, session, request) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::ConfigSet { session, request } => {
             // Held like a protected write: closing the connection (the MCP call ended) closes the dialog.
             tokio::select! {

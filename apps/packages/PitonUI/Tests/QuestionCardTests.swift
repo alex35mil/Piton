@@ -219,7 +219,7 @@
             let sized = Sized()
             let window = await FieldTypingTests.KeyWindow.showing(
                 VStack {
-                    QuestionCard(model: model, question: question, room: room, diff: { throw CancellationError() })
+                    QuestionCard(model: model, question: question, room: room, diffs: { throw CancellationError() })
                         .onGeometryChange(for: CGFloat.self) {
                             $0.size.height
                         } action: {
@@ -242,8 +242,8 @@
             #expect(abs(scroll.contentView.bounds.minY - end) < 2, "\(scroll.contentView.bounds.minY) of \(end)")
         }
 
-        /// A long diff with a line wider than the card: it wraps, so the keys that scroll down read all of it.
-        @Test func aLongDiffIsReadToItsEnd() async throws {
+        /// Long diffs with a line wider than the card: they wrap, so the keys that scroll down read all of every one.
+        @Test(arguments: [1, 3]) func longDiffsAreReadToTheirEnd(files: Int) async throws {
             let actions = handler()
             let lines = (1...80).map { n in
                 #"{"kind": "added", "new": \#(n), "runs": [{"text": "\#(String(repeating: "word ", count: n == 9 ? 60 : 2))"}]}"#
@@ -256,7 +256,10 @@
             let question = try JSON.object([
                 "id": .string("w"), "class": .string("approval"), "title": .string("Write a.toml?"),
                 "asker": .object(["kind": .string("agent")]), "waiting": .integer(0),
-                "subject": .object(["kind": .string("change"), "path": .string("/w/a.toml")]),
+                "subject": .object([
+                    "kind": .string("changes"),
+                    "files": .array((1...files).map { .object(["path": .string("/w/\($0).toml")]) }),
+                ]),
                 "answers": .array([
                     .object(["label": .string("Write"), "answer": .string("once"), "loses_work": .bool(false)])
                 ]),
@@ -266,7 +269,9 @@
                 layout: { .keys })
             let window = await FieldTypingTests.KeyWindow.showing(
                 VStack {
-                    QuestionCard(model: model, question: question, room: 400, diff: { change })
+                    QuestionCard(
+                        model: model, question: question, room: 400,
+                        diffs: { Array(repeating: change, count: files) })
                     Spacer(minLength: 0)
                 }
                 .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
@@ -274,12 +279,12 @@
             #expect(model.overflows)
             #expect(
                 (scroll.documentView?.frame.width ?? .infinity) <= scroll.contentView.bounds.width, "nothing sideways")
-            for _ in 0..<30 {
+            for _ in 0..<(30 * files) {
                 model.press(.scroll(1))
                 await window.settle()
             }
             let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
-            #expect(end > 800 && abs(scroll.contentView.bounds.minY - end) < 2)
+            #expect(end > CGFloat(800 * files) && abs(scroll.contentView.bounds.minY - end) < 2)
         }
 
         private final class Sized { var height: CGFloat = 0 }
@@ -303,7 +308,7 @@
                 var sent: [String] = []
                 let window = await KeyWindow.showing(
                     VStack {
-                        QuestionCard(model: model, question: question, room: 500, diff: { throw CancellationError() })
+                        QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
                         PromptBox(
                             store: actions.store, draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
