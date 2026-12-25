@@ -1277,8 +1277,8 @@ Pi has one stdin, so the daemon multiplexes:
   a dialog resolves. An abort cancels the dialogs pi asked during the run, whether one shows, waits, or was pushed
   aside, and any the run still asks before it settles: pi's abort waits for the run, and the run for its dialogs. A dialog asked before the run stays, and so does a command's, through the run's end too: one
   asked while pi runs a command (it answers the command's `prompt` when its handler ends) that isn't waiting for another
-  dialog already, or named just before on pi's
-  stream by the MCP extension (`piton:command_dialog`, private to the daemon), whose sign-ins outlast their command.
+  dialog already. Forms from code in pi's process follow the same rule, and say themselves whose they are (`form` under
+  "The channel to the daemon").
 - **Order:** each pi's stdout has one reader; every connection gets records in pi's order. Responses to other clients'
   commands are filtered out, never reordered.
 
@@ -2241,7 +2241,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
   told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
   workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
-  approves nothing. A question with choices is #338's.
+  approves nothing. A question that a few concrete answers settle at once is the `ask` tool's ("Forms" under "The channel
+  to the daemon").
 - **Never sent:** a run the user aborted, a session they stopped, a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
@@ -3463,7 +3464,8 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `process_stop` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
-| `mcp_servers`, `dialog_closed` | pi | no | — |
+| `mcp_servers` | pi | no | — |
+| `form` | pi | yes, and it approves nothing | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
@@ -3557,14 +3559,15 @@ one it doesn't offer can't be built.
 
 **Questions** (`session/questions.rs`, #416). Everything a session asks the user is one value of one sum type (`Ask`):
 a protected write, delete, or rename, a command (the agent's rerun, Piton's own, or a run from pi's process), a blocked
-process, a connection, a worker operation, a session start, a lift, or a dialog of pi's own. The session holds the one
+process, a connection, a worker operation, a session start, a lift, a form, or a dialog of pi's own. The session holds the one
 showing and the rest in one queue, with one path to show, answer, settle, and expire; nothing is refused because another
 question is open.
 
 - **Classes** (`question::Class`) decide the order and the timeout:
   - **Approvals** (everything of the daemon's but a blocked process) pause an action. They end after
     `approvals.timeout`, counted from when they first show; the action doesn't happen and the asker is told.
-  - **Input questions** (pi's dialogs) wait for what the user says. They have only the timeout pi gave them.
+  - **Input questions** (forms and pi's dialogs) wait for what the user says. A form has no timeout, a dialog of pi's only
+    the one pi gave it.
   - **Notices** (a blocked process): nothing waits on them, so they never time out.
 - **The order:** approvals, then input questions, then notices, each in the order they were asked. A question takes the
   place of a showing one of a later class, so an approval never waits, unseen and with no deadline running, behind
@@ -3572,9 +3575,9 @@ question is open.
   its steps got, and can still be answered meanwhile: an answer names its question.
 - **Per kind**, `agent/` says what's asked (a typed `Question`) and what an answer means; the queue asks only what
   happens when it ends unanswered and whether its asker stopped waiting (its connection closed).
-- **Whose it is.** Each records whether the run asked it. When the run settles, its pi dialogs close and a showing
+- **Whose it is.** Each records whether the run asked it. When the run settles, its forms and pi dialogs close and a showing
   approval is refused and the agent told; a process or network question stays, under a new dialog for `rpc` clients.
-  An abort takes the run's pi dialogs wherever they are ("Multiple clients on one session").
+  An abort takes the run's forms and pi dialogs wherever they are ("Multiple clients on one session").
 - **Ending unanswered.** A waiting question whose asker stops waiting is dropped without showing; the showing one ends
   and closes in every client (`SessionCmd::Settle`, sent when the asker's wait ends).
 - **Network questions** gather every held connection to the same destination, showing or waiting; one answer settles
@@ -3602,12 +3605,29 @@ client shows, so a client decides nothing.
   the same answer. An approval or a notice is a `select`: its first option, "Choose an answer below", decides nothing and
   shows it again (clients highlight the first option, and pi's `select` has no unselected state), so Enter alone never
   answers; a choice in the question is a "Switch to: …" option; "always" is an option per place, and asks its text
-  after. A form asks its fields one after another. Context lists ten lines each; what a yes approves is whole. Dismissing says no. A protected write is
+  after. A form asks its fields one after another, with what its options mean above them. Context lists ten lines each;
+  what a yes approves is whole. Dismissing says no. A protected write is
   pi's file review format instead, which pi.nvim opens as its diff, and answers with the user's own version and notes.
 - **pi's own dialogs** (`question/extension.rs`) become input questions: a `select` is a choice, a `confirm` yes and no,
   `input` and `editor` a text, and a file review a change with yes and no. The title's first line is the question's, a
   last line that's an `https://` address its link, the rest a note. `rpc` clients get pi's record as it is, and their
   answers go to pi as they are.
+
+**Forms** (`agent/form.rs`). Code in pi's process asks the user with a form: the agent through the `ask` tool
+(`pi/extensions/ask`), extensions through `askForm` (`pi/extensions/__lib/form.ts`).
+
+- **`form {owner, form}`:** `form` is `{title, asker: agent|extension, reason?, subject?, notes?, details?, link?, fields?,
+  send?, dismiss?}`, a question's own parts; `send` and `dismiss` name its two answers ("Send" and "Skip"). The daemon sets
+  the class (`input`) and the answers, so a form can't pose as an approval, and it approves nothing.
+- **It answers** `answered {fields}`, `skipped`, `closed` (its run was cancelled or ended, or the session did), or
+  `form_refused {message}`, before anything shows: a title that isn't one line, a link that isn't `http(s)://`, an id used
+  twice, two options with one label, a choice with nothing to choose from, or a chosen value that isn't an option. Closing
+  the connection withdraws the form.
+- **`owner`** says whose it is. A `run`'s ends with the run, also when the code that asked doesn't hear the cancel; one that
+  comes after the cancel, before the run settled, is `closed` at once. A `command`'s, which the user started, outlives runs.
+- **`ask`** names options by their labels, marks the recommended one without choosing it, and offers an answer of the user's
+  own unless told not to. Its description says when to use it: `ask` when a few concrete answers settle it now,
+  `request_user` when the agent stops and the user has to look at something, plain text when it's a conversation.
 
 **The floor** (`launch/sandbox/grant.rs`, `Liftability`): what no approval lifts from a sandbox, each with its reason.
 Liftability is one typed classification of each deny, read both by the widened sandbox (`all` keeps exactly the floor)
@@ -3868,10 +3888,10 @@ command's `prompt` when its handler ends and the session's next prompts wait for
 states, which the extension reads again when an action starts and ends and after the user's own `/mcp`.
 
 **Signing in to an MCP server.** pi's `/mcp login` outside a terminal announces the page's address in a notice and asks for
-the address the browser is redirected to. The apps show the question only, so the extension puts the page's address on
-the last line of its title, which becomes the question's link: the apps show an Open Link button. When the browser reaches pi's
-listener on the Mac, or the sign-in fails, pi drops the question without telling its clients: the extension sends
-`dialog_closed` with its title, and the daemon closes pi's dialog of that title. A server whose `auth` names a pi
+the address the browser is redirected to. The extension asks that as a form ("Forms" under "The channel to the daemon")
+with the page as its link: the apps show an Open Link button. It's a `command`'s, so no run ends it. When the browser
+reaches pi's listener on the daemon's host, the sign-in fails, or the user turns the server off, the extension closes
+the connection and the form leaves every client. A server whose `auth` names a pi
 provider can't be signed in to this way: its box and warning say to run `pi auth login <provider>`.
 
 **Blocks with nothing to rerun** (an MCP server, an extension, pi itself). Every deny Piton emits carries

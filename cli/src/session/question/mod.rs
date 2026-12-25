@@ -4,7 +4,8 @@
 //!
 //! - `view` clients (the apps) get it as it is and answer with an [`answer::Answer`].
 //! - `rpc` clients (`piton attach`, so pi.nvim) get pi's dialogs, one step at a time ([`rpc`]).
-//! - pi's own dialogs become questions too ([`extension`]).
+//! - pi's own dialogs become questions too ([`extension`]), and so do the forms code in pi's process sends
+//!   (`agent/form.rs`).
 //!
 //! It holds everything a client shows, so a client decides nothing: what an option changes comes with the option
 //! ([`Reveals`]).
@@ -29,6 +30,16 @@ pub enum Class {
     Input,
     /// Nothing waits on it. It never times out.
     Notice,
+}
+
+/// Whose a question from code in pi's process is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    /// Whatever runs: the run's, during one, and it ends with it.
+    Run,
+    /// A command the user ran: it stays when a run ends or is aborted.
+    Command,
 }
 
 /// A question, without what the queue adds when it shows ([`Shown`]).
@@ -228,6 +239,10 @@ impl Detail {
         }
     }
 }
+
+/// The id of a question's one line of text when a notification can answer it: the apps send what the user typed there
+/// under it (PitonKit's `QuestionAnswer.text`).
+pub const LONE_TEXT: &str = "value";
 
 /// Something the user fills in. Its id is unique in the question, the revealed ones included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

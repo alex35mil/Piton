@@ -6,6 +6,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 
+import { type Field, type Form, type FormOutcome, type Given, LONE_TEXT } from "../__lib/form.js"
 import type { McpServer } from "./recovery.js"
 
 export const MCP_ACTION_COMMAND = "piton-mcp"
@@ -13,13 +14,12 @@ export const MCP_ACTION_COMMAND = "piton-mcp"
 /** Shows a notice, as pi's `ui.notify` does. */
 export type Notify = (text: string, type?: "info" | "warning" | "error") => void
 
-/** What happens to the questions a command asks. */
-export interface CommandQuestions {
-    /** It's about to be asked: it's the command's, not a run's, though the command may have ended. */
-    asking: (title: string) => void
-    /** pi dropped it without an answer. */
-    closed: (title: string) => void
-}
+/** How a command's questions reach the user. */
+export type CommandQuestions =
+    /** As forms of piton's daemon. Aborting the signal withdraws one. */
+    | { kind: "forms"; ask: (form: Form, signal: AbortSignal) => Promise<FormOutcome> }
+    /** As pi's own dialogs, outside a session of the daemon's. */
+    | { kind: "dialogs" }
 
 /** The daemon's words for the actions (`Action` in `cli/src/session/mcp_servers.rs`). */
 type McpAction = "reconnect" | "sign_in" | "turn_off" | "turn_on"
@@ -106,9 +106,8 @@ async function runAction(
 
 /**
  * A context for pi's `/mcp` outside a terminal. pi announces a sign-in page's address in a notice and then asks for the
- * redirected address, but the apps show only the question: its title gets the address. When the sign-in ends without an
- * answer (the browser completed it, it failed, or `cancel` ended it), pi drops the question without telling its clients:
- * `questions` hears it, and each question before it's asked.
+ * redirected address: as a form, the question has the page as its link. It's withdrawn when the sign-in ends without an
+ * answer (the browser completed it, it failed, or `cancel` ended it), and it answers `undefined` then, as pi's dialogs do.
  */
 export function mcpCommandContext<C extends ExtensionContext>(
     context: C,
@@ -118,17 +117,36 @@ export function mcpCommandContext<C extends ExtensionContext>(
 ): C {
     const shown = context.ui
     let page: string | undefined
-    const input: typeof shown.input = async (title, placeholder, options) => {
-        const asked = page ? `${title}\n${page}` : title
-        const signal = AbortSignal.any([options?.signal, cancel].filter((one) => one !== undefined))
-        questions.asking(asked)
-        const answer = await shown.input(asked, placeholder, { ...options, signal })
-        if (signal.aborted) questions.closed(asked)
-        return answer
+    const until = (signal: AbortSignal | undefined) =>
+        AbortSignal.any([signal, cancel].filter((one) => one !== undefined))
+    /** The value of the form's one field; undefined without an answer. */
+    const ask = async (
+        forms: Extract<CommandQuestions, { kind: "forms" }>,
+        form: Pick<Form, "title" | "link">,
+        field: Field,
+        signal: AbortSignal,
+    ): Promise<Given | undefined> => {
+        try {
+            const outcome = await forms.ask({ ...form, asker: "extension", fields: [field], dismiss: "Cancel" }, signal)
+            return outcome.kind === "answered" ? outcome.fields[field.id] : undefined
+        } catch (error) {
+            if (signal.aborted) return undefined
+            throw error
+        }
     }
-    const select: typeof shown.select = (title, choices, options) => {
-        questions.asking(title)
-        return shown.select(title, choices, options)
+    const input: typeof shown.input = async (title, placeholder, options) => {
+        const signal = until(options?.signal)
+        if (questions.kind === "dialogs") return shown.input(title, placeholder, { ...options, signal })
+        const field: Field = { id: LONE_TEXT, kind: "text", placeholder, required: true }
+        const given = await ask(questions, { title, link: page }, field, signal)
+        return typeof given === "string" ? given : undefined
+    }
+    const select: typeof shown.select = async (title, choices, options) => {
+        const signal = until(options?.signal)
+        if (questions.kind === "dialogs") return shown.select(title, choices, { ...options, signal })
+        const field: Field = { id: "choice", kind: "choice", options: choices.map((id) => ({ id, label: id })) }
+        const given = await ask(questions, { title }, field, signal)
+        return choices.find((choice) => typeof given === "object" && "option" in given && given.option === choice)
     }
     const ui = Object.create(shown, {
         notify: {

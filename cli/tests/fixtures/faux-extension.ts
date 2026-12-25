@@ -19,6 +19,7 @@
 //   "call <tool> <json>" call any tool with these arguments; "calls [[<tool>, <args>], …]" several at once. In the
 //                arguments, "{cwd}" is the session's folder and "{home}" the user's
 //   "again"      what the prompt before it did, once more
+//   "form <json>" call the pi package's `ask` tool with <json> (pi must load its extension)
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
@@ -128,6 +129,10 @@ export default async function (pi: ExtensionAPI) {
                 [fauxToolCall("bash", { command: rerun[3], rerun: { runtime }, reason: rerun[2] })],
                 { stopReason: "toolUse" },
             );
+        }
+        const form = /^form (.+)$/s.exec(text);
+        if (form) {
+            return fauxAssistantMessage([fauxToolCall("ask", JSON.parse(form[1]))], { stopReason: "toolUse" });
         }
         const write = /^write (.+)$/.exec(text);
         if (write) {
@@ -379,8 +384,8 @@ export default async function (pi: ExtensionAPI) {
     });
 
     // The daemon's command for an MCP server, where the pi package's extension isn't loaded to have the real one (it is
-    // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a question it
-    // doesn't wait for, as a sign-in's; `reconnect` waits for its answer, as most commands do.
+    // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a dialog it
+    // doesn't wait for; `reconnect` waits for its answer, as most commands do.
     pi.on("session_start", () => {
         if (pi.getCommands().some((command) => command.name === "piton-mcp")) return;
         pi.registerCommand("piton-mcp", {

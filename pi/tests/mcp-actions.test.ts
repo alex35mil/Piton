@@ -4,8 +4,16 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent"
+
 import type { McpServerReport } from "../extensions/__lib/agent.ts"
-import { MCP_ACTION_COMMAND, mcpCommandContext, startMcpAction } from "../extensions/mcp/actions.ts"
+import type { Form, FormOutcome } from "../extensions/__lib/form.ts"
+import {
+    type CommandQuestions,
+    MCP_ACTION_COMMAND,
+    mcpCommandContext,
+    startMcpAction,
+} from "../extensions/mcp/actions.ts"
 import type { McpServer } from "../extensions/mcp/recovery.ts"
 import { nativeMcpFixture } from "./native-mcp-fixture.ts"
 
@@ -220,63 +228,66 @@ describe("MCP actions from the apps", () => {
         assert.equal(chat.signInError, undefined)
     })
 
-    it("asks for the redirected address with the page's own, and says when pi dropped the question", async () => {
-        const asked: string[] = []
-        const notices: string[] = []
-        const closed: string[] = []
-        const named: string[] = []
-        const questions = {
-            asking: (title: string) => void named.push(title),
-            closed: (title: string) => void closed.push(title),
-        }
-        let answer: (value: string | undefined) => void = () => {}
-        const context = {
-            mode: "tui",
-            ui: {
-                notify() {},
-                input: (title: string) => {
-                    asked.push(title)
-                    return new Promise<string | undefined>((resolve) => (answer = resolve))
-                },
-            },
-        }
-        const wrapped = mcpCommandContext(
-            context as never,
-            (text) => void notices.push(text),
-            questions,
-        ) as unknown as typeof context & {
-            ui: { notify(text: string): void; input(title: string, hint: string, o: object): Promise<unknown> }
-        }
-        assert.equal(wrapped.mode, "rpc")
-        wrapped.ui.notify("Sign in in your browser:\nhttps://auth.example/start?state=1")
-        const abort = new AbortController()
-        const pending = wrapped.ui.input("Waiting", "", { signal: abort.signal })
-        assert.deepEqual(asked, ["Waiting\nhttps://auth.example/start?state=1"])
-        abort.abort()
-        answer(undefined)
-        await pending
-        assert.deepEqual(closed, asked)
-        assert.equal(notices.length, 1)
-
-        // Answered by the user: the daemon already closed it.
-        const second = wrapped.ui.input("Waiting", "", { signal: new AbortController().signal })
-        answer("http://127.0.0.1/callback")
-        await second
-        assert.equal(closed.length, 1)
-
-        // Ended by the user's next action, not by pi.
-        const cancel = new AbortController()
-        const ended = mcpCommandContext(
-            context as never,
+    /** `/mcp`'s context over `ui`, with its questions as `questions` say. */
+    const wrap = (ui: object, questions: CommandQuestions, cancel?: AbortSignal) =>
+        mcpCommandContext(
+            { mode: "tui", ui: { notify() {}, ...ui } } as unknown as ExtensionContext,
             () => {},
             questions,
-            cancel.signal,
-        ) as unknown as typeof wrapped
-        const third = ended.ui.input("Waiting", "", {})
+            cancel,
+        )
+
+    it("asks for the redirected address as a form that links the page, and withdraws it when the sign-in ends", async () => {
+        const asked: Form[] = []
+        let answer: (outcome: FormOutcome) => void = () => {}
+        const questions: CommandQuestions = {
+            kind: "forms",
+            ask: (form, signal) => {
+                asked.push(form)
+                return new Promise((resolve, reject) => {
+                    answer = resolve
+                    signal.addEventListener("abort", () => reject(signal.reason))
+                })
+            },
+        }
+        const noDialogs = {
+            input: () => assert.fail("pi's own dialog"),
+            select: () => assert.fail("pi's own dialog"),
+        }
+        const cancel = new AbortController()
+        const { ui, mode } = wrap(noDialogs, questions, cancel.signal)
+        assert.equal(mode, "rpc")
+        const page = "https://auth.example/start?state=1"
+        ui.notify(`Sign in in your browser:\n${page}`)
+
+        const pasted = ui.input("Waiting", "http://127.0.0.1/…")
+        assert.deepEqual([asked[0].title, asked[0].link, asked[0].asker], ["Waiting", page, "extension"])
+        answer({ kind: "answered", fields: { value: "http://127.0.0.1/callback" } })
+        assert.equal(await pasted, "http://127.0.0.1/callback")
+
+        const skipped = ui.input("Waiting")
+        answer({ kind: "skipped" })
+        assert.equal(await skipped, undefined)
+
+        const picked = ui.select("MCP server", ["chat", "notes"])
+        answer({ kind: "answered", fields: { choice: { option: "notes" } } })
+        assert.equal(await picked, "notes")
+
+        // The browser completed it: pi aborts its own question.
+        const browser = new AbortController()
+        const completed = ui.input("Waiting", "", { signal: browser.signal })
+        browser.abort()
+        assert.equal(await completed, undefined)
+        // The user turned the server off.
+        const ended = ui.input("Waiting")
         cancel.abort()
-        answer(undefined)
-        await third
-        assert.equal(closed.length, 2)
-        assert.deepEqual(named, asked, "each is named before it's asked")
+        assert.equal(await ended, undefined)
+    })
+
+    it("says why a question couldn't be asked, and uses pi's own dialogs outside a session of the daemon's", async () => {
+        const broken = wrap({}, { kind: "forms", ask: () => Promise.reject(new Error("no daemon")) })
+        await assert.rejects(broken.ui.input("Waiting"), /no daemon/)
+        const own = wrap({ input: async (title: string) => `own ${title}` }, { kind: "dialogs" })
+        assert.equal(await own.ui.input("Waiting"), "own Waiting")
     })
 })

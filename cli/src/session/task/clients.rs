@@ -243,15 +243,6 @@ impl SessionTask {
         self.send_to_pi(&Value::Object(command));
     }
 
-    /// pi closed one of its dialogs without an answer: it leaves every client, and a question waiting for it may show.
-    pub(super) fn pi_dialog_closed(&mut self, title: &str) {
-        if self.questions.close_pi(title) {
-            self.ask_next();
-            self.sync_shared();
-            self.publish_view_state();
-        }
-    }
-
     pub(super) fn remember_sent(&mut self, message: String, sent: Sent) {
         if self.sent.insert(message.clone(), sent).is_none() {
             self.sent_order.push_back(message);
