@@ -106,16 +106,20 @@
       "kind": "agent"
     },
     "subject": {
-      "kind": "change",
-      "path": "/w/.piton/config.toml",
-      "language": "toml"
+      "kind": "changes",
+      "files": [
+        {
+          "path": "/w/.piton/config.toml",
+          "language": "toml",
+          "notes": [
+            {
+              "text": "This file can loosen the sandbox.",
+              "tone": "warning"
+            }
+          ]
+        }
+      ]
     },
-    "notes": [
-      {
-        "text": "This file can loosen the sandbox.",
-        "tone": "warning"
-      }
-    ],
     "answers": [
       {
         "label": "Write",
@@ -269,6 +273,45 @@
       {
         "label": "Set up later",
         "answer": "dismiss"
+      }
+    ],
+    "waiting": 0
+  },
+  {
+    "id": "q5",
+    "class": "approval",
+    "title": "Save this setup?",
+    "asker": {
+      "kind": "extension"
+    },
+    "subject": {
+      "kind": "changes",
+      "files": [
+        {
+          "path": "/w/.piton/config.local.toml",
+          "language": "toml",
+          "notes": [
+            {
+              "text": "This file can loosen the sandbox.",
+              "tone": "warning"
+            }
+          ]
+        },
+        {
+          "path": "/w/.gitignore"
+        }
+      ]
+    },
+    "answers": [
+      {
+        "label": "Save",
+        "answer": "once",
+        "loses_work": false
+      },
+      {
+        "label": "Deny",
+        "answer": "deny",
+        "reason": true
       }
     ],
     "waiting": 0

@@ -255,6 +255,7 @@ async function approving(ctx, c) {
         shows,
         idle,
         approve: (request) => agentRequest(relay, token, { type: "approve", ...request }),
+        save: (title, files) => agentRequest(relay, token, { type: "save", title, asker: { kind: "extension" }, files }),
         answer: (asked, kind, more) => c.req("session.answer", { session: key, question: asked.id, answer: answering(asked, kind, more) }),
     };
 }
@@ -338,7 +339,8 @@ const tests = {
         assert.equal(asked.class, "approval");
         assert.ok(asked.deadline > Date.now(), "an approval times out");
         const path = realpathSync(ctx.ws) + "/.piton/config.toml";
-        assert.deepEqual(asked.subject, { kind: "change", path, language: "toml" });
+        const files = [{ path, language: "toml" }];
+        assert.deepEqual(asked.subject, { kind: "changes", files });
         assert.ok(!JSON.stringify(asked).includes("toolInput"), "the apps never see pi's format");
         const dialog = await editor.dialog((d) => d.id === asked.id);
         const title = JSON.parse(dialog.title);
@@ -347,7 +349,7 @@ const tests = {
         // The current content, so a client that can't read the file shows a diff (null: the file is new).
         assert.equal(title.current, null);
         // The daemon serves its diff highlighted: a new file, every line added.
-        const review = await c.req("session.file_review", { session: key, question: asked.id });
+        const [review] = (await c.req("session.file_review", { session: key, question: asked.id })).files;
         assert.equal(review.language, "toml");
         assert.equal(review.diff.kind, "files");
         assert.deepEqual(review.diff.lines.map((l) => l.kind), ["added"]);
@@ -369,7 +371,7 @@ const tests = {
         const next1 = await shows(asked);
         assert.match(next1.id, /^piton:write:/);
         // Its diff is against the file as it is when it's shown: the first write's content.
-        const against = await c.req("session.file_review", { session: key, question: next1.id });
+        const [against] = (await c.req("session.file_review", { session: key, question: next1.id })).files;
         assert.deepEqual(against.diff.lines.map((l) => l.kind), ["removed", "added"]);
         await answer(next1, "deny");
         assert.equal((await second).outcome, "rejected");
@@ -464,8 +466,8 @@ const tests = {
             agentRequest(childRelay, token, { type: "config_set", level: "repository", changes });
         const approvedSet = configSet({ "chats.project.timestamps": false });
         const set = await shows();
-        assert.equal(set.subject.path, realpathSync(config));
-        const setDiff = (await c.req("session.file_review", { session: key, question: set.id })).diff.lines;
+        assert.equal(set.subject.files[0].path, realpathSync(config));
+        const setDiff = (await c.req("session.file_review", { session: key, question: set.id })).files[0].diff.lines;
         const lines = (kind) => setDiff.filter((l) => l.kind === kind).map((l) => l.runs.map((r) => r.text).join(""));
         assert.ok(lines("added").some((l) => l.includes("stamps = false")), JSON.stringify(setDiff));
         assert.deepEqual(lines("removed"), [], "what the file had stays");
@@ -578,7 +580,7 @@ const tests = {
         ]) {
             const change = approve(edit);
             const review = await shows();
-            const { diff } = await c.req("session.file_review", { session: key, question: review.id });
+            const [{ diff }] = (await c.req("session.file_review", { session: key, question: review.id })).files;
             assert.deepEqual(diff.lines.map((l) => l.kind), ["removed", "added"]);
             const dialog = await editor.dialog((d) => d.id === review.id);
             assert.equal(JSON.parse(dialog.title).toolName, "edit");
@@ -588,6 +590,75 @@ const tests = {
             await c.wait(() => !question());
         }
         editor.close();
+        c.close();
+    },
+
+    async "several files are saved by one answer, or none is"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const { key, save, question, shows, answer, idle } = await approving(ctx, c);
+        const ws = realpathSync(ctx.ws);
+        const at = (path) => join(ws, path);
+        const read = (path) => (existsSync(at(path)) ? readFileSync(at(path), "utf8") : null);
+        mkdirSync(at(".piton"), { recursive: true });
+        writeFileSync(at(".piton/config.local.toml"), "");
+        writeFileSync(at(".gitignore"), "target\n");
+        const local = { path: at(".piton/config.local.toml"), content: "[workflows.branches]\nusername = \"alex\"\n" };
+        const ignore = { path: at(".gitignore"), content: "target\n/.piton/.local\n" };
+        const workflow = { path: at(".github/workflows/intake.yml"), content: "on: pull_request\n" };
+        const files = [local, ignore, workflow];
+        const untouched = () => assert.deepEqual([read(".gitignore"), read(".github/workflows/intake.yml")], ["target\n", null]);
+
+        // Denied: nothing is written. One file it may not write refuses them all, unasked.
+        const denied = save("Save this?", files);
+        await answer(await shows(), "deny", { reason: "not yet" });
+        assert.deepEqual(await denied, { type: "save", outcome: "denied", reason: "not yet" });
+        const outside = await save("Save this?", [ignore, { path: join(ctx.dir, "outside"), content: "x" }]);
+        assert.equal(outside.outcome, "refused");
+        untouched();
+
+        // The question: every file, what it controls, and every diff. One that changes meanwhile stops all of them.
+        await c.wait(() => !question());
+        const stale = save("Save this?", files);
+        const asked = await shows();
+        assert.deepEqual([asked.class, asked.title], ["approval", "Save this?"]);
+        assert.ok(asked.deadline > Date.now());
+        assert.deepEqual(asked.subject.files.map((f) => f.path), files.map((f) => f.path));
+        assert.match(asked.subject.files[0].notes[0].text, /loosen the sandbox/);
+        const diffs = (await c.req("session.file_review", { session: key, question: asked.id })).files;
+        assert.deepEqual(diffs.map((f) => f.path), files.map((f) => f.path));
+        assert.deepEqual(diffs.map((f) => f.diff.lines.map((l) => l.kind)), [["added", "added"], ["same", "added"], ["added"]]);
+        writeFileSync(at(".gitignore"), "theirs\n");
+        await answer(asked, "once");
+        assert.deepEqual(await stale, { type: "save", outcome: "changed", files: [ignore.path] });
+        assert.equal(read(".piton/config.local.toml"), "");
+        writeFileSync(at(".gitignore"), "target\n");
+
+        // In the editor: one dialog with every diff, which writes nothing itself.
+        await c.wait(() => !question());
+        const editor = attachedDialogs(ctx);
+        const saved = save("Save this?", files);
+        const dialog = await editor.dialog((d) => d.title?.startsWith("Save this?"));
+        assert.equal(dialog.method, "select");
+        assert.ok(dialog.timeout > 0);
+        for (const part of ["loosen the sandbox", "+username = \"alex\"", " target\n+/.piton/.local", "+on: pull_request"]) {
+            assert.ok(dialog.title.includes(part), `${part} in ${dialog.title}`);
+        }
+        untouched();
+        editor.respond(dialog.id, { value: "Save" });
+        assert.deepEqual(await saved, { type: "save", outcome: "saved", files: files.map((f) => f.path) });
+        for (const file of files) assert.equal(readFileSync(file.path, "utf8"), file.content);
+        assert.deepEqual(await save("Save this?", files), { type: "save", outcome: "saved", files: [] }, "nothing to ask");
+        editor.close();
+
+        // Without a reason, the run stops.
+        await idle();
+        await c.req("session.send", { session: key, message_id: "r", text: "slow 400" });
+        await c.wait(() => c.model(key).state.status === "working");
+        const stopped = save("Save this?", [{ ...ignore, content: "other\n" }]);
+        await answer(await shows(), "deny");
+        assert.deepEqual(await stopped, { type: "save", outcome: "denied" });
+        await c.wait(() => c.model(key).items.findLast((i) => i.type === "run")?.outcome === "aborted");
+        assert.equal(read(".gitignore"), ignore.content);
         c.close();
     },
 
@@ -655,12 +726,15 @@ const tests = {
         setup: { approvals: "1s" },
         async run(ctx) {
             const c = viewClient(ctx, "mac");
-            const { key, approve, question } = await approving(ctx, c);
+            const { key, approve, save, question } = await approving(ctx, c);
             await c.req("session.send", { session: key, message_id: "r", text: "slow 200" });
             await c.wait(() => c.model(key).state.status === "working");
             const outcome = await approve({ title: "Go?", asker: { kind: "agent" }, subject: { kind: "text", text: "x" } });
             assert.equal(outcome.outcome, "not_answered");
             assert.match(outcome.reason, /didn't answer in time/);
+            const unsaved = await save("Save?", [{ path: join(ctx.ws, "new.txt"), content: "x" }]);
+            assert.equal(unsaved.outcome, "not_answered");
+            assert.ok(!existsSync(join(ctx.ws, "new.txt")));
             await c.wait(() => !question() && c.model(key).state.status === "idle", 30000);
             const run = c.model(key).items.findLast((i) => i.type === "run");
             assert.equal(run.outcome, "done", "the run went on to its end");

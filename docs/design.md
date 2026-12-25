@@ -1523,8 +1523,8 @@ arrive out of request order.
 | `conversation.history {session, before, limit?}` | `{items, has_more}`: items before item id `before` |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
-| `session.file_review {session, question}` | `{path, language?, diff}`: the diff of the change a question is about, highlighted. `diff` is `{kind: "files", lines}` (each `{kind: "same", old, new, runs}`, `{kind: "removed", old, runs}`, `{kind: "added", new, runs}`, or `{kind: "gap", lines}`) or `{kind: "hunks", hunks: [{removed, added}]}`, each side `{lines}`. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
-| `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as `session.file_review`: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
+| `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", lines}` (each `{kind: "same", old, new, runs}`, `{kind: "removed", old, runs}`, `{kind: "added", new, runs}`, or `{kind: "gap", lines}`) or `{kind: "hunks", hunks: [{removed, added}]}`, each side `{lines}`. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
+| `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as one of `session.file_review`'s files: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
 | `code.highlight {language?, code}` | `{language?, lines}`: `code` as lines of runs `{text, meaning?}`; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
 | `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"), and what it becomes carries it (see "Sent messages"). The reply adds `view` and `seq`: the view's point whose state shows the message. `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
 | `session.abort {session}` | `{}` |
@@ -2143,8 +2143,9 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
   about 180 ms). All of it runs on blocking threads, never a session's task, and results are cached by content
   (16 MB of code). The apps cache replies too, and ask once per finished block.
 - **File reviews:** a question about a file's change (an approval of pi's `write` or `edit`, the daemon's protected writes)
-  has the subject `{kind: "change", path, language?}`; only `rpc` clients get pi's file review format.
-  `session.file_review` returns its diff:
+  has the subject `{kind: "changes", files: [{path, language?, notes?}]}`, with one file; only `rpc` clients get pi's file
+  review format. A save's has several ("Saves" under "The channel to the daemon"). `session.file_review` returns each
+  file's diff:
   - `files` when both versions of the whole file are known: a protected write's `current`, or the file read from the
     session's workspace (resolving symlinks; nothing outside it is read) that a write replaces or an edit applies to
     exactly (each `oldText` found once in the LF-normalized file, none overlapping, as pi's edit tool matches). Each
@@ -2257,7 +2258,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   project and the item's reference.
 - **A question's text** is cut at its end like any other, and shows that it is. What it can't lose comes first: the
   title, which says when a command runs on the host, and what would be lost, a list of up to 500 characters with how many
-  more there are. The asker's reason is at most 300, so what a yes approves shows after it.
+  more there are. The files a yes writes are named as far as they fit, the ones with a warning first, then how many more there
+  are. The asker's reason is at most 300, so what a yes approves shows after it.
 - **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
   something. An Epic's or a parent Task's chat it started counts too. The first prompt says who sent it
   (`session::SentBy`), and a message from the user makes the run theirs.
@@ -3419,6 +3421,8 @@ Changes are gated where they're written:
    sandbox.
    Only a pi running outside Piton (no channel) has the permissions extension ask itself and write directly,
    whatever `defaultMode` or auto-accept says.
+   Code in pi's process can write several files with one approval, protected ones included ("Saves" under "The channel to
+   the daemon").
 3. **Deletes and renames through the daemon.** The permissions extension's `delete_protected_file {path}` and
    `rename_protected_file {from, to}` send `delete` and `rename` requests; they're registered only in a session the
    daemon launched, and no permission rule or session runtime applies to them, so the daemon's question is the only one.
@@ -3492,6 +3496,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `facts` | pi, a process pi started, a bash call | no | — |
 | `write` | pi | yes (diff) | once |
 | `approve` | pi | yes (what the caller is about to do), unless the user approved the same for this session | once |
+| `save` | pi | yes (every file's diff), unless every file has its content already | once |
 | `config_set` | pi, a process pi started | yes (the diff the daemon plans), unless nothing changes | once |
 | `delete`, `rename` | pi | yes (what it does) | once |
 | `run` | pi | for a rerun, or a widened or host run from pi's process | once |
@@ -3616,8 +3621,26 @@ chat's `remember` and `forget`.
 - **It answers** `approval` with an `outcome`: `approved`; `applied {content?, notes}`, a change pi.nvim wrote itself as the user
   accepted it, so the caller doesn't; `denied {reason?, notes}`; or `not_answered {reason}`. Or `ended`.
 
+**Saves** (`agent/save.rs`, `pi/extensions/__lib/save.ts`). Code in pi's process asks to write several files with one
+approval, such as what project setup saves. The daemon writes them all or none.
+
+- **`save {title, asker, files: [{path, content}]}`**: `title` is one line of at most 200 characters, and each path is absolute,
+  resolved as a protected write's is. A file is a protected one, or another in the session's checkout that the session may
+  write itself: in a sandbox its policy decides (`Policy::decide`), so the user's own `"deny"` and `"read"` entries, credentials,
+  and Git's hooks and configuration stay closed. One file that isn't refuses the request, unasked.
+- **The diffs** are made once, as the request arrives, not each time the question shows: a yes is always to what the user
+  saw. A file that already has its content is left out; when that's all of them, nothing is asked. Each file's note says what
+  it controls.
+- **A yes** checks that every file still is what its diff was made from, then writes them, each checked again just before its
+  own write. When one can't be written, the ones before it are put back: the earlier content with its permissions, or
+  removed when it was new. One somebody changed since its write is theirs, and stays.
+- **`rpc` clients** get one `select` with every diff as text, for a single file too, never pi's file review: pi.nvim writes a
+  reviewed file as the user accepts it, before the others are decided.
+- **It answers** `save` with an `outcome`: `saved {files}`, `denied {reason?}`, `changed {files}` (nothing was written),
+  `failed {file, reason, left}` (`left` couldn't be put back), `refused {reason}`, or `not_answered {reason}`. Or `ended`.
+
 **Questions** (`session/questions.rs`, #416). Everything a session asks the user is one value of one sum type (`Ask`):
-a protected write, delete, or rename, a command (the agent's rerun, Piton's own, or a run from pi's process), a blocked
+a protected write, delete, or rename, a save of several files, a command (the agent's rerun, Piton's own, or a run from pi's process), a blocked
 process, a connection, a worker operation, a session start, a lift, anything else code in pi's process asks to approve, a form, or a dialog of pi's own. The session holds the one
 showing and the rest in one queue, with one path to show, answer, settle, and expire; nothing is refused because another
 question is open.
@@ -3650,7 +3673,7 @@ client shows, so a client decides nothing.
 
 - **What it holds:** `id` (the same for as long as it asks the same: one that comes back asking something else has a new one, so an
   answer is always to what the user saw), `class`, `title` (one line), `asker {kind: agent|piton|extension,
-  reason?}`, `subject?` (`command`, `change`, `host`, `tool_call`, or `text`), `notes [{text, tone:
+  reason?}`, `subject?` (`command`, `changes`, `host`, `tool_call`, or `text`), `notes [{text, tone:
   plain|warning|loss}]`, `details [{title, lines, role: context|approved}]` (folded, except what a yes approves, which every client shows whole), `link?`, `fields`, `answers`, `deadline?` (Unix ms), and
   `waiting`, how many are behind it. Empty lists are left out.
 - **Fields** `{id, label, kind}`: a `choice` (options, `chosen`, `own` when the user can type an answer), `choices` (any

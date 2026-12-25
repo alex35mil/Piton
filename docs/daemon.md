@@ -177,7 +177,7 @@ file = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
 
 [approvals]
 timeout = "10m"           # an approval (a call your permission rules ask about, a file review, a blocked command, a held connection, a protected write, delete, or
-                          # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
+                          # rename, several files to save, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
                           # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
 [pi]
@@ -1057,6 +1057,9 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   extensions, packages, settings, and trust; MCP server lists; `config.host.toml`), or decides where secrets go
   (fnox). No command approval opens these files, and the daemon's state, its control socket, and credentials are
   never proposable. A level folder that doesn't exist yet isn't proposable: create it first.
+- **Several files at once:** Piton's own extensions can ask you to save several files with one answer, protected ones and
+  others in the checkout. The question shows every file's whole diff; Save writes them all, and Deny none. If a file changed
+  while you decided, nothing is written. In pi.nvim the diffs are text in one dialog, and can't be edited there.
 - **Git:** hooks and configuration (`.git/hooks/`, `.git/config`, `.git/config.worktree`, `.git/commondir`, in any
   repository of the checkout), and replacing the checkout's `.git`, since Git on the host runs what they name. Commits,
   branches, fetches, pushes, worktrees, and updating initialized submodules work. What writes a repository's
@@ -1430,7 +1433,7 @@ result lists the blocks Piton recorded.
 
 A session shows one question at a time and says how many wait behind it; none is refused because another is showing.
 What something waits for comes first: approvals (a call your permission rules ask about, a file review, a blocked command,
-a connection, a protected file, a worker, a session to start), then what the agent or an extension asks (a choice, a
+a connection, a protected file, several files to save, a worker, a session to start), then what the agent or an extension asks (a choice, a
 prompt, a sign-in), then blocked processes,
 which nothing waits for. The oldest goes first in each. An approval takes the place of one of the others when it's showing, and that one
 comes back once you've answered.

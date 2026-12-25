@@ -43,11 +43,21 @@ private func offered(_ kind: QuestionAnswer.Kind, in question: Question) throws 
 
 @Test func aChangeNamesItsFileAndWarns() throws {
     let write = try question("Write config.toml?")
-    #expect(write.subject == .change(path: "/w/.piton/config.toml", language: "toml"))
-    #expect(write.notes.map(\.tone) == [.warning])
+    guard case .changes(let files)? = write.subject else { throw UnknownVariant(kind: "subject", value: "") }
+    #expect(files.map(\.path) == ["/w/.piton/config.toml"] && files.map(\.language) == ["toml"])
+    #expect(files[0].notes.map(\.tone) == [.warning])
     #expect(write.answers.map(\.offer) == [.once(losesWork: false), .deny(reason: true)])
     let denied = QuestionForm(write).answer(try offered(.deny, in: write), reason: "later")
     #expect(denied == QuestionAnswer(.deny, reason: "later"))
+}
+
+@Test func aSaveNamesEachFileWithItsOwnNotes() throws {
+    let save = try question("Save this setup?")
+    guard case .changes(let files)? = save.subject else { throw UnknownVariant(kind: "subject", value: "") }
+    #expect(files.map(\.path) == ["/w/.piton/config.local.toml", "/w/.gitignore"])
+    #expect(files.map(\.notes.count) == [1, 0])
+    let rows = OpenQuestion(save).rows
+    #expect(rows.map(\.label) == ["Save", "Deny…", "Open full diffs"])
 }
 
 /// A form opens filled in: what its options reveal shows and is part of the answer only while they're chosen.

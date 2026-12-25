@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::{
     SessionKey,
-    question::{Detail, DetailRole, Note, Offer, Question, Shown, Subject, Tone},
+    question::{ChangedFile, Detail, DetailRole, Note, Offer, Question, Shown, Subject, Tone},
     runs::Outcome,
     user_request::UserRequest,
 };
@@ -26,6 +26,8 @@ const BODY_MAX: usize = 1_000;
 /// about comes after them, and a yes from the notification approves it.
 const LOST_MAX: usize = 500;
 const REASON_MAX: usize = 300;
+/// Room for the line that says how many more files there are.
+const MORE_MAX: usize = 24;
 
 /// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,7 +122,13 @@ fn text_of(question: &Question) -> String {
     parts.extend(texts(lost));
     parts.extend(lost_lists.into_iter().map(|detail| shortened(detail, LOST_MAX)));
     parts.extend(question.asker.reason().map(|reason| cut(reason, REASON_MAX)));
-    parts.extend(question.subject.as_ref().map(Subject::text));
+    let length = parts.iter().map(|part| part.chars().count() + 1).sum::<usize>();
+    parts.extend(question.subject.as_ref().map(|subject| match subject {
+        Subject::Changes { files } => files_text(files, BODY_MAX.saturating_sub(length)),
+        Subject::Command { .. } | Subject::Host { .. } | Subject::ToolCall { .. } | Subject::Text { .. } => {
+            subject.text()
+        }
+    }));
     parts.extend(
         lists
             .into_iter()
@@ -131,24 +139,41 @@ fn text_of(question: &Question) -> String {
     parts.join("\n")
 }
 
+/// Every file a yes writes, in at most `max` characters: whole ones, then how many more there are. The ones with
+/// something to know about them come first, so that's never what's left out for a plain one.
+fn files_text(files: &[ChangedFile], max: usize) -> String {
+    let (noted, plain): (Vec<&ChangedFile>, Vec<&ChangedFile>) = files.iter().partition(|file| !file.notes.is_empty());
+    let texts: Vec<String> = noted.into_iter().chain(plain).map(ChangedFile::text).collect();
+    let whole = texts.join("\n");
+    match whole.chars().count() <= max {
+        true => whole,
+        false => listed(&texts, max.saturating_sub(MORE_MAX)),
+    }
+}
+
 /// `detail` in at most about `max` characters: whole lines, then how many more there are.
 fn shortened(detail: &Detail, max: usize) -> String {
-    let mut text = format!("{}:", detail.title);
-    let mut length = text.chars().count();
-    let mut listed = 0;
-    for line in &detail.lines {
-        length += 1 + line.chars().count();
-        if length > max {
+    let title = format!("{}:", detail.title);
+    let left = max.saturating_sub(title.chars().count() + 1);
+    format!("{title}\n{}", listed(&detail.lines, left))
+}
+
+/// The first of `items` that fit in `max` characters, a line or more each, then how many more there are.
+fn listed(items: &[String], max: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut length = 0;
+    for item in items {
+        length += item.chars().count() + 1;
+        if length > max + 1 {
             break;
         }
-        text.push('\n');
-        text.push_str(line);
-        listed += 1;
+        lines.push(item.clone());
     }
-    match detail.lines.len() - listed {
-        0 => text,
-        more => format!("{text}\n… and {more} more"),
+    match items.len() - lines.len() {
+        0 => {}
+        more => lines.push(format!("… and {more} more")),
     }
+    lines.join("\n")
 }
 
 /// How a run ended.
@@ -535,6 +560,42 @@ mod tests {
         assert!(long.body.starts_with("Run this again on the host"), "{}", long.body);
         assert!(long.body.contains("…\nrm -r a rm -r a"), "{}", long.body);
         assert!(long.body.ends_with('…'), "it shows that it's cut");
+    }
+
+    /// Yes writes every file, so the text names them, and says how many more there are when they don't fit.
+    #[test]
+    fn a_save_names_its_files_and_how_many_more_there_are() {
+        let save = |count: usize| {
+            let mut files: Vec<_> = (0..count)
+                .map(|at| json!({"path": format!("/w/some/folder/file-{at}.md")}))
+                .collect();
+            files.push(json!({"path": "/w/config.local.toml", "notes": [{"text": "It can loosen the sandbox."}]}));
+            let question = json!({"class": "approval", "title": "Save this setup?",
+                "asker": {"kind": "extension", "reason": "because ".repeat(100)},
+                "subject": {"kind": "changes", "files": files},
+                "answers": [{"answer": "once", "label": "Save"}, {"answer": "deny", "label": "Deny", "reason": true}]});
+            asked(serde_json::from_value(question).unwrap())
+        };
+        let few = save(2);
+        assert_eq!(few.action, approve());
+        assert!(
+            few.body.ends_with(
+                "\n/w/config.local.toml\nIt can loosen the sandbox.\n/w/some/folder/file-0.md\n/w/some/folder/file-1.md"
+            ),
+            "{}",
+            few.body
+        );
+        let many = save(200).body;
+        assert!(
+            many.contains("/w/config.local.toml\nIt can loosen the sandbox.\n"),
+            "{many}"
+        );
+        let named = many.matches("/w/some/folder/file-").count();
+        assert!(
+            named > 5 && many.ends_with(&format!("\n… and {} more", 200 - named)),
+            "{many}"
+        );
+        assert!(many.chars().count() <= BODY_MAX);
     }
 
     #[test]

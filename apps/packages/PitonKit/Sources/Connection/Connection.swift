@@ -585,8 +585,8 @@ public actor Connection {
         try decode(try await send(.sessionImage(session, image: id)), as: ImageData.self)
     }
 
-    public func fileReview(_ session: SessionKey, question: String) async throws -> FileDiff {
-        try decode(try await send(.sessionFileReview(session, question: question)), as: FileDiff.self)
+    public func fileReview(_ session: SessionKey, question: String) async throws -> [FileDiff] {
+        try decode(try await send(.sessionFileReview(session, question: question)), as: FileReview.self).files
     }
 
     public func toolDiff(_ session: SessionKey, callID: String) async throws -> FileDiff {

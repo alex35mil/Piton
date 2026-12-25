@@ -32,7 +32,12 @@ public struct HighlightedCode: Codable, Sendable, Hashable {
     }
 }
 
-/// A file change's diff: the one a question is about (`session.file_review`) or an `edit` or `write` call's (`session.tool_diff`).
+/// The diffs of the files a question would change, in its subject's order (`session.file_review`).
+public struct FileReview: Decodable, Sendable, Hashable {
+    public let files: [FileDiff]
+}
+
+/// A file change's diff: one a question is about, or an `edit` or `write` call's (`session.tool_diff`).
 public struct FileDiff: Decodable, Sendable, Hashable {
     public enum Diff: Sendable, Hashable {
         /// Both versions of the whole file were known: each line highlighted as part of its version.

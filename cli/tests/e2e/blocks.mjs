@@ -123,6 +123,29 @@ const tests = {
         await a.close();
     },
 
+    async "several files are saved with one approval, a protected one among them; Git's hooks never are"(ctx) {
+        const a = await attach(ctx);
+        const save = (paths) => {
+            const files = paths.map((path) => ({ path, content: `${path}\n` }));
+            const ended = a.waitNew((r) => r.type === "tool_execution_end" && r.toolName === "faux_save");
+            a.send({ type: "prompt", message: `call faux_save ${JSON.stringify({ title: "Save these?", files })}` });
+            return ended.then((r) => JSON.stringify(r.result));
+        };
+        const settled = a.waitNew((r) => r.type === "agent_settled");
+        assert.match(await save(["notes.md", ".git/hooks/pre-commit"]), /refused/);
+        await settled;
+        assert.ok(!existsSync(join(ctx.ws, "notes.md")));
+        const dialog = a.waitNew((r) => r.type === "extension_ui_request" && r.title?.startsWith("Save these?"));
+        const saved = save(["notes.md", ".pi/notes.md"]);
+        const req = await dialog;
+        assert.match(req.title, /\+notes\.md/);
+        assert.match(req.title, /\+\.pi\/notes\.md/);
+        a.send({ type: "extension_ui_response", id: req.id, value: "Save" });
+        assert.match(await saved, /saved/);
+        for (const path of ["notes.md", ".pi/notes.md"]) assert.equal(readFileSync(join(ctx.ws, path), "utf8"), `${path}\n`);
+        await a.close();
+    },
+
     async "denying leaves it unrun; persisting saves a grant that later calls use"(ctx) {
         const a = await attach(ctx);
         const target = `${ctx.outside}-persist`;

@@ -349,11 +349,11 @@ pub enum SessionCmd {
         image: view::ImageId,
         reply: ViewReply,
     },
-    /// The change an open question is about, and the session's workspace, for its diff (`session.file_review`). The
-    /// diff is worked out by the caller, off the session's task.
+    /// The file changes an open question is about, and the session's workspace, for their diffs (`session.file_review`).
+    /// The diffs are worked out by the caller, off the session's task.
     FileReview {
         question: String,
-        reply: oneshot::Sender<Result<(file_review::ReviewTitle, PathBuf), String>>,
+        reply: oneshot::Sender<Result<(Vec<file_change::Proposed>, PathBuf), String>>,
     },
     /// An `edit` or `write` call's change, where its earlier version is, and the session's workspace, for its diff
     /// (`session.tool_diff`). The diff is worked out by the caller, off the session's task.
@@ -390,6 +390,11 @@ pub enum SessionCmd {
     Approve {
         request: crate::agent::approval::ApprovalRequest,
         reply: oneshot::Sender<crate::agent::approval::ApprovalOutcome>,
+    },
+    /// Code in pi's process asks to save several files (agent.sock): it waits its turn in the session's questions.
+    Save {
+        request: crate::agent::save::SaveRequest,
+        reply: oneshot::Sender<crate::agent::save::SaveOutcome>,
     },
     /// A form the agent or other code in pi's process asks (agent.sock): it waits its turn in the session's questions.
     Form {

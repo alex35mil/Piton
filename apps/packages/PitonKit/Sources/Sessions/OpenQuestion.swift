@@ -243,8 +243,9 @@ public struct OpenQuestion: Sendable, Hashable {
         if question.link != nil {
             answers.append(Row(id: .copyLink, label: "Copy link", control: .action, place: .answers(.other)))
         }
-        if case .change? = question.subject {
-            answers.append(Row(id: .change, label: "Open full diff", control: .action, place: .answers(.other)))
+        if case .changes(let files)? = question.subject {
+            let label = files.count == 1 ? "Open full diff" : "Open full diffs"
+            answers.append(Row(id: .change, label: label, control: .action, place: .answers(.other)))
         }
         return answers
     }

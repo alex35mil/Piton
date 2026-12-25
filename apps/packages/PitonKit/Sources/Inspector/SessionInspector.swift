@@ -8,8 +8,8 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
     public enum Subject: Sendable, Hashable {
         /// A message's Mermaid diagram, on one of its pages.
         case diagram(MarkdownDiagram, MarkdownDiagram.Page)
-        /// The change a question is about: its whole diff.
-        case change(FileDiff)
+        /// The files a question would change: their whole diffs.
+        case changes([FileDiff])
     }
 
     /// The session it belongs to.
@@ -26,7 +26,7 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         var next = self
         switch subject {
         case .diagram(let diagram, let page): next.subject = .diagram(diagram, page.toggled)
-        case .change: return nil
+        case .changes: return nil
         }
         return next
     }
@@ -36,16 +36,22 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         var next = self
         switch subject {
         case .diagram(let diagram, _): next.subject = .diagram(diagram, page)
-        case .change: break
+        case .changes: break
         }
         return next
     }
 
-    /// What a copy of it gives: a diagram's source, whichever page shows; a change's lines, marked as a diff's are.
+    /// What a copy of it gives: a diagram's source, whichever page shows; the changes' lines, marked as a diff's are, each
+    /// file's under its path when there are several.
     public var copyText: String {
         switch subject {
         case .diagram(let diagram, _): diagram.source
-        case .change(let change): CodeRow.text(CodeRow.diff(change.diff))
+        case .changes(let files):
+            files.map { file in
+                let text = CodeRow.text(CodeRow.diff(file.diff))
+                return files.count == 1 ? text : "\(file.path)\n\(text)"
+            }
+            .joined(separator: "\n\n")
         }
     }
 
@@ -55,7 +61,7 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
     public struct Identity: Hashable, Sendable {
         private enum Part: Hashable, Sendable {
             case diagram(String)
-            case change(FileDiff)
+            case changes([FileDiff])
         }
 
         let session: SessionKey
@@ -65,7 +71,7 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
             session = inspector.session
             switch inspector.subject {
             case .diagram(let diagram, _): part = .diagram(diagram.source)
-            case .change(let change): part = .change(change)
+            case .changes(let files): part = .changes(files)
             }
         }
     }

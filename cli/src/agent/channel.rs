@@ -445,6 +445,8 @@ pub enum Request {
     /// Ask the user to approve something the caller then does itself: a permission prompt, a file review
     /// (`approval.rs`).
     Approve(Box<super::approval::ApprovalRequest>),
+    /// Write several files, protected ones included, after the user approves their diffs at once (`save.rs`).
+    Save(super::save::SaveRequest),
     /// Change configuration keys of one file, after the user approves the diff the daemon plans (`config.rs`).
     ConfigSet(super::config::ConfigSetRequest),
     /// Run a bash call, a `!` command, or a program from pi's process through the daemon (`run.rs`).
@@ -590,6 +592,7 @@ impl Request {
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
             Request::Approve(_) => "approve",
+            Request::Save(_) => "save",
             Request::ConfigSet(_) => "config_set",
             Request::Run { .. } => "run",
             Request::Launched { .. } => "launched",
@@ -632,6 +635,8 @@ impl Request {
             Request::Delete { .. } | Request::Rename { .. } => Asks::Always(super::write::ChangeAnswer::OFFERED),
             // Not when the user approved the same for this session.
             Request::Approve(_) => Asks::When(super::approval::Answer::OFFERED),
+            // Nothing to ask when every file has its content already.
+            Request::Save(_) => Asks::When(super::write::ChangeAnswer::OFFERED),
             // A write of the file the daemon planned; nothing to ask when nothing changes.
             Request::ConfigSet(_) => Asks::When(super::write::WriteAnswer::OFFERED),
             // A plain call, a typed command, or a run in the session's own sandbox runs as the policy and saved entries
@@ -692,6 +697,10 @@ pub enum Authorized {
     Approve {
         session: SessionKey,
         request: Box<super::approval::ApprovalRequest>,
+    },
+    Save {
+        session: SessionKey,
+        request: super::save::SaveRequest,
     },
     ConfigSet {
         session: SessionKey,
@@ -784,6 +793,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             request: super::write::ProtectedRequest::Rename(super::write::RenameRequest { from, to }),
         }),
         (Request::Approve(request), Caller::Pi { session }) => Ok(Authorized::Approve { session, request }),
+        (Request::Save(request), Caller::Pi { session }) => Ok(Authorized::Save { session, request }),
         // pi, and a process pi started (`piton mcp`): it names keys, never a file's text, and the user approves the
         // diff. Not a bash call: its sandbox is the session's boundary, as for `write`.
         (Request::ConfigSet(request), Caller::Pi { session } | Caller::PiChild { session }) => {
@@ -979,6 +989,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         }),
         (
             request @ (Request::Approve(_)
+            | Request::Save(_)
             | Request::Write { .. }
             | Request::Delete { .. }
             | Request::Rename { .. }
@@ -1231,6 +1242,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
             r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","file":"/f","state":{"kind":"connected","tools":3}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
             r#"{"token":"t","request":{"type":"form","owner":"run","form":{"title":"Which?","asker":"agent"}}}"#,
+            r#"{"token":"t","request":{"type":"save","title":"Save?","asker":{"kind":"extension"},"files":[{"path":"/p","content":""}]}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1288,6 +1300,8 @@ mod tests {
                 // Only pi's process holds its MCP connections and asks forms.
                 [true, false, false, false],
                 [true, false, false, false],
+                // As for protected files: a save can write them.
+                [true, false, false, false],
             ]
         );
         assert_eq!(
@@ -1339,6 +1353,10 @@ mod tests {
             Asks::When(offered(true, true))
         );
         assert_eq!(
+            parse(r#"{"token":"t","request":{"type":"save","title":"t","asker":{"kind":"agent"},"files":[]}}"#).asks(),
+            Asks::When(offered(false, false))
+        );
+        assert_eq!(
             parse(r#"{"token":"t","request":{"type":"launched"}}"#).asks(),
             Asks::Never
         );
@@ -1377,6 +1395,8 @@ mod tests {
             r#"{"token":"t","request":{"type":"protected_write","path":"/p","content":""}}"#,
             r#"{"token":"t","request":{"type":"delete","path":"/p","x":1}}"#,
             r#"{"token":"t","request":{"type":"rename","from":"/p"}}"#,
+            r#"{"token":"t","request":{"type":"save","title":"t","asker":{"kind":"piton"},"files":[]}}"#,
+            r#"{"token":"t","request":{"type":"save","title":"t","asker":{"kind":"agent"},"files":[{"path":"/p"}]}}"#,
             r#"{"token":"t","request":{"type":"launched"},"x":1}"#,
             r#"{"token":"t","request":{"type":"facts","x":1}}"#,
             r#"{"token":"t","request":{"type":"lift","targets":[{"kind":"exec","path":"/x"}],"reason":"r"}}"#,

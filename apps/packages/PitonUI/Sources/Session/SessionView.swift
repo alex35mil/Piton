@@ -270,7 +270,7 @@ struct ConversationView: View {
                 QuestionCard(
                     model: QuestionCardModel(question, at: questionPlace, store: store, actions: actions),
                     question: question, room: questionRoom,
-                    diff: { try await store.fileReview(session, question: question.id) }
+                    diffs: { try await store.fileReview(session, question: question.id) }
                 )
                 // Another question is another card: nothing typed or opened in one stays for the next.
                 .id(question.id)

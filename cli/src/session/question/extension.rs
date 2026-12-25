@@ -308,9 +308,10 @@ mod tests {
         let question = review.question();
         assert_eq!(
             question.subject,
-            Some(Subject::Change {
-                path: "/w/a.rs".into(),
-                language: Some("rust".into())
+            Some(Subject::Changes {
+                files: vec![crate::session::question::ChangedFile::at(std::path::Path::new(
+                    "/w/a.rs"
+                ))]
             })
         );
         assert!(!question.title.contains('{'), "never its format");

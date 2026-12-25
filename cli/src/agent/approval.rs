@@ -69,6 +69,15 @@ pub enum Asker {
     },
 }
 
+impl From<&Asker> for question::Asker {
+    fn from(asker: &Asker) -> Self {
+        match asker {
+            Asker::Agent { reason } => question::Asker::Agent { reason: reason.clone() },
+            Asker::Extension { reason } => question::Asker::Extension { reason: reason.clone() },
+        }
+    }
+}
+
 /// What it's about.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -200,10 +209,7 @@ impl ApprovalRequest {
         Question {
             class: Class::Approval,
             title: self.title.clone(),
-            asker: match &self.asker {
-                Asker::Agent { reason } => question::Asker::Agent { reason: reason.clone() },
-                Asker::Extension { reason } => question::Asker::Extension { reason: reason.clone() },
-            },
+            asker: (&self.asker).into(),
             subject: Some(self.subject.subject()),
             notes: self.notes.clone(),
             details: self.details.clone(),
@@ -468,7 +474,7 @@ mod tests {
         assert_eq!(ReviewTitle::of_dialog(&review.dialog("d")), Some(review));
         assert!(matches!(
             request.question(None).subject,
-            Some(Subject::Change { path, .. }) if path == "/w/a.rs"
+            Some(Subject::Changes { files }) if files.len() == 1 && files[0].path == "/w/a.rs"
         ));
     }
 

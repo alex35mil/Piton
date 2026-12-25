@@ -14,11 +14,12 @@ pub mod answer;
 pub mod extension;
 pub mod rpc;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use self::answer::{Given, Kind};
+use crate::code::Language;
 
 /// What a question is for: how long it waits, and its place in the queue. A class goes ahead of the ones after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -114,11 +115,9 @@ pub enum Subject {
     Command {
         command: String,
     },
-    /// A file's new content: its diff is `session.file_review`'s.
-    Change {
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        language: Option<String>,
+    /// The new content of one file or more: their diffs are `session.file_review`'s, in the same order.
+    Changes {
+        files: Vec<ChangedFile>,
     },
     Host {
         host: String,
@@ -136,12 +135,42 @@ pub enum Subject {
     },
 }
 
+/// A file a question would change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// What to know about this file: what it controls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+}
+
+impl ChangedFile {
+    /// The file at `path`, with nothing to note about it.
+    pub fn at(path: &Path) -> Self {
+        Self {
+            path: path.display().to_string(),
+            language: Language::from_path(path).map(|language| language.name().to_string()),
+            notes: Vec::new(),
+        }
+    }
+
+    /// Its path, and what to know about it.
+    pub fn text(&self) -> String {
+        std::iter::once(self.path.as_str())
+            .chain(self.notes.iter().map(|note| note.text.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 impl Subject {
     /// It in plain text.
     pub fn text(&self) -> String {
         match self {
             Subject::Command { command } => command.clone(),
-            Subject::Change { path, .. } => path.clone(),
+            Subject::Changes { files } => files.iter().map(ChangedFile::text).collect::<Vec<_>>().join("\n"),
             Subject::Host { host } => host.clone(),
             Subject::ToolCall {
                 tool,

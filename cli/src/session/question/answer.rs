@@ -105,7 +105,7 @@ impl Question {
             (Class::Approval, Kind::Always | Kind::Deny | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => false,
             // The one exception: pi's own `confirm`. Its file review says yes too, but its change has to be seen.
             (Class::Input, Kind::Yes) => match &self.subject {
-                Some(Subject::Change { .. }) => false,
+                Some(Subject::Changes { .. }) => false,
                 Some(
                     Subject::Command { .. } | Subject::Host { .. } | Subject::ToolCall { .. } | Subject::Text { .. },
                 )
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(kind(asks("notice", "until_settled", json!({}))), None);
         assert_eq!(kind(form()), None);
         assert_eq!(kind(asks("input", "yes", json!({}))), Some(Kind::Yes), "pi's confirm");
-        let review = json!({"subject": {"kind": "change", "path": "/a"}});
+        let review = json!({"subject": {"kind": "changes", "files": [{"path": "/a"}]}});
         assert_eq!(kind(asks("input", "yes", review.clone())), None, "pi's file review");
         assert_eq!(kind(asks("approval", "once", review)), Some(Kind::Once));
 

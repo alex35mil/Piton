@@ -74,12 +74,20 @@ public struct Question: Decodable, Sendable, Hashable, Identifiable {
     /// What it's about, shown in full.
     public enum Subject: Sendable, Hashable {
         case command(String)
-        /// A file's new content: its diff is `session.file_review`'s.
-        case change(path: String, language: String?)
+        /// The new content of one file or more: their diffs are `session.file_review`'s, in the same order.
+        case changes([ChangedFile])
         case host(String)
         case toolCall(tool: String, server: String?, arguments: [String: String])
         /// Anything else: a path, a worker, a tracker item.
         case text(String)
+    }
+
+    /// A file a question would change.
+    public struct ChangedFile: Sendable, Hashable {
+        public let path: String
+        public let language: String?
+        /// What to know about this file: what it controls.
+        public let notes: [Note]
     }
 
     /// A sentence that helps to answer.
@@ -286,11 +294,11 @@ public struct QuestionAnswer: Sendable, Hashable {
 
 extension Question.Subject: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case kind, command, path, language, host, tool, server, arguments, text
+        case kind, command, files, host, tool, server, arguments, text
     }
 
     private enum Kind: String, Decodable {
-        case command, change, host, text
+        case command, changes, host, text
         case toolCall = "tool_call"
     }
 
@@ -299,10 +307,7 @@ extension Question.Subject: Decodable {
         self =
             switch try c.decode(Kind.self, forKey: .kind) {
             case .command: .command(try c.decode(String.self, forKey: .command))
-            case .change:
-                .change(
-                    path: try c.decode(String.self, forKey: .path),
-                    language: try c.decodeIfPresent(String.self, forKey: .language))
+            case .changes: .changes(try c.decode([Question.ChangedFile].self, forKey: .files))
             case .host: .host(try c.decode(String.self, forKey: .host))
             case .toolCall:
                 .toolCall(
@@ -311,6 +316,19 @@ extension Question.Subject: Decodable {
                     arguments: try c.decode([String: String].self, forKey: .arguments))
             case .text: .text(try c.decode(String.self, forKey: .text))
             }
+    }
+}
+
+extension Question.ChangedFile: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case path, language, notes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        language = try c.decodeIfPresent(String.self, forKey: .language)
+        notes = try c.decodeIfPresent([Question.Note].self, forKey: .notes) ?? []
     }
 }
 

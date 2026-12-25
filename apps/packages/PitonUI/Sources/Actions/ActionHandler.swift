@@ -344,7 +344,7 @@ public final class ActionHandler {
         case .scrollInspectorUp, .scrollInspectorDown:
             guard modals.isEmpty, let inspector else { return false }
             switch inspector.subject {
-            case .change: return true
+            case .changes: return true
             // A diagram is panned and zoomed.
             case .diagram: return false
             }

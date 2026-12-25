@@ -15,7 +15,7 @@ const MAX_SESSIONS: usize = 1_000;
 /// The most turns in all its conversations, repeats counted.
 const MAX_TURNS: usize = 20_000;
 /// The most live sessions: each is a running pi.
-const MAX_LIVE: usize = 20;
+const MAX_LIVE: usize = 24;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SeedError {
@@ -373,7 +373,7 @@ mod tests {
         let turns = |n: usize| format!("turns = [{{ user = \"a\", assistant = \"b\", repeat = {n} }}]");
         assert!(refused(&session(&format!("repeat = 1001\n{}", turns(1)))).contains("sessions"));
         assert!(refused(&session(&format!("repeat = 3\n{}", turns(10_000)))).contains("turns"));
-        assert!(refused(&session("repeat = 21\nlive = \"ask\"")).contains("live"));
+        assert!(refused(&session("repeat = 25\nlive = \"ask\"")).contains("live"));
         assert!(refused(&session(&format!("repeat = 2\n{}", turns(i64::MAX as usize)))).contains("turns"));
     }
 

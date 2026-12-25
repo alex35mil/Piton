@@ -5139,12 +5139,23 @@ mod tests {
             "answers": [{"answer": "send", "label": "Continue"}, {"answer": "dismiss", "label": "Set up later"}]
         }))
         .unwrap();
+        let save: Question = serde_json::from_value(json!({
+            "class": "approval", "title": "Save this setup?", "asker": {"kind": "extension"},
+            "subject": {"kind": "changes", "files": [
+                {"path": "/w/.piton/config.local.toml", "language": "toml",
+                    "notes": [{"text": "This file can loosen the sandbox.", "tone": "warning"}]},
+                {"path": "/w/.gitignore"}
+            ]},
+            "answers": [{"answer": "once", "label": "Save"}, {"answer": "deny", "label": "Deny", "reason": true}]
+        }))
+        .unwrap();
         let questions = [
             by_pi(json!({"method": "select", "title": "Pick one", "options": ["alpha", "beta"]})),
             by_pi(json!({"method": "confirm", "title": "Delete it?", "message": "3 files"})),
             by_pi(json!({"method": "input", "title": "Sign in\nhttps://example.com/start", "placeholder": "Address"})),
             crate::agent::write_question(&review, crate::agent::Controls::Sandbox),
             form,
+            save,
         ];
         let shown: Vec<Shown> = questions
             .into_iter()

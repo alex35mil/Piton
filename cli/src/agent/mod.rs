@@ -17,6 +17,7 @@
 //!   chat's memory change.
 //! - [`write`]: a protected write, delete, or rename an agent asks for: the user's dialog, and the daemon's change once
 //!   approved.
+//! - [`save`]: several files code in pi's process asks to save with one approval, written all or none.
 //! - [`lift`]: tokens that widen pi's live sandbox, and the addon pi consumes them with.
 //! - [`workers`]: worker operations an agent asks for: `[workers.permissions]`, the user's questions, and the operation.
 //! - [`relations`]: work relations the workflow tools record and read: workflow entities, pull requests, kept state.
@@ -51,6 +52,7 @@ mod protected;
 pub mod queue;
 mod relations;
 pub mod run;
+pub mod save;
 pub mod session_starts;
 mod socket;
 mod user_request;
