@@ -521,6 +521,11 @@ use the attempt stages, error codes, event timestamps, and collector freshness a
   asks the kernel; each such task depends on `cli:build`), never the installed `piton`, which may predate the code.
   Inside one, the Swift tasks turn off SwiftPM's and the compiler's own sandboxes (`--disable-sandbox`,
   `OTHER_SWIFT_FLAGS=-disable-sandbox`), since macOS doesn't nest sandboxes, and host-only tasks refuse.
+- `mise.toml` sets `IBToolNeverDeque`, so each Xcode build compiles its assets in its own process. By default `actool`
+  hands them to `ibtoold`, which outlives a build and serves every build of the user. One started in a sandbox can't write
+  another build's folder, which fails there with "You don't have permission to save the file
+  'GeneratedAssetSymbols.swift'". An `xcodebuild` run without mise's environment can still leave or meet one: it exits
+  by itself after a few idle minutes.
 - `[sandbox]` in `.piton/config.toml` turns on the `swift`, `rust`, and `node` presets: SwiftPM's and clang's caches,
   Xcode's DerivedData, cargo's registry and locks, and npm's cache and logs (for `pi/`). Everything else this project
   needs (Xcode's preferences, Piton's logs) is readable by default; the daemon's sockets and database stay closed. It's
