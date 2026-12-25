@@ -1,6 +1,7 @@
 # Every kind of question a session asks, to try the card and its keys: one running session per kind, named for it, one
 # with several at once, and long versions. Send `again` in a session to be asked again (a denied command isn't: Piton
-# doesn't ask twice about one). What a yes does is harmless: an echo, a scratch file, a scratch worker.
+# doesn't ask twice about one). A denial with a reason lets the run go on; without one it stops, and the run's other
+# questions close. What a yes does is harmless: an echo, a scratch file, a scratch worker, a command that fails.
 # What a prompt does is listed at the top of cli/tests/fixtures/faux-extension.ts.
 
 [[projects]]
@@ -13,6 +14,7 @@ name = "questions"
 ".piton/config.local.toml" = """
 [tools.permissions]
 allow = ["start_session", "bash(touch *)"]
+ask = ["bash(ssh *)"]
 """
 
 # Approvals
@@ -39,7 +41,12 @@ live = """rerun-host The end-to-end suites start real sandboxes, and those can't
 
 [[projects.sessions]]
 title = "Your rule asks about a command"
-live = "bash ssh build-01 systemctl --version"
+live = 'call bash {"command": "ssh build-01.invalid systemctl --version", "reason": "I need the systemd version on the server to pick the right unit options."}'
+
+# Always allow offers a rule for each command.
+[[projects.sessions]]
+title = "No rule allows these commands"
+live = 'call bash {"command": "make preview && make publish", "reason": "The preview has to be built again before it is published."}'
 
 [[projects.sessions]]
 title = "Tool call"
@@ -79,10 +86,6 @@ live = 'call faux_write {"path": "{home}/.piton-dev-blocked-write"}'
 # Questions that need input
 
 [[projects.sessions]]
-title = "Pick one"
-live = 'call faux_dialog {"method": "select", "title": "Which Task should I start first?\nAll three are unblocked.", "options": ["Typed question model", "Question card in the apps", "Question order fix"]}'
-
-[[projects.sessions]]
 title = "One line of text"
 live = 'call faux_dialog {"method": "input", "title": "What should the branch be called?", "placeholder": "fix-login"}'
 
@@ -95,7 +98,7 @@ title = "Sign in"
 live = 'call faux_dialog {"method": "input", "title": "Sign in to Linear\nFinish in your browser, or paste the address it ends on.\nhttps://example.com/authorize?client=piton-dev", "placeholder": "http://127.0.0.1/…"}'
 
 [[projects.sessions]]
-title = "Pick one, with a recommendation"
+title = "Pick one"
 live = """call ask {"question": "Which Task should I start first?", "explanation": "All three are unblocked, and I can take one now.", "fields": [{"kind": "choice", "id": "task", "recommended": "Typed question model", "options": [
   {"label": "Typed question model", "description": "The other two build on it"}, {"label": "Question card in the apps"}, {"label": "Question order fix", "description": "Small, and on its own"}]}]}"""
 
@@ -114,8 +117,8 @@ live = """call ask {"question": "Use this setup?", "explanation": "Everything is
   {"kind": "choices", "id": "labels", "label": "Labels", "chosen": ["Kind of work"], "options": [{"label": "Kind of work"}, {"label": "Wait for my approval of a plan", "description": "Creates “Gate: Plan”, for issues you mark"}]},
   {"kind": "text", "id": "rules", "label": "Rules for agents", "placeholder": "Every change to the API updates docs/api.md", "multiline": true, "optional": true}]}"""
 
-# The delete goes first. Then start typing in the text: after 20 seconds an approval takes its place, and it comes back as
-# you left it. A long list waits behind it.
+# The delete goes first (denied, it needs a reason, or the rest closes with the run). Then start typing in the text: after
+# 20 seconds an approval takes its place, and it comes back as you left it. A long list waits behind it.
 [[projects.sessions]]
 title = "Several at once"
 live = """calls [

@@ -112,11 +112,23 @@ extension OpenQuestion {
     #expect(open.choose(.stopRun) == .answer(QuestionAnswer(.deny)))
 }
 
-@Test func aDenialThatTakesNoReasonAnswersAtOnce() throws {
+@Test func aChangeOpensInFull() throws {
     var write = OpenQuestion(try question("Write config.toml?"))
-    #expect(write.labels == ["Write", "Deny", "Open full diff"])
+    #expect(write.labels == ["Write", "Deny…", "Open full diff"])
     #expect(try write.choose("Open full diff") == .showChange)
-    #expect(try write.choose("Deny") == .answer(QuestionAnswer(.deny)))
+}
+
+/// A blocked process's "Not now": nothing waits on it, so there's no run to stop and nothing to explain.
+@Test func aDenialThatTakesNoReasonAnswersAtOnce() throws {
+    var notice = OpenQuestion(
+        try made(
+            """
+            {"id": "n", "class": "notice", "title": "The sandbox blocked pi. Allow it?", "asker": {"kind": "piton"},
+             "waiting": 0, "answers": [{"label": "Allow until the end of this turn", "answer": "until_settled"},
+                {"label": "Not now", "answer": "deny", "reason": false}]}
+            """))
+    #expect(notice.highlighted == nil)
+    #expect(try notice.choose("Not now") == .answer(QuestionAnswer(.deny)))
 }
 
 /// A question that's one choice is answered by choosing, and opens on the recommended option when there is one.

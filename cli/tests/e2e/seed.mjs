@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
 import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
-import { answering, asksAsSeeded, seeded } from "./questions.mjs";
+import { answering, asksAsSeeded, said, seeded } from "./questions.mjs";
 import { cli, git, piton, sleep, viewClient } from "./worker-fixture.mjs";
 
 const cliRoot = resolve(import.meta.dirname, "../..");
@@ -103,6 +103,9 @@ for (const session of project.sessions) {
         assert.equal(live.state, "live", JSON.stringify(live));
         await c.req("session.watch", { session: live.key });
         if (session.title in seeded) await asked(live.key, session.title);
+        // Why each is asked, which the user reads: a rule of theirs, or none.
+        const why = { "Your rule asks about a command": /Your rule asks first/, "No rule allows these commands": /No rule allows/ }[session.title];
+        if (why) assert.match(said(question(live.key)), why);
         if (session.title !== "Pick one") return;
         // `again` asks it once more.
         const first = question(live.key);
