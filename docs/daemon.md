@@ -176,7 +176,7 @@ default_level = "info"    # host logging level ("info" or "debug"); `piton loggi
 file = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
 
 [approvals]
-timeout = "10m"           # an approval (a blocked command, a held connection, a protected write, delete, or
+timeout = "10m"           # an approval (a call your permission rules ask about, a file review, a blocked command, a held connection, a protected write, delete, or
                           # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
                           # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
@@ -1218,11 +1218,13 @@ gets a gate: a proxy on 127.0.0.1 that the sandbox's processes reach through the
 5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Always
    allow** in this project or everywhere (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
    project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Deny** (refused this
-   time, with your reason if you give one). Deny saves nothing: a host you never want is a `"deny"` you write. No answer
+   time; see [Denying](#denying)). Deny saves nothing: a host you never want is a `"deny"` you write. No answer
    within `approvals.timeout` refuses it.
 
 A refused connection gets `403` with the reason, which curl and most clients print, and a failed bash call lists it
-(`network-outbound host:port (refused by the network gate)`).
+(`network-outbound host:port (refused by the network gate)`). When you denied it, or didn't answer in time, the command's
+result says so with your reason, whether it failed or not. A connection no command made (an MCP server's, an extension's)
+has no such result: your reason goes to the agent as a message from you, while it's working.
 
 - Before dialing an allowed name, the gate resolves it and won't connect to loopback, link-local, multicast, cloud
   metadata, or this Mac's own addresses (LAN, tailnet): an allowed domain can't be pointed at local services. An IP
@@ -1423,8 +1425,9 @@ the agent, which can ask to run the command again, hinting where (the sandbox or
 result lists the blocks Piton recorded.
 
 A session shows one question at a time and says how many wait behind it; none is refused because another is showing.
-What something waits for comes first: approvals (a command, a connection, a protected file, a worker, a session to
-start), then what the agent or an extension asks (a choice, a file review, a prompt, a sign-in), then blocked processes,
+What something waits for comes first: approvals (a call your permission rules ask about, a file review, a blocked command,
+a connection, a protected file, a worker, a session to start), then what the agent or an extension asks (a choice, a
+prompt, a sign-in), then blocked processes,
 which nothing waits for. The oldest goes first in each. An approval takes the place of one of the others when it's showing, and that one
 comes back once you've answered.
 
@@ -1439,6 +1442,21 @@ question names it. A few refusals programs always hit and recover from (`open`'s
 `sysctl` write) are only logged. After you deny a question about a command, the agent can't ask again for the same
 command in that turn.
 
+##### Denying
+
+One rule for every approval, in the apps and pi.nvim:
+
+- **With a reason,** what was asked doesn't happen, the agent gets the reason, and it goes on. Notes on a file review are
+  a reason too.
+- **Without one,** the run stops, as when you abort it. In pi.nvim, leave the reason empty, or dismiss the question.
+- **With no run going on,** a denial only refuses what was asked.
+- **No answer in time isn't a denial:** it doesn't happen, the agent is told that nobody answered, and it goes on. pi.nvim
+  closes the question when its time is up.
+
+**Not now**, for a blocked process, denies nothing and stops nothing.
+
+##### A blocked command
+
 The question opens in the sandbox when Piton asks, and on the agent's hint when the agent asks. You choose where it runs
 again, then answer:
 
@@ -1452,7 +1470,7 @@ again, then answer:
   lists those variables, by file (folded in the apps).
 
 Then: **Allow once**; **Allow for this session**, which runs it and then runs exactly this command there without failing
-or asking until the session ends, saving nothing; **Deny** (it stays failed), with a reason for the agent if you like;
+or asking until the session ends, saving nothing; **Deny** (it stays failed; see [Denying](#denying));
 or **Always allow** for a pattern you can edit (the command and its subcommand to start with), in this project or
 everywhere, which saves a per-command entry for that runtime and runs it. The question shows the exact entry and its
 file. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
@@ -1461,7 +1479,7 @@ rerun's output and exit are the agent's result; after a denial, it gets the fail
 The apps show every question with one card: where it runs is a switch, **Always allow…** and **Deny with Reason…** open a
 step in the card. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
 question again, so Enter alone never answers; **Switch to: Host** (or **Sandbox**) shows it for the other side; and
-**Always allow in this project…** asks for the pattern next. A reason for Deny is only in the apps.
+**Always allow in this project…** asks for the pattern next. **Deny** asks why.
 
 No answer within `approvals.timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
 `osascript` is never offered, and neither is `open` of a file or app the sandbox could have written, as a path or a

@@ -112,9 +112,9 @@ impl SessionTask {
                     },
                 }
             }
-            ChangeAnswer::Deny(()) => {
+            ChangeAnswer::Deny(reason) => {
                 crate::log!("session {key}: protected delete of {} denied", pending.path.display());
-                ChangeOutcome::Denied
+                ChangeOutcome::Denied { reason }
             }
             ChangeAnswer::Session(never) | ChangeAnswer::Always(never) => match never {},
         };
@@ -141,9 +141,9 @@ impl SessionTask {
                     },
                 }
             }
-            ChangeAnswer::Deny(()) => {
+            ChangeAnswer::Deny(reason) => {
                 crate::log!("session {key}: protected rename of {} denied", pending.from.display());
-                ChangeOutcome::Denied
+                ChangeOutcome::Denied { reason }
             }
             ChangeAnswer::Session(never) | ChangeAnswer::Always(never) => match never {},
         };
@@ -152,7 +152,7 @@ impl SessionTask {
 
     /// Write or not, and tell the agent.
     pub(super) fn finish_protected_write(&mut self, pending: PendingWrite, answer: crate::agent::WriteAnswer) {
-        use crate::agent::{WriteAnswer, WriteApproval, WriteOutcome, answer::Once, write_approved};
+        use crate::agent::{WriteAnswer, WriteApproval, WriteDenial, WriteOutcome, answer::Once, write_approved};
         let key = lock(&self.shared).key;
         let outcome = match answer {
             WriteAnswer::Narrowest(Once(WriteApproval { content, notes })) => {
@@ -172,9 +172,9 @@ impl SessionTask {
                     },
                 }
             }
-            WriteAnswer::Deny(notes) => {
+            WriteAnswer::Deny(WriteDenial { reason, notes }) => {
                 crate::log!("session {key}: protected write to {} rejected", pending.path.display());
-                WriteOutcome::Rejected { notes }
+                WriteOutcome::Rejected { reason, notes }
             }
             WriteAnswer::Session(never) | WriteAnswer::Always(never) => match never {},
         };

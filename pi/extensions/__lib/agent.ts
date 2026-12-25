@@ -351,7 +351,8 @@ export function reportMcpServers(session: SessionChannel, servers: McpServerRepo
 /** What the daemon did with a protected write. */
 export type ProtectedOutcome =
     | { outcome: "approved"; modified: boolean; content: string; notes: unknown[] }
-    | { outcome: "rejected"; notes: unknown[] }
+    /** With why, or the user's notes, when they gave some. Without either the daemon stops the run. */
+    | { outcome: "rejected"; reason?: string; notes: unknown[] }
     | { outcome: "refused"; reason: string }
 
 type WriteLine = ({ type: "write" } & ProtectedOutcome) | { type: "ended" }
@@ -384,7 +385,11 @@ export function requestWrite(
 }
 
 /** What the daemon did with a protected delete or rename. */
-export type ChangeOutcome = { outcome: "done" } | { outcome: "denied" } | { outcome: "refused"; reason: string }
+export type ChangeOutcome =
+    | { outcome: "done" }
+    /** With why when the user said; without it the daemon stops the run. */
+    | { outcome: "denied"; reason?: string }
+    | { outcome: "refused"; reason: string }
 
 function change(
     session: SessionChannel,
@@ -444,7 +449,7 @@ export type LiftTarget =
 /** What the daemon answers a lift with. */
 export type LiftLine =
     | { type: "granted"; tokens: string[] }
-    | { type: "denied" }
+    | { type: "denied"; reason?: string }
     /** Not granted: a floor target, no answer in time, the run ended, a token not issued. (`refused` is the channel's own.) */
     | { type: "not_granted"; reason: string }
     | { type: "unsupported" }
@@ -569,7 +574,7 @@ export type RunLine =
     | { type: "timed_out" }
     /** Its processes used too much memory and were stopped: what the agent is told. */
     | { type: "over_memory"; message: string }
-    /** What the agent is told about processes of the run that still run, before how it ended. */
+    /** What the agent is told about the run before how it ended: processes that still run, connections refused and why. */
     | { type: "note"; text: string }
     | { type: "not_run"; reason: string }
     | { type: "error"; message: string }

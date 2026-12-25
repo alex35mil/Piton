@@ -74,7 +74,17 @@ The same goes for `delete_protected_file` and `rename_protected_file`, which thi
 **What a block does:**
 
 - A `deny` blocks only that call and returns the cause to the model without ending the turn, so the model can recover. The reason names the matched rule, plus the command node for Bash, or the session mode, `default_mode`, an unparseable command, or missing MCP metadata.
-- Rejecting an `ask` prompt ends the turn: it's a deliberate stop. A file-review rejection with notes returns the notes and keeps the turn.
+- An `ask` goes to the user. Denied with a reason, the model gets the reason and the turn continues; without one, the turn ends. Notes on a file review are a reason.
+
+### Asking the user
+
+In a session Piton's daemon launched, every prompt is one of the daemon's approvals (`approval.ts`, `__lib/approval.ts`): shown in every client, timed out after `approvals.timeout` (the model is told nobody answered, and the turn continues), and denied by the one rule above, which the daemon applies.
+
+- **What it shows:** the command, the tool call with its arguments, or the file's diff; the agent's `reason` for a command; and why it asks: the `ask` rule and its file, the session mode, a redirect that writes a file, or that no rule allows it.
+- **For this session** covers exactly that command, the same tool on that path or address, or, for a tool matched by neither, every call of it. It stands over an `ask` rule, never over a `deny`.
+- **Always** adds allow rules you can edit to `[tools.permissions]`, in the project's `config.local.toml` or the global `config.toml`, and applies at once. It's offered only when nothing but a missing rule asked, since an `ask` rule, a session mode, and a redirect win over `allow`. A command line gets a rule for each command no rule allows, up to five; past that there's no Always.
+
+Elsewhere, pi's own dialogs ask yes or no, never time out, and a no ends the turn.
 
 ### Skill-Derived Rules
 
@@ -97,17 +107,21 @@ Project setup's `inspect_permissions` tool reuses this extension's persistent se
 
 Setup's `configure_permissions` merges approved MCP `allow` and `ask` lists into the selected project/local file, preserving existing constraints and unrelated settings. It skips covered, fully blocked, or unavailable allows and reports partial blockers without removing them. An MCP write allow grants every operation exposed by that tool across its credential scope, not just the workflow's current repository or operation. See [setup permissions](../../workflows/references/setup/permissions.md#integration-convenience-permissions) for recommendations and approval behavior.
 
-## Bash in a sandboxed session under Piton
+## Bash in a session under Piton
+
+In a session Piton's daemon launched, `bash` takes a `reason` for any command (`sandbox.ts`), which the user reads when
+they're asked about it, and a guideline says when to give one. In a host session that's all that changes: pi runs the
+command itself.
 
 In a sandboxed session Piton's daemon launched (`PITON_AGENT_SOCKET` and `PITON_AGENT_TOKEN` set, and the session's
 runtime `sandbox`), the extension registers pi's own `bash` tool definition with operations that send each call to
 the daemon through the channel (`__lib/agent.ts`, `run` with a `bash_call` origin, or `typed` for `!`), without pi's token in the call's environment (the daemon gives each
 call a token of its own), and handles `!` commands (`user_bash`) the same way: a sandboxed process can't start one with another
 sandbox, so the daemon runs each in its own, tagged with the call (`sandbox.ts`). pi's rendering, truncation,
-`shellPath`, `shellCommandPrefix`, and session environment stay. The tool takes two more parameters: `rerun`
+`shellPath`, `shellCommandPrefix`, and session environment stay. The tool takes one more parameter, `rerun`
 (`{ runtime: "sandbox" | "host" }`: run the command outside the session's own sandbox; the user is asked,
 the question opens on that runtime, and the user may choose the sandbox with everything but the floor, the host with
-no sandbox, or deny) and `reason` (the block it hit, or how the agent knows the sandbox blocks it). When a call ran anywhere but the session's own sandbox (a
+no sandbox, or deny), whose `reason` says the block it hit, or how the agent knows the sandbox blocks it. When a call ran anywhere but the session's own sandbox (a
 per-command entry or the user's answer), the daemon says so before the output, and the result ends with one line
 naming where (`structuredContent.ran`). When a call fails, the daemon sends the blocks it recorded (`blocks`), and the
 result ends with them (`structuredContent.blocks`). When one of them is liftable, the daemon asks the user itself
@@ -138,7 +152,7 @@ the addon, nothing is held and those blocks offer only "always" (for new session
 
 Other extensions and workflow tools widen pi's sandbox for one action with `lift(targets, reason, action)`: the user
 is asked, the tokens are consumed, the action runs, and they're released whatever happens. It returns `done`,
-`denied`, `refused` (a floor path, no answer in time, or the run ended), `unsupported` (not macOS), or `unavailable` (no addon);
+`denied` (with the user's reason), `refused` (a floor path, no answer in time, or the run ended), `unsupported` (not macOS), or `unavailable` (no addon);
 outside a session, the action just runs. See "Lifts for pi's live sandbox" in `docs/design.md`.
 
 ## Safety Features
@@ -152,7 +166,7 @@ outside a session, the action just runs. See "Lifts for pi's live sandbox" in `d
 - Parser/WASM failures and trees containing `ERROR` or `MISSING` nodes are denied without fallback; this includes valid syntax unsupported by the grammar, such as `<>`
 - Bash wildcard rules match across newlines within a command node
 - Headless mode (no UI) blocks all `"ask"` calls
-- A deny blocks the call and returns its matched rule or cause to the model without ending the turn; rejecting an ask prompt ends the turn
+- A deny blocks the call and returns its matched rule or cause to the model without ending the turn; denying an ask prompt without a reason ends the turn
 - Invalid JSON, malformed MCP rules, unknown hints, invalid MCP names, and legacy MCP rules fail closed
 - With invalid settings, ordinary prompts and all agent tools are blocked; slash commands and user-entered `!` shell commands remain available for recovery
 - Interactive sessions show a persistent error widget above the editor until valid settings are loaded
@@ -184,7 +198,7 @@ The status line shows only a switch away from the default; the default itself, r
 
 ## Neovim Integration
 
-The extension includes support for pi.nvim: edit/write tool calls present Accept/Reject choices via `ctx.ui.select`, and the nvim plugin can respond with structured JSON containing the user's decision, optional modified file content, and optional review notes.
+The extension includes support for pi.nvim: edit/write tool calls present Accept/Reject choices in pi's file review format, from the daemon or, outside its sessions, via `ctx.ui.select`, and the nvim plugin can respond with structured JSON containing the user's decision, optional modified file content, and optional review notes.
 
 pi.nvim may return:
 
@@ -217,5 +231,5 @@ Codemode results also carry the views their nested calls declared (`details.view
 
 Rejection policy:
 
-- Rejected with notes: file unchanged; the model continues to address the notes.
-- Rejected without notes/cancel: abort the turn.
+- Rejected with notes or a reason: file unchanged; the model continues to address them.
+- Rejected without either, or cancelled: the turn ends.

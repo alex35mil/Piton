@@ -179,6 +179,8 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         protected: spec.facts.protected,
         questions: Questions::default(),
         worker_deletes_allowed: false,
+        approved: std::collections::HashSet::new(),
+        source: spec.source,
         commands,
         calls: commands::Calls::new(&session_tag),
         process: commands::ProcessBlocks::default(),
@@ -311,6 +313,10 @@ struct SessionTask {
     questions: Questions,
     /// Whether the user allowed the agent's worker deletes for the rest of this session.
     worker_deletes_allowed: bool,
+    /// What the user approved for the rest of this session, by the keys code in pi's process gave (`agent/approval.rs`).
+    approved: std::collections::HashSet<String>,
+    /// The project's source checkout: where "this project" saves.
+    source: PathBuf,
     /// What approved commands run with: sandboxed sessions only.
     commands: Option<commands::Commands>,
     /// The bash calls pi is running, and whose sandbox each tag is.
@@ -710,6 +716,10 @@ impl SessionTask {
             SessionCmd::Protected(ask) => self.protected(ask),
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
+            SessionCmd::Approve { request, reply } => self.approval(request, reply),
+            SessionCmd::Told { call, reply } => {
+                let _ = reply.send(self.calls.told(&call));
+            }
             SessionCmd::Form { asked, owner } => self.ask_form(asked, owner),
             SessionCmd::Settle => self.settle(),
             SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),

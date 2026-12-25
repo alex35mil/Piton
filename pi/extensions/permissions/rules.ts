@@ -168,10 +168,23 @@ export type DenyCause =
     | { kind: "unparsedBash" }
     | { kind: "mcpMetadata" }
 
-export type Decision = { mode: "allow" } | { mode: "ask" } | { mode: "deny"; cause: DenyCause }
+/** Why a call asks the user. */
+export type AskCause =
+    /** An `ask` rule: no allow rule overrides it. */
+    | { kind: "rule"; rule: string }
+    /** The session's mode for the tool, which replaces allow rules. */
+    | { kind: "session" }
+    /** A shell redirect that writes a file: allow rules don't cover it. */
+    | { kind: "redirect" }
+    /** No rule allows it: one that did would end the question. */
+    | { kind: "default" }
+    /** The same for a Bash call, with the command nodes no rule allows. */
+    | { kind: "bashDefault"; commands: string[] }
+
+export type Decision = { mode: "allow" } | { mode: "ask"; cause: AskCause } | { mode: "deny"; cause: DenyCause }
 
 const ALLOW = { mode: "allow" } as const
-const ASK = { mode: "ask" } as const
+const ask = (cause: AskCause): Decision => ({ mode: "ask", cause })
 const deny = (cause: DenyCause): Decision => ({ mode: "deny", cause })
 
 /** The reason returned to the model when a call is denied. */
@@ -194,8 +207,8 @@ export function denyReason(toolName: string, cause: DenyCause): string {
     }
 }
 
-// An explicit deny or ask rule matching the call; a deny carries its rule.
-type Restriction = { mode: "deny"; rule: string } | { mode: "ask" } | undefined
+// An explicit deny or ask rule matching the call.
+type Restriction = { mode: "deny" | "ask"; rule: string } | undefined
 
 function explicitRestriction(
     settings: PermissionSettings,
@@ -205,8 +218,8 @@ function explicitRestriction(
 ): Restriction {
     const denied = matchingRule(settings.deny ?? [], toolName, argValue, mcpTool)
     if (denied !== undefined) return { mode: "deny", rule: denied }
-    if (matchesAnyRule(settings.ask ?? [], toolName, argValue, mcpTool)) return { mode: "ask" }
-    return undefined
+    const asked = matchingRule(settings.ask ?? [], toolName, argValue, mcpTool)
+    return asked === undefined ? undefined : { mode: "ask", rule: asked }
 }
 
 function restrictionRules(settings: PermissionSettings): string[] {
@@ -227,13 +240,31 @@ function mayRestrictTool(settings: PermissionSettings, toolName: string): boolea
 
 // A non-deny session mode combined with an explicit restriction; the restriction can only tighten it.
 function withSession(session: "allow" | "ask", restriction: Restriction, deniedBy: (rule: string) => DenyCause) {
-    if (restriction?.mode === "deny") return deny(deniedBy(restriction.rule))
-    if (restriction?.mode === "ask" || session === "ask") return ASK
-    return ALLOW
+    switch (restriction?.mode) {
+        case "deny":
+            return deny(deniedBy(restriction.rule))
+        case "ask":
+            return ask({ kind: "rule", rule: restriction.rule })
+        case undefined:
+            return sessionDecision(session)
+    }
 }
 
-// One call or Bash node without a session mode. `default` marks a defaultMode deny.
-type SingleDecision = { mode: "allow" } | { mode: "ask" } | { mode: "deny"; rule: string } | { mode: "default" }
+function sessionDecision(session: "allow" | "ask"): Decision {
+    switch (session) {
+        case "allow":
+            return ALLOW
+        case "ask":
+            return ask({ kind: "session" })
+    }
+}
+
+// One call or Bash node without a session mode: what a rule says, or defaultMode where none matched.
+type SingleDecision =
+    | { mode: "allow" }
+    | { mode: "ask" | "deny"; rule: string }
+    | { mode: "defaultAsk" }
+    | { mode: "defaultDeny" }
 
 function resolveSingle(
     settings: PermissionSettings,
@@ -251,9 +282,9 @@ function resolveSingle(
         case "allow":
             return ALLOW
         case "ask":
-            return ASK
+            return { mode: "defaultAsk" }
         case "deny":
-            return { mode: "default" }
+            return { mode: "defaultDeny" }
     }
 }
 
@@ -264,17 +295,29 @@ export function resolveSingleMode(
     mcpTool?: McpToolMetadata,
 ): Mode {
     const decision = resolveSingle(settings, toolName, argValue, mcpTool)
-    return decision.mode === "default" ? "deny" : decision.mode
+    switch (decision.mode) {
+        case "defaultAsk":
+            return "ask"
+        case "defaultDeny":
+            return "deny"
+        case "allow":
+        case "ask":
+        case "deny":
+            return decision.mode
+    }
 }
 
 function wholeCallDecision(decision: SingleDecision): Decision {
     switch (decision.mode) {
         case "allow":
+            return ALLOW
         case "ask":
-            return decision
+            return ask({ kind: "rule", rule: decision.rule })
+        case "defaultAsk":
+            return ask({ kind: "default" })
         case "deny":
             return deny({ kind: "rule", rule: decision.rule })
-        case "default":
+        case "defaultDeny":
             return deny({ kind: "default" })
     }
 }
@@ -288,14 +331,14 @@ function redirectDecision(settings: PermissionSettings, writesFile: boolean): De
             return ALLOW
         case "ask":
         case "deny":
-            return writesFile ? ASK : ALLOW
+            return writesFile ? ask({ kind: "redirect" }) : ALLOW
     }
 }
 
 /**
  * Resolve the permission decision for a tool call.
  * Bash commands are extracted from their syntax tree and evaluated separately.
- * The strictest mode wins: deny > ask > allow. A deny carries its cause.
+ * The strictest mode wins: deny > ask > allow. A deny and an ask carry their cause.
  * A session mode is combined with explicit deny/ask rules and can never weaken them.
  */
 export async function resolveMode(
@@ -313,7 +356,7 @@ export async function resolveMode(
 
     if (toolName.startsWith("mcp__") && !mcpTool) {
         // Rules can't be matched without metadata: fail closed unless no rule could apply.
-        if (session && !mayRestrictMcp(settings)) return { mode: session }
+        if (session && !mayRestrictMcp(settings)) return sessionDecision(session)
         return deny({ kind: "mcpMetadata" })
     }
 
@@ -323,7 +366,7 @@ export async function resolveMode(
             : wholeCallDecision(resolveSingle(settings, toolName, argValue, mcpTool))
     }
 
-    if (session && !mayRestrictTool(settings, toolName)) return { mode: session }
+    if (session && !mayRestrictTool(settings, toolName)) return sessionDecision(session)
 
     let analysis
     try {
@@ -333,30 +376,38 @@ export async function resolveMode(
     }
 
     if (session) {
-        let asked = false
+        let asked: Restriction
         for (const command of analysis.commands) {
             const restriction = explicitRestriction(settings, toolName, command)
             if (restriction?.mode === "deny") return deny({ kind: "bashRule", rule: restriction.rule, command })
-            if (restriction?.mode === "ask") asked = true
+            asked ??= restriction
         }
-        return withSession(session, asked ? { mode: "ask" } : undefined, wholeRule)
+        return withSession(session, asked, wholeRule)
     }
 
-    let worst = redirectDecision(settings, analysis.writesFile)
+    let askRule: string | undefined
+    const uncovered: string[] = []
     for (const command of analysis.commands) {
         const decision = resolveSingle(settings, toolName, command)
         switch (decision.mode) {
             case "deny":
                 return deny({ kind: "bashRule", rule: decision.rule, command })
-            case "default":
+            case "defaultDeny":
                 return deny({ kind: "bashDefault", command })
             case "ask":
-                worst = ASK
+                askRule ??= decision.rule
+                break
+            case "defaultAsk":
+                uncovered.push(command)
                 break
             case "allow":
                 break
         }
     }
 
-    return worst
+    // An `ask` rule or a redirect first: with either, allowing the uncovered commands wouldn't end the question.
+    if (askRule !== undefined) return ask({ kind: "rule", rule: askRule })
+    const redirect = redirectDecision(settings, analysis.writesFile)
+    if (redirect.mode === "ask" || uncovered.length === 0) return redirect
+    return ask({ kind: "bashDefault", commands: uncovered })
 }

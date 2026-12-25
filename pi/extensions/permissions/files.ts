@@ -11,12 +11,17 @@ import {
 import type { TSchema } from "typebox"
 
 import { channel, requestWrite, type ProtectedOutcome, type SessionChannel } from "../__lib/agent.js"
+import { requestApproval, theirReason, type ApprovalRequest } from "../__lib/approval.js"
 import { isProtected } from "../__lib/protected.js"
+import { notApproved } from "./approval.js"
 import { EditorChoiceValidator, fileReviewResult, isFileReviewDetails, type FileReviewDetails } from "./review.js"
 
 type FileKind = "edit" | "write"
-// A deny carries the reason returned to the model.
-export type FilePermission = { mode: "allow" } | { mode: "ask" } | { mode: "deny"; reason: string }
+// An ask carries its question, a deny the reason returned to the model.
+export type FilePermission =
+    | { mode: "allow" }
+    | { mode: "ask"; approval: ApprovalRequest }
+    | { mode: "deny"; reason: string }
 export type FilePermissionResolver = (
     kind: FileKind,
     input: Record<string, unknown>,
@@ -33,12 +38,48 @@ class ReviewedFile extends Error {
     }
 }
 
+type ReviewNotes = FileReviewDetails["review"]["notes"]
+
+/** The user accepted the change as proposed, and it's written. */
+function accepted(file: string, notes: ReviewNotes): ReviewedFile {
+    return new ReviewedFile(
+        fileReviewResult(
+            { kind: "piton-file-review", outcome: "accepted", path: file, notes },
+            `[accepted] User approved the edit. Changes applied to ${file} as proposed.`,
+        ),
+        "review",
+    )
+}
+
+/** The user's own version is written instead. */
+function modified(file: string, content: string, notes: ReviewNotes): ReviewedFile {
+    return new ReviewedFile(
+        fileReviewResult(
+            { kind: "piton-file-review", outcome: "modified", path: file, notes },
+            `[accepted] User approved with modifications. ${file} was updated with user's version, which differs from what you proposed. Current content of ${file}:\n\`\`\`\n${content}\n\`\`\``,
+        ),
+        "review",
+    )
+}
+
+/** The user rejected it. With nothing for the agent the run stops, and that abort doesn't replace the result. */
+function rejected(file: string, notes: ReviewNotes, reason?: string): ReviewedFile {
+    return new ReviewedFile(
+        fileReviewResult(
+            { kind: "piton-file-review", outcome: "rejected", path: file, notes },
+            `[rejected] User rejected the edit to ${file}. File unchanged.${theirReason(reason)}`,
+        ),
+        notes.length === 0 && reason === undefined ? "turn-abort" : "review",
+    )
+}
+
+/** The review with pi's own dialog: returns when the native tool should write the change, else throws the outcome. */
 async function reviewFile(
     kind: FileKind,
     input: Record<string, unknown>,
     ctx: ExtensionToolContext,
     signal?: AbortSignal,
-) {
+): Promise<void> {
     signal?.throwIfAborted()
     const target = String(input.path)
     const title = JSON.stringify({ prompt: `${kind}: ${target}`, toolName: kind, toolInput: input })
@@ -49,42 +90,37 @@ async function reviewFile(
         const value: unknown = JSON.parse(choice)
         if (!EditorChoiceValidator.check(value)) throw new Error("Invalid editor file-review response")
         const notes = value.notes ?? []
-        if (value.result === "Accepted") {
-            throw new ReviewedFile(
-                fileReviewResult(
-                    { kind: "piton-file-review", outcome: "accepted", path: target, notes },
-                    `[accepted] User approved the edit. Changes applied to ${target} as proposed.`,
-                ),
-                "review",
-            )
-        }
-        if (value.result === "AcceptModified") {
-            throw new ReviewedFile(
-                fileReviewResult(
-                    { kind: "piton-file-review", outcome: "modified", path: target, notes },
-                    `[accepted] User approved with modifications. ${target} was updated with user's version, which differs from what you proposed. Current content of ${target}:\n\`\`\`\n${value.content}\n\`\`\``,
-                ),
-                "review",
-            )
-        }
-        if (notes.length) {
-            throw new ReviewedFile(
-                fileReviewResult(
-                    { kind: "piton-file-review", outcome: "rejected", path: target, notes },
-                    `[rejected] User rejected the edit to ${target}. File unchanged.`,
-                ),
-                "review",
-            )
-        }
+        if (value.result === "Accepted") throw accepted(target, notes)
+        if (value.result === "AcceptModified") throw modified(target, value.content, notes)
+        if (notes.length) throw rejected(target, notes)
     }
     ctx.abort()
-    throw new ReviewedFile(
-        fileReviewResult(
-            { kind: "piton-file-review", outcome: "rejected", path: target, notes: [] },
-            `[rejected] User rejected the edit to ${target}. File unchanged.`,
-        ),
-        "turn-abort",
-    )
+    throw rejected(target, [])
+}
+
+/**
+ * The review through the daemon, which asks in every client: returns when the native tool should write the change, else
+ * throws the outcome. The daemon stops the run for a rejection that says nothing.
+ */
+async function approveFile(
+    session: SessionChannel,
+    file: string,
+    approval: ApprovalRequest,
+    signal: AbortSignal | undefined,
+): Promise<void> {
+    const outcome = await requestApproval(session, approval, signal)
+    switch (outcome.outcome) {
+        case "approved":
+            return
+        case "applied": {
+            const notes = outcome.notes as ReviewNotes
+            throw outcome.content === undefined ? accepted(file, notes) : modified(file, outcome.content, notes)
+        }
+        case "denied":
+            throw rejected(file, outcome.notes as ReviewNotes, outcome.reason)
+        case "not_answered":
+            throw new Error(notApproved(outcome))
+    }
 }
 
 /**
@@ -96,37 +132,16 @@ async function writeThroughDaemon(
     file: string,
     content: string,
     signal: AbortSignal | undefined,
-    abortTurn: () => void,
 ): Promise<void> {
     const outcome: ProtectedOutcome = await requestWrite(session, file, content, signal)
     switch (outcome.outcome) {
         case "approved": {
             if (!outcome.modified && outcome.notes.length === 0) return
-            const notes = outcome.notes as FileReviewDetails["review"]["notes"]
-            throw new ReviewedFile(
-                outcome.modified
-                    ? fileReviewResult(
-                          { kind: "piton-file-review", outcome: "modified", path: file, notes },
-                          `[accepted] User approved with modifications. ${file} was updated with user's version, which differs from what you proposed. Current content of ${file}:\n\`\`\`\n${outcome.content}\n\`\`\``,
-                      )
-                    : fileReviewResult(
-                          { kind: "piton-file-review", outcome: "accepted", path: file, notes },
-                          `[accepted] User approved the edit. Changes applied to ${file} as proposed.`,
-                      ),
-                "review",
-            )
+            const notes = outcome.notes as ReviewNotes
+            throw outcome.modified ? modified(file, outcome.content, notes) : accepted(file, notes)
         }
-        case "rejected": {
-            const notes = outcome.notes as FileReviewDetails["review"]["notes"]
-            if (notes.length === 0) abortTurn()
-            throw new ReviewedFile(
-                fileReviewResult(
-                    { kind: "piton-file-review", outcome: "rejected", path: file, notes },
-                    `[rejected] User rejected the edit to ${file}. File unchanged.`,
-                ),
-                notes.length === 0 ? "turn-abort" : "review",
-            )
-        }
+        case "rejected":
+            throw rejected(file, outcome.notes as ReviewNotes, outcome.reason)
         case "refused":
             throw new Error(`[rejected] ${outcome.reason}`)
     }
@@ -188,10 +203,10 @@ function wrapFileTool<TParams extends TSchema, TDetails, TRenderState>(
             // A protected file always goes to the user, whatever the permission mode: through the daemon when this pi
             // runs under it (the sandbox can't write it), else with the review below.
             const protectedFile = isProtected(ctx.cwd, input.path)
-            const current = protectedFile ? channel() : ({ kind: "noSession" } as const)
-            if (current.kind === "session") {
+            const current = channel()
+            if (protectedFile && current.kind === "session") {
                 const tool = protectedTool(kind, ctx.cwd, (file, content) =>
-                    writeThroughDaemon(current, file, content, signal, () => ctx.abort()),
+                    writeThroughDaemon(current, file, content, signal),
                 )
                 try {
                     return (await tool.execute(id, input as never, signal, onUpdate as never, ctx)) as never
@@ -203,7 +218,12 @@ function wrapFileTool<TParams extends TSchema, TDetails, TRenderState>(
             }
             if (permission.mode === "allow" && !protectedFile) return native.execute(id, input, signal, onUpdate, ctx)
             if (!ctx.hasUI) throw new Error(`[rejected] Blocked (no UI for confirmation): ${native.name}`)
-            const reviewed = makeReviewed(ctx.cwd, () => reviewFile(kind, input, ctx, signal))
+            // The daemon asks in a session it launched; elsewhere pi does.
+            const reviewed = makeReviewed(ctx.cwd, () =>
+                current.kind === "session" && permission.mode === "ask"
+                    ? approveFile(current, input.path, permission.approval, signal)
+                    : reviewFile(kind, input, ctx, signal),
+            )
             try {
                 return await reviewed.execute(id, input, signal, onUpdate, ctx)
             } catch (error) {

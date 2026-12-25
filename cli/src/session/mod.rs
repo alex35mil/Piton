@@ -377,6 +377,11 @@ pub enum SessionCmd {
     StartQuestion {
         asked: crate::agent::session_starts::Asked,
     },
+    /// Code in pi's process asks to approve something (agent.sock): it waits its turn in the session's questions.
+    Approve {
+        request: crate::agent::approval::ApprovalRequest,
+        reply: oneshot::Sender<crate::agent::approval::ApprovalOutcome>,
+    },
     /// A form the agent or other code in pi's process asks (agent.sock): it waits its turn in the session's questions.
     Form {
         asked: crate::agent::form::Asked,
@@ -395,6 +400,11 @@ pub enum SessionCmd {
         /// The last look: the kernel's record had its time.
         last: bool,
         reply: oneshot::Sender<crate::agent::Failed>,
+    },
+    /// A bash call's command ended: what its result tells the agent besides the output.
+    Told {
+        call: String,
+        reply: oneshot::Sender<Vec<String>>,
     },
     /// A refusal the kernel recorded for this session's sandbox.
     Refusal(crate::daemon::Refusal),

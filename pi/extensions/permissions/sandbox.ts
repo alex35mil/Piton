@@ -1,5 +1,8 @@
 /**
- * Bash in a sandboxed session piton's daemon launched. A sandboxed process can't start one with another sandbox, so
+ * The bash tool in a session piton's daemon launched. It takes a `reason`, which the user reads when they're asked about
+ * the command; in a host session that's all that's added to pi's own.
+ *
+ * In a sandboxed session, a sandboxed process can't start one with another sandbox, so
  * the daemon, outside any, runs every bash call and `!` command, each in its own sandbox tagged with the call: the
  * session's rules, or more when the user granted them (`[[sandbox.commands]]`) or approved a rerun the agent asked for
  * after the sandbox blocked it (`rerun`, hinting sandbox or host), never past the floor; or, when the user chose it, on the
@@ -76,6 +79,17 @@ export const SANDBOX_GUIDELINE =
     "saved an entry that opens what this one needs, which it gets when it runs alone or piped into filters, not " +
     "chained (`;`, `&&`). Never ask after the user declined to run that command again. When Piton saw the block it " +
     "asks the user itself, and the result says so."
+
+/** The system-prompt guideline every session's bash tool adds. */
+export const REASON_GUIDELINE =
+    "Give bash a `reason` when a command may need the user's approval (it pushes, publishes, deletes, installs, or " +
+    "reaches another machine): one sentence on what it's for. The user reads it when they're asked."
+
+const ReasonSchema = Type.String({
+    description:
+        "What the command is for, in one sentence: the user reads it when they're asked to approve it. With rerun: the " +
+        "block it hit, or how you know the sandbox blocks it.",
+})
 
 /** The bash tool's `rerun`: the side of the user's question it opens on. The user may choose the other or deny. */
 export const RerunSchema = Type.Object(
@@ -221,11 +235,25 @@ export function unprefixed(resolved: string, prefix: string | undefined): string
     return prefix && resolved.startsWith(`${prefix}\n`) ? resolved.slice(prefix.length + 1) : resolved
 }
 
+/** pi's own bash with a `reason`, which only the permission prompt reads. */
+function registerHostBash(pi: ExtensionAPI): void {
+    const base = createBashToolDefinition(process.cwd())
+    pi.registerTool({
+        ...base,
+        promptGuidelines: [...(base.promptGuidelines ?? []), REASON_GUIDELINE],
+        parameters: Type.Object({ ...base.parameters.properties, reason: Type.Optional(ReasonSchema) }),
+        async execute(toolCallId, { command, timeout }, signal, onUpdate, ctx) {
+            const tool = createBashToolDefinition(ctx.cwd, piShellSettings(ctx.cwd))
+            return tool.execute(toolCallId, { command, timeout }, signal, onUpdate, ctx)
+        },
+    })
+}
+
 /**
- * Registers the bash tool and the `!` command handler for a sandboxed session under piton's daemon (the session's
- * `facts` say so). Does nothing elsewhere: pi's own bash stays.
+ * Registers the bash tool of a session under piton's daemon and, in a sandboxed one (the session's `facts` say so), the
+ * `!` command handler. Does nothing elsewhere: pi's own bash stays. Returns whether commands run through the daemon.
  */
-export async function registerSandboxBash(
+export async function registerBash(
     pi: ExtensionAPI,
     env: NodeJS.ProcessEnv = process.env,
     runtime: (session: SessionChannel) => Promise<SessionRuntime> = async (session) =>
@@ -233,20 +261,21 @@ export async function registerSandboxBash(
 ): Promise<boolean> {
     const session = channel(env)
     if (session.kind === "noSession") return false
-    if ((await runtime(session)) !== "sandbox") return false
+    switch (await runtime(session)) {
+        case "host":
+            registerHostBash(pi)
+            return false
+        case "sandbox":
+            break
+    }
     const base = createBashToolDefinition(process.cwd())
     pi.registerTool({
         ...base,
-        promptGuidelines: [...(base.promptGuidelines ?? []), SANDBOX_GUIDELINE],
+        promptGuidelines: [...(base.promptGuidelines ?? []), REASON_GUIDELINE, SANDBOX_GUIDELINE],
         parameters: Type.Object({
             ...base.parameters.properties,
             rerun: Type.Optional(RerunSchema),
-            reason: Type.Optional(
-                Type.String({
-                    description:
-                        "With rerun: why it needs to run outside the sandbox: the block it hit, or how you know the sandbox blocks it.",
-                }),
-            ),
+            reason: Type.Optional(ReasonSchema),
         }),
         async execute(toolCallId, params, signal, onUpdate, ctx) {
             const { command, timeout, reason } = params

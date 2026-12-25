@@ -279,7 +279,7 @@ pub fn read_answer(answer: &Checked) -> Result<Answer, Unfit> {
 
 /// The command and its subcommand plus ` *`: `git push origin main` → `git push *`, `husky install` → `husky install *`.
 /// A first word that looks like an option or a path stops the subcommand.
-fn suggested_pattern(command: &str) -> String {
+pub(super) fn suggested_pattern(command: &str) -> String {
     let words: Vec<&str> = command.split_whitespace().collect();
     let take = match words.get(1) {
         Some(sub) if !sub.starts_with('-') && !sub.contains('/') && !sub.contains('=') => 2,

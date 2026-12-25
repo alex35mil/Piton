@@ -4,10 +4,10 @@
 //! - **An approval or a notice** is a `select` of its answers. The first option decides nothing (clients highlight it, and
 //!   pi's `select` has no unselected state), so Enter alone never answers. A choice that's part of the question (where a
 //!   command runs) is an option that switches it and shows the question again. "Always" is an option for each place it
-//!   can be saved in, and asks its text after.
+//!   can be saved in, and asks its text after. A denial that takes a reason asks for it after.
 //! - **An input question** asks its fields one after another, then it's answered.
 //!
-//! Dismissing any step says no.
+//! Dismissing any step says no, without a reason.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,6 +23,8 @@ use super::{
 pub const CHOOSE_BELOW: &str = "Choose an answer below";
 const DONE: &str = "Done";
 const OWN: &str = "Something else…";
+/// What the reason's `input` asks (`session/task/asking.rs` is what a denial does).
+const WHY: &str = "Why not? The agent gets your reason and goes on. Leave it empty to stop the run.";
 
 /// How many lines of context a dialog lists: pi's `select` can't fold. What a yes approves is always whole.
 const LISTED: usize = 10;
@@ -48,6 +50,8 @@ enum Step {
     Setting { field: String, setting: String },
     /// The user's own answer, for a field or one of its settings.
     Own { field: String, setting: Option<String> },
+    /// Why the user denies it.
+    Reason,
 }
 
 /// What a client's answer to a step's dialog comes to.
@@ -204,6 +208,11 @@ impl Steps {
                 match act {
                     None => no,
                     Some(Act::AskAgain) => Next::Ask(self),
+                    Some(Act::Answer(kind)) if takes_reason(question, kind) => {
+                        self.answer = Some(kind);
+                        self.step = Step::Reason;
+                        Next::Ask(self)
+                    }
                     // A no takes nothing of what's filled in.
                     Some(Act::Answer(kind)) if !kind.takes_fields() => Next::Answered(Answer {
                         answer: kind,
@@ -330,6 +339,10 @@ impl Steps {
                     }
                 }
             }
+            Step::Reason => Next::Answered(Answer {
+                reason: Some(value.to_string()),
+                ..declined(question)
+            }),
         }
     }
 
@@ -450,6 +463,11 @@ impl Steps {
                 about: Vec::new(),
                 input: own_text(),
             },
+            Step::Reason => Ask {
+                label: WHY.into(),
+                about: Vec::new(),
+                input: own_text(),
+            },
         }
     }
 
@@ -486,8 +504,11 @@ impl Steps {
         parts.join("\n\n")
     }
 
-    /// What each "always" saves, or, once one is chosen, what that one does.
+    /// What each "always" saves, or, once one is chosen, what that one does; nothing once another answer is.
     fn saved(&self, question: &Question) -> Option<String> {
+        if self.answer.is_some_and(|kind| kind != Kind::Always) {
+            return None;
+        }
         let (label, fields) = question.answers.iter().find_map(|offered| match &offered.answer {
             Offer::Always { fields } => Some((&offered.label, fields)),
             Offer::Once { .. }
@@ -600,6 +621,24 @@ fn answer_fields(question: &Question, kind: Kind) -> &[Field] {
             | Offer::Dismiss,
         )
         | None => &[],
+    }
+}
+
+/// Whether answer `kind` says why.
+fn takes_reason(question: &Question, kind: Kind) -> bool {
+    match question.offers(kind).map(|offered| &offered.answer) {
+        Some(Offer::Deny { reason }) => *reason,
+        Some(
+            Offer::Once { .. }
+            | Offer::UntilSettled
+            | Offer::Session
+            | Offer::Always { .. }
+            | Offer::Yes
+            | Offer::No
+            | Offer::Send
+            | Offer::Dismiss,
+        )
+        | None => false,
     }
 }
 
@@ -889,6 +928,36 @@ mod tests {
         );
         let once = answered(&question, respond(host, &question, "Allow once"));
         assert_eq!(once.fields["runtime"], picked("host"));
+    }
+
+    /// A denial that takes a reason asks for it: sent with it, or without when it's left empty or dismissed. One that
+    /// takes none is sent at once.
+    #[test]
+    fn denying_asks_why() {
+        let mut question = approval();
+        question.answers.pop();
+        question.answers.push(Offer::Deny { reason: true }.labeled("Deny"));
+        let why = asked(respond(Steps::new(&question), &question, "Deny"));
+        let dialog = why.dialog(&question, "d2");
+        assert_eq!(
+            (dialog["method"].as_str(), dialog["prefill"].as_str()),
+            (Some("input"), Some(""))
+        );
+        let title = dialog["title"].as_str().unwrap();
+        assert!(title.starts_with("Run again?") && title.ends_with(WHY), "{title}");
+        assert!(!title.contains("saves"), "nothing's saved: {title}");
+        let denied = |response: Value| {
+            let next = why.clone().respond(&question, response.as_object().unwrap());
+            let Next::Answered(answer) = next else {
+                panic!("answered")
+            };
+            let checked = question.check(answer).unwrap();
+            assert_eq!(checked.answer, Kind::Deny);
+            checked.reason
+        };
+        assert_eq!(denied(json!({"value": " use npm "})).as_deref(), Some("use npm"));
+        assert_eq!(denied(json!({"value": ""})), None);
+        assert_eq!(denied(json!({"cancelled": true})), None);
     }
 
     #[test]

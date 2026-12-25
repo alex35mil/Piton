@@ -1,21 +1,45 @@
 //! The session task's side of its questions (`questions.rs`): what each asks as it shows, sending it to every client, and
 //! taking an answer from either protocol.
+//!
+//! **Denying** is one rule for every approval, kept here: with a reason, the asker gets it and the run goes on; without
+//! one, the run stops. With no run going on, a denial only refuses the action. A question that ends unanswered isn't a
+//! denial.
 
 use super::*;
 use crate::{
     agent::{
+        approval::{self, ApprovalOutcome, ApprovalRequest},
         block::{self, Connecting, ScopeFiles},
         command_question,
     },
     session::{
         question::{
-            Owner, Question,
-            answer::{Answer, Checked, Unfit},
+            Class, Owner, Question,
+            answer::{Answer, Checked, Kind, Unfit},
             extension,
         },
-        questions::{Refused, Rendered, Responded, Showed, Taken},
+        questions::{PendingApproval, Refused, Rendered, Responded, Showed, Taken},
     },
 };
+
+/// Whether `answer` to a question of `class` stops the run: an approval denied without a reason.
+fn stops_the_run(class: Class, answer: &Checked) -> bool {
+    match (class, answer.answer) {
+        (Class::Approval, Kind::Deny) => answer.reason.is_none(),
+        (
+            Class::Approval,
+            Kind::Once
+            | Kind::UntilSettled
+            | Kind::Session
+            | Kind::Always
+            | Kind::Yes
+            | Kind::No
+            | Kind::Send
+            | Kind::Dismiss,
+        )
+        | (Class::Input | Class::Notice, _) => false,
+    }
+}
 
 impl SessionTask {
     /// A question waits its turn, and shows at once when it's its own.
@@ -24,6 +48,11 @@ impl SessionTask {
     }
 
     fn enqueue_of(&mut self, ask: Ask, owner: Owner) {
+        let ask = match self.aborted(owner) {
+            true => ask.too_late(),
+            false => Some(ask),
+        };
+        let Some(ask) = ask else { return };
         crate::log!("session {}: asking a {} question", lock(&self.shared).key, ask.kind());
         self.questions.enqueue(ask, self.in_run(owner));
         self.ask_next();
@@ -48,11 +77,9 @@ impl SessionTask {
         }
     }
 
-    /// Code in pi's process asks a form. One that comes too late is dropped: its asker hears it closed.
+    /// Code in pi's process asks a form.
     pub(super) fn ask_form(&mut self, asked: crate::agent::form::Asked, owner: Owner) {
-        if !self.aborted(owner) {
-            self.enqueue_of(Ask::Form(asked), owner);
-        }
+        self.enqueue_of(Ask::Form(asked), owner);
     }
 
     /// pi asks `dialog`, in its record `line`: it waits its turn like every question.
@@ -159,6 +186,16 @@ impl SessionTask {
                 let question = crate::agent::lift::question(&lift.targets, &lift.reason);
                 (Ask::Lift(lift), question)
             }
+            // The user allowed the same for the session while it waited: answered without asking.
+            Ask::Approval(approval) if self.approved_for_session(&approval.request) => {
+                let _ = approval.reply.send(ApprovalOutcome::Approved);
+                return None;
+            }
+            Ask::Approval(approval) => {
+                review = approval.request.review();
+                let question = approval.request.question(self.scope_files().as_ref());
+                (Ask::Approval(approval), question)
+            }
             Ask::Form(asked) => {
                 let question = asked.question();
                 (Ask::Form(asked), question)
@@ -171,11 +208,10 @@ impl SessionTask {
         Some((ask, Rendered { question, review }))
     }
 
-    /// Where this session's "always" answers save: sandboxed sessions only, which are the ones that ask with them.
+    /// Where this session's "always" answers save.
     fn scope_files(&self) -> Option<ScopeFiles> {
-        let files = self.commands.as_ref()?.scope_files();
-        files
-            .inspect_err(|e| crate::log!("session {}: a question can't be asked: {e}", lock(&self.shared).key))
+        ScopeFiles::of(&self.config.paths, &self.source)
+            .inspect_err(|e| crate::log!("session {}: an answer can't be saved: {e}", lock(&self.shared).key))
             .ok()
     }
 
@@ -185,6 +221,17 @@ impl SessionTask {
         let done = self.answer(taken, &checked).map_err(Refused::from);
         self.after_answer();
         done
+    }
+
+    /// Stops the run going on, as the user's abort does: its calls end, and what they asked with them.
+    fn stop_run(&mut self) {
+        if self.replay.run_active() && !self.replay.aborting() {
+            crate::log!(
+                "session {}: denied without a reason: stopping the run",
+                lock(&self.shared).key
+            );
+            self.send_to_pi(&json!({"type": "abort"}));
+        }
     }
 
     /// An `rpc` client's answer to a dialog (`extension_ui_response`): whether pi takes it, since it's pi's own.
@@ -213,11 +260,14 @@ impl SessionTask {
                 false
             }
             Responded::Reviewed(taken) => {
+                let answer = crate::agent::read_review_answer(response);
+                let stops = answer.says_only_no();
                 match taken.into_ask() {
-                    Ask::Protected(PendingChange::Write(write)) => {
-                        self.finish_protected_write(write, crate::agent::read_review_answer(response));
+                    Ask::Protected(PendingChange::Write(write)) => self.finish_protected_write(write, answer.into()),
+                    Ask::Approval(approval) => {
+                        let _ = approval.reply.send(answer.into());
                     }
-                    // Only a write has a review of its own; pi's are pi's dialogs.
+                    // Only a write and an approval of a change have a review; pi's are pi's dialogs.
                     Ask::Protected(PendingChange::Delete(_) | PendingChange::Rename(_))
                     | Ask::Command(_)
                     | Ask::Process(_)
@@ -227,6 +277,9 @@ impl SessionTask {
                     | Ask::Lift(_)
                     | Ask::Form(_)
                     | Ask::Extension(_) => {}
+                }
+                if stops {
+                    self.stop_run();
                 }
                 false
             }
@@ -244,10 +297,12 @@ impl SessionTask {
         self.publish_view_state();
     }
 
-    /// The user's answer, in the terms of the question's kind. One the kind doesn't take leaves the question open.
+    /// The user's answer, in the terms of the question's kind, and what a denial does to the run. One the kind doesn't
+    /// take leaves the question open.
     fn answer(&mut self, taken: Taken, answer: &Checked) -> Result<(), Unfit> {
         // Read before the question is taken apart: a refusal puts it back whole.
         let (ask, place) = taken.split();
+        let stops = stops_the_run(ask.class(), answer);
         let refused = match ask {
             Ask::Protected(change) => self.answer_protected(change, answer).map_err(|refused| {
                 let (change, unfit) = *refused;
@@ -299,6 +354,13 @@ impl SessionTask {
                 }
                 Err(unfit) => Err((Ask::Lift(lift), unfit)),
             },
+            Ask::Approval(approval) => match approval::read_answer(&approval.request, answer) {
+                Ok(answer) => {
+                    self.answer_approval(approval, answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::Approval(approval), unfit)),
+            },
             Ask::Form(asked) => match crate::agent::form::read_answer(answer) {
                 Ok(answer) => {
                     asked.answer(answer);
@@ -314,10 +376,18 @@ impl SessionTask {
                 Err(unfit) => Err((Ask::Extension(pi), unfit)),
             },
         };
-        refused.map_err(|(ask, unfit)| {
-            self.questions.put_back(place.with(ask));
-            unfit
-        })
+        match refused {
+            Ok(()) => {
+                if stops {
+                    self.stop_run();
+                }
+                Ok(())
+            }
+            Err((ask, unfit)) => {
+                self.questions.put_back(place.with(ask));
+                Err(unfit)
+            }
+        }
     }
 
     /// Drops questions whose asker stopped waiting, and ends the showing one when it can't be answered any more; then
@@ -329,6 +399,9 @@ impl SessionTask {
 
     /// A question ended unanswered (its kind told its asker), and the next shows.
     pub(super) fn after_ended(&mut self, ended: Option<Ended>) {
+        if let Some(refused) = ended.as_ref().and_then(|ended| ended.refused.as_ref()) {
+            self.tell_calls(refused);
+        }
         self.log_ended(ended);
         self.after_answer();
     }
@@ -352,5 +425,63 @@ impl SessionTask {
             return;
         }
         self.enqueue(Ask::Worker(asked));
+    }
+
+    /// Something code in pi's process asks to approve: approved at once when the user allowed the same for this session,
+    /// otherwise asked in its turn.
+    pub(super) fn approval(&mut self, request: ApprovalRequest, reply: oneshot::Sender<ApprovalOutcome>) {
+        if self.approved_for_session(&request) {
+            let _ = reply.send(ApprovalOutcome::Approved);
+            return;
+        }
+        self.enqueue(Ask::Approval(PendingApproval { request, reply }));
+    }
+
+    fn approved_for_session(&self, request: &ApprovalRequest) -> bool {
+        let scope = request.session.as_ref();
+        scope.is_some_and(|scope| self.approved.contains(&scope.key))
+    }
+
+    /// The user's answer to an approval. "Always" approves the same for this session too, so what waits already isn't
+    /// asked again; a rule that can't be saved leaves that much.
+    fn answer_approval(&mut self, pending: PendingApproval, answer: approval::Answer) {
+        use crate::agent::answer::Once;
+        let key = lock(&self.shared).key;
+        let PendingApproval { request, reply } = pending;
+        let title = &request.title;
+        let covered = request.session.map(|scope| scope.key);
+        let outcome = match answer {
+            approval::Answer::Narrowest(Once(())) => {
+                crate::log!("session {key}: approved once: {title}");
+                ApprovalOutcome::Approved
+            }
+            approval::Answer::Session(approval::ForSession) => {
+                crate::log!("session {key}: approved for the session: {title}");
+                self.approved.extend(covered);
+                ApprovalOutcome::Approved
+            }
+            approval::Answer::Always(approval::SavedRules { scope, rules }) => {
+                self.approved.extend(covered);
+                match scope.file(&self.source).allow_rules(&self.config.paths, &rules) {
+                    Ok(()) => crate::log!(
+                        "session {key}: approved, and saved {} allow rule(s): {title}",
+                        rules.len()
+                    ),
+                    Err(e) => {
+                        crate::log!("session {key}: couldn't save an allow rule: {e}");
+                        self.show_notice(format!("Couldn't save the permission rule: {e}"));
+                    }
+                }
+                ApprovalOutcome::Approved
+            }
+            approval::Answer::Deny(reason) => {
+                crate::log!("session {key}: denied: {title}");
+                ApprovalOutcome::Denied {
+                    reason,
+                    notes: Vec::new(),
+                }
+            }
+        };
+        let _ = reply.send(outcome);
     }
 }
