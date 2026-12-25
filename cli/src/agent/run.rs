@@ -1,9 +1,10 @@
 //! A bash call of a sandboxed session, run by the daemon: a sandboxed process can't apply a new sandbox, so the daemon,
 //! outside any, starts each call where its [`Runtime`] says: through `piton sandbox-exec` in its own sandbox (the
 //! session's policy, or one a grant or the user's approval widened, tagged with the call so the kernel's record of a
-//! refusal names it), or, when the user chose it, on the host with no sandbox. It runs in its own process group; its
-//! output streams back to the agent's tool call. As in pi's own bash, the call ends when the shell exits (its
-//! background jobs keep running); the agent's stop or the timeout kills the whole group.
+//! refusal names it), or, when the user chose it, on the host with no sandbox. It runs in a session of its own; its
+//! output streams back to the agent's tool call. As in pi's own bash, the call ends when the shell exits, and its
+//! background jobs keep running, here until the session's pi ends. The agent's stop, the timeout, and the memory limit
+//! stop every process the call started (`crate::processes`).
 
 use std::{path::Path, process::Stdio, time::Duration};
 
@@ -15,6 +16,7 @@ use crate::{
     config::CommandPattern,
     daemon::Daemon,
     launch::{Env, sandbox::Policy},
+    processes::{self, AfterExit, Overuse, Process, Registry},
     session::{SessionCmd, SessionKey},
 };
 
@@ -267,6 +269,14 @@ pub enum RunLine {
         reason: String,
     },
     TimedOut,
+    /// Its processes used too much memory and were stopped: what the agent is told.
+    OverMemory {
+        message: String,
+    },
+    /// What the agent is told about processes of the run that still run, before how it ended.
+    Note {
+        text: String,
+    },
     /// Not run, with why: the user denied it, didn't answer, or the request doesn't match a running call.
     NotRun {
         reason: String,
@@ -397,6 +407,10 @@ async fn execute(daemon: &Daemon, approved: &Approved, session: SessionKey, writ
     {
         return None;
     }
+    let command = match &approved.spawn {
+        Spawn::Shell { command, .. } => command.clone(),
+        Spawn::Exec { argv } => Program::Exec { argv: argv.clone() }.text(),
+    };
     let call = match &approved.runtime {
         Runtime::Session(_) | Runtime::Widened { .. } => match daemon.agent_tokens().issue_call(session) {
             Ok(call) => Some(call),
@@ -418,6 +432,11 @@ async fn execute(daemon: &Daemon, approved: &Approved, session: SessionKey, writ
         env: &env,
         timeout: approved.timeout,
         call: call.as_ref(),
+        owner: Owner {
+            processes: daemon.processes(),
+            session,
+            command: &command,
+        },
     };
     let run = run(spec, events);
     tokio::pin!(run);
@@ -440,21 +459,68 @@ async fn execute(daemon: &Daemon, approved: &Approved, session: SessionKey, writ
             return None;
         }
     }
-    let last = match end {
-        RunEnd::Exited { code } => {
+    let (last, note) = match end {
+        RunEnd::Exited { code, left } => {
             crate::log!("session {session}: command run by the daemon exited with {code}");
-            RunLine::Exit { code }
+            (RunLine::Exit { code }, left_note(&approved.runtime, &left))
         }
-        RunEnd::TimedOut => {
+        RunEnd::TimedOut { survived } => {
             crate::log!("session {session}: command run by the daemon timed out");
-            RunLine::TimedOut
+            (RunLine::TimedOut, survived_note(&survived))
+        }
+        RunEnd::OverMemory { over, survived } => {
+            crate::log!("session {session}: command run by the daemon stopped: {over}");
+            let message = format!("Piton stopped this command: {over}.");
+            (RunLine::OverMemory { message }, survived_note(&survived))
         }
         RunEnd::Failed { reason } => {
             crate::log!("session {session}: command run by the daemon failed: {reason}");
-            RunLine::Error { message: reason }
+            (RunLine::Error { message: reason }, None)
         }
     };
+    if let Some(text) = note
+        && !send(write, &RunLine::Note { text }).await
+    {
+        return None;
+    }
     Some(last)
+}
+
+/// What the agent is told about the processes a command left running; nothing when it left none.
+fn left_note(runtime: &Runtime, left: &[Process]) -> Option<String> {
+    if left.is_empty() {
+        return None;
+    }
+    let names = processes::names(left);
+    Some(match after_exit(runtime) {
+        AfterExit::EndWithSession => format!(
+            "Still running in the background: {names}. They end when this session's pi does; `stop_process` stops them \
+             sooner."
+        ),
+        AfterExit::Release => {
+            format!("Still running in the background on the host: {names}. Piton doesn't stop them.")
+        }
+    })
+}
+
+/// What the agent is told about processes that wouldn't end with their command.
+fn survived_note(survived: &[Process]) -> Option<String> {
+    (!survived.is_empty()).then(|| {
+        format!(
+            "Piton couldn't stop {}, which this command started. The user is warned and Piton keeps trying: say so in \
+             your next message, and don't work around what they hold.",
+            processes::names(survived)
+        )
+    })
+}
+
+/// What happens to the processes a command leaves when it exits: a sandboxed one's end with the session; what the user
+/// approved on the host may start something that stays (a daemon, a relay).
+fn after_exit(runtime: &Runtime) -> AfterExit {
+    match runtime {
+        Runtime::Session(_) | Runtime::Widened { .. } => AfterExit::EndWithSession,
+        Runtime::Host { .. } => AfterExit::Release,
+    }
 }
 
 /// A run's environment: `env` with the call's own token in place of whatever token it held (pi's, from the launch
@@ -557,7 +623,7 @@ impl Spawn {
 }
 
 /// One command to run.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RunSpec<'a> {
     /// `<piton> sandbox-exec`, for a sandboxed runtime.
     pub helper: &'a Path,
@@ -568,6 +634,16 @@ pub struct RunSpec<'a> {
     pub timeout: Option<Duration>,
     /// The call's token, bound to the run's process group once it starts.
     pub call: Option<&'a super::channel::CallToken>,
+    pub owner: Owner<'a>,
+}
+
+/// Whose a run's processes are.
+#[derive(Clone, Copy)]
+pub struct Owner<'a> {
+    pub processes: &'a std::sync::Arc<Registry>,
+    pub session: SessionKey,
+    /// The command as the user is shown it when its processes need them.
+    pub command: &'a str,
 }
 
 /// What a run sends while it runs.
@@ -579,19 +655,18 @@ pub enum RunEvent {
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunEnd {
-    /// The shell exited: its code, or 128 + the signal that ended it.
-    Exited {
-        code: i32,
-    },
-    TimedOut,
+    /// The shell exited: its code, or 128 + the signal that ended it, and the processes it left running.
+    Exited { code: i32, left: Vec<Process> },
+    /// Stopped at its time limit; `survived` wouldn't end.
+    TimedOut { survived: Vec<Process> },
+    /// Stopped over the memory limit; `survived` wouldn't end.
+    OverMemory { over: Overuse, survived: Vec<Process> },
     /// The command couldn't be started.
-    Failed {
-        reason: String,
-    },
+    Failed { reason: String },
 }
 
 /// Runs `spec`, sending its output to `events` as it comes, until the shell exits. Dropping the returned future (the
-/// agent stopped waiting) or the timeout kills the process group.
+/// agent stopped waiting), the timeout, and the memory limit stop every process it started.
 pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> RunEnd {
     let mut command = match spec.runtime {
         Runtime::Session(policy) | Runtime::Widened { policy, .. } => match sandboxed(&spec, policy) {
@@ -607,14 +682,13 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
         }
     };
     let program = command.as_std().get_program().to_string_lossy().into_owned();
-    let child = command
+    command
         .current_dir(spec.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn();
+        .kill_on_drop(true);
+    let child = processes::own_session(&mut command).spawn();
     let mut child = match child {
         Ok(child) => child,
         Err(e) => {
@@ -623,14 +697,22 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
             };
         }
     };
-    let group = child.id().map(|pid| nix::unistd::Pid::from_raw(pid as i32));
-    // The group is the child's pid (`process_group(0)`): the call's token is its processes' from now on.
-    if let (Some(call), Some(group)) = (spec.call, group) {
-        call.started(group.as_raw());
+    let Some(root) = child.id().map(|pid| pid as i32) else {
+        return RunEnd::Failed {
+            reason: "it has no pid".into(),
+        };
+    };
+    // The child's pid is its group's and its session's: the call's token is its processes' from now on.
+    if let Some(call) = spec.call {
+        call.started(root);
     }
-    // Kills the whole group when the run is stopped or times out: background processes the command started too. A
-    // finished command disarms it, leaving its background jobs running.
-    let mut guard = KillGroup(group);
+    // Dropped with the run when the agent stops waiting: it stops everything the command started.
+    let mut running = spec.owner.processes.command_started(
+        spec.owner.session,
+        spec.owner.command.to_string(),
+        root,
+        after_exit(spec.runtime),
+    );
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return RunEnd::Failed {
             reason: "no output pipes".into(),
@@ -664,19 +746,30 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
         }
         status
     };
-    let status = match spec.timeout {
-        Some(limit) => match tokio::time::timeout(limit, waited).await {
-            Ok(status) => status,
-            Err(_) => return RunEnd::TimedOut,
-        },
-        None => waited.await,
+    let timed_out = async {
+        match spec.timeout {
+            Some(limit) => tokio::time::sleep(limit).await,
+            None => std::future::pending().await,
+        }
     };
-    guard.0 = None;
+    let status = tokio::select! {
+        biased;
+        status = waited => status,
+        over = running.over() => {
+            let survived = running.stop().await;
+            return RunEnd::OverMemory { over, survived };
+        }
+        () = timed_out => {
+            let survived = running.stop().await;
+            return RunEnd::TimedOut { survived };
+        }
+    };
+    let left = running.exited().await;
     match status {
         Ok(status) => {
             use std::os::unix::process::ExitStatusExt;
             let code = status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1);
-            RunEnd::Exited { code }
+            RunEnd::Exited { code, left }
         }
         Err(e) => RunEnd::Failed {
             reason: format!("waiting for the command: {e}"),
@@ -708,16 +801,6 @@ async fn pump(reader: &mut (impl AsyncReadExt + Unpin), mut send: impl FnMut(&[u
         match reader.read(&mut buf).await {
             Ok(0) | Err(_) => return,
             Ok(n) => send(&buf[..n]),
-        }
-    }
-}
-
-struct KillGroup(Option<nix::unistd::Pid>);
-
-impl Drop for KillGroup {
-    fn drop(&mut self) {
-        if let Some(group) = self.0 {
-            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
         }
     }
 }
@@ -758,6 +841,19 @@ mod tests {
             tag: String::new(),
             lifts: Default::default(),
         }
+    }
+
+    fn owner(processes: &std::sync::Arc<Registry>) -> Owner<'_> {
+        Owner {
+            processes,
+            session: 1,
+            command: "test",
+        }
+    }
+
+    /// A shell that exited and left nothing running.
+    fn exited(code: i32) -> RunEnd {
+        RunEnd::Exited { code, left: Vec::new() }
     }
 
     async fn collect(spec: RunSpec<'_>) -> (String, RunEnd) {
@@ -808,6 +904,7 @@ mod tests {
 
     #[tokio::test]
     async fn output_streams_and_the_exit_code_returns() {
+        let processes = std::sync::Arc::default();
         let dir = tempfile::tempdir().unwrap();
         let helper = fake_helper(dir.path());
         let env: Env = [
@@ -825,6 +922,7 @@ mod tests {
             env: &env,
             timeout: None,
             call: None,
+            owner: owner(&processes),
         })
         .await;
         assert!(
@@ -835,7 +933,7 @@ mod tests {
         let cwd = std::fs::canonicalize(dir.path()).unwrap();
         assert!(out.contains(&cwd.display().to_string()), "{out}");
         assert!(out.contains("cmd-x=1"), "the command does: {out}");
-        assert_eq!(end, RunEnd::Exited { code: 3 });
+        assert_eq!(end, exited(3));
 
         // On the host: the shell itself, no helper and no policy, with the given environment.
         let host = Runtime::Host { by: Why::Approval };
@@ -847,12 +945,13 @@ mod tests {
             env: &env,
             timeout: None,
             call: None,
+            owner: owner(&processes),
         })
         .await;
         assert!(!out.contains("own-x"), "the helper didn't run: {out}");
         assert!(out.contains("policy=none cmd-x=1"), "{out}");
         assert!(out.contains(&cwd.display().to_string()), "{out}");
-        assert_eq!(end, RunEnd::Exited { code: 4 });
+        assert_eq!(end, exited(4));
     }
 
     fn sh(command: &str) -> Spawn {
@@ -866,6 +965,7 @@ mod tests {
     /// arguments arrive as they were, nothing expands them.
     #[tokio::test]
     async fn an_argv_runs_with_no_shell() {
+        let processes = std::sync::Arc::default();
         let dir = tempfile::tempdir().unwrap();
         let helper = fake_helper(dir.path());
         let env: Env = [("PATH".to_string(), "/usr/bin:/bin".to_string())]
@@ -883,9 +983,10 @@ mod tests {
                 env: &env,
                 timeout: None,
                 call: None,
+                owner: owner(&processes),
             })
             .await;
-            assert_eq!(end, RunEnd::Exited { code: 0 }, "{out}");
+            assert_eq!(end, exited(0), "{out}");
             // `printf '[%s]' '$HOME; x'`: one argument, unexpanded, and no `;` splitting it.
             assert!(out.ends_with("[$HOME; x]"), "{out}");
         }
@@ -933,6 +1034,7 @@ mod tests {
     /// A call's token is bound to the run's own process group once it starts; its processes may use it, others may not.
     #[tokio::test]
     async fn a_run_binds_its_call_token_to_its_group() {
+        let processes = std::sync::Arc::default();
         let dir = tempfile::tempdir().unwrap();
         let helper = fake_helper(dir.path());
         let tokens = std::sync::Arc::new(super::super::Tokens::default());
@@ -950,9 +1052,10 @@ mod tests {
             env: &env,
             timeout: None,
             call: Some(&call),
+            owner: owner(&processes),
         })
         .await;
-        assert_eq!(end, RunEnd::Exited { code: 0 });
+        assert_eq!(end, exited(0));
         let group: i32 = out.trim().parse().unwrap();
         let member = super::super::channel::Peer {
             pid: group,
@@ -1030,10 +1133,12 @@ mod tests {
         );
     }
 
-    /// A timeout, and dropping the run (the agent's stop), kill the whole process group: a background child too. A
-    /// command that finishes leaves its background job running, as pi's bash does, even while it holds the pipes.
+    /// A timeout, and dropping the run (the agent's stop), stop everything the command started, also a child that left
+    /// its process group, as `swiftpm-testing-helper` and a mise task do (#813). A command that finishes leaves its
+    /// background job running, as pi's bash does, even while it holds the pipes: a sandboxed one's until the session
+    /// ends.
     #[tokio::test]
-    async fn stopping_kills_the_group_and_finishing_doesnt() {
+    async fn stopping_ends_everything_and_finishing_doesnt() {
         let dir = tempfile::tempdir().unwrap();
         let helper = fake_helper(dir.path());
         let env: Env = [("PATH".to_string(), "/usr/bin:/bin".to_string())]
@@ -1047,6 +1152,7 @@ mod tests {
     }
 
     async fn stops_and_finishes(helper: &Path, runtime: &Runtime, dir: &Path, env: &Env) {
+        let processes: std::sync::Arc<Registry> = std::sync::Arc::default();
         let marker = |name: &str| dir.join(name);
         let spec = |spawn, timeout| RunSpec {
             helper,
@@ -1056,35 +1162,83 @@ mod tests {
             env,
             timeout,
             call: None,
+            owner: owner(&processes),
+        };
+        // Its background child, in a process group of its own, leaves the marker unless it's stopped.
+        let leaves = |name: &str, then: &str| {
+            sh(&format!(
+                "/usr/bin/perl -e 'setpgrp(0, 0); sleep 2; open(my $f, \">\", \"{name}\")' & {then}"
+            ))
         };
         let (timed, stopped, kept) = (
-            sh("(sleep 1; touch timed) & sleep 5"),
-            sh("(sleep 1; touch stopped) & sleep 5"),
-            sh("(sleep 1; touch kept) & echo started"),
+            leaves("timed", "sleep 5"),
+            leaves("stopped", "sleep 5"),
+            leaves("kept", "echo started"),
         );
 
-        let (_, end) = collect(spec(&timed, Some(Duration::from_millis(200)))).await;
-        assert_eq!(end, RunEnd::TimedOut);
+        let (_, end) = collect(spec(&timed, Some(Duration::from_millis(500)))).await;
+        assert_eq!(end, RunEnd::TimedOut { survived: Vec::new() });
 
         let (tx, _rx) = mpsc::unbounded_channel();
-        let dropped = tokio::time::timeout(Duration::from_millis(200), run(spec(&stopped, None), tx)).await;
+        let dropped = tokio::time::timeout(Duration::from_millis(500), run(spec(&stopped, None), tx)).await;
         assert!(dropped.is_err(), "still running when dropped");
 
         let started = std::time::Instant::now();
         let (out, end) = collect(spec(&kept, None)).await;
-        assert_eq!(end, RunEnd::Exited { code: 0 });
+        let RunEnd::Exited { code: 0, left } = end else {
+            panic!("{end:?}")
+        };
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left_note(runtime, &left).unwrap().contains(&left[0].pid.to_string()));
         assert!(out.contains("started"), "{out}");
         assert!(
-            started.elapsed() < Duration::from_millis(900),
+            started.elapsed() < Duration::from_millis(1500),
             "the background job doesn't hold the call"
         );
 
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert!(!marker("timed").exists(), "killed at the timeout");
-        assert!(!marker("stopped").exists(), "killed when stopped");
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(!marker("timed").exists(), "stopped at the timeout");
+        assert!(!marker("stopped").exists(), "stopped with the call");
         assert!(
             marker("kept").exists(),
             "a finished command's background job keeps running"
         );
+    }
+
+    /// A command over the memory limit is stopped, and the agent hears why.
+    #[tokio::test]
+    async fn a_command_over_the_memory_limit_is_stopped() {
+        let processes: std::sync::Arc<Registry> = std::sync::Arc::default();
+        let dir = tempfile::tempdir().unwrap();
+        let helper = fake_helper(dir.path());
+        let env = Env::new();
+        let host = Runtime::Host { by: Why::Approval };
+        let grows = sh("/usr/bin/perl -e 'my $x = \"a\" x 200_000_000; sleep 30'");
+        let run = collect(RunSpec {
+            helper: &helper,
+            runtime: &host,
+            spawn: &grows,
+            cwd: dir.path(),
+            env: &env,
+            timeout: Some(Duration::from_secs(20)),
+            call: None,
+            owner: owner(&processes),
+        });
+        let watch = async {
+            loop {
+                processes.due().await;
+                processes.look(100_000_000).await;
+            }
+        };
+        let (_, end) = tokio::select! {
+            end = run => end,
+            () = watch => unreachable!(),
+        };
+        let RunEnd::OverMemory { over, survived } = end else {
+            panic!("{end:?}")
+        };
+        assert!(over.usage.bytes > 100_000_000);
+        assert!(over.to_string().contains("perl"), "{over}");
+        assert_eq!(survived, []);
     }
 }

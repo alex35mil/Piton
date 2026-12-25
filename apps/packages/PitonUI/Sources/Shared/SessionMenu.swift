@@ -1,64 +1,187 @@
 import PitonKit
 import SwiftUI
 
-/// What can be done to a session, in a menu: the session view's toolbar and the list's context menu show the same
-/// items. Each acts through the window's actions (confirmations included) or the store. An entry that asks first (a
-/// dialog, a confirmation) ends with …; a session in a worker ends with the worker's entries, titled with its name.
+/// What a session menu is for: a standalone session or a thread, or a chat (whose session is reached only through it).
+enum SessionMenuTarget: Hashable {
+    case session(SessionKey)
+    case chat(ChatID)
+}
+
+/// What can be done to a session or a chat: one list, wherever it's shown (a sidebar row's context menu, the "…" menu
+/// of its screen, the session action picker). It's read from the store each time, so it's what applies now. Each entry
+/// acts through the window's actions (confirmations included) or the store. An entry that asks first (a dialog, a
+/// confirmation) ends with …; a session in a worker ends with the worker's entries, in a section titled with its name.
+///
+/// A chat is always there and the daemon names it: it has no rename or delete, and stopping it doesn't ask, since its next
+/// message resumes it.
+@MainActor
+enum SessionMenu {
+    /// The entries for `target`, in order; none once it's gone.
+    static func entries(for target: SessionMenuTarget, actions: ActionHandler) -> [MenuEntry] {
+        switch target {
+        case .session(let key):
+            guard let session = actions.store.entry(key) else { return [] }
+            let rename = MenuEntry(id: "rename", title: "Rename\u{2026}", systemImage: "pencil") {
+                actions.rename(session)
+            }
+            let stop = MenuEntry(id: "stop", title: "Stop Session\u{2026}", systemImage: "stop.fill") {
+                actions.confirmStop(session)
+            }
+            return context(session, actions) + [rename] + unread(session, actions)
+                + run(session, actions, stop: stop) + delete(session, actions) + worker(session, actions)
+        case .chat(let id):
+            guard let chat = actions.store.chat(id) else { return [] }
+            let own = memory(chat, actions) + floating(chat, actions)
+            // Before its first message there's nothing else to act on.
+            guard let session = chat.session else { return own }
+            let store = actions.store
+            let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
+                actions.run("Chat didn't stop") { try await store.stopChat(id) }
+            }
+            return context(session, actions) + own + unread(session, actions) + clear(chat, actions)
+                + run(session, actions, stop: stop) + worker(session, actions)
+        }
+    }
+
+    /// On touch, the side panel of a live session on screen; the Mac's is always shown.
+    private static func context(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        switch actions.store.device {
+        case .mac: return []
+        case .iphone, .ipad:
+            guard session.live != nil, actions.selection == session.key else { return [] }
+            return [
+                MenuEntry(id: "context", title: "Context", systemImage: "sidebar.right") {
+                    withAnimation(.easeOut(duration: 0.2)) { actions.contextShown = true }
+                }
+            ]
+        }
+    }
+
+    private static func unread(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        guard !session.unread else { return [] }
+        return [
+            MenuEntry(id: "unread", title: "Mark as Unread", systemImage: "bell.badge") {
+                actions.markUnread(session.key)
+            }
+        ]
+    }
+
+    /// What its state allows: `stop` and the other things done to a running pi, or getting one running.
+    private static func run(_ session: SessionEntry, _ actions: ActionHandler, stop: MenuEntry) -> [MenuEntry] {
+        let store = actions.store
+        switch session.state {
+        case .creating: return []
+        case .live(let live):
+            let restart = MenuEntry(id: "restart", title: "Restart Session", systemImage: "arrow.clockwise") {
+                actions.restart(session)
+            }
+            switch live.status {
+            case .idle:
+                let compact = MenuEntry(
+                    id: "compact", title: "Compact Context", systemImage: "arrow.down.right.and.arrow.up.left"
+                ) { actions.compact(session.key) }
+                return [compact, restart, stop]
+            // pi's compaction would abort a running turn.
+            case .working, .needsInput, .stopping: return [restart, stop]
+            }
+        case .stopped:
+            return [
+                MenuEntry(id: "resume", title: "Resume", systemImage: "play") {
+                    actions.run("Session didn't resume") { try await store.resume(session.key) }
+                }
+            ]
+        case .failed(.first, _, _, _):
+            return [
+                MenuEntry(id: "discard", title: "Discard", systemImage: "xmark") {
+                    actions.run("Discard didn't run") { try await store.discardSession(session.key) }
+                }
+            ]
+        case .failed(.resume, _, _, _):
+            return [
+                MenuEntry(id: "cancel-resume", title: "Cancel Resume", systemImage: "xmark") {
+                    actions.run("Resume didn't cancel") { try await store.discardSession(session.key) }
+                }
+            ]
+        }
+    }
+
+    private static func delete(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        switch session.state {
+        case .creating, .live: return []
+        case .failed, .stopped:
+            return [
+                MenuEntry(id: "delete", title: "Delete Session\u{2026}", systemImage: "trash", role: .danger) {
+                    actions.confirmDelete(session)
+                }
+            ]
+        }
+    }
+
+    /// The worker's, once it exists.
+    private static func worker(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        switch session.checkout {
+        case .worker(let name) where session.workspace != nil:
+            let section = "Worker \(name)"
+            return [
+                MenuEntry(id: "new-session", title: "New Session Here", systemImage: "plus", section: section) {
+                    actions.newPrompt(in: name, project: session.project)
+                },
+                MenuEntry(
+                    id: "delete-worker", title: "Delete Worker\u{2026}", systemImage: "trash.square", role: .danger,
+                    section: section
+                ) { actions.confirmDeleteWorker(of: session) },
+            ]
+        case .source, .newWorker, .worker: return []
+        }
+    }
+
+    private static func memory(_ chat: ChatEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        [
+            MenuEntry(id: "memory", title: "Edit Memory\u{2026}", systemImage: "books.vertical") {
+                actions.editingMemory = chat
+            }
+        ]
+    }
+
+    /// Not over itself: neither the chat on screen nor the one floating already.
+    private static func floating(_ chat: ChatEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        guard actions.selectedChat?.chat != chat.chat, actions.floating != chat.chat else { return [] }
+        return [
+            MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.stack") {
+                actions.floating = chat.chat
+            }
+        ]
+    }
+
+    /// The Assistant's or a project's: a parent's chat keeps one session.
+    private static func clear(_ chat: ChatEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        guard chat.scope.rotates else { return [] }
+        return [
+            MenuEntry(id: "clear", title: "Clear Context\u{2026}", systemImage: "eraser") { actions.confirmClear(chat) }
+        ]
+    }
+}
+
+/// A session menu's entries as a system menu's items: a sidebar row's context menu, and iOS's navigation bar.
 struct SessionMenuItems: View {
-    let store: Store
-    let session: SessionEntry
+    let target: SessionMenuTarget
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
-        Button("Rename\u{2026}", systemImage: "pencil") { actions.rename(session) }
-        if !session.unread {
-            Button("Mark as Unread", systemImage: "bell.badge") { actions.markUnread(session.key) }
+        ForEach(MenuSection.sections(SessionMenu.entries(for: target, actions: actions))) { section in
+            if let title = section.title {
+                Section(title) { items(section.entries) }
+            } else {
+                items(section.entries)
+            }
         }
-        switch session.state {
-        case .live(let live):
-            if live.status == .idle {
-                Button("Compact Context", systemImage: "arrow.down.right.and.arrow.up.left") {
-                    actions.compact(session.key)
-                }
-            }
-            Button("Restart Session", systemImage: "arrow.clockwise") { actions.restart(session) }
-            Button("Stop Session\u{2026}", systemImage: "stop.fill") { actions.confirmStop(session) }
-        case .stopped:
-            Button("Resume", systemImage: "play") {
-                actions.run("Session didn't resume") { try await store.resume(session.key) }
-            }
-        case .failed(.first, _, _, _):
-            Button("Discard", systemImage: "xmark") {
-                actions.run("Discard didn't run") { try await store.discardSession(session.key) }
-            }
-        case .failed(.resume, _, _, _):
-            Button("Cancel Resume", systemImage: "xmark") {
-                actions.run("Resume didn't cancel") { try await store.discardSession(session.key) }
-            }
-        case .creating:
-            EmptyView()
-        }
-        switch session.state {
-        case .failed, .stopped:
-            Divider()
-            Button("Delete Session\u{2026}", systemImage: "trash", role: .destructive) {
-                actions.confirmDelete(session)
-            }
-        case .creating, .live:
-            EmptyView()
-        }
-        switch session.checkout {
-        case .worker(let name) where session.workspace != nil:
-            Section("Worker \(name)") {
-                Button("New Session Here", systemImage: "plus") {
-                    actions.newPrompt(in: name, project: session.project)
-                }
-                Button("Delete Worker\u{2026}", systemImage: "trash.square", role: .destructive) {
-                    actions.confirmDeleteWorker(of: session)
-                }
-            }
-        case .source, .newWorker, .worker:
-            EmptyView()
+    }
+
+    private func items(_ entries: [MenuEntry]) -> some View {
+        ForEach(entries) { entry in
+            Button(
+                entry.title, systemImage: entry.systemImage ?? "circle",
+                role: entry.role == .danger ? .destructive : nil, action: entry.run)
         }
     }
 }

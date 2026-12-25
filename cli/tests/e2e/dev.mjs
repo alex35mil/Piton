@@ -118,6 +118,7 @@ const tests = {
 let failed = 0;
 for (const [name, test] of Object.entries(tests)) {
     const ctx = setup();
+    console.log(`run  ${name}`);
     try {
         await test(ctx);
         const stopped = dev(ctx, "stop");

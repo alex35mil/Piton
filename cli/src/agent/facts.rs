@@ -222,87 +222,9 @@ impl View {
     }
 }
 
-/// Whether `pid` descends from `ancestor` through its chain of parent processes (`pid` itself excluded).
-pub fn descends_from(pid: i32, ancestor: i32) -> bool {
-    // A process tree deeper than this is no session's: pi's children are a few levels down at most.
-    const MAX_STEPS: usize = 64;
-    let mut current = pid;
-    for _ in 0..MAX_STEPS {
-        match parent_of(current) {
-            Some(parent) if parent == ancestor => return true,
-            Some(parent) if parent > 1 && parent != current => current = parent,
-            Some(_) | None => return false,
-        }
-    }
-    false
-}
-
-/// `pid`'s parent process, while it runs.
-#[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
-fn parent_of(pid: i32) -> Option<i32> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: the buffer is a zeroed `proc_bsdinfo` of the size passed; the kernel writes at most that many bytes and
-    // returns how many it wrote.
-    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
-    if written != size {
-        return None;
-    }
-    // SAFETY: the kernel filled the whole struct (checked above), and a zeroed one is valid too.
-    let info = unsafe { info.assume_init() };
-    i32::try_from(info.pbi_ppid).ok()
-}
-
-/// `pid`'s parent process, while it runs: the fourth field of `/proc/<pid>/stat`, after the command's parentheses.
-#[cfg(not(target_os = "macos"))]
-fn parent_of(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = &stat[stat.rfind(')')? + 1..];
-    rest.split_whitespace().nth(1)?.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A real child descends from this process; this process doesn't descend from its child, nor from an unrelated pid.
-    #[test]
-    fn ancestry_follows_real_processes() {
-        let me = std::process::id() as i32;
-        let mut child = std::process::Command::new("/bin/sh")
-            .args(["-c", "sleep 5 & wait"])
-            .spawn()
-            .unwrap();
-        let child_pid = child.id() as i32;
-        assert!(descends_from(child_pid, me));
-        assert!(!descends_from(me, child_pid));
-        assert!(
-            !descends_from(child_pid, child_pid),
-            "a process isn't its own descendant"
-        );
-        // The shell's own child is a grandchild of this process.
-        let grandchild = (0..100).find_map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            let out = std::process::Command::new("/usr/bin/pgrep")
-                .args(["-P", &child_pid.to_string()])
-                .output()
-                .ok()?;
-            String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .lines()
-                .next()?
-                .parse::<i32>()
-                .ok()
-        });
-        if let Some(grandchild) = grandchild {
-            assert!(descends_from(grandchild, me));
-            assert!(descends_from(grandchild, child_pid));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(!descends_from(1, me));
-    }
 
     fn facts(global: &Path) -> Facts {
         Facts {

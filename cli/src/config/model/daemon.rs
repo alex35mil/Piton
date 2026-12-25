@@ -25,6 +25,8 @@ pub struct DaemonConfig {
     pub pi: PiConfig,
     pub env: EnvConfig,
     pub stop: StopConfig,
+    /// How much of the Mac's memory one command's processes may use together, in percent.
+    pub command_memory_percent: u8,
     /// How long an approval (the block question about a command, the network question about a held connection) waits
     /// for the user before the action doesn't happen (`agent/block.rs`).
     pub approval_timeout: Timeout,
@@ -254,6 +256,7 @@ impl DaemonConfig {
                     .unwrap_or(ConfigDuration::from_millis(15_000)),
                 kill_after: host.pi.stop.kill_after.unwrap_or(ConfigDuration::from_millis(3_000)),
             },
+            command_memory_percent: host.pi.commands.memory_percent.unwrap_or(50),
             approval_timeout: host
                 .approvals
                 .timeout

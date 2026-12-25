@@ -624,6 +624,7 @@ for (const [name, test] of Object.entries(tests)) {
     const service = await pushService();
     const ctx = setup(service, options);
     ctx.daemon = await startDaemon(ctx);
+    console.log(`run  ${name}`);
     let late;
     try {
         const limit = new Promise((_, reject) => {

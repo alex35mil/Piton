@@ -13,6 +13,7 @@ mod mcp;
 mod messages;
 mod notifications;
 mod pi;
+mod processes;
 mod project;
 mod relations;
 mod session;

@@ -86,7 +86,15 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
 
 - A group task whose need isn't met fails at once with one line: what it needs, why it isn't met here, and where to run
   it. For a socket group, that's the exact command in a sandbox with the entry below, or on the host; for
-  `cli:test:host`, the host. It never skips silently or hangs.
+  `cli:test:host`, the host. It never skips silently.
+- **No test run hangs forever** (#813). Every group runs its tests through `scripts/bounded.mjs`, which ends the run after
+  a time limit, or once it prints nothing for 5 minutes. It then prints the tests that had started and not finished, the
+  processes still running, the last output, and, outside a sandbox, a file with where the deepest process is stuck
+  (`sample`); it ends everything the run started and exits 124. It reads the lines each runner prints when a test starts
+  and shows only failures and summaries. A new kind of runner needs its lines in `LINES` there; a new e2e suite prints
+  `run  <name>` before each test.
+- For some of the Swift tests, `mise run apps:test:unit --filter <pattern>` (and `apps:test:e2e --filter <pattern>`), never
+  a bare `swift test`: it has no limit, and shows nothing of a hung run when its output is piped.
 - The aggregates (`test`, `cli:test`, `apps:test`, `pi:test`) run every group whose need is met, skip the rest, and
   end with a summary: the groups that failed, and each skipped group with its command. Skipping alone isn't a failure.
 - In a sandboxed worker, Unix-socket connections are refused unless a grant opens them, so only the groups that need
@@ -113,7 +121,8 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
 - The pi test tasks print only failures and totals (`pi/tests/reporter.ts`): each failed test with its suite path,
   location, and error, the output of each file that failed, then the `ℹ` counts. `PITON_TEST_REPORTER=spec mise run
   pi:test:unit` prints every test, as Node's default reporter does.
-- The pi test tasks fail a test that runs over 180 s. A test that needs a socket goes in `pi/tests/sockets/` and
+- The pi test tasks fail a test that runs over 180 s, and `--test-force-exit` ends the run after it: without that, a hung
+  test that holds a timer or a server open keeps the run going after its limit. A test that needs a socket goes in `pi/tests/sockets/` and
   imports `../host-runtime.ts` first; `settings.test.ts` checks both folders.
 - **No `piton` call can wait forever on a daemon.** A test's fake daemon usually lives in the test's own process, and
   the pi package calls `piton` synchronously, so a call that asks the daemon (`facts`) blocks the only thread that

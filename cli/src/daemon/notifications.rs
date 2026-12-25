@@ -131,7 +131,7 @@ impl Daemon {
 
     /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
     /// clear they weren't or left a question unanswered.
-    fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
+    pub(super) fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
         if event.message().is_none() {
             return;
         }

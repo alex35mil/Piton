@@ -613,9 +613,9 @@ pub struct View {
     /// A notice about how this pi started (secrets fnox couldn't read), not part of pi's conversation: it follows the
     /// conversation's items, and comes back after it whenever the list is rebuilt.
     startup_notice: Option<StartupNotice>,
-    /// The notices about MCP servers that don't work, or didn't, by server: after the startup notice, and kept through
-    /// rebuilds while they're warnings.
-    mcp_notices: BTreeMap<String, McpNotice>,
+    /// The notices about things that are wrong until they aren't, by what they're about: after the startup notice, and
+    /// kept through rebuilds while they're warnings.
+    kept_notices: BTreeMap<NoticeAbout, KeptNotice>,
     /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     verbs: Verbs,
     run: Run,
@@ -646,7 +646,16 @@ struct StartupNotice {
     item: Option<ItemId>,
 }
 
-struct McpNotice {
+/// What a kept notice is about.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum NoticeAbout {
+    /// An MCP server that doesn't work, or didn't.
+    McpServer(String),
+    /// A process a command started that wouldn't end, by its pid and when it started.
+    Process { pid: i32, started: u64 },
+}
+
+struct KeptNotice {
     level: NoticeLevel,
     text: String,
     /// Its item in the current list, once added.
@@ -719,7 +728,7 @@ impl View {
             waiting_messages: Vec::new(),
             state: None,
             startup_notice: None,
-            mcp_notices: BTreeMap::new(),
+            kept_notices: BTreeMap::new(),
             verbs: Verbs::default(),
             run: Run::Idle,
             seen_users: Vec::new(),
@@ -1187,8 +1196,12 @@ impl View {
     /// anymore was turned off or removed in its file.
     pub fn set_mcp_servers(&mut self, servers: &[McpServer]) -> Vec<Change> {
         let gone: Vec<McpServer> = self
-            .mcp_notices
+            .kept_notices
             .keys()
+            .filter_map(|about| match about {
+                NoticeAbout::McpServer(name) => Some(name),
+                NoticeAbout::Process { .. } => None,
+            })
             .filter(|name| !servers.iter().any(|server| server.name == **name))
             .map(|name| McpServer {
                 name: name.clone(),
@@ -1198,26 +1211,77 @@ impl View {
             .collect();
         let mut changes = Vec::new();
         for server in servers.iter().chain(&gone) {
-            let shown = self.mcp_notices.get(&server.name);
-            let Some((level, text)) = mcp_servers::notice(server, shown.is_some()) else {
-                continue;
-            };
-            if shown.is_some_and(|shown| shown.text == text) {
-                continue;
-            }
-            let item = shown.and_then(|shown| shown.item);
-            self.mcp_notices
-                .insert(server.name.clone(), McpNotice { level, text, item });
-            if self.pending_reset.is_none() {
-                changes.extend(self.show_mcp_notice(&server.name));
+            let about = NoticeAbout::McpServer(server.name.clone());
+            let shown = self.kept_notices.contains_key(&about);
+            if let Some((level, text)) = mcp_servers::notice(server, shown) {
+                changes.extend(self.keep_notice(about, level, text));
             }
         }
         changes
     }
 
-    /// Shows a server's notice as it is now: in its item, or in a new one at the end.
-    fn show_mcp_notice(&mut self, server: &str) -> Option<Change> {
-        let notice = self.mcp_notices.get(server)?;
+    /// Sets the notices about the session's processes that wouldn't end, from all of them: one that isn't there anymore
+    /// is gone. Returns the warnings that weren't shown before, too.
+    pub fn set_survivors(&mut self, survivors: &[crate::processes::Survivor]) -> (Vec<Change>, Vec<String>) {
+        let about = |s: &crate::processes::Survivor| NoticeAbout::Process {
+            pid: s.pid,
+            started: s.started,
+        };
+        let still: Vec<NoticeAbout> = survivors.iter().map(about).collect();
+        let gone: Vec<(NoticeAbout, i32)> = self
+            .kept_notices
+            .keys()
+            .filter(|shown| !still.contains(shown))
+            .filter_map(|shown| match shown {
+                NoticeAbout::McpServer(_) => None,
+                NoticeAbout::Process { pid, .. } => Some((shown.clone(), *pid)),
+            })
+            .collect();
+        let (mut changes, mut new) = (Vec::new(), Vec::new());
+        for survivor in survivors {
+            let text = survivor.warning();
+            if !self.kept_notices.contains_key(&about(survivor)) {
+                new.push(text.clone());
+            }
+            changes.extend(self.keep_notice(about(survivor), NoticeLevel::Warning, text));
+        }
+        for (shown, pid) in gone {
+            let text = format!("Process {pid}, which Piton couldn't stop, is gone.");
+            changes.extend(self.keep_notice(shown, NoticeLevel::Info, text));
+        }
+        (changes, new)
+    }
+
+    /// The warnings about processes that wouldn't end, for a client that attaches while they stand.
+    pub fn survivor_warnings(&self) -> impl Iterator<Item = &str> {
+        self.kept_notices.iter().filter_map(|(about, notice)| match about {
+            NoticeAbout::McpServer(_) => None,
+            NoticeAbout::Process { .. } => match notice.level {
+                NoticeLevel::Warning | NoticeLevel::Error => Some(notice.text.as_str()),
+                NoticeLevel::Info => None,
+            },
+        })
+    }
+
+    /// Sets the notice about `about`: changed in place when it's in the list, added at the end otherwise, or after the
+    /// conversation when a rebuild is in flight. Nothing when it already says this.
+    fn keep_notice(&mut self, about: NoticeAbout, level: NoticeLevel, text: String) -> Option<Change> {
+        let shown = self.kept_notices.get(&about);
+        if shown.is_some_and(|shown| shown.text == text) {
+            return None;
+        }
+        let item = shown.and_then(|shown| shown.item);
+        self.kept_notices
+            .insert(about.clone(), KeptNotice { level, text, item });
+        match self.pending_reset {
+            Some(_) => None,
+            None => self.show_kept_notice(&about),
+        }
+    }
+
+    /// Shows a kept notice as it is now: in its item, or in a new one at the end.
+    fn show_kept_notice(&mut self, about: &NoticeAbout) -> Option<Change> {
+        let notice = self.kept_notices.get(about)?;
         let (level, text) = (notice.level, notice.text.clone());
         match notice.item {
             Some(id) => {
@@ -1234,23 +1298,23 @@ impl View {
             }
             None => {
                 let id = self.next();
-                self.mcp_notices.get_mut(server)?.item = Some(id);
+                self.kept_notices.get_mut(about)?.item = Some(id);
                 Some(self.push(Item::Notice { id, level, text }))
             }
         }
     }
 
-    /// After a rebuild: the notices that still warn. A server that works again needs no note in a conversation read anew.
-    fn push_mcp_notices(&mut self) {
-        self.mcp_notices.retain(|_, notice| match notice.level {
+    /// After a rebuild: the notices that still warn. What's fine again needs no note in a conversation read anew.
+    fn push_kept_notices(&mut self) {
+        self.kept_notices.retain(|_, notice| match notice.level {
             NoticeLevel::Warning | NoticeLevel::Error => true,
             NoticeLevel::Info => false,
         });
-        for notice in self.mcp_notices.values_mut() {
+        for notice in self.kept_notices.values_mut() {
             notice.item = None;
         }
-        for server in self.mcp_notices.keys().cloned().collect::<Vec<_>>() {
-            self.show_mcp_notice(&server);
+        for about in self.kept_notices.keys().cloned().collect::<Vec<_>>() {
+            self.show_kept_notice(&about);
         }
     }
 
@@ -1357,7 +1421,7 @@ impl View {
         }
         // After the conversation, before what pi is doing now.
         self.push_startup_notice();
-        self.push_mcp_notices();
+        self.push_kept_notices();
         for record in live {
             let kind = record
                 .get("type")
@@ -2532,6 +2596,45 @@ mod tests {
                 }
             }]
         ));
+    }
+
+    /// A process that wouldn't end is warned about once, through a rebuild, until it's gone.
+    #[test]
+    fn a_surviving_process_warns_until_it_is_gone() {
+        let survivor = crate::processes::Survivor {
+            session: 1,
+            pid: 48701,
+            started: 5,
+            name: "swiftpm-testing-helper".into(),
+            command: Some("swift test".into()),
+        };
+        let count = |view: &View| view.snapshot(50)["items"].as_array().unwrap().len();
+        let mut view = View::new(1);
+        let (changes, new) = view.set_survivors(std::slice::from_ref(&survivor));
+        assert_eq!((changes.len(), new.len()), (1, 1));
+        assert_eq!(view.survivor_warnings().collect::<Vec<_>>(), new);
+        assert!(new[0].contains("48701"), "{new:?}");
+        let (changes, new) = view.set_survivors(std::slice::from_ref(&survivor));
+        assert_eq!((changes.len(), new.len()), (0, 0), "already shown");
+        view.begin_reset();
+        view.finish_reset(&entries(vec![]), &[]);
+        assert_eq!(count(&view), 1, "kept through a rebuild");
+        assert!(view.set_mcp_servers(&[]).is_empty(), "it isn't a server's");
+        let (changes, new) = view.set_survivors(&[]);
+        assert!(new.is_empty());
+        assert_eq!(view.survivor_warnings().count(), 0);
+        assert!(matches!(
+            &changes[..],
+            [Change::Replace {
+                item: Item::Notice {
+                    level: NoticeLevel::Info,
+                    ..
+                }
+            }]
+        ));
+        view.begin_reset();
+        view.finish_reset(&entries(vec![]), &[]);
+        assert_eq!(count(&view), 0);
     }
 
     fn state_now(view: &mut View) -> Option<ViewState> {

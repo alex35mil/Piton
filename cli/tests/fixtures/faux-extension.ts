@@ -5,6 +5,7 @@
 //   "tool"       call the built-in bash tool with `sleep 2; echo done`, then answer
 //   "bash <cmd>" call the bash tool with <cmd>; "rerun <reason>|<cmd>" with <cmd> and a sandbox rerun;
 //                "rerun-host <reason>|<cmd>" with a host rerun
+//   "bash-for <seconds> <cmd>" call the bash tool with <cmd> and that timeout
 //   "codemode <script>" call pi's `codemode` tool with <script> (pi must run with `--tools` naming `codemode`)
 //   "edit <path>|<old>|<new>" call pi's `edit` tool on <path>, replacing <old> with <new>
 //   "write <path>" call the `faux_write` tool: pi's own process writes <path> (a block that isn't a bash call), once a
@@ -98,6 +99,11 @@ export default async function (pi: ExtensionAPI) {
         const bash = /^bash (.+)$/s.exec(text);
         if (bash) {
             return fauxAssistantMessage([fauxToolCall("bash", { command: bash[1] })], { stopReason: "toolUse" });
+        }
+        const bashFor = /^bash-for (\d+) (.+)$/s.exec(text);
+        if (bashFor) {
+            const call = { command: bashFor[2], timeout: Number(bashFor[1]) };
+            return fauxAssistantMessage([fauxToolCall("bash", call)], { stopReason: "toolUse" });
         }
         const edit = /^edit ([^|]+)\|([^|]*)\|(.*)$/s.exec(text);
         if (edit) {

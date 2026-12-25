@@ -27,6 +27,7 @@ import { Type } from "typebox"
 
 import {
     channel,
+    OVER_MEMORY_EXIT,
     run,
     sessionFacts,
     TOKEN_ENV,
@@ -50,6 +51,11 @@ export interface BlockReport {
 
 /** What goes into the output stream when Piton asks: the rerun's output follows. */
 export const BLOCKED_SEPARATOR = "\n[The sandbox blocked this run; Piton asked the user to run it again.]\n"
+
+/** What the daemon says about a run, in its output: the result of a run that timed out or was stopped has only that. */
+function daemonLine(text: string): Buffer {
+    return Buffer.from(`\n[${text}]\n`)
+}
 
 /** The lines the tool's result ends with for a failed run's blocks. */
 export function blockLines(report: BlockReport): string[] {
@@ -174,6 +180,8 @@ export async function requestRun(
                         return onRan?.({ runtime: line.runtime, by: line.by })
                     case "output":
                         return onData(Buffer.from(line.data, "base64"))
+                    case "note":
+                        return onData(daemonLine(line.text))
                     case "blocks":
                         if (report) {
                             report.blocks = line.blocks
@@ -198,6 +206,9 @@ export async function requestRun(
     switch (end.kind) {
         case "exited":
             return { exitCode: end.code }
+        case "overMemory":
+            onData(daemonLine(end.message))
+            return { exitCode: OVER_MEMORY_EXIT }
         case "timedOut":
             throw new Error(`timeout:${request.timeout ?? 0}`)
         case "notRun":

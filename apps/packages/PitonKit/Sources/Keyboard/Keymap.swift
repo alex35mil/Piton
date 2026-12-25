@@ -513,6 +513,8 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
+            // As ⌘K in a picker lists the selected row's actions.
+            (KeySequence(KeyChord(.k, [.command])), .action(.showSessionActions)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
             (KeySequence(KeyChord(.a, [.shift, .command])), .action(.openAssistant)),
             // Workstream Chat has no key: the Assistant binds one for the user when asked.
@@ -621,6 +623,9 @@ public struct Keymap: Sendable, Hashable {
         KeymapBlock(
             context: [.picker, .commandPalette],
             values: [(KeySequence(KeyChord(.return)), .every(.action(.runCommand)))]),
+        KeymapBlock(
+            context: [.picker, .sessionActionPicker],
+            values: [(KeySequence(KeyChord(.return)), .every(.action(.runSessionAction)))]),
         // The Inspector's: Esc goes back to the session, ⇥ toggles its view. ⌘W closes it and ⌘C copies what it shows
         // too, in the window's key handling before the keymap (they're the window and Edit menus', so no binding can
         // take them). A kind inside the Inspector that wants these keys binds them in its own context.

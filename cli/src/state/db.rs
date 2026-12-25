@@ -127,6 +127,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 21: the same sessions, kept whether or not a device was told: the ones where something happened the user hasn't
     // seen, with when the newest did (Unix ms).
     "ALTER TABLE open_notifications RENAME TO unread_sessions;",
+    // 22: the processes a session's command started that wouldn't end (`state/processes.rs`), each by its pid and when it
+    // started (Unix microseconds), with the command's text (NULL: the session's pi started it).
+    "CREATE TABLE surviving_processes (pid INTEGER NOT NULL, started INTEGER NOT NULL, session INTEGER NOT NULL, \
+     name TEXT NOT NULL, command TEXT, PRIMARY KEY (pid, started));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

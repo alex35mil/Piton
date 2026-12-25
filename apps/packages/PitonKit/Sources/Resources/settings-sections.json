@@ -208,6 +208,10 @@
         {
           "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
+        },
+        {
+          "title": "Commands",
+          "caption": "config.host.toml › [pi.commands]"
         }
       ]
     },
@@ -446,6 +450,10 @@
         {
           "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
+        },
+        {
+          "title": "Commands",
+          "caption": "config.host.toml › [pi.commands]"
         }
       ]
     },
@@ -691,6 +699,10 @@
         {
           "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
+        },
+        {
+          "title": "Commands",
+          "caption": "config.host.toml › [pi.commands]"
         }
       ]
     },

@@ -15,13 +15,14 @@
 // Usage (in cli/): cargo build && node tests/e2e/sandbox.mjs, or `mise run cli:test:host`. Sandboxes don't nest, so
 // in a sandbox (`piton sandbox inside`) it fails at once, naming the group. TCP probes reach 1.1.1.1:80.
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { attach, away, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
+import { pitonArgs } from "./config.mjs";
+import { attach, away, piton, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 /// Paths outside every grant: in the run's folder, made on first use (after the suite's sandboxed-session skip).
 const outside = () => join(away(), "sandbox");
@@ -215,7 +216,50 @@ const profileTest = async (ctx) => {
     }
 };
 
+/// #813: a command that times out, and a session that stops, leave nothing running, not even a process that left the
+/// command's process group as `swiftpm-testing-helper` and every `mise run` task do; and the agent stops one itself.
+const processesTest = async (ctx) => {
+    await trust(ctx);
+    const a = await session(ctx);
+    const pidOf = async (name) => {
+        const file = join(ctx.ws, name);
+        await waitFor(file, name);
+        return Number(readFileSync(file, "utf8"));
+    };
+    const helper = (name) =>
+        `perl -e 'setpgrp(0, 0); open(my $f, ">", "${name}.part"); print $f $$; close $f; rename("${name}.part", "${name}"); sleep 120' >/dev/null 2>&1`;
+    const gone = async (pid, what) => {
+        for (let i = 0; i < 60 && alive(pid); i++) await sleep(50);
+        assert.ok(!alive(pid), what);
+    };
+
+    const timedOut = await a.bash(`bash-for 2 ${helper("timed")}`);
+    assert.match(timedOut, /timed out/, timedOut);
+    await gone(await pidOf("timed"), "it ended at the command's timeout");
+
+    const left = await a.bash(`bash (${helper("left")} &); while [ ! -e left ]; do sleep 0.05; done`);
+    const pid = await pidOf("left");
+    assert.match(left, new RegExp(`Still running[^"]*pid ${pid}`), left);
+    assert.ok(alive(pid));
+    const refused = await a.bash(`bash kill ${pid}`);
+    assert.match(refused, refusal, `another call's sandbox can't signal it: ${refused}`);
+    await a.close();
+    const stop = spawn(piton, pitonArgs(ctx.dir, ["stop", "--session", String(a.key)]), { env: ctx.env, stdio: "ignore" });
+    assert.equal(await new Promise((r) => stop.on("exit", r)), 0);
+    await gone(pid, "it ended with its session");
+};
+
+function alive(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e) {
+        return e.code === "EPERM";
+    }
+}
+
 const tests = {
+    "standard: a command's processes end with it, or with its session": processesTest,
     "strict: pi starts and works; everything outside the base is refused": profileTest,
     "standard: pi starts and works; SSH, the network, and listening are open": profileTest,
     "yolo: pi starts and works; every socket and Git's hooks are open too": profileTest,

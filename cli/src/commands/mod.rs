@@ -456,6 +456,9 @@ enum ServiceAction {
     Uninstall,
     /// Show launchd's view of the agent.
     Status,
+    /// Stop the running daemon and start the installed one (the job `install` has launchd run).
+    #[usage(hide)]
+    Reload,
 }
 
 /// Parses the command line and runs the command.
@@ -789,6 +792,7 @@ fn service(action: &ServiceAction, config: Option<&Path>) -> ExitCode {
             println!("removed {} ({})", crate::setup::SERVICE_LABEL, path.display());
         }),
         ServiceAction::Status => crate::setup::service_status().map(|text| print!("{text}")),
+        ServiceAction::Reload => crate::setup::reload_service(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

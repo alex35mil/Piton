@@ -269,6 +269,15 @@ impl Internal {
     }
 }
 
+/// What a session shows about processes its commands started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessNews {
+    /// Some were stopped: what happened, for the user.
+    Stopped { text: String },
+    /// All of the session's that wouldn't end: each is warned about until it's gone.
+    Survivors { survivors: Vec<crate::processes::Survivor> },
+}
+
 pub enum SessionCmd {
     Attach {
         client: ClientId,
@@ -299,6 +308,8 @@ pub enum SessionCmd {
     ContextFacts(Box<context::Facts>),
     /// pi's extension reported its MCP servers' states: the conversation warns about broken ones.
     McpServers(Vec<mcp_servers::McpServer>),
+    /// What became of processes the session's commands started.
+    Processes(ProcessNews),
     /// Why the run ends needing the user, or that it doesn't after all.
     UserRequest(Option<user_request::UserRequest>),
     /// pi closed its pending dialog with this title without an answer.
@@ -740,6 +751,8 @@ pub struct LaunchSpec {
     pub settles: bool,
     /// How its view numbers its items: from 1, or from a chat session's place in its chain.
     pub numbering: Numbering,
+    /// Where the session's pi, and what it starts, is followed.
+    pub processes: Arc<crate::processes::Registry>,
 }
 
 /// How a session's view numbers its items.

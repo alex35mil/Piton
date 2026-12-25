@@ -27,6 +27,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case workerPicker = "worker_picker"
     /// The command palette.
     case commandPalette = "command_palette"
+    /// The session action picker (⌘K): what can be done to the session or chat in front.
+    case sessionActionPicker = "session_action_picker"
     /// The floating chat, while it's the screen in front: inside it, the conversation and the box take their own keys
     /// too (the window puts it under them on the focus path).
     case floatingChat = "floating_chat"
@@ -46,7 +48,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
         case .newSessionPrompt: .prompt
-        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette: .picker
+        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker:
+            .picker
         }
     }
 
@@ -69,7 +72,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // The composer.
         case .conversation: true
         // Its search field has focus.
-        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette: true
+        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
+            .sessionActionPicker:
+            true
         // The box's text.
         case .prompt, .newSessionPrompt: true
         // A diagram: nothing to type in.
@@ -110,6 +115,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .trackerPicker: "Tracker picker"
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
+        case .sessionActionPicker: "Session action picker"
         case .floatingChat: "Floating chat"
         }
     }
@@ -213,8 +219,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// the sessions that use them, once they're idle.
     case refreshCredentials = "app.refresh_credentials"
     case openCommandPalette = "app.open_command_palette"
-    /// The session picker: the live sessions, the ones needing input first, then working, then idle.
+    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`).
     case switchSession = "app.switch_session"
+    /// The session action picker: what can be done to the session or chat in front (the floating chat's, else the
+    /// selected one), as its menu lists it.
+    case showSessionActions = "app.show_session_actions"
     case selectNextSession = "app.select_next_session"
     case selectPreviousSession = "app.select_previous_session"
     /// The session list, up or down by `AppAction.scrollStep` of the conversation's lines, wherever focus is.
@@ -280,6 +289,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case openPromptInWorker = "worker_picker.open_prompt"
     /// The command palette's row: runs its action.
     case runCommand = "command_palette.run_command"
+    /// The session action picker's row: runs its action.
+    case runSessionAction = "session_action_picker.run_action"
     /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
     case openModels = "prompt.open_models"
     /// The prompt box's gates control, opened: a switch per workflow gate.
@@ -352,6 +363,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .refreshCredentials: "Refresh Credentials…"
         case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
+        case .showSessionActions: "Session Actions…"
         case .selectNextSession: "Next Session"
         case .selectPreviousSession: "Previous Session"
         case .scrollSidebarUp: "Scroll Sidebar Up"
@@ -385,6 +397,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectPreviousTab: "Previous Tab"
         case .openPromptInWorker: "Empty Prompt Here"
         case .runCommand: "Run Command"
+        case .runSessionAction: "Run Action"
         case .openGates: "Gates…"
         case .openModels: "Models…"
         case .changeModel: "Change Model…"
@@ -448,7 +461,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
+            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected,
+            .showSessionActions, .runSessionAction:
             Set(ClientDevice.allCases)
         }
     }
@@ -484,7 +498,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
             .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeInspector,
-            .toggleInspectorView, .copyInspected:
+            .toggleInspectorView, .copyInspected, .showSessionActions, .runSessionAction:
             []
         }
     }
@@ -505,7 +519,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .copyHomeRelativePath,
             .copyFolderName, .startItemSession,
             .editItemPrompt, .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink,
-            .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand:
+            .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand,
+            .runSessionAction:
             .entry
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
@@ -521,7 +536,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .sendOrSteer,
             .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
+            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected,
+            .showSessionActions:
             .none
         }
     }
@@ -554,7 +570,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout,
             .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
+            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected,
+            .showSessionActions, .runSessionAction:
             false
         }
     }

@@ -41,6 +41,7 @@ mod git;
 pub mod lift;
 mod messages;
 pub mod open;
+mod processes;
 mod protected;
 pub mod queue;
 mod relations;

@@ -1176,6 +1176,7 @@ let failed = 0;
 for (const [name, test] of Object.entries(tests)) {
     const ctx = setup();
     const d = { current: await startDaemon(ctx) };
+    console.log(`run  ${name}`);
     try {
         await test(ctx, d);
         console.log(`ok    ${name}`);

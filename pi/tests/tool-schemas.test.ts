@@ -11,6 +11,7 @@ import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
 import { registerStartTools, START_TOOLS } from "../extensions/starts/index.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
+import { registerStopProcessTool, STOP_PROCESS_TOOL } from "../extensions/processes/index.ts"
 import { registerUserRequestTool, USER_REQUEST_TOOL } from "../extensions/user-request/index.ts"
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
 import { registerSubscriptionTools, SUBSCRIPTION_TOOLS, Subscriptions } from "../extensions/messages/subscriptions.ts"
@@ -42,6 +43,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerStartTools(pi, { kind: "session", socket: "/nowhere", token: "t" }, { kind: "standalone" })
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerSubscriptionTools(
         pi,
@@ -100,6 +102,7 @@ describe("every registered tool's schema", () => {
             ...MESSAGE_TOOLS,
             ...SUBSCRIPTION_TOOLS,
             USER_REQUEST_TOOL,
+            STOP_PROCESS_TOOL,
         ])
             assert.ok(names.includes(name), name)
     })

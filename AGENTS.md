@@ -47,6 +47,9 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   `mise tasks` lists them. Tests are grouped by what they need (`pi:test:unit`, `pi:test:sockets`, `cli:test:unit`,
   `cli:test:sockets`, `cli:test:host`, `apps:test:unit`, `apps:test:e2e`): the aggregates run what the environment
   allows and list the groups they skipped (`docs/development.md`).
+- Run tests only through those tasks, also a few of them or a temporary probe (`mise run apps:test:unit --filter <pattern>`):
+  they end a hung run and name the test that hung. Never run a bare `swift test`. When a run times out, find out why that
+  test hung before running it again.
 - `apps:bench` (`piton-bench`) takes over the user's screen while it runs: its window stays in front and receives the
   scroll and key events it sends. Run it only for a reason you can name: a Task's before and after measurements, a
   regression it showed that needs finding or a fix that needs confirming (bisecting commits, checking a fix), or the
