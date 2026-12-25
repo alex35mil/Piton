@@ -119,6 +119,8 @@ pub struct Daemon {
     status_changed: Arc<Notify>,
     /// Fires whenever the session list (membership, status, clients, identity, title) may have changed.
     list_changed: tokio::sync::broadcast::Sender<()>,
+    /// What the open Mac apps show themselves while push isn't in use.
+    local_notifications: tokio::sync::broadcast::Sender<Arc<crate::notifications::LocalNotification>>,
     /// This host's identity, from the state database.
     host_id: String,
     /// The state database, open for the daemon's life: trust decisions are read at every launch and written by clients.
@@ -266,6 +268,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         next_client: AtomicU64::new(1),
         status_changed: Arc::new(Notify::new()),
         list_changed: tokio::sync::broadcast::channel(64).0,
+        local_notifications: tokio::sync::broadcast::channel(64).0,
         host_id,
         state: Mutex::new(state),
         logging_changed: Arc::new(Notify::new()),
@@ -425,13 +428,13 @@ impl Daemon {
     pub fn state(&self, device: crate::config::Device) -> crate::apps::DaemonState {
         let sessions = self.session_count();
         let keep_awake = self.keep_awake();
-        let badge = self.icon_badge();
+        let badge = self.connected_badge(device);
         let app_settings = lock(&self.app_settings);
         crate::apps::DaemonState {
             version: crate::VERSION.to_string(),
             host_id: self.host_id.clone(),
             keep_awake,
-            notifications: self.config().notifications.turned_on(),
+            push_notifications: self.config().push.turned_on(),
             badge,
             awake: keep_awake && sessions > 0,
             sessions,

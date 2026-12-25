@@ -14,7 +14,7 @@ use super::{Daemon, route::RouteError};
 use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
-        Delivery, Notification, Trigger,
+        LocalNotification, Message, Notification, PushDelivery, Trigger,
         held::{Held, HeldId},
         presence::Presence,
         relay::{self, Address, Answer, Push},
@@ -168,7 +168,8 @@ impl Daemon {
         });
     }
 
-    /// Marks session `key` unread, and tells the user's devices when notifications are on.
+    /// Marks session `key` unread, and tells the user: their devices by push when that's on, else the open Mac apps, which
+    /// show it themselves.
     fn tell(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
         let Some(message) = event.message() else { return };
         let at = match lock(&self.state).put_unread(key, session::now_ms()) {
@@ -179,21 +180,37 @@ impl Daemon {
             }
         };
         let _ = self.list_changed.send(());
-        let devices = self.notified_devices();
-        if devices.is_empty() {
+        let Some(notification) = self.notification(key, at, message) else {
             return;
-        }
-        match &self.config().notifications {
-            Delivery::Off => return,
-            Delivery::NoRelay => {
+        };
+        match &self.config().push {
+            PushDelivery::Relay(_) => self.push(self.notified_devices(), Push::Show(Box::new(notification))),
+            PushDelivery::NoRelay => {
                 if !std::mem::replace(&mut lock(&self.notifier).said_no_relay, true) {
-                    crate::log!("notifications: none are sent: no relay is set ([notifications] relay)");
+                    crate::log!("notifications: none are pushed: no relay is set ([notifications.push] relay)");
                 }
-                return;
+                self.show_on_macs(key, notification);
             }
-            Delivery::Relay(_) => {}
+            PushDelivery::Off => self.show_on_macs(key, notification),
         }
-        let Some(record) = self.records.get(key) else { return };
+    }
+
+    /// Hands the open Mac apps a notification to show themselves.
+    fn show_on_macs(&self, key: SessionKey, notification: Notification) {
+        // No receiver: no app is connected, and the session stays unread.
+        if let Ok(apps) = self.local_notifications.send(Arc::new(notification.into())) {
+            crate::debug!("session {key}: a notification went to {apps} Mac app(s)");
+        }
+    }
+
+    /// What the open Mac apps show themselves, from now on.
+    pub fn local_notifications(&self) -> tokio::sync::broadcast::Receiver<Arc<LocalNotification>> {
+        self.local_notifications.subscribe()
+    }
+
+    /// `message` about session `key`, with the session's own names. `None` for a session that's gone.
+    fn notification(&self, key: SessionKey, at: u64, message: Message) -> Option<Notification> {
+        let record = self.records.get(key)?;
         let scope = match record.owner {
             Owner::Chat { chat } => self.chat(chat).ok().map(|c| (chat, c.scope)),
             Owner::Standalone => None,
@@ -218,7 +235,7 @@ impl Daemon {
             .into_iter()
             .flatten()
             .collect();
-        let push = Push::Show(Box::new(Notification {
+        Some(Notification {
             host: self.host_id.clone(),
             session: key,
             chat: scope.map(|(chat, _)| chat),
@@ -226,8 +243,7 @@ impl Daemon {
             title,
             subtitle: subtitle.join(" · "),
             message,
-        }));
-        self.push(devices, push);
+        })
     }
 
     /// The user sent or answered session `key` something, on `device` when that's known: nothing held for it is told,
@@ -365,11 +381,20 @@ impl Daemon {
         }
     }
 
-    /// The number on the apps' icons, the unread sessions: none while notifications are off.
+    /// The number on the icons of the apps push reaches, the unread sessions: none while it's off, since a closed app's
+    /// number would never change.
     pub(super) fn icon_badge(&self) -> usize {
-        match &self.config().notifications {
-            Delivery::Off => 0,
-            Delivery::NoRelay | Delivery::Relay(_) => self.unread_sessions().len(),
+        match &self.config().push {
+            PushDelivery::Off => 0,
+            PushDelivery::NoRelay | PushDelivery::Relay(_) => self.unread_sessions().len(),
+        }
+    }
+
+    /// The number on the icon of a connected app on `device`: a Mac's counts whether or not push is on.
+    pub(super) fn connected_badge(&self, device: crate::config::Device) -> usize {
+        match device {
+            crate::config::Device::Mac => self.unread_sessions().len(),
+            crate::config::Device::Iphone | crate::config::Device::Ipad => self.icon_badge(),
         }
     }
 
@@ -398,9 +423,9 @@ impl Daemon {
         let mut down = Some(DOWN_PAUSE);
         loop {
             // Read each time: it may have changed since the last try.
-            let url = match &self.config().notifications {
-                Delivery::Off | Delivery::NoRelay => return false,
-                Delivery::Relay(url) => url.clone(),
+            let url = match &self.config().push {
+                PushDelivery::Off | PushDelivery::NoRelay => return false,
+                PushDelivery::Relay(url) => url.clone(),
             };
             let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push, self.icon_badge()).await {
                 Answer::Sent => return true,

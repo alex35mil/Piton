@@ -4528,13 +4528,31 @@ mod tests {
                 .to_string(),
             ),
             (
+                "notification.json",
+                json!({"type": "notification", "notification": crate::notifications::LocalNotification::from(
+                    crate::notifications::Notification {
+                        host: "0123456789abcdef0123456789abcdef".into(),
+                        session: 7,
+                        chat: Some(3),
+                        at: 5,
+                        title: "Fix login".into(),
+                        subtitle: "app · #12".into(),
+                        message: crate::notifications::Message {
+                            body: "Worker wasn't deleted: no".into(),
+                            action: crate::notifications::Action::Open,
+                        },
+                    }
+                )})
+                .to_string(),
+            ),
+            (
                 "daemon.json",
                 json!({"type": "daemon", "state": crate::apps::DaemonState {
                     // Fixed: the real one changes with every commit.
                     version: "0.1.0 (abc1234)".into(),
                     host_id: "0123456789abcdef0123456789abcdef".into(),
                     keep_awake: true,
-                    notifications: true,
+                    push_notifications: true,
                     badge: 3,
                     awake: true,
                     sessions: 2,

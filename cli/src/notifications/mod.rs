@@ -19,22 +19,23 @@ use crate::session::{SessionKey, file_review::ReviewTitle, runs::Outcome, user_r
 /// The longest body, in characters: a few lines on the lock screen, the rest when the notification is expanded.
 const BODY_MAX: usize = 1_000;
 
-/// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
+/// Whether the user's devices are told by push, and through which relay (`[notifications.push]` in the host file). While
+/// they aren't, the open Mac apps show notifications themselves ([`LocalNotification`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Delivery {
-    /// The user hasn't turned notifications on.
+pub enum PushDelivery {
+    /// The user hasn't turned push on.
     Off,
     /// Turned on, with no relay to send to yet.
     NoRelay,
     Relay(String),
 }
 
-impl Delivery {
-    /// Whether the user turned notifications on, for the apps to show and to ask iOS for permission.
+impl PushDelivery {
+    /// Whether the user turned push on, for the apps to show and to register for it.
     pub fn turned_on(&self) -> bool {
         match self {
-            Delivery::Off => false,
-            Delivery::NoRelay | Delivery::Relay(_) => true,
+            PushDelivery::Off => false,
+            PushDelivery::NoRelay | PushDelivery::Relay(_) => true,
         }
     }
 }
@@ -216,6 +217,47 @@ pub struct Notification {
     pub subtitle: String,
     #[serde(flatten)]
     pub message: Message,
+}
+
+/// A notification a Mac app shows itself: nothing of it leaves the connection. Its text apart from what a tap or a reply
+/// acts on, as a push has them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalNotification {
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+    pub payload: LocalPayload,
+}
+
+/// What the app acts on, in the shape of a push's own data (`relay/src/apns.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalPayload {
+    Show {
+        host: String,
+        session: SessionKey,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat: Option<crate::chat::ChatId>,
+        at: u64,
+        action: Action,
+    },
+}
+
+impl From<Notification> for LocalNotification {
+    fn from(n: Notification) -> Self {
+        Self {
+            title: n.title,
+            subtitle: n.subtitle,
+            body: n.message.body,
+            payload: LocalPayload::Show {
+                host: n.host,
+                session: n.session,
+                chat: n.chat,
+                at: n.at,
+                action: n.message.action,
+            },
+        }
+    }
 }
 
 /// What a request says: what for, its headline, and its context, or without one the reply.

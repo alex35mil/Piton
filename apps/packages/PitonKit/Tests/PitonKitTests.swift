@@ -576,7 +576,7 @@ private let decoder = JSONDecoder()
     #expect(connection.caption("Tailscale") == "config.host.toml › [integrations.tailscale]")
     #expect(port.valueType == .integer(min: 1, max: 65535, step: 1, unit: nil))
     #expect(SettingScope.host.fileName(.local) == "config.host.local.toml")
-    #expect(state.keepAwake && state.notifications && state.badge == 3 && state.awake && state.sessions == 2)
+    #expect(state.keepAwake && state.pushNotifications && state.badge == 3 && state.awake && state.sessions == 2)
     #expect(
         state.logging
             == HostLogging(policy: .debug(expiration: .until(unixMS: 1234)), default: .info))
@@ -906,6 +906,23 @@ private let decoder = JSONDecoder()
     let early = try session(6, createdAt: 200)
     #expect(rows([older, newer, early], group: [6], createdAt: 200, chats: []) == placed)
     #expect(rows([older, newer, early, second], group: [6, 4], createdAt: 200, chats: []) == placed)
+}
+
+/// What the host leaves to a Mac app to show: its text, and what a tap acts on, as a push carries it.
+@Test func decodesALocalNotification() throws {
+    guard case .notification(let local) = try decoder.decode(Incoming.self, from: fixture("notification.json")) else {
+        Issue.record("not a notification")
+        return
+    }
+    #expect(local.title == "Fix login" && local.subtitle == "app · #12")
+    #expect(local.body.contains("wasn't deleted"))
+    guard case .show(let shown) = try local.payload.decode(PushPayload.self) else {
+        Issue.record("nothing to act on")
+        return
+    }
+    #expect(shown.session == 7 && shown.chat == 3 && shown.at == 5)
+    #expect(shown.action == .open && shown.action.category == "open")
+    #expect(NotificationReply(shown, .tapped, host: shown.host) == .open(.chat(3, session: 7)))
 }
 
 @Test func decodesSessionsAndReplies() throws {

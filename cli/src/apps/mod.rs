@@ -69,7 +69,13 @@ pub async fn serve(
     let mut notified: Option<String> = None;
     let changed = daemon.status_changed_broadcast();
     let mut changed = changed.subscribe();
+    // A Mac app shows notifications itself while push isn't in use.
+    let mut notifications = match device {
+        crate::config::Device::Mac => Some(daemon.local_notifications()),
+        crate::config::Device::Iphone | crate::config::Device::Ipad => None,
+    };
     loop {
+        let mut notification = None;
         tokio::select! {
             line = lines.recv() => {
                 let Some(line) = line else { break };
@@ -102,6 +108,8 @@ pub async fn serve(
                 }
             }
             _ = changed.recv() => {}
+            // None on a phone, and when some were missed: their sessions are unread all the same.
+            shown = next_notification(&mut notifications) => notification = shown,
         }
         if subscribed {
             let list = sessions_line(&daemon);
@@ -114,11 +122,26 @@ pub async fn serve(
                 let _ = out.send(state.clone().into());
                 last_state = Some(state);
             }
+            // After the list that marks its session unread: the app drops the notifications of sessions that aren't.
+            if let Some(notification) = notification {
+                let line = json!({"type": "notification", "notification": *notification});
+                let _ = out.send(line.to_string().into());
+            }
         }
     }
     daemon.app_gone(watcher);
     for handle in watching.values() {
         let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+    }
+}
+
+/// The next notification for a Mac app to show; never for another device.
+async fn next_notification(
+    from: &mut Option<tokio::sync::broadcast::Receiver<Arc<crate::notifications::LocalNotification>>>,
+) -> Option<Arc<crate::notifications::LocalNotification>> {
+    match from {
+        Some(from) => from.recv().await.ok(),
+        None => std::future::pending().await,
     }
 }
 

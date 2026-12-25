@@ -265,10 +265,11 @@ public enum Incoming: Sendable, Hashable {
     case catchUp(CatchUp)
     case change(ChangeLine)
     case context(ContextLine)
+    case notification(LocalNotification)
 }
 
 extension Incoming: Decodable {
-    private enum Keys: String, CodingKey { case type, id, ok, data, error, sessions, state }
+    private enum Keys: String, CodingKey { case type, id, ok, data, error, sessions, state, notification }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -287,6 +288,7 @@ extension Incoming: Decodable {
         case "catch_up": self = .catchUp(try CatchUp(from: decoder))
         case "change": self = .change(try ChangeLine(from: decoder))
         case "context": self = .context(try ContextLine(from: decoder))
+        case "notification": self = .notification(try c.decode(LocalNotification.self, forKey: .notification))
         default: throw UnknownVariant(kind: "line", value: type)
         }
     }

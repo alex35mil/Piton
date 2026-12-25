@@ -16,6 +16,8 @@ public actor Connection {
         case resyncing(SessionKey)
         /// What a watched session's widgets show changed.
         case context(ContextLine)
+        /// The host asks this Mac app to show a notification itself.
+        case notification(LocalNotification)
         /// A probe is out on a silent connection and hasn't answered within `Liveness.unresponsiveAfter`.
         case unresponsive
         /// The daemon was heard again after `unresponsive`.
@@ -714,6 +716,8 @@ public actor Connection {
             continuation.yield(.sessions(list))
         case .daemon(let state):
             continuation.yield(.daemon(state))
+        case .notification(let notification):
+            continuation.yield(.notification(notification))
         case .snapshot(let snapshot):
             diagnostics.record(
                 "watch.snapshot_received session=\(snapshot.session) seq=\(snapshot.seq) items=\(snapshot.items.count)")

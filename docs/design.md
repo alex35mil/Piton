@@ -1494,7 +1494,8 @@ One JSON object per line after the hello `{"protocol":"view","version":1,"client
 Pushed lines have no id: `sessions {sessions}` (after `sessions.subscribe`, then on every change),
 `snapshot {session, view, seq, items, has_more, state}`, `catch_up {session, view, seq, items, state}` (see
 "Resume" above), `change {session, seq, change}`, `context {session, context}` (what a watched live session's widgets
-show, see "Session widgets").
+show, see "Session widgets"), `notification {notification: {title, subtitle, body, payload}}` (to a Mac app that
+subscribed, while push isn't in use; `payload` is what a push carries, see "Notifications").
 
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
 before the next is read, so a client's messages reach pi in the order it sent them. Replies come when each request's
@@ -2248,7 +2249,10 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **Never sent:** a run the user aborted, a session they stopped, a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
-- **Every device is told the same way,** by push: a Mac too, whether it runs the daemon or is a client of another host.
+- **How devices are told** is one of two ways, never both. With push on and a relay set, every device is told the same
+  way, by push: a Mac too, whether it runs the daemon or is a client of another host. Otherwise each open Mac app shows a
+  notification itself (the `notification` line), so nothing passes the relay or Apple; a phone hears nothing, since iOS
+  suspends an app its user left. What's told, its text, and when don't differ.
 - **The user seems to be there** while an app shows the session in use (`presence`, until the app says otherwise or its
   connection ends), or a `piton attach` client sent it something in the last 2 minutes. Being in another session doesn't
   count. What happens then is held (`notifications/held.rs`), in memory: each open question, and the newest of the rest. Leaving the
@@ -2266,19 +2270,20 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
 - **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
-  device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not notifications are on or a device was told, so the
+  device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not push is on or a device was told, so the
   session list always marks it. The user can mark one again to keep it for later (`session.mark_unread`), with no
   push; the app closes it first, since a session on screen is read again when its user comes back. A notification is held first when the user seems to be there, and marks nothing until
   it's told.
-- **The app's icon** counts the unread sessions, so each session once, while notifications are on. A
+- **The app's icon** counts the unread sessions, so each session once: on a Mac always, on a phone while push is on. A
   connected app takes the number from the daemon's state (`DaemonState.badge`) and from each registration's answer, since
   a push may have changed the icon while it was away; otherwise each push carries it, a silent
   one in Piton's own data, since Apple allows no badge there. A session that's deleted, or archived with its worker, has
   its notification taken back, so it doesn't count forever.
-- **Opt-in:** off until the user turns it on (`[notifications] enabled`, Settings › General › Notifications), which also
-  takes a relay's address (`relay`). The config gives one `Delivery`: off, on with no relay yet, or a relay. Off keeps the
-  address. The apps read it as `DaemonState.notifications`.
-- **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
+- **Push is opt-in,** since its text leaves the user's devices: off until the user turns it on (`[notifications.push]
+  enabled`, Settings › General › Notifications), which also takes a relay's address (`relay`). The config gives one
+  `PushDelivery`: off, on with no relay yet, or a relay. Off keeps the address. The apps read it as
+  `DaemonState.push_notifications`. Local notifications have no setting: macOS's own silence them.
+- **The relay** (`relay/`, `notifications/relay.rs`): the daemon pushes every notification to one address (`[notifications.push]
   relay`), with where the device's app said it's reached. The relay signs it, hands it to Apple, and says what came of it;
   no daemon or app has a key, since a published Piton's can't. Each relay serves one Piton's iPhone and Mac apps, has one key
   for both, and refuses any other: Piton Dev's and an installed Piton's run on a Mac (`mise run relay:dev`, `relay:local`),
@@ -2287,7 +2292,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   minutes. A session's newest notification replaces its last.
 - **Trying again** is the daemon's: when the relay or Apple can't be reached or limits it, after 2, 10, and
   60 s, a 5xx once after 15 minutes, while the notification is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
-- **Privacy:** the text passes the relay and Apple; encrypting it for the device comes before Piton is published
+- **Privacy:** a push's text passes the relay and Apple; encrypting it for the device comes before Piton is published
   (#882). No log has a notification's text, a device's token, or a key.
 - **Piton Dev's** daemon sends to the dev relay on this Mac.
 
@@ -2298,11 +2303,13 @@ what only its delegate hears):
   Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
   when its user walks away. Told on every change and on every connection, with the time since the last input once they
   left; quitting the Mac app tells it too.
-- **Permission** is asked once the app reaches a host with notifications turned on, or they're turned on while it's open. The device registers on every connection, and
+- **Permission** is asked once the app reaches a host with push turned on, or it's turned on while the app is open; on a
+  Mac on any host. With push, the device registers on every connection, and
   unregisters when permission is gone or the Mac's address changes (best effort: Apple tells the host once the app is
   gone).
-- **On a Mac,** a notification shows while Piton is closed too, and a click opens it, with a window when none is open. A
-  silent push reaches only a running app; the rest go at its next connection.
+- **On a Mac,** a push shows while Piton is closed too, and a click opens it, with a window when none is open. A
+  silent push reaches only a running app; the rest go at its next connection. What the app shows itself needs it running,
+  offers the same actions, and goes once the session list no longer marks its session unread.
 - **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens
   the app. All need the device unlocked: a reply such as "ship it" approves a merge.
 - **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a

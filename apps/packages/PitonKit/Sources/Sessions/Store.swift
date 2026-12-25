@@ -104,7 +104,9 @@ public final class Store {
     }
     /// A session to show, asked from outside the window (a tapped notification): the window shows it and clears it.
     public var requested: NotificationReply.ShownSession?
-    /// This device's registration for notifications, repeated on every connection; nil when it takes none.
+    /// Shows a notification the host leaves to this Mac app, while push isn't in use.
+    @ObservationIgnored public var show: (@MainActor (LocalNotification) -> Void)?
+    /// This device's registration for push, repeated on every connection; nil when it takes none.
     @ObservationIgnored private var registration: PushRegistration?
     /// Why a session's watch failed, by key: its conversation shows it instead of waiting for a snapshot. Cleared when
     /// the session is watched again, a model for it comes, or no screen shows it any more.
@@ -635,7 +637,13 @@ public final class Store {
         }
     }
 
-    /// Takes notifications on this device from now on, on every connection.
+    /// The sessions, chats' included, with something the user hasn't seen; nil until the host's list is here.
+    public var unreadSessions: Set<SessionKey>? {
+        guard link.isConnected else { return nil }
+        return Set((sessions + chats.compactMap(\.session)).filter(\.unread).map(\.key))
+    }
+
+    /// Takes push notifications on this device from now on, on every connection.
     public func takeNotifications(_ registration: PushRegistration) {
         self.registration = registration
         if link.isConnected, let connection { register(over: connection) }
@@ -1836,6 +1844,8 @@ public final class Store {
             if landing.settle(with: model) {
                 diagnostics.record("outbox.landed session=\(model.session)", detail: .info)
             }
+        case .notification(let notification):
+            show?(notification)
         case .daemon(let state):
             daemon = state
             // The host's shared client preferences, for starting offline.

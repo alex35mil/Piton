@@ -4,7 +4,7 @@
     "version": "0.1.0 (abc1234)",
     "host_id": "0123456789abcdef0123456789abcdef",
     "keep_awake": true,
-    "notifications": true,
+    "push_notifications": true,
     "badge": 3,
     "awake": true,
     "sessions": 2,
@@ -1014,7 +1014,7 @@
           },
           {
             "title": "Notifications",
-            "caption": "config.host.toml › [notifications]"
+            "caption": "config.host.toml › [notifications.push]"
           }
         ]
       },

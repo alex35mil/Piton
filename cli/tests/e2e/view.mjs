@@ -1314,7 +1314,7 @@ const tests = {
             credential_refresh: { state: "none" },
             host_id: "e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0",
             keep_awake: true,
-            notifications: false,
+            push_notifications: false,
             badge: 0,
             awake: false,
             sessions: 0,

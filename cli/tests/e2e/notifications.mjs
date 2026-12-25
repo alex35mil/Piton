@@ -93,7 +93,7 @@ function setup(service, options = {}) {
             // Long enough that nothing held is told in the other tests.
             development: { socket, notification_hold: options.hold ?? "60s" },
             logging: { file: join(dir, "piton.log") },
-            notifications: options.notifications ?? { enabled: true, relay: service.relay },
+            notifications: { push: options.push ?? { enabled: true, relay: service.relay } },
             pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
         },
@@ -130,6 +130,7 @@ function viewClient(ctx, name, device) {
             const msg = JSON.parse(buf.slice(0, nl));
             buf = buf.slice(nl + 1);
             if (msg.type === "reply") replies.get(msg.id)?.(msg);
+            if (msg.type === "notification") c.shown.push(msg.notification);
             const state = msg.type === "snapshot" ? msg.state : msg.change?.op === "state" ? msg.change.state : undefined;
             if (state) c.dialogs.set(msg.session, state.dialogs);
         }
@@ -138,6 +139,8 @@ function viewClient(ctx, name, device) {
     const c = {
         /// The open questions of each session it watches.
         dialogs: new Map(),
+        /// What the daemon left to the app to show itself.
+        shown: [],
         reqRaw: (type, args = {}) =>
             new Promise((res, rej) => {
                 const id = `${name}-${++n}`;
@@ -272,8 +275,49 @@ const tests = {
         again.close();
         mac.close();
     },
-    "without a relay nothing is sent, and the log says so once": {
-        options: { notifications: { enabled: true } },
+    // While push isn't in use, an open Mac app shows what happened itself: nothing goes to the relay, and a phone hears
+    // nothing. With push in use, only push tells.
+    "without push the open Mac apps show notifications themselves, never with it": {
+        options: { push: {} },
+        async run(ctx, service) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const mac = viewClient(ctx, "mac", "mac");
+            await mac.req("sessions.subscribe");
+            const { key, error } = await liveSession(phone, ctx.ws, { title: "Local" });
+            assert.ok(key, error);
+            const shown = await until(() => mac.shown[0], "shown on the Mac");
+            assert.equal(shown.title, "Local");
+            assert.equal(shown.subtitle, "ws");
+            assert.ok(shown.body.length > 0);
+            const { host, at, ...payload } = shown.payload;
+            assert.deepEqual(payload, { kind: "show", session: key, action: { kind: "reply" } });
+            assert.ok(host && at);
+            assert.deepEqual([phone.shown, service.pushes], [[], []]);
+            // The Mac's icon counts it all the same; a phone's would never change while Piton is closed.
+            const badge = async (c) => (await c.req("daemon.state")).state.badge;
+            assert.deepEqual([await badge(mac), await badge(phone)], [1, 0]);
+            // Looking at the session: nothing is told there.
+            await mac.req("presence", { user: { at: key } });
+            await send(phone, key, "hello");
+            await sleep(QUIET);
+            assert.equal(mac.shown.length, 1);
+            await mac.req("presence", { user: { left: { idle_ms: 0 } } });
+
+            const set = (name, value) => mac.req("settings.set", { scope: "host", key: `notifications.push.${name}`, value });
+            await set("relay", service.relay);
+            await set("enabled", true);
+            const before = mac.shown.length;
+            await send(phone, key, "hello");
+            await service.wait(shows(key));
+            await sleep(500);
+            assert.equal(mac.shown.length, before, "push tells it, not both");
+            phone.close();
+            mac.close();
+        },
+    },
+    "without a relay nothing is pushed, and the log says so once": {
+        options: { push: { enabled: true } },
         async run(ctx) {
             const phone = viewClient(ctx, "phone", "iphone");
             await register(phone, "phone", "aa01");
@@ -288,15 +332,15 @@ const tests = {
             phone.close();
         },
     },
-    "nothing is sent until the user turns notifications on, and again once they're off": {
-        options: { notifications: {} },
+    "nothing is pushed until the user turns push on, and again once it's off": {
+        options: { push: {} },
         async run(ctx, service) {
             const phone = viewClient(ctx, "phone", "iphone");
             await register(phone, "phone", "aa01");
             const { key, error } = await liveSession(phone, ctx.ws, { title: "Off" });
             assert.ok(key, error);
             const set = (name, value) =>
-                phone.req("settings.set", { scope: "host", key: `notifications.${name}`, value });
+                phone.req("settings.set", { scope: "host", key: `notifications.push.${name}`, value });
             await set("relay", service.relay);
             await sleep(QUIET);
             await send(phone, key, "hello");
@@ -515,8 +559,8 @@ const tests = {
         phone.close();
         mac.close();
     },
-    "a session is unread until it's opened on any device, with notifications off too": {
-        options: { notifications: {} },
+    "a session is unread until it's opened on any device, with push off too": {
+        options: { push: {} },
         async run(ctx, service) {
             const phone = viewClient(ctx, "phone", "iphone");
             const mac = viewClient(ctx, "mac", "mac");

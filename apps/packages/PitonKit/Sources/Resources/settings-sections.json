@@ -12,7 +12,7 @@
         },
         {
           "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
+          "caption": "config.host.toml › [notifications.push]"
         }
       ]
     },
@@ -257,7 +257,7 @@
         },
         {
           "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
+          "caption": "config.host.toml › [notifications.push]"
         }
       ]
     },
@@ -495,7 +495,7 @@
         },
         {
           "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
+          "caption": "config.host.toml › [notifications.push]"
         }
       ]
     },

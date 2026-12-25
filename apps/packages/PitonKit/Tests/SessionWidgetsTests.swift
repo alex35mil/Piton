@@ -21,7 +21,7 @@ private func state(_ value: JSON) throws -> DaemonState {
     ])
     let json: JSON = .object([
         "version": .string("0.1.0 (abc)"), "host_id": .string("h"), "keep_awake": .bool(true), "awake": .bool(false),
-        "notifications": .bool(false), "badge": .integer(0),
+        "push_notifications": .bool(false), "badge": .integer(0),
         "sessions": .integer(0),
         "logging": .object(["policy": .object(["mode": .string("info")]), "default": .string("info")]),
         "settings_error": .null, "credential_refresh": .object(["state": .string("none")]),
