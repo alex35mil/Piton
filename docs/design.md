@@ -1000,7 +1000,7 @@ chat extension registers there:
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
   creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
-  (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
+  unless it's unread (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
   title, the draft and host marks, its status dot, and when it last moved (`SessionCard`). ⌘T tags it `Thread`.
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
@@ -1525,12 +1525,13 @@ apps list projects by name. Each project shows its chat and threads, then its dr
 then its other sessions, with its parents' groups among them. Threads appear newest first by creation, and so do the
 other sessions and the groups, in one order (a session's `created_at`, and a group's own: "Nesting" below). Neither
 state nor checkout affects that order, so creating a worker moves neither the session nor its parent group. Stopped sessions fold under one row. Since the order doesn't show what needs the
-user, each project's header has one pill per reason, each in its status dot's color and shown only above zero: the
+user, each project's header has a red bell with how many of its sessions and chats are unread, then one pill per reason, each in its status dot's color and shown only above zero: the
 sessions needing input (warning) and the failed ones (danger); then its session count and its menu (New Session,
 History) under a `…`. An icon-only control (`PitonButton`'s `.glyph`) has the same hit room on all four sides of its
 symbol; at a row's trailing end (`glyphEdge()`) that room reaches past the row's edge, so the symbol lines up with the
 cards under it. Cards are tiles (`PitonTile`): solid fills without an outline; nothing lightens under the pointer, the
-Mac's pointer becomes a hand over what's clickable (`pointingCursor`), a card or a panel link; selection
+Mac's pointer becomes a hand over what's clickable (`pointingCursor`), a card or a panel link; an unread session's card or chat's row has a red bell on its top trailing corner
+(`unreadBell`, tokens `unread.background` and `unread.text.color`; "Notifications"), and the stopped fold their count; selection
 is the selected fill, square leading corners in every corner style (`PitonShape.squaredLeading`), and a straight
 accent bar the card's full height at its leading edge, without the native Mac row highlight; the bar is as wide as the
 project header's marker (`tile.selected.indicator.width` defaults to `{marker.width}`), so a top-level card's bar
@@ -2214,10 +2215,14 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   - After 2 minutes (and 5 s for a Mac to notice it's idle): dropped when an app still shows the session in use, since
     that Mac had input meanwhile. Else every device is told.
 - **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
-  silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
-  a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
+  silent push that takes the notification back. What's unread is kept in the state database, so a restart neither forgets
+  it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
-- **The app's icon** counts the sessions whose notifications the user hasn't dealt with, so each session once. A
+- **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
+  device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not notifications are on or a device was told, so the
+  session list always marks it. A notification is held first when the user seems to be there, and marks nothing until
+  it's told.
+- **The app's icon** counts the unread sessions, so each session once, while notifications are on. A
   connected app takes the number from the daemon's state (`DaemonState.badge`) and from each registration's answer, since
   a push may have changed the icon while it was away; otherwise each push carries it, a silent
   one in Piton's own data, since Apple allows no badge there. A session that's deleted, or archived with its worker, has
@@ -2984,8 +2989,8 @@ entity's pull requests, a part's order and title, last-known state and checks), 
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
-the user's devices that take notifications, each by its app's own id, with its push address) with `open_notifications` (the
-sessions whose notification the user hasn't dealt with). Rows
+the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
+where something happened the user hasn't seen, with when). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a

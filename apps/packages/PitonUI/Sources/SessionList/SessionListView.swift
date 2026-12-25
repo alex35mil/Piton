@@ -48,8 +48,8 @@ struct SessionListView: View {
                     ProjectHeader(project: project) { anchor in projectMenu(project, anchor) }
                         .listRowStyle()
                         .selectionDisabled()
-                    // The project's chat, its threads under it (a stopped one is in History).
-                    ForEach(project.chatLines { !$0.isStopped }) { line in groupLine(line) }
+                    // The project's chat, its threads under it (a stopped one is in History once it's read).
+                    ForEach(project.chatLines(\.showsUnderChat)) { line in groupLine(line) }
                     ForEach(project.drafts) { draft in draftRow(draft) }
                     let stopped = project.sessions.filter(\.isStopped)
                     ForEach(actions.shownRows(in: project)) { projectRow in
@@ -62,7 +62,8 @@ struct SessionListView: View {
                     }
                     if !stopped.isEmpty {
                         StoppedToggle(
-                            count: stopped.count, unfolded: actions.unfoldedProjects.contains(project.path)
+                            count: stopped.count, unread: stopped.count(where: \.unread),
+                            unfolded: actions.unfoldedProjects.contains(project.path)
                         ) {
                             actions.toggleStopped(in: project.path)
                         }
@@ -391,6 +392,7 @@ struct ProjectHeader: View {
         HStack(spacing: 8) {
             Rectangle().fill(theme.accent.fg).frame(width: theme.markerWidth, height: theme.space.m)
             SectionLabel(project.name, color: theme.text)
+            UnreadCount(count: project.unread)
             // The order doesn't show what waits on the user: these do, one per reason, in its status dot's color.
             let waiting = project.waiting
             if waiting.needsInput > 0 {
@@ -430,6 +432,8 @@ struct ProjectHeader: View {
 struct StoppedToggle: View {
     @Environment(\.theme) private var theme
     let count: Int
+    /// How many of them are unread: shown while they're folded away.
+    let unread: Int
     let unfolded: Bool
     let toggle: () -> Void
     @Environment(\.typography) private var typography
@@ -439,6 +443,7 @@ struct StoppedToggle: View {
             HStack(spacing: 6) {
                 Image(systemName: unfolded ? "chevron.down" : "chevron.right")
                 Text(unfolded ? "Hide stopped" : "\(count) stopped")
+                if !unfolded { UnreadCount(count: unread) }
             }
             .font(typography.data(.caption))
             .foregroundStyle(theme.dim)
@@ -464,6 +469,9 @@ extension SessionEntry {
         case .creating, .live, .failed: false
         }
     }
+
+    /// Whether a thread is listed under its project's chat: a stopped one only while it's unread, then it's in History.
+    var showsUnderChat: Bool { !isStopped || unread }
 
     /// The title, else its prompt's first line, else "New session".
     var displayTitle: String {

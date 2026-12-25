@@ -1901,7 +1901,9 @@ public final class Store {
         }
         let chatsByID = Dictionary(uniqueKeysWithValues: chats.map { ($0.chat, $0) })
         let favorites = projectChats.filter { $0.value.favorite }.keys
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites)
+        // An unread chat shows its project, so what the app's icon counts can be found.
+        let unread = chats.filter(\.unread).compactMap(\.scope.project)
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
@@ -2037,6 +2039,17 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
             lines.append(GroupLine(item: .session(thread), rails: [rail], opensGroup: false))
         }
         return lines
+    }
+
+    /// How many of its sessions and chats are unread: its header's bell.
+    public var unread: Int {
+        let heads = rows.reduce(into: chat?.unread == true ? 1 : 0) { count, row in
+            switch row {
+            case .session: break
+            case .group(let group): count += group.unreadChats
+            }
+        }
+        return heads + (threads + sessions).count(where: \.unread)
     }
 
     /// Its sessions waiting on the user, by why: its header's badges, since the order doesn't show them.
@@ -2201,6 +2214,16 @@ public struct GroupedSessions: Sendable, Hashable {
         let chat = group.chat.flatMap { chats[$0] }
         guard chat != nil || !children.isEmpty else { return nil }
         self.init(parent: group.parent, chat: chat, children: children)
+    }
+
+    /// How many of its chats are unread: its own, and its nested groups'.
+    var unreadChats: Int {
+        children.reduce(chat?.unread == true ? 1 : 0) { count, child in
+            switch child {
+            case .session: count
+            case .group(let group): count + group.unreadChats
+            }
+        }
     }
 
     /// Every session, top to bottom.

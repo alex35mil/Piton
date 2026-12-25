@@ -19,7 +19,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
     /// Notifications are turned on (`notifications.enabled` in the host's `config.host.toml`): this device asks for
     /// permission only then.
     public let notifications: Bool
-    /// The number on the app's icon: the sessions whose notifications the user hasn't dealt with.
+    /// The number on the app's icon: the unread sessions, none while notifications are off.
     public let badge: Int
     /// The Mac is being held awake right now (enabled and at least one live session).
     public let awake: Bool

@@ -3835,6 +3835,7 @@ mod tests {
             // Other agents' messages its pi doesn't have yet (the daemon counts them).
             if let Some(live) = live.as_mut() {
                 live.messages_waiting = 2;
+                live.unread = true;
             }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
             drafted.title = None;

@@ -124,6 +124,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // the newest was made (Unix ms).
     "CREATE TABLE devices (id TEXT PRIMARY KEY, address TEXT NOT NULL, registered_at INTEGER NOT NULL); \
      CREATE TABLE open_notifications (session INTEGER PRIMARY KEY, at INTEGER NOT NULL);",
+    // 21: the same sessions, kept whether or not a device was told: the ones where something happened the user hasn't
+    // seen, with when the newest did (Unix ms).
+    "ALTER TABLE open_notifications RENAME TO unread_sessions;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

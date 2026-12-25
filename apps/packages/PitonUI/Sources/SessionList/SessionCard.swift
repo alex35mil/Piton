@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// A session in the session list, as a tile: in its normal form where it runs and its state, its title, then its item,
-/// runtime, and clients, with the draft mark and last activity on the right; in its compact form one line
+/// runtime, and clients, with the draft mark and last activity on the right, and a bell on its corner while it's unread; in its compact form one line
 /// (`[workspace.session_list] cards`). Where it runs is an uppercase label, like its state across from it. A thread is always
 /// one line, as the chat's row it sits under: its title, then the draft and host marks, its status dot, and when it
 /// last moved. Selection is the tile's leading accent bar, nothing else.
@@ -38,6 +38,7 @@ struct SessionCard: View {
         .padding(.leading, padding.leading)
         .padding(.trailing, padding.trailing)
         .pitonTile(selected ? .selected : .plain, clickable: true)
+        .unreadBell(session.unread)
     }
 
     private var normal: some View {

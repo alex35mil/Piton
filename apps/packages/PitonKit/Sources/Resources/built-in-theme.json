@@ -181,7 +181,9 @@
       "toggle.off.background": "#14171A2E",
       "toggle.on.background": "#006E86",
       "tooltip.background": "#FFFFFF",
-      "tooltip.shadow.color": "#0000000F"
+      "tooltip.shadow.color": "#0000000F",
+      "unread.background": "#FF3B30",
+      "unread.text.color": "#FFFFFF"
     }
   },
   "dark": {
@@ -276,7 +278,9 @@
       "toggle.off.background": "#FFFFFF2E",
       "toggle.on.background": "#00F0FF",
       "tooltip.background": "#3D434B",
-      "tooltip.shadow.color": "#0000001F"
+      "tooltip.shadow.color": "#0000001F",
+      "unread.background": "#FF3B30",
+      "unread.text.color": "#FFFFFF"
     }
   }
 }

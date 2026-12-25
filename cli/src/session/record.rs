@@ -200,6 +200,9 @@ pub struct SessionEntry {
     /// some, it isn't done. Absent at none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub messages_waiting: usize,
+    /// Something happened here the user hasn't seen (`crate::notifications`): the list marks it. Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -296,8 +299,9 @@ impl SessionEntry {
             created_at: record.created_at,
             updated_at: record.updated_at,
             message_at: record.message_at,
-            // The daemon's to count: `daemon/route.rs` fills it.
+            // The daemon's to know: `daemon/route.rs` fills both.
             messages_waiting: 0,
+            unread: false,
         })
     }
 }

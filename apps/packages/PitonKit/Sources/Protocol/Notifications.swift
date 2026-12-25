@@ -46,7 +46,7 @@ public struct PushAddress: Codable, Sendable, Hashable {
 
 /// What the host says when this device registers, on every connection.
 public struct Registered: Decodable, Sendable, Hashable {
-    /// The sessions whose notifications the user hasn't dealt with.
+    /// The unread sessions.
     public let open: Set<SessionKey>
     /// The number for the app's icon, which a push may have changed since the app last heard it.
     public let badge: Int

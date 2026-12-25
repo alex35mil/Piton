@@ -176,6 +176,9 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
 
     /// Its session's live state, while it runs.
     public var live: LiveSession? { session?.live }
+
+    /// Whether something happened in it the user hasn't seen.
+    public var unread: Bool { session?.unread == true }
 }
 
 /// How a chat's agent writes to its memory (`[chats.*] memory.write_mode`).

@@ -314,7 +314,8 @@ const tests = {
         const said = ctx.daemon.err().split("\n").filter((line) => line.includes("notifications:") || line.includes("notified"));
         assert.equal(said.length, 1, said.join("\n"));
         assert.match(said[0], /not sent: this relay serves development com\.example\.app, not production/);
-        assert.deepEqual((await phone.req("devices.register", { device: "phone", address: testflight })).open, []);
+        const { open } = await phone.req("devices.register", { device: "phone", address: testflight });
+        assert.deepEqual(open, [key], "unread all the same");
         phone.close();
     },
     async "a run that says why it needs the user is told so, unless it goes on"(ctx, service) {
@@ -447,6 +448,31 @@ const tests = {
         await until(async () => (await badge()) === 1, "the deleted one isn't counted");
         phone.close();
         mac.close();
+    },
+    "a session is unread until it's opened on any device, with notifications off too": {
+        options: { notifications: {} },
+        async run(ctx, service) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            const mac = viewClient(ctx, "mac", "mac");
+            const { key, error } = await liveSession(phone, ctx.ws, { title: "Unread" });
+            assert.ok(key, error);
+            const unread = async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === key).unread === true;
+            await until(unread, "unread once it finished");
+            assert.equal((await phone.req("daemon.state")).state.badge, 0, "the icon counts none while they're off");
+            await mac.req("presence", { user: { at: key } });
+            assert.equal(await unread(), false, "opened on the Mac");
+            await send(phone, key, "hello");
+            await sleep(QUIET);
+            assert.equal(await unread(), false, "the user is looking at it");
+            await mac.req("presence", { user: { left: { idle_ms: 0 } } });
+            await send(phone, key, "hello");
+            await until(unread, "unread again");
+            await send(phone, key, "hello");
+            assert.equal(await unread(), false, "answering it reads it");
+            assert.deepEqual(service.pushes, []);
+            phone.close();
+            mac.close();
+        },
     },
     async "a dialog is told, and opens in the app"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Asks");

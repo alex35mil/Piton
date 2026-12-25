@@ -387,8 +387,8 @@ pub enum ViewRequest {
     #[serde(rename = "presence")]
     Presence { user: UserAtWire },
     /// Sends notifications to this device from now on: `device` is the app's own id for itself, `address` where Apple
-    /// reaches it. Replies `{open, badge}` (`daemon::Registered`): the sessions whose notifications the user hasn't dealt
-    /// with (any other the device still shows can go), and the number for the app's icon.
+    /// reaches it. Replies `{open, badge}` (`daemon::Registered`): the unread sessions (any other's notifications the device
+    /// still shows can go), and the number for the app's icon.
     #[serde(rename = "devices.register")]
     DevicesRegister {
         device: String,
@@ -543,7 +543,7 @@ pub struct DaemonState {
     pub keep_awake: bool,
     /// The user turned notifications on (`notifications.enabled` in the host file): each device asks for permission.
     pub notifications: bool,
-    /// The number on the app's icon: the sessions whose notifications the user hasn't dealt with.
+    /// The number on the app's icon: the unread sessions (`SessionEntry::unread`), none while notifications are off.
     pub badge: usize,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,

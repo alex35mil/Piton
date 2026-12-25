@@ -40,7 +40,7 @@ every new file.
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
   (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
-  needs the user), `state/devices.rs` (the table).
+  needs the user), `state/devices.rs` and `state/unread.rs` (the tables).
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),
   never after a model module they drive.
