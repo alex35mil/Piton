@@ -1476,8 +1476,10 @@ everywhere, which saves a per-command entry for that runtime and runs it. The qu
 file. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
 rerun's output and exit are the agent's result; after a denial, it gets the failed run's.
 
-The apps show every question with one card: where it runs is a switch, **Always allow…** and **Deny with Reason…** open a
-step in the card. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
+The apps show every question with one card: where it runs is a switch, **Always allow…** opens a step
+that shows what it saves, and **Deny…** one that asks why: a reason goes to the agent, and without one the run stops
+([Denying](#denying)). ⇥ moves the keys from the prompt box to the card, nothing is highlighted there at first, and Enter
+alone never approves. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
 question again, so Enter alone never answers; **Switch to: Host** (or **Sandbox**) shows it for the other side; and
 **Always allow in this project…** asks for the pattern next. **Deny** asks why.
 
