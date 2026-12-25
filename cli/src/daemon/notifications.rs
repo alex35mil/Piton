@@ -10,7 +10,7 @@ use std::{
 use serde::Serialize;
 use tokio::sync::broadcast::error::RecvError;
 
-use super::Daemon;
+use super::{Daemon, route::RouteError};
 use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
@@ -221,6 +221,23 @@ impl Daemon {
     pub fn dealt_with(self: &Arc<Self>, key: SessionKey, device: Option<&str>) {
         lock(&self.notifier).held.forget(key);
         self.read(key, device);
+    }
+
+    /// The user keeps session `key` for later: it's unread again, until they open or answer it. No device is notified.
+    pub fn mark_unread(&self, key: SessionKey) -> Result<(), RouteError> {
+        if self.records.get(key).is_none() {
+            return Err(RouteError::Unknown { key });
+        }
+        // They were there: what's held for them isn't told later.
+        lock(&self.notifier).held.forget(key);
+        let state = lock(&self.state);
+        // One that's unread keeps its time: a notification on its way is known by it.
+        if state.unread_at(key)?.is_none() {
+            state.put_unread(key, session::now_ms())?;
+        }
+        drop(state);
+        let _ = self.list_changed.send(());
+        Ok(())
     }
 
     /// Session `key` isn't unread any more: its notification goes from every device but `device`.

@@ -36,6 +36,7 @@ struct SessionListView: View {
             container {
                 if let app = store.appChat {
                     chatRow(app).listRowStyle()
+                        .swipeActions(edge: .leading) { unreadAction(app.session) }
                 }
                 if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
                     PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
@@ -219,6 +220,15 @@ struct SessionListView: View {
         card(session)
             .listRowStyle()
             .swipeActions(edge: .trailing) { stopAction(session) }
+            .swipeActions(edge: .leading) { unreadAction(session) }
+    }
+
+    /// A swipe's Mark as Unread, for a session or a chat's.
+    @ViewBuilder private func unreadAction(_ session: SessionEntry?) -> some View {
+        if let session, !session.unread {
+            Button("Unread", systemImage: "bell.badge") { actions.markUnread(session.key) }
+                .tint(theme.color("unread.background"))
+        }
     }
 
     /// A swipe's Stop, for a live session.
@@ -238,14 +248,17 @@ struct SessionListView: View {
             chatRow(chat)
                 .groupRails(line)
                 .listRowStyle(ListRowSpacing(line))
+                .swipeActions(edge: .leading) { unreadAction(chat.session) }
         case .projectChat(let chat):
             // Alone, it keeps the spacing it has as the project's first row.
             if line.opensGroup {
                 chatRow(chat)
                     .groupRails(line)
                     .listRowStyle(ListRowSpacing(line))
+                    .swipeActions(edge: .leading) { unreadAction(chat.session) }
             } else {
                 chatRow(chat).listRowStyle()
+                    .swipeActions(edge: .leading) { unreadAction(chat.session) }
             }
         case .header(let parent):
             ParentHeader(parent: parent)
@@ -257,6 +270,7 @@ struct SessionListView: View {
                 .groupRails(line)
                 .listRowStyle(ListRowSpacing(line))
                 .swipeActions(edge: .trailing) { stopAction(session) }
+                .swipeActions(edge: .leading) { unreadAction(session) }
         }
     }
 

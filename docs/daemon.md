@@ -344,7 +344,7 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the floating chat, else the selected session or chat; it closes), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
@@ -604,7 +604,9 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices.
 - **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
-  failed, and you haven't opened or answered it since.
+  failed, and you haven't opened or answered it since. **Mark as Unread** (a card's menu, a swipe from its leading edge
+  on touch, or a shortcut you bind to `app.mark_session_unread`) puts the bell back, to keep a session for later. It
+  closes the session on that device, and notifies none.
 - **The number on Piton's icon** is how many sessions are unread, while notifications are on. On a device
   where Piton is closed it can lag behind until you open it.
 - **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.

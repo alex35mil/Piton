@@ -187,6 +187,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case startSessionFromTrackerInCurrentProject = "app.start_session_from_tracker_in_current_project"
     /// Renames the active session.
     case renameSession = "app.rename_session"
+    /// Marks the session or chat in front unread (the floating chat's, else the selected one), to keep it for later, and
+    /// closes it. No default key.
+    case markSessionUnread = "app.mark_session_unread"
     /// Stops the active session: the one selected and shown.
     case stopSession = "app.stop_session"
     /// The selected chat starts a new session now, the last exchanges carried over: an app's or a project's chat.
@@ -329,6 +332,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSessionFromTrackerInCurrentProject: "New Session from Tracker in Current Project"
         case .changeProject: "Change Project…"
         case .renameSession: "Rename Session"
+        case .markSessionUnread: "Mark as Unread"
         case .stopSession: "Stop Session"
         case .clearContext: "Clear Context"
         case .editChatMemory: "Chat Memory…"
@@ -417,7 +421,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .renameSession, .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat,
+            .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
@@ -456,7 +461,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .renameSession, .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat,
+            .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
@@ -495,7 +501,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .renameSession,
-            .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant, .openProjectChat,
+            .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .openProjectChat,
             .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
             .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
@@ -520,7 +527,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
-            .renameSession, .stopSession, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .renameSession, .markSessionUnread, .stopSession, .clearContext, .editChatMemory, .openFloatingChat,
+            .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,

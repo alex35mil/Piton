@@ -228,6 +228,48 @@ private func stoppedSession() throws -> SessionEntry {
     #expect(actions.dialog == nil)
 }
 
+/// Marking the session on screen unread closes it: left there, coming back to the app would read it again. Marking
+/// another leaves the screen as it is.
+@MainActor
+@Test func markingASessionUnreadClosesIt() {
+    let actions = handler()
+    #expect(!actions.canRun(.markSessionUnread), "none selected")
+    actions.select(7)
+    actions.markUnread(8)
+    #expect(actions.selection == 7)
+    actions.markUnread(7)
+    #expect(actions.selected == nil)
+}
+
+/// Mark as Unread acts on what's in front: the floating chat over the selection, and nothing when that chat never ran,
+/// rather than the session hidden behind it.
+@MainActor
+@Test func markAsUnreadActsOnWhatIsInFront() throws {
+    let actions = handler()
+    let session = try stoppedSession()
+    let ran = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app", session: session)
+    actions.store.chats = [ran, ChatEntry(chat: 3, scope: .project(source: "/p/site"), name: "site")]
+    actions.selected = .chat(2)
+    #expect(actions.sessionInFront?.key == session.key)
+    actions.floating = 3
+    #expect(actions.sessionInFront == nil)
+    actions.selected = nil
+    actions.floating = 2
+    #expect(actions.sessionInFront?.key == session.key)
+    actions.markUnread(session.key)
+    #expect(actions.floating == nil, "it closes")
+}
+
+/// A chat that ran and is read offers Mark as Unread; one that never ran doesn't.
+@MainActor
+@Test func aChatOffersMarkAsUnread() throws {
+    let actions = handler()
+    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
+    let project = ChatScope.project(source: "/p/app")
+    #expect(ids(ChatEntry(chat: 2, scope: project, name: "app", session: try stoppedSession())).contains("unread"))
+    #expect(!ids(ChatEntry(chat: 2, scope: project, name: "app")).contains("unread"))
+}
+
 /// Showing another session closes the Inspector; showing the same one keeps it.
 @MainActor
 @Test func anotherSessionClosesTheInspector() {

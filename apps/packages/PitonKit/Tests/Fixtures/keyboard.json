@@ -29,6 +29,7 @@
     "app.start_session_in_current_project",
     "app.start_session_from_tracker_in_current_project",
     "app.rename_session",
+    "app.mark_session_unread",
     "app.stop_session",
     "app.clear_context",
     "app.edit_chat_memory",
@@ -118,6 +119,10 @@
     "app.rename_session": {
       "context": "app",
       "description": "Renames the selected session."
+    },
+    "app.mark_session_unread": {
+      "context": "app",
+      "description": "Marks the session or chat in front unread (the floating chat, else the selected one), to keep it for later, and closes it."
     },
     "app.stop_session": {
       "context": "app",

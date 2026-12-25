@@ -58,6 +58,8 @@ public enum Request: Sendable, Hashable {
     /// Discards a draft or a failed first run; cancels a failed resume.
     case sessionDiscard(SessionKey)
     case sessionRename(SessionKey, title: String)
+    /// Marks a session unread, to keep it for later.
+    case sessionMarkUnread(SessionKey)
     /// The models a session can use, and what it starts with.
     case modelsList(ModelsFor)
     /// A complete model choice: a live session's pi takes it from its next turn; a failed first run's retry launches
@@ -144,7 +146,8 @@ public enum Request: Sendable, Hashable {
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
-            .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .modelsList,
+            .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
+            .modelsList,
             .sessionChoose, .sessionSetGates, .sessionMcpServer,
             .sessionDelete,
             .sessionDeleteFile,
@@ -317,6 +320,9 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.rename")
             session(key)
             fields["title"] = .string(title)
+        case .sessionMarkUnread(let key):
+            fields["type"] = .string("session.mark_unread")
+            session(key)
         case .modelsList(let target):
             fields["type"] = .string("models.list")
             switch target {

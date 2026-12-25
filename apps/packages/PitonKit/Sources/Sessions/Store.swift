@@ -62,7 +62,7 @@ public final class Store {
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public private(set) var sessionGroups: [SessionGroup] = []
     /// The chats: the app's first, then by name, as the daemon lists them.
-    public private(set) var chats: [ChatEntry] = []
+    public internal(set) var chats: [ChatEntry] = []
     /// Daemon-wide state (keep-awake); nil until the daemon sends it. Setting it updates the key bindings.
     public internal(set) var daemon: DaemonState? {
         didSet {
@@ -1489,6 +1489,11 @@ public final class Store {
 
     public func rename(_ session: SessionKey, title: String) async throws {
         try await require().rename(session, title: title)
+    }
+
+    /// Marks a session unread, to keep it for later. A screen that shows it leaves it first (`ActionHandler.markUnread`).
+    public func markUnread(_ session: SessionKey) async throws {
+        try await require().markUnread(session)
     }
 
     /// The models a session can use, and what it starts with. Throws when the host can't list them.

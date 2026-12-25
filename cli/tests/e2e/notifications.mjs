@@ -474,6 +474,29 @@ const tests = {
             mac.close();
         },
     },
+    async "a session marked unread stays so until it's opened again, and no device is notified"(ctx, service) {
+        const { phone, key } = await told(ctx, service, "Later");
+        const mac = viewClient(ctx, "mac", "mac");
+        const unread = async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === key).unread === true;
+        const badge = async () => (await phone.req("daemon.state")).state.badge;
+        await mac.req("presence", { user: { at: key } });
+        await service.wait(handled(key));
+        assert.equal(await unread(), false);
+        const from = service.pushes.length;
+        await mac.req("session.mark_unread", { session: key });
+        // The app closed it as it was marked: its word that the user left comes after.
+        await mac.req("presence", { user: { left: { idle_ms: 0 } } });
+        assert.equal(await unread(), true);
+        assert.equal(await badge(), 1);
+        await sleep(QUIET);
+        assert.equal(service.pushes.length, from, "nothing is sent");
+        await mac.req("presence", { user: { at: key } });
+        assert.equal(await unread(), false, "opened again");
+        const unknown = await mac.reqRaw("session.mark_unread", { session: key + 1000 });
+        assert.match(unknown.error, /no session/);
+        phone.close();
+        mac.close();
+    },
     async "a dialog is told, and opens in the app"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Asks");
         const from = service.pushes.length;

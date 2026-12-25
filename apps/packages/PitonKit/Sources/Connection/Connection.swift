@@ -468,6 +468,10 @@ public actor Connection {
         try await send(.sessionRename(session, title: title))
     }
 
+    public func markUnread(_ session: SessionKey) async throws {
+        try await send(.sessionMarkUnread(session))
+    }
+
     /// The models a session can use, and what it starts with. Before a session runs, the host lists them where its
     /// sessions run: the first list in a project takes a few seconds.
     public func models(for target: ModelsFor) async throws -> ModelList {
