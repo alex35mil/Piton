@@ -1,0 +1,40 @@
+import Foundation
+
+@testable import PitonKit
+@testable import PitonUI
+
+/// A window's handler over a store that never connects.
+@MainActor
+func handler(device: ClientDevice = .mac) -> ActionHandler {
+    ActionHandler(
+        store: Store(
+            endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: device,
+            unsent: .memory))
+}
+
+/// A stopped session, as the host lists it.
+func stoppedSession(_ fields: [String: JSON] = [:]) throws -> SessionEntry {
+    try sessionEntry(fields.merging(["state": .string("stopped")]) { $1 })
+}
+
+func liveSession(_ status: SessionStatus, _ fields: [String: JSON] = [:]) throws -> SessionEntry {
+    try sessionEntry(
+        fields.merging([
+            "state": .string("live"), "status": .string(status.rawValue), "active_at": .integer(7),
+            "clients": .integer(0),
+        ]) { $1 })
+}
+
+/// A session in a worker with `fields` (its state among them) over the usual ones.
+func sessionEntry(_ fields: [String: JSON]) throws -> SessionEntry {
+    let session: [String: JSON] = [
+        "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
+        "reviewer": .object(["kind": .string("follow")]),
+        "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
+        "created_at": .integer(7), "updated_at": .integer(7),
+        "title": .string("Fix login"),
+        "workspace": .string("/p/app.workers/fix"),
+        "checkout": .object(["kind": .string("worker"), "name": .string("fix")]),
+    ]
+    return try JSON.object(session.merging(fields) { $1 }).decode(SessionEntry.self)
+}

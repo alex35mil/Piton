@@ -169,6 +169,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("tracker_picker", Some("picker")),
     ("worker_picker", Some("picker")),
     ("command_palette", Some("picker")),
+    ("session_action_picker", Some("picker")),
     ("floating_chat", None),
 ];
 
@@ -185,6 +186,7 @@ pub const CONTEXTS: &[&str] = &[
     "tracker_picker",
     "worker_picker",
     "command_palette",
+    "session_action_picker",
     "floating_chat",
 ];
 
@@ -267,6 +269,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     (
         "app.switch_session",
         "Opens the session picker: chats, sessions, and drafts.",
+    ),
+    (
+        "app.show_session_actions",
+        "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu.",
     ),
     ("app.select_next_session", "Selects the next row in the sidebar."),
     (
@@ -368,6 +374,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Opens an empty prompt in the selected worker.",
     ),
     ("command_palette.run_command", "Runs the selected command."),
+    (
+        "session_action_picker.run_action",
+        "Runs the selected action on the session or chat.",
+    ),
     (
         "prompt.open_models",
         "Opens the prompt box's model control: each agent's model and thinking level, and the profiles.",

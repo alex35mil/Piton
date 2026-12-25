@@ -1017,9 +1017,8 @@ chat extension registers there:
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
 its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
-reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu: Edit
-Memory, Open Floating, Clear Context for the Assistant's or a project's chat that has a session, Compact Context while its
-session is idle, and Restart (`session.restart`) and Stop (`chat.stop`) while it runs; none of a session's actions: rename, delete, or the worker's) (`ChatView`). Once the chat has a
+reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
+its row's: "Session menus" below) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, its progress, Resume); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
 `/project-setup`) when the project's workflows are `not_set_up`; that box's message goes through `chat.send`, asking
@@ -1997,17 +1996,38 @@ under the key of whichever box made it, and another key for it replaces it (imag
 opened before another device made its draft joins that draft when it shows up (`PromptDraft.follow(session:)`): it
 takes its key, so its next save and image go to the same draft, and text typed here stays and saves into it. Before,
 the box kept its own key: attaching an image on the iPad to a draft started on the Mac made a new draft that replaced
-the Mac's, its text gone and the Mac's thumbnails asking for images no longer there. The session's heading menu (on the
-Mac `SessionHeading`: the project over the title, in the conversation column, with the menu at the column's trailing
-edge; on iOS the navigation bar's) and the list's context menu offer what applies to
-the session: Rename…; Compact Context (idle) and Restart Session, which asks only when it would lose something; Stop Session…, Resume, Discard, or Cancel Resume; Delete Session…; and for a session in a
-worker, under a "Worker ‹name›" title, New Session Here and Delete Worker…. A parent's chat whose session runs in a
-worker offers Delete Worker… in its own menu (its session has no row of its own). A chat has the same heading on the Mac,
-with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
+the Mac's, its text gone and the Mac's thumbnails asking for images no longer there.
+
+**Session menus.** What can be done to a session or a chat is one list (`SessionMenu`), the same in its sidebar row's
+context menu, its heading's "…" menu (on the Mac `SessionHeading`: the project over the title, in the conversation
+column, with the menu at the column's trailing edge; on iOS the navigation bar's), and the session action picker (⌘K).
+Each of them holds only which session or chat it's for (`SessionMenuTarget`) and reads the entries from the store when it
+shows them, so none goes stale. In order, each while it applies:
+
+- on touch, Context (the side panel), for the live session or chat on screen;
+- a session's Rename…; a chat's Edit Memory… and Open Floating (not for the chat on screen or floating already);
+- Mark as Unread, when it's read;
+- Clear Context…, for the Assistant's or a project's chat that has a session;
+- by state: Compact Context (idle), Restart Session (`session.restart`), which asks only when it would lose something,
+  and Stop Session while it runs; Resume when it's stopped; Discard after a failed first run; Cancel Resume after a
+  failed resume. A session's stop asks first; a chat's (`chat.stop`) doesn't, since its next message resumes it;
+- a stopped or failed session's Delete Session…. A chat has no rename or delete: the daemon names it, and it's always
+  there;
+- in a worker, under a "Worker ‹name›" title, New Session Here (it closes the floating chat, which would cover the new
+  prompt) and Delete Worker…, a chat's too.
+
+The row's context menu is the system's (the session list, above), and so is iOS's "…", an item of the system's navigation
+bar; the Mac's "…" opens Piton's menu (`PitonMenuList`). **Session Actions** (⌘K, `app.show_session_actions`, also in the
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), for the floating chat while it's
+open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
+
+A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
 title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row at one height (`WindowHeader`), which
 drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
-hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row. That opens a confirmation from
+hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row.
+
+Delete Worker… opens a confirmation from
 `worker.delete_check`: plain when only the asking session is affected, otherwise naming the running sessions that will
 stop, the ones that move to History, the parent's chat that moves there with them, and the work that will be lost,
 with a "Delete All Worker Sessions" switch. A parent's worker lists each child's worker deleted with it (its item, "not
@@ -2595,7 +2615,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Inspector View on ⇥; ⌘W closes it, and on the Mac ⌘C copies what it shows unless text is selected (then the Edit
   menu copies the selection), both before the window and Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`; and `floating_chat`, while the floating chat is the screen in
+  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_chat`, while the floating chat is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_chat, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
@@ -2627,7 +2647,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
-  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Open Floating Chat ⌘J,
+  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
+  row's), Open Floating Chat ⌘J,
   Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
   `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
@@ -2648,7 +2669,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
   Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new
   item's Start Session ↩ and Edit Prompt ⌘↩, a started item's Switch to Its Session ↩ and Empty Prompt in Its Worker
-  ⌘↩, and the tabs on ⇥ and ⇧⇥ or → and ← while visible. ↩ in `worker_picker` and `command_palette`. Toggle Favorite, the copy and link actions, and
+  ⌘↩, and the tabs on ⇥ and ⇧⇥ or → and ← while visible. ↩ in `worker_picker`, `command_palette`, and `session_action_picker`. Toggle Favorite, the copy and link actions, and
   the tracker menu's Empty Prompt in New Worker have no key.
 - **Keys:** a chord is modifiers and one key joined by `+` (any order and case when read, written control, option,
   shift, command); a sequence is chords separated by spaces (`command+j u`). Keys are US-layout positions (names in

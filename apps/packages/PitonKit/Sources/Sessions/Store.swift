@@ -56,7 +56,7 @@ public final class Store {
     /// The connection to the daemon: set only through `transition` (see `Link`).
     public private(set) var link: Link = .connecting(attempt: 1)
     /// Every session the host keeps, in any state but archived.
-    public private(set) var sessions: [SessionEntry] = []
+    public internal(set) var sessions: [SessionEntry] = []
     /// The drafts of sessions not created yet, newest first.
     public private(set) var drafts: [Draft] = []
     /// Sessions under their Epic or parent Task, as the daemon groups them.

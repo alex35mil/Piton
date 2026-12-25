@@ -281,7 +281,7 @@ iphone  = ["work", "limits"]
 
 [[keyboard.shortcuts]]                    # no context: anywhere in the window
 bindings = {
-    "command+k" = "app.open_command_palette",            # instead of its default, ⌘P
+    "option+command+p" = "app.open_command_palette",     # instead of its default, ⌘P
     "command+n" = "app.start_session",                   # its default, listed to keep it,
     "control+command+n" = "app.start_session",           # beside another key
     "command+j" = false,                                 # does nothing
@@ -322,7 +322,7 @@ Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the windo
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
 inside that, `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
-`tracker_picker`, `worker_picker`, and `command_palette`, and `floating_chat` (while the floating chat is in front;
+`tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
@@ -352,7 +352,8 @@ defaults:
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
-  `switch_session` (⌘T), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
+  `switch_session` (⌘T), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
+  them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
 - **`floating_chat.`:** `switch_chat` (⌘T: a picker of the chats, nearest first) and `open_in_window` (⇧⌘↩).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
@@ -369,6 +370,7 @@ defaults:
   `select_next_tab` (⇥ or →) and `select_previous_tab` (⇧⇥ or ←) while the tabs are visible.
 - **`worker_picker.`:** `open_prompt` (↩).
 - **`command_palette.`:** `run_command` (↩).
+- **`session_action_picker.`:** `run_action` (↩).
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
@@ -610,7 +612,7 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
   it was asked or, when you were still there then, after you left.
 - **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
   failed, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
-  **Mark as Unread** (a card's menu, a swipe from its leading edge on touch, or a shortcut you bind to
+  **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
   `app.mark_session_unread`) puts the bell back, to keep a session for later. It closes the session on that device, and
   notifies none.
 - **The number on Piton's icon** is how many sessions are unread, while notifications are on. On a device

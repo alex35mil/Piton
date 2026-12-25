@@ -4,14 +4,6 @@ import Testing
 @testable import PitonKit
 @testable import PitonUI
 
-@MainActor
-private func handler() -> ActionHandler {
-    ActionHandler(
-        store: Store(
-            endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .mac,
-            unsent: .memory))
-}
-
 private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "graph TD\n A --> B"), .drawing)
 
 /// While the Inspector is open its context is the window's path, wherever keyboard focus was left (the hidden prompt
@@ -162,28 +154,6 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(actions.shownProject == nil)
 }
 
-/// A stopped session in a worker, as the host lists it.
-private func stoppedSession() throws -> SessionEntry { try sessionEntry(["state": .string("stopped")]) }
-
-private func liveSession(_ status: SessionStatus) throws -> SessionEntry {
-    try sessionEntry([
-        "state": .string("live"), "status": .string(status.rawValue), "active_at": .integer(7), "clients": .integer(0),
-    ])
-}
-
-private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
-    let session: [String: JSON] = [
-        "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
-        "reviewer": .object(["kind": .string("follow")]),
-        "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
-        "created_at": .integer(7), "updated_at": .integer(7),
-        "title": .string("Fix login"),
-        "workspace": .string("/p/app.workers/fix"),
-        "checkout": .object(["kind": .string("worker"), "name": .string("fix")]),
-    ]
-    return try JSON.object(session.merging(state) { $1 }).decode(SessionEntry.self)
-}
-
 /// Each question about a session opens in the window's dialog, and closing it leaves none: stop, rename, delete, the
 /// worker's deletion, and Refresh Credentials.
 @MainActor
@@ -208,27 +178,6 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     }
 }
 
-/// A parent's chat whose session runs in a worker offers Delete Worker, which opens the worker's deletion; a project's
-/// chat at the source and a chat that never ran don't.
-@MainActor
-@Test func aParentsChatOffersDeleteWorker() throws {
-    let actions = handler()
-    let item = SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic")
-    let epic = ChatEntry(
-        chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic,
-        session: try stoppedSession())
-    let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's agent")
-    let unused = ChatEntry(chat: 4, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
-    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
-    #expect(ids(epic).contains("delete-worker"))
-    #expect(!ids(project).contains("delete-worker"))
-    #expect(!ids(unused).contains("delete-worker"))
-    let entry = try #require(
-        ChatMenu.entries(store: actions.store, chat: epic, actions: actions).first { $0.id == "delete-worker" })
-    entry.run()
-    #expect(actions.dialog != nil, "it opens the worker's deletion")
-}
-
 /// Stop Session's key asks only about the active session: with none, no dialog opens.
 @MainActor
 @Test func stopSessionNeedsAnActiveSession() {
@@ -236,21 +185,6 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     #expect(!actions.canRun(.stopSession))
     actions.perform(.stopSession, on: actions.path)
     #expect(actions.dialog == nil)
-}
-
-/// A live chat offers Restart, and Compact Context only while it's idle: pi's compaction would abort its turn. A stopped
-/// one offers neither.
-@MainActor
-@Test func aLiveChatOffersRestartAndCompactsWhenIdle() throws {
-    let actions = handler()
-    let ids = { (session: SessionEntry) in
-        let chat = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app", session: session)
-        return Set(ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id))
-    }
-    #expect(ids(try liveSession(.idle)).isSuperset(of: ["restart", "compact"]))
-    #expect(ids(try liveSession(.working)).contains("restart"))
-    #expect(!ids(try liveSession(.working)).contains("compact"))
-    #expect(ids(try stoppedSession()).isDisjoint(with: ["restart", "compact"]))
 }
 
 /// The question before a restart names only what it loses.
@@ -295,14 +229,35 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     #expect(actions.floating == nil, "it closes")
 }
 
-/// A chat that ran and is read offers Mark as Unread; one that never ran doesn't.
+/// The session action picker opens on what's in front: the floating chat, else the selected session or chat; a new
+/// session's prompt and no selection have none. ↩ closes it and runs the row's action.
 @MainActor
-@Test func aChatOffersMarkAsUnread() throws {
+@Test func theSessionActionPickerActsOnWhatIsInFront() throws {
     let actions = handler()
-    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
-    let project = ChatScope.project(source: "/p/app")
-    #expect(ids(ChatEntry(chat: 2, scope: project, name: "app", session: try stoppedSession())).contains("unread"))
-    #expect(!ids(ChatEntry(chat: 2, scope: project, name: "app")).contains("unread"))
+    let session = try stoppedSession()
+    actions.store.sessions = [session]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/site"), name: "site")]
+    #expect(!actions.canRun(.showSessionActions), "nothing selected")
+    actions.selected = .newSession(NewPrompt(session: NewSession(project: "/p/app", checkout: .source)))
+    #expect(!actions.canRun(.showSessionActions), "not created yet")
+    actions.select(session.key)
+    actions.floating = 3
+    #expect(actions.sessionMenuTarget == .chat(3))
+    actions.floating = nil
+    actions.perform(.showSessionActions, on: actions.path)
+    #expect(actions.choosingSessionAction == .session(session.key))
+    #expect(!actions.canRun(.showSessionActions), "open already")
+
+    let page = SessionActionPicker.page(handler: actions, target: .session(session.key))
+    let menu = SessionMenu.entries(for: .session(session.key), actions: actions)
+    #expect(page.sections.flatMap(\.items).map(\.title) == menu.map(\.title), "the menu's entries")
+    let model = PickerModel(page, keymap: actions.keymap)
+    let id = UUID()
+    actions.modals.push(id) {}
+    actions.register(picker: model, id: id, close: {})
+    #expect(actions.pressInPicker(KeyChord(.return)))
+    #expect(actions.choosingSessionAction == nil)
+    #expect(actions.dialog != nil, "Rename asks for the title")
 }
 
 /// Showing another session closes the Inspector; showing the same one keeps it.

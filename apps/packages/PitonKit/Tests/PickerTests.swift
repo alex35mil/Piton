@@ -364,6 +364,8 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
         (.trackerPicker, .started, "left", .selectPreviousTab),
         (.workerPicker, nil, "return", .openPromptInWorker),
         (.commandPalette, nil, "return", .runCommand),
+        (.sessionActionPicker, nil, "return", .runSessionAction),
+        (.app, nil, "command+k", .showSessionActions),
     ]
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
@@ -374,6 +376,7 @@ private func worker(_ id: String, ran: Ran) -> PickerItem {
         }
         for context in [
             KeymapContext.picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
+            .sessionActionPicker,
         ] {
             let issues = keymap.resolved(on: context.path).filter { $0.binding.context == context }.flatMap(\.issues)
             #expect(issues.isEmpty, "\(issues) in \(context) on \(device)")

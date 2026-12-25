@@ -228,6 +228,12 @@ public struct RootView: View {
             }
         }
         .overlay {
+            // The session action picker (⌘K), over the floating chat when it acts on it.
+            if let target = actions.choosingSessionAction {
+                SessionActionPicker(handler: actions, target: target)
+            }
+        }
+        .overlay {
             // The floating chat's chat picker (⌘T inside it), over the floating chat.
             if actions.switchingFloatingChat, actions.floating != nil {
                 FloatingChatPicker(handler: actions)

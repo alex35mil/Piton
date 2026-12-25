@@ -22,6 +22,25 @@ struct MenuEntry: Identifiable {
     var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
+/// Neighboring entries of a menu under one title; nil: its untitled ones.
+struct MenuSection: Identifiable {
+    let title: String?
+    var entries: [MenuEntry]
+
+    var id: String? { title }
+
+    /// `entries` by section, in their order.
+    static func sections(_ entries: [MenuEntry]) -> [MenuSection] {
+        entries.reduce(into: []) { sections, entry in
+            if let last = sections.indices.last, sections[last].title == entry.section {
+                sections[last].entries.append(entry)
+            } else {
+                sections.append(MenuSection(title: entry.section, entries: [entry]))
+            }
+        }
+    }
+}
+
 extension EnvironmentValues {
     /// Height available beside a menu's anchor, including its header and search. A change resizes the list in place.
     @Entry var windowMenuRoom: CGFloat = .infinity
