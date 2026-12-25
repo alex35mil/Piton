@@ -52,6 +52,8 @@ pub enum Ask {
     SessionStart(agent::session_starts::Asked),
     /// An explicit lift from code in pi's process.
     Lift(PendingLift),
+    /// A form code in pi's process sent: the agent's `ask` tool, an extension.
+    Form(agent::form::Asked),
     /// pi's own dialog, from an extension: pi takes its answer.
     Extension(PiDialog),
 }
@@ -173,6 +175,7 @@ impl Ask {
             Ask::Worker(_) => "worker",
             Ask::SessionStart(_) => "start",
             Ask::Lift(_) => "lift",
+            Ask::Form(_) => "form",
             Ask::Extension(_) => "extension",
         }
     }
@@ -185,7 +188,7 @@ impl Ask {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_) => Class::Approval,
-            Ask::Extension(_) => Class::Input,
+            Ask::Form(_) | Ask::Extension(_) => Class::Input,
             Ask::Process(_) => Class::Notice,
         }
     }
@@ -203,13 +206,14 @@ impl Ask {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
-                | Ask::Lift(_),
+                | Ask::Lift(_)
+                | Ask::Form(_),
             ) => None,
         }
     }
 
     /// Whether whoever asked stopped waiting. A network question drops the connections that stopped waiting, and is
-    /// abandoned when none is left. pi says when it drops a dialog ([`Questions::close_pi`]).
+    /// abandoned when none is left. pi doesn't say when it drops a dialog early.
     fn abandoned(&mut self) -> bool {
         match self {
             Ask::Protected(change) => change.abandoned(),
@@ -219,6 +223,7 @@ impl Ask {
             Ask::Worker(asked) => asked.abandoned(),
             Ask::SessionStart(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
+            Ask::Form(asked) => asked.abandoned(),
         }
     }
 
@@ -264,6 +269,8 @@ impl Ask {
                 });
                 None
             }
+            // Dropping it closes its reply: its asker hears it closed.
+            (Ask::Form(_), _) => None,
             // pi stopped waiting by itself.
             (Ask::Extension(_), _) => None,
         }
@@ -325,7 +332,8 @@ impl Shown {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
-                | Ask::Lift(_),
+                | Ask::Lift(_)
+                | Ask::Form(_),
             ) => unreachable!("only pi's dialogs go out as pi's record"),
         }
     }
@@ -465,6 +473,7 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_)
+            | Ask::Form(_)
             | Ask::Extension(_)) => ask,
         };
         self.asked += 1;
@@ -489,6 +498,7 @@ impl Questions {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
+                | Ask::Form(_)
                 | Ask::Extension(_) => None,
             })
     }
@@ -551,7 +561,8 @@ impl Questions {
                         | Ask::Network(_)
                         | Ask::Worker(_)
                         | Ask::SessionStart(_)
-                        | Ask::Lift(_)) => self.next_id(ask.kind()),
+                        | Ask::Lift(_)
+                        | Ask::Form(_)) => self.next_id(ask.kind()),
                     };
                     let rpc = self.rpc(&ask, &id, &rendered, true);
                     let deadline = ask.deadline(now, approval).map(|at| Deadline {
@@ -632,7 +643,8 @@ impl Questions {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => false,
+            | Ask::Lift(_)
+            | Ask::Form(_) => false,
         })
     }
 
@@ -729,7 +741,7 @@ impl Questions {
     /// The run settled: what it asked of the user ends with it. A process or a network question it asked is asked again,
     /// since the block and the connections stay.
     pub fn run_settled(&mut self) -> Option<Ended> {
-        self.waiting.retain(|entry| !entry.pi_in_run());
+        self.waiting.retain(|entry| !entry.held_by_run());
         let showing = self.showing.as_ref()?;
         match showing.in_run {
             true => self.end(Unanswered::RunEnded),
@@ -737,11 +749,12 @@ impl Questions {
         }
     }
 
-    /// The user aborted the run: takes pi's dialogs it asked, wherever they are, and returns their ids, for pi to be told
-    /// they're cancelled. The session's own questions end when the call that asked stops waiting.
+    /// The user aborted the run: takes the forms and pi's dialogs it asked, wherever they are, since the code that asked
+    /// may not hear the abort. A form's asker hears it closed; the dialogs' ids are returned, for pi to be told they're
+    /// cancelled. The session's own questions end when the call that asked stops waiting.
     pub fn abort_run(&mut self) -> Vec<String> {
-        let showing = self.showing.take_if(|entry| entry.pi_in_run());
-        let waiting = self.waiting.extract_if(.., |entry| entry.pi_in_run());
+        let showing = self.showing.take_if(|entry| entry.held_by_run());
+        let waiting = self.waiting.extract_if(.., |entry| entry.held_by_run());
         showing
             .into_iter()
             .chain(waiting)
@@ -753,28 +766,10 @@ impl Questions {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
-                | Ask::Lift(_) => None,
+                | Ask::Lift(_)
+                | Ask::Form(_) => None,
             })
             .collect()
-    }
-
-    /// pi closed its own dialog with this title without an answer: whether one was there. pi's extension names it by its
-    /// title, since pi gives it no id.
-    pub fn close_pi(&mut self, title: &str) -> bool {
-        let is = |entry: &Entry| match &entry.ask {
-            Ask::Extension(pi) => pi.dialog.title == title,
-            Ask::Protected(_)
-            | Ask::Command(_)
-            | Ask::Process(_)
-            | Ask::Network(_)
-            | Ask::Worker(_)
-            | Ask::SessionStart(_)
-            | Ask::Lift(_) => false,
-        };
-        let showed = self.showing.take_if(|entry| is(entry)).is_some();
-        let before = self.waiting.len();
-        self.waiting.retain(|entry| !is(entry));
-        showed || self.waiting.len() < before
     }
 
     /// Ends the showing question when it's past its deadline, and drops pi's dialogs pi stopped waiting for.
@@ -818,10 +813,10 @@ impl Questions {
 }
 
 impl Entry {
-    /// Whether it's a dialog of pi's that the run asked.
-    fn pi_in_run(&self) -> bool {
+    /// Whether the run's own code waits on it in pi, a dialog of pi's or a form: it ends with the run.
+    fn held_by_run(&self) -> bool {
         match self.ask {
-            Ask::Extension(_) => self.in_run,
+            Ask::Form(_) | Ask::Extension(_) => self.in_run,
             Ask::Protected(_)
             | Ask::Command(_)
             | Ask::Process(_)
@@ -841,7 +836,8 @@ impl Entry {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => None,
+            | Ask::Lift(_)
+            | Ask::Form(_) => None,
         }
     }
 }
@@ -923,10 +919,17 @@ mod tests {
         })
     }
 
+    fn form(title: &str) -> (Ask, oneshot::Receiver<agent::form::FormAnswer>) {
+        let form = serde_json::from_value(json!({"title": title, "asker": "agent"})).unwrap();
+        let (asked, answer) = agent::form::Asked::new(form).unwrap();
+        (Ask::Form(asked), answer)
+    }
+
     /// What the session asks, made short: a title that names the kind, once or not.
     fn render(ask: Ask) -> Option<(Ask, Rendered)> {
         let question = match &ask {
             Ask::Extension(pi) => pi.dialog.question(),
+            Ask::Form(asked) => asked.question(),
             Ask::Protected(_)
             | Ask::Command(_)
             | Ask::Process(_)
@@ -1196,16 +1199,34 @@ mod tests {
         assert_eq!(questions.expire(now + Duration::from_millis(100)).unwrap().id, "d1");
     }
 
-    /// A dialog pi closed itself (a sign-in the browser completed) leaves by its title.
-    #[test]
-    fn pi_closes_its_dialog_by_title() {
+    /// A form waits like pi's dialogs: an approval goes ahead, an abort and the run's end close the run's, wherever it is,
+    /// and one a command asked stays until its asker leaves.
+    #[tokio::test]
+    async fn a_form_ends_with_its_run_and_a_commands_stays() {
         let mut questions = Questions::default();
-        questions.enqueue(pi("d1", None), false);
-        questions.enqueue(pi("d2", None), false);
+        let (sign_in, waits) = form("Sign in");
+        let ((aside, aside_closed), (behind, behind_closed)) = (form("First"), form("Second"));
+        questions.enqueue(aside, true);
         show(&mut questions);
-        assert!(!questions.close_pi("Pick"));
-        assert!(questions.close_pi("Pick d2") && questions.close_pi("Pick d1"));
-        assert!(!questions.showing() && !questions.has_pi("d2"));
+        assert_eq!(questions.deadline(), None, "it never times out");
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let approval = show(&mut questions).unwrap();
+        assert!(approval.starts_with("piton:write:"));
+        questions.enqueue(sign_in, false);
+        questions.enqueue(behind, true);
+        assert!(questions.abort_run().is_empty(), "pi has nothing to cancel");
+        assert!(aside_closed.await.is_err() && behind_closed.await.is_err());
+        questions.answer(&approval, answer("deny")).ok().unwrap();
+        show(&mut questions);
+        assert_eq!(questions.view().unwrap().question.title, "Sign in");
+        let (last, last_closed) = form("Third");
+        questions.enqueue(last, true);
+        assert_eq!(questions.run_settled(), None);
+        assert!(last_closed.await.is_err());
+        assert!(questions.showing(), "the command's outlives the run");
+        drop(waits);
+        assert_eq!(questions.settle().unwrap().why, Unanswered::AskerLeft);
     }
 
     /// A connection joins the question for its destination, showing or waiting; another destination waits its turn.

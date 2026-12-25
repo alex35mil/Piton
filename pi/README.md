@@ -20,6 +20,7 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 
 ## Extensions
 
+- [**ask**](extensions/ask/) — `ask`: the agent asks the user to choose or fill something in through piton's daemon, and gets the typed answer
 - [**chat**](extensions/chat/) — a chat's internal session only: message stamps, the previous session's carry-over, essential memory with `remember` and `forget`, `history_search` and `history_read`, and the long-run safety net
 - [**context**](extensions/context/) — `/context` command for session introspection
 - [**fetch**](extensions/fetch/) — `fetch` tool for retrieving URLs as markdown

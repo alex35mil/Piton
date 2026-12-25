@@ -312,10 +312,6 @@ pub enum SessionCmd {
     Processes(ProcessNews),
     /// Why the run ends needing the user, or that it doesn't after all.
     UserRequest(Option<user_request::UserRequest>),
-    /// pi closed its pending dialog with this title without an answer.
-    DialogClosed {
-        title: String,
-    },
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
     /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.
@@ -380,6 +376,11 @@ pub enum SessionCmd {
     /// A chat's agent asks to start a session (agent.sock): it waits its turn in the session's questions.
     StartQuestion {
         asked: crate::agent::session_starts::Asked,
+    },
+    /// A form the agent or other code in pi's process asks (agent.sock): it waits its turn in the session's questions.
+    Form {
+        asked: crate::agent::form::Asked,
+        owner: question::Owner,
     },
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
     Settle,
