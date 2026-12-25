@@ -119,9 +119,14 @@ function viewClient(ctx, name, device = "mac") {
     c.wait = (pred, ms = 15000) => {
         const hit = c.lines.find(pred);
         if (hit) return Promise.resolve(hit);
+        // Made here, so its stack names the wait that timed out.
+        const late = new Error();
         return new Promise((res, rej) => {
             c.waiters.push({ pred, resolve: res });
-            setTimeout(() => rej(new Error(`${name}: timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`)), ms);
+            setTimeout(() => {
+                late.message = `${name}: timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`;
+                rej(late);
+            }, ms);
         });
     };
     c.waitNew = (pred, ms) => {
@@ -700,6 +705,22 @@ const tests = {
         await c.wait(() => /echo: after/.test(JSON.stringify(c.model(key).items)));
         assert.equal(dialogs()[0]?.id, signIn.id);
         await c.req("session.answer", { session: key, request_id: signIn.id, answer: { value: "http://127.0.0.1/" } });
+        await c.wait(() => dialogs().length === 0);
+
+        // What the run asks while a command waits for its own question is still the run's.
+        await c.wait(() => c.model(key).state.status === "idle");
+        await c.req("session.send", { session: key, message_id: "m-both", text: "ask again" });
+        await c.wait(() => dialogs().length === 1);
+        const first = dialogs()[0];
+        const command = c.req("session.mcp_server", { session: key, server: "chat", action: "reconnect" });
+        await c.wait(() => dialogs().length === 2);
+        const waiting = dialogs().find((d) => d.title.startsWith("Waiting"));
+        await c.req("session.answer", { session: key, request_id: first.id, answer: { value: "alpha" } });
+        await c.wait(() => dialogs().some((d) => d.title === "Second"));
+        await c.req("session.abort", { session: key });
+        assert.deepEqual(dialogs().map((d) => d.id), [waiting.id]);
+        await c.req("session.answer", { session: key, request_id: waiting.id, answer: { value: "done" } });
+        await command;
         await c.wait(() => dialogs().length === 0);
         c.close();
     },

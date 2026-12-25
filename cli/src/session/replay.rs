@@ -290,13 +290,7 @@ impl Replay {
             Run::Aborting if owner.in_run() => {}
             Run::Idle | Run::Active | Run::Aborting => return None,
         }
-        if record.get("type").and_then(Value::as_str) != Some("extension_ui_request") {
-            return None;
-        }
-        match record.get("method").and_then(Value::as_str) {
-            Some("select" | "confirm" | "input" | "editor") => str_field(record, "id"),
-            Some(_) | None => None,
-        }
+        dialog_id(record)
     }
 
     /// pi closed its own dialog with this title without an answer: whether one was there. pi's extension names it by its
@@ -325,6 +319,17 @@ impl Replay {
             Run::Idle => false,
             Run::Active | Run::Aborting => true,
         }
+    }
+}
+
+/// The id of the dialog `record` asks, when it asks one.
+pub fn dialog_id(record: &Map<String, Value>) -> Option<String> {
+    if record.get("type").and_then(Value::as_str) != Some("extension_ui_request") {
+        return None;
+    }
+    match record.get("method").and_then(Value::as_str) {
+        Some("select" | "confirm" | "input" | "editor") => str_field(record, "id"),
+        Some(_) | None => None,
     }
 }
 

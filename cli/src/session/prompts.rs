@@ -25,6 +25,8 @@ struct InFlight {
     id: String,
     /// It starts with `/`: pi answers an extension's command when its handler ends.
     command: bool,
+    /// The last dialog taken as the command's.
+    dialog: Option<String>,
 }
 
 impl InFlight {
@@ -33,7 +35,11 @@ impl InFlight {
             .get("message")
             .and_then(Value::as_str)
             .is_some_and(|text| text.starts_with('/'));
-        Self { id, command }
+        Self {
+            id,
+            command,
+            dialog: None,
+        }
     }
 }
 
@@ -57,9 +63,17 @@ impl PromptQueue {
         self.in_flight.is_none() && self.held.is_empty()
     }
 
-    /// Whether pi is running a command the user sent: what pi asks meanwhile is taken as the command's.
-    pub fn command_running(&self) -> bool {
-        self.in_flight.as_ref().is_some_and(|prompt| prompt.command)
+    /// pi asks `dialog`: whether it's taken as the command's pi is running. Not while the command's last one is
+    /// `pending`: its handler waits for that one, so a run asks this one.
+    pub fn command_asks(&mut self, dialog: &str, pending: impl Fn(&str) -> bool) -> bool {
+        let Some(prompt) = self.in_flight.as_mut().filter(|prompt| prompt.command) else {
+            return false;
+        };
+        if prompt.dialog.as_deref().is_some_and(pending) {
+            return false;
+        }
+        prompt.dialog = Some(dialog.to_string());
+        true
     }
 
     /// pi answered the command `id`. When it was the prompt in flight, returns the next prompt to write.
@@ -109,18 +123,26 @@ mod tests {
     }
 
     #[test]
-    fn a_command_runs_until_its_answer() {
+    fn a_command_asks_one_dialog_at_a_time_until_its_answer() {
         let mut q = PromptQueue::default();
         q.submit("a".into(), json!({"type": "prompt", "id": "a", "message": "hello"}));
         q.submit(
             "b".into(),
             json!({"type": "prompt", "id": "b", "message": "/mcp login x"}),
         );
-        assert!(!q.command_running(), "it waits for the prompt before it");
+        assert!(!q.command_asks("d1", |_| false), "it waits for the prompt before it");
         q.answered("a");
-        assert!(q.command_running());
+        assert!(q.command_asks("d2", |_| false));
+        assert!(
+            !q.command_asks("d3", |id| id == "d2"),
+            "a run's, while the command waits"
+        );
+        assert!(
+            q.command_asks("d4", |_| false),
+            "the command's next, once the first closed"
+        );
         q.answered("b");
-        assert!(!q.command_running());
+        assert!(!q.command_asks("d5", |_| false));
     }
 
     #[test]

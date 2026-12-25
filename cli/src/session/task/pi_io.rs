@@ -44,15 +44,22 @@ impl SessionTask {
         self.publish_view_state();
     }
 
-    /// Whose dialog `record` asks, when it asks one: a command's while the command runs, or when the MCP extension named it
-    /// just before.
+    /// Whose dialog `record` asks, when it asks one: a command's when the MCP extension named it just before, or when pi
+    /// is running a command that isn't waiting for a dialog already.
     fn dialog_owner(&mut self, record: &Map<String, Value>) -> replay::Owner {
+        let Some(id) = replay::dialog_id(record) else {
+            return replay::Owner::Pi;
+        };
         let title = record.get("title").and_then(Value::as_str);
         if title.is_some() && self.command_dialog.as_deref() == title {
             self.command_dialog = None;
             return replay::Owner::Command;
         }
-        if self.prompts.command_running() {
+        let replay = &self.replay;
+        if self
+            .prompts
+            .command_asks(&id, |shown| replay.pending_dialog(shown).is_some())
+        {
             replay::Owner::Command
         } else {
             replay::Owner::Pi
