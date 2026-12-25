@@ -1418,9 +1418,13 @@ result lists the blocks Piton recorded.
 
 A session shows one question at a time and says how many wait behind it; none is refused because another is showing.
 What something waits for comes first: approvals (a command, a connection, a protected file, a worker, a session to
-start), then what an extension asks (a file review, a prompt, a sign-in), then blocked processes, which nothing waits
-for. The oldest goes first in each. An approval takes the place of one of the others when it's showing, and that one
+start), then what the agent or an extension asks (a choice, a file review, a prompt, a sign-in), then blocked processes,
+which nothing waits for. The oldest goes first in each. An approval takes the place of one of the others when it's showing, and that one
 comes back once you've answered.
+
+The agent can ask you to choose or fill something in, with its `ask` tool: one choice, several, a text, or a few settings
+already filled in. Its run waits for as long as you take. Skip it, and the agent goes on without your answer; stop the run,
+and the question goes too. Your answer approves nothing: commands, files, and the workflow's gates keep their own questions.
 
 Some blocks aren't asked about, only listed for the agent: credential reads (ssh opens your private keys on every SSH
 Git command and recovers), what the floor protects (signals to other processes and `sysctl` writes included: only a

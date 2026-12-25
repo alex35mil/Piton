@@ -197,7 +197,6 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         stderr_tail: Vec::new(),
         writer: None,
         stopping: None,
-        command_dialog: None,
         stop_waiters: Vec::new(),
         pgid: child.id().map(|pid| Pid::from_raw(pid as i32)),
         view,
@@ -330,8 +329,6 @@ struct SessionTask {
     stderr_tail: Vec<String>,
     writer: Option<ClientId>,
     stopping: Option<Stopping>,
-    /// The title of the dialog pi asks next for a command (`pi_io.rs`).
-    command_dialog: Option<String>,
     stop_waiters: Vec<oneshot::Sender<StopOutcome>>,
     pgid: Option<Pid>,
     view: View,
@@ -651,7 +648,6 @@ impl SessionTask {
                 self.context.environment.mcp = super::mcp_servers::shown(&servers);
                 self.publish_context();
             }
-            SessionCmd::DialogClosed { title } => self.pi_dialog_closed(&title),
             SessionCmd::ContextLimits(limits) => {
                 self.context.limits = limits;
                 self.publish_context();
@@ -714,6 +710,7 @@ impl SessionTask {
             SessionCmd::Protected(ask) => self.protected(ask),
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
+            SessionCmd::Form { asked, owner } => self.ask_form(asked, owner),
             SessionCmd::Settle => self.settle(),
             SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),
             SessionCmd::RunFailed { request, last, reply } => self.run_failed(request, last, reply),

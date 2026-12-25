@@ -6,7 +6,7 @@ daemon launched.
 - **`request_user {reason, headline, context?}`:** `reason` is `decision`, `approval`, `blocked`, or `review`. The
   user's devices get the headline and context as a notification when the run ends, unless the user is at the session.
 - **Never asks or waits:** the tool answers at once, and the user's answer arrives as the next message. It approves
-  nothing. A question with choices to pick from is a different thing (#338).
+  nothing. A question that a few concrete answers settle now is [`ask`](../ask/)'s.
 - **One per run:** a later call replaces the earlier one. It goes when the user sends the session something.
 - **Workflows send their own** where the work waits for an approval: a plan, a submit, a ship.
 

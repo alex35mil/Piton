@@ -180,7 +180,7 @@ impl Field {
 }
 
 impl super::Choice {
-    fn takes(&self, picked: &Picked) -> bool {
+    pub fn takes(&self, picked: &Picked) -> bool {
         match picked {
             Picked::Option(id) => self.options.iter().any(|option| option.id == *id),
             Picked::Own(text) => self.own && !text.trim().is_empty(),
@@ -189,6 +189,11 @@ impl super::Choice {
 }
 
 impl Checked {
+    /// The value of every field that showed, by its id.
+    pub fn fields(&self) -> &BTreeMap<String, Given> {
+        &self.fields
+    }
+
     /// The option that choice `field` has.
     pub fn option(&self, field: &str) -> Result<&str, Unfit> {
         match self.fields.get(field) {

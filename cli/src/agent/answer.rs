@@ -101,6 +101,8 @@ pub enum Asks {
     Always(Offered),
     /// Only when it needs more than the caller has (a bash call's rerun), with the answers it offers then.
     When(Offered),
+    /// Always, and it approves nothing: the answers are the asker's own (`form.rs`).
+    Form,
     /// Never: it's answered from what the daemon knows.
     Never,
 }

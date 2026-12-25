@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Choice, Class, DetailRole, EntryPart, Field, Input, Offer, Picked, Question, Reveals, Saves,
+    Choice, Choosable, Class, DetailRole, EntryPart, Field, Input, Offer, Picked, Question, Reveals, Saves,
     answer::{Answer, Given, Kind},
     visible,
 };
@@ -164,6 +164,9 @@ impl Steps {
         let mut title = self.text(question);
         if !ask.label.is_empty() {
             title.push_str(&format!("\n\n{}", ask.label));
+        }
+        if !ask.about.is_empty() {
+            title.push_str(&format!("\n\n{}", ask.about.join("\n")));
         }
         let mut record = json!({"type": "extension_ui_request", "id": id, "title": title});
         match ask.input {
@@ -376,6 +379,7 @@ impl Steps {
         };
         let answers = || Ask {
             label: String::new(),
+            about: Vec::new(),
             input: Asked::Select(
                 answer_options(question, &self.values)
                     .into_iter()
@@ -388,6 +392,15 @@ impl Steps {
             Step::Field(id) => {
                 let Some(field) = self.field(question, id) else {
                     return answers();
+                };
+                let about = match &field.input {
+                    Input::Choice(choice) => about_options(&choice.options),
+                    Input::Choices { options, .. } => about_options(options),
+                    Input::Text(_) => Vec::new(),
+                    Input::Settings { settings } => settings
+                        .iter()
+                        .filter_map(|setting| Some(format!("- {}: {}", setting.label, setting.description.as_ref()?)))
+                        .collect(),
                 };
                 let input = match &field.input {
                     Input::Choice(choice) => choice_options(choice),
@@ -416,12 +429,14 @@ impl Steps {
                 };
                 Ask {
                     label: field.label.clone(),
+                    about,
                     input,
                 }
             }
             Step::Setting { field, setting } => match self.setting(question, field, setting) {
                 Some(choice) => Ask {
                     label: setting_name(self.field(question, field), setting),
+                    about: about_options(&choice.options),
                     input: choice_options(choice),
                 },
                 None => answers(),
@@ -432,6 +447,7 @@ impl Steps {
                     (Some(field), None) => field.label.clone(),
                     (None, None) => String::new(),
                 },
+                about: Vec::new(),
                 input: own_text(),
             },
         }
@@ -543,6 +559,8 @@ pub fn every_option(question: &Question) -> Vec<Kind> {
 
 struct Ask {
     label: String,
+    /// What its options mean, a line each: pi's `select` shows only their labels.
+    about: Vec<String>,
     input: Asked,
 }
 
@@ -658,6 +676,22 @@ fn joined(answer: &str, option: &str) -> String {
         .chain(letters)
         .collect();
     format!("{answer} {option}")
+}
+
+/// The options with more to say than their label: which is recommended, and what each means.
+fn about_options(options: &[Choosable]) -> Vec<String> {
+    options
+        .iter()
+        .filter_map(|option| {
+            let label = &option.label;
+            match (option.recommended, &option.description) {
+                (true, Some(description)) => Some(format!("- {label} (recommended): {description}")),
+                (true, None) => Some(format!("- {label} (recommended)")),
+                (false, Some(description)) => Some(format!("- {label}: {description}")),
+                (false, None) => None,
+            }
+        })
+        .collect()
 }
 
 fn checked_label(label: &str, chosen: bool) -> String {
@@ -875,6 +909,26 @@ mod tests {
         assert_eq!(always.answer, Kind::Always);
         assert_eq!(always.fields["scope"], picked("global"));
         assert_eq!(always.fields["pattern"], Given::Text("git *".into()));
+    }
+
+    /// pi's `select` has only labels: what the options mean is in the text above them.
+    #[test]
+    fn a_choice_says_what_its_options_mean() {
+        let question = question(json!({
+            "class": "input", "title": "Which first?", "asker": {"kind": "agent"},
+            "fields": [{"id": "task", "kind": "choice", "options": [
+                {"id": "a", "label": "Parser", "description": "The rest needs it.", "recommended": true},
+                {"id": "b", "label": "CLI", "description": "Small."},
+                {"id": "c", "label": "Docs"}
+            ]}],
+            "answers": [{"answer": "send", "label": "Send"}, {"answer": "dismiss", "label": "Skip"}]
+        }));
+        let dialog = Steps::new(&question).dialog(&question, "d");
+        assert_eq!(dialog["options"], json!(["Parser", "CLI", "Docs"]));
+        assert_eq!(
+            dialog["title"],
+            "Which first?\n\n- Parser (recommended): The rest needs it.\n- CLI: Small."
+        );
     }
 
     /// A form asks each field in turn, the revealed ones after their option, and is sent after the last.
