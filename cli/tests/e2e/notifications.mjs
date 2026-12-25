@@ -424,6 +424,29 @@ const tests = {
             phone.close();
         },
     },
+    async "the icon counts the sessions the user hasn't dealt with, and forgets a deleted one"(ctx, service) {
+        const { phone, key, push } = await told(ctx, service, "First");
+        assert.equal(push.body.aps.badge, 1);
+        const badge = async () => (await phone.req("daemon.state")).state.badge;
+        await until(async () => (await badge()) === 1, "counted");
+        const { key: second, error } = await liveSession(phone, ctx.ws, { title: "Second" });
+        assert.ok(second, error);
+        assert.equal((await service.wait(shows(second))).body.aps.badge, 2);
+        await until(async () => (await badge()) === 2, "both counted");
+        const from = service.pushes.length;
+        // From elsewhere: a device that acts itself isn't told.
+        const mac = viewClient(ctx, "mac", "mac");
+        await send(mac, second, "hello");
+        assert.equal((await service.wait(handled(second), from)).body.piton.badge, 1);
+        assert.equal((await service.wait(shows(second), from)).body.aps.badge, 2, "again, once");
+        await phone.req("session.stop", { session: key });
+        await until(async () => (await phone.reqRaw("session.delete", { session: key })).ok, "deleted");
+        const back = await service.wait(handled(key));
+        assert.equal(back.body.piton.badge, 1);
+        await until(async () => (await badge()) === 1, "the deleted one isn't counted");
+        phone.close();
+        mac.close();
+    },
     async "a dialog is told, and opens in the app"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Asks");
         const from = service.pushes.length;

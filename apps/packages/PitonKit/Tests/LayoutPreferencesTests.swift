@@ -24,6 +24,7 @@ private func state(width: JSON, cards: JSON = .null) throws -> DaemonState {
         "host_id": .string("h"),
         "keep_awake": .bool(true),
         "notifications": .bool(false),
+        "badge": .integer(0),
         "awake": .bool(false),
         "sessions": .integer(0),
         "logging": .object(["policy": .object(["mode": .string("info")]), "default": .string("info")]),

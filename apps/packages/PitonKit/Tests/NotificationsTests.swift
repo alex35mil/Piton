@@ -21,8 +21,8 @@ private func shown(_ action: [String: Any], chat: Int? = nil) throws -> ShownNot
     let dialog = try shown(["kind": "confirm", "dialog": "d1"], chat: 3)
     #expect(dialog.action == .confirm(dialog: "d1"))
     #expect(dialog.chat == 3)
-    let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9]
-    #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9))
+    let handled: [String: Any] = ["kind": "handled", "host": "h1", "session": 7, "at": 9, "badge": 2]
+    #expect(PushPayload(userInfo: ["piton": handled]) == .handled(host: "h1", session: 7, at: 9, badge: 2))
     #expect(PushPayload(userInfo: ["aps": ["alert": "x"]]) == nil, "not Piton's")
 }
 

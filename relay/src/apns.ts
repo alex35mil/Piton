@@ -2,7 +2,7 @@
 // The rules are Apple's ("Sending notification requests to APNs", "Establishing a token-based connection to APNs",
 // "Handling notification responses from APNs"). Only web standards here: it runs in a Cloudflare Worker and in Node.
 
-import type { Answer, Environment, Push } from "./request.ts"
+import type { Answer, Environment, Push, PushRequest } from "./request.ts"
 
 /** How long a provider token is used, in seconds: Apple refuses one older than an hour, or a new one within 20 minutes. */
 const TOKEN_LIFE = 50 * 60
@@ -69,11 +69,12 @@ export class Signer {
     }
 }
 
-function shown(push: Extract<Push, { kind: "show" }>, body: string): string {
+function shown(push: Extract<Push, { kind: "show" }>, badge: number, body: string): string {
     return JSON.stringify({
         aps: {
             alert: { title: push.title, subtitle: push.subtitle, body },
             sound: "default",
+            badge,
             // The app registered each kind of action's buttons under its name.
             category: push.action.kind,
             "thread-id": `session-${push.session}`,
@@ -90,23 +91,24 @@ function shown(push: Extract<Push, { kind: "show" }>, body: string): string {
 }
 
 /** The request's body, within Apple's limit: a text too long in bytes gives way. */
-export function payload(push: Push): string {
+export function payload(push: Push, badge: number): string {
     switch (push.kind) {
         case "handled":
-            return JSON.stringify({ aps: { "content-available": 1 }, piton: push })
+            // Apple allows no badge in a background push: the app sets it.
+            return JSON.stringify({ aps: { "content-available": 1 }, piton: { ...push, badge } })
         case "show": {
             // By characters, never through one: some are several units long.
             const body = Array.from(push.body)
             const size = (length: number): number =>
-                encoder.encode(shown(push, body.slice(0, length).join(""))).byteLength
-            if (size(body.length) <= PAYLOAD_MAX) return shown(push, push.body)
+                encoder.encode(shown(push, badge, body.slice(0, length).join(""))).byteLength
+            if (size(body.length) <= PAYLOAD_MAX) return shown(push, badge, push.body)
             let [fits, over] = [0, body.length]
             while (over - fits > 1) {
                 const middle = Math.floor((fits + over) / 2)
                 if (size(middle) <= PAYLOAD_MAX) fits = middle
                 else over = middle
             }
-            return shown(push, body.slice(0, fits).join(""))
+            return shown(push, badge, body.slice(0, fits).join(""))
         }
     }
 }
@@ -149,18 +151,21 @@ export function answer(status: number, body: string): Answer {
     return { result: "refused", reason }
 }
 
-/** Sends `push` to the device with `token`, through Apple's service at `apple`. */
+/** Sends `push` to a device, through Apple's service at `apple`. */
 export async function send(
     post: Post,
     signer: Signer,
     apple: string,
-    to: { token: string; topic: string },
-    push: Push,
+    { to, push, badge }: PushRequest,
     now: number = Math.floor(Date.now() / 1000),
 ): Promise<Answer> {
     const bearer = await signer.bearer(now)
     try {
-        const reply = await post(`${apple}/3/device/${to.token}`, headers(push, to.topic, bearer, now), payload(push))
+        const reply = await post(
+            `${apple}/3/device/${to.token}`,
+            headers(push, to.topic, bearer, now),
+            payload(push, badge),
+        )
         return answer(reply.status, reply.body)
     } catch {
         // Never the error's text: it may name the URL, which has the device's token.

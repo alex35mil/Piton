@@ -11,7 +11,7 @@ and the relay signs it, hands it to Apple, and says what came of it. No daemon a
 | local | Piton installed from a Mac | `mise run relay:install`, once | `http://127.0.0.1:7360` |
 | production | Piton from TestFlight or the App Store | Cloudflare | not deployed yet |
 
-- **`src/request.ts`:** the interface, `POST /v1/push`: `{to: {token, topic, environment}, push}`, answered with
+- **`src/request.ts`:** the interface, `POST /v1/push`: `{to: {token, topic, environment}, push, badge}`, answered with
   `{result: "sent" | "gone" | "busy" | "down" | "refused", reason?}`. The daemon mirrors it in
   `cli/src/notifications/relay.rs`.
 - **`src/relays.json`:** each relay's apps: their bundle IDs, how they're installed (`development` from a Mac, `production` from

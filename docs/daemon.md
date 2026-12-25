@@ -603,6 +603,8 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
   keeps the address. To silence one device, use its own system settings.
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices.
+- **The number on Piton's icon** is how many sessions notified you that you haven't opened or answered since. On a device
+  where Piton is closed it can lag behind until you open it.
 - **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.
   The relay there (`relay/README.md`) serves one Piton's apps, has the key Apple asks for, and hands them to Apple. Changes apply
   at once.

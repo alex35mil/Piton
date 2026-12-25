@@ -543,6 +543,8 @@ pub struct DaemonState {
     pub keep_awake: bool,
     /// The user turned notifications on (`notifications.enabled` in the host file): each device asks for permission.
     pub notifications: bool,
+    /// The number on the app's icon: the sessions whose notifications the user hasn't dealt with.
+    pub badge: usize,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,
     pub sessions: usize,

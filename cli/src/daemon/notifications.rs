@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tokio::sync::broadcast::error::RecvError;
+
 use super::Daemon;
 use crate::{
     chat::{ChatId, ChatScope},
@@ -16,7 +18,7 @@ use crate::{
         presence::Presence,
         relay::{self, Address, Answer, Push},
     },
-    session::{self, ClientId, Owner, SessionKey, lock},
+    session::{self, ClientId, Owner, Placement, SessionKey, WorkerPlacement, lock},
     state::{NotifiedDevice, StateError},
 };
 
@@ -227,6 +229,8 @@ impl Daemon {
             None
         });
         let Some(at) = open else { return };
+        // The connected apps' icons count one less.
+        let _ = self.list_changed.send(());
         let mut devices = self.notified_devices();
         // Its app removes its own.
         devices.retain(|d| Some(d.id.as_str()) != device);
@@ -294,6 +298,7 @@ impl Daemon {
             crate::log!("notifications: can't keep session {session}'s: {e}");
         }
         crate::log!("session {session}: a device was notified");
+        let _ = self.list_changed.send(());
         None
     }
 
@@ -310,6 +315,52 @@ impl Daemon {
         }
     }
 
+    /// The number for the app's icon once `push` is there: the sessions whose notifications the user hasn't dealt with.
+    fn badge(&self, push: &Push) -> usize {
+        let mut open = self.open_notifications();
+        if let Push::Show(n) = push
+            && !open.contains(&n.session)
+        {
+            open.push(n.session);
+        }
+        open.len()
+    }
+
+    /// The sessions whose notifications the user hasn't dealt with.
+    fn open_notifications(&self) -> Vec<SessionKey> {
+        lock(&self.state).open_notifications().unwrap_or_else(|e| {
+            crate::log!("notifications: can't read the open ones: {e}");
+            Vec::new()
+        })
+    }
+
+    /// The number on the icon of an app that's connected: none while notifications are off.
+    pub(super) fn icon_badge(&self) -> usize {
+        match &self.config().notifications {
+            Delivery::Off => 0,
+            Delivery::NoRelay | Delivery::Relay(_) => self.open_notifications().len(),
+        }
+    }
+
+    /// Takes back the notifications of sessions that are gone: deleted, or archived with their worker. The user can't
+    /// deal with those any more, and they'd count forever.
+    fn take_back_gone(self: &Arc<Self>) {
+        for key in self.open_notifications() {
+            let gone = self.records.get(key).is_none_or(|record| match record.placement {
+                Placement::Worker {
+                    worker: WorkerPlacement::Archived { .. },
+                } => true,
+                Placement::Source { .. }
+                | Placement::Worker {
+                    worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Active { .. },
+                } => false,
+            });
+            if gone {
+                self.dealt_with(key, None);
+            }
+        }
+    }
+
     /// Sends `push`, trying again as its answers say. Whether Apple took it.
     async fn send(&self, device: &NotifiedDevice, push: &Push) -> bool {
         let mut busy = BUSY_PAUSES.into_iter();
@@ -320,7 +371,7 @@ impl Daemon {
                 Delivery::Off | Delivery::NoRelay => return false,
                 Delivery::Relay(url) => url.clone(),
             };
-            let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push).await {
+            let (reason, pause) = match relay::send(&self.relay, &url, &device.address, push, self.badge(push)).await {
                 Answer::Sent => return true,
                 Answer::Gone { reason } => {
                     crate::log!("notifications: forgetting a device: {reason}");
@@ -350,6 +401,18 @@ impl Daemon {
             if !wanted {
                 return false;
             }
+        }
+    }
+}
+
+/// Follows the session list for as long as the daemon runs, so a session that goes takes its notification along.
+pub(super) async fn gone_sessions_watch(daemon: Arc<Daemon>) {
+    let mut changed = daemon.list_changed.subscribe();
+    loop {
+        daemon.take_back_gone();
+        match changed.recv().await {
+            Ok(()) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return,
         }
     }
 }

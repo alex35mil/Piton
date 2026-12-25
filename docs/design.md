@@ -2217,6 +2217,10 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   silent push that takes the notification back, when one was sent. What isn't dealt with is kept in the state database, so
   a restart neither forgets it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
+- **The app's icon** counts the sessions whose notifications the user hasn't dealt with, so each session once. A
+  connected app takes the number from the daemon's state (`DaemonState.badge`); otherwise each push carries it, a silent
+  one in Piton's own data, since Apple allows no badge there. A session that's deleted, or archived with its worker, has
+  its notification taken back, so it doesn't count forever.
 - **Opt-in:** off until the user turns it on (`[notifications] enabled`, Settings › General › Notifications), which also
   takes a relay's address (`relay`). The config gives one `Delivery`: off, on with no relay yet, or a relay. Off keeps the
   address. The apps read it as `DaemonState.notifications`.

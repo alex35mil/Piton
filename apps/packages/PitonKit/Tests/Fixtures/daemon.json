@@ -5,6 +5,7 @@
     "host_id": "0123456789abcdef0123456789abcdef",
     "keep_awake": true,
     "notifications": true,
+    "badge": 3,
     "awake": true,
     "sessions": 2,
     "logging": {

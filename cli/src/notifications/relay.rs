@@ -98,18 +98,19 @@ pub fn client() -> reqwest::Client {
         .expect("a client with these options builds")
 }
 
-/// Sends `push` for the device at `to` through the relay at `url`.
-pub async fn send(http: &reqwest::Client, url: &str, to: &Address, push: &Push) -> Answer {
+/// Sends `push` for the device at `to` through the relay at `url`, with the number for the app's icon.
+pub async fn send(http: &reqwest::Client, url: &str, to: &Address, push: &Push, badge: usize) -> Answer {
     #[derive(Serialize)]
     struct Request<'a> {
         to: &'a Address,
         push: &'a Push,
+        badge: usize,
     }
     let url = format!("{}/v1/push", url.trim_end_matches('/'));
     let unreachable = |e: reqwest::Error| Answer::Busy {
         reason: format!("the relay can't be reached: {}", e.without_url()),
     };
-    let response = match http.post(url).json(&Request { to, push }).send().await {
+    let response = match http.post(url).json(&Request { to, push, badge }).send().await {
         Ok(response) => response,
         Err(e) => return unreachable(e),
     };

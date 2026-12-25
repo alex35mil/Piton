@@ -49,6 +49,7 @@ public final class DeviceNotifications: NSObject {
     private weak var store: Store?
     /// Apple's token, once it gave one.
     private var token: Data?
+    private var counting: Task<Void, Never>?
 
     public init(app: App) {
         self.app = app
@@ -92,6 +93,17 @@ public final class DeviceNotifications: NSObject {
             category("confirm", [choice("yes", "Yes"), choice("no", "No")]),
             category("open", []),
         ])
+        // The icon's number while connected is the host's, with no window too. In between, each push carries it.
+        counting = Task { [app] in
+            for await badge in Observations({ app.store()?.daemon?.badge }) {
+                if let badge { await self.count(badge) }
+            }
+        }
+    }
+
+    private func count(_ badge: Int) async {
+        // Refused while the user allows no notifications here.
+        try? await center.setBadgeCount(badge)
     }
 
     /// `store` reached its host. With notifications turned on there, the system asks the user once whether this device may show
@@ -100,7 +112,7 @@ public final class DeviceNotifications: NSObject {
     public func reached(_ reached: Reached, over store: Store) async {
         self.store = store
         guard reached.notifications, let host = reached.host else { return }
-        let allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard self.store === store else { return }
         guard allowed else {
             self.host = nil
@@ -115,6 +127,7 @@ public final class DeviceNotifications: NSObject {
     /// The app connects to another host from now on: `store`'s sends no more here.
     public func left(_ store: Store) async {
         host = nil
+        await count(0)
         await store.dropNotifications(device: device)
     }
 
@@ -149,7 +162,8 @@ public final class DeviceNotifications: NSObject {
     /// A push that shows nothing: the user dealt with a session elsewhere.
     public func received(_ payload: PushPayload) async {
         switch payload {
-        case .handled(let host, let session, let at):
+        case .handled(let host, let session, let at, let badge):
+            if host == self.host { await count(badge) }
             await remove { $0.host == host && $0.session == session && $0.at <= at }
         case .show: break
         }

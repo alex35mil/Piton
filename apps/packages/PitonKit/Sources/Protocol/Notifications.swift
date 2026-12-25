@@ -47,11 +47,12 @@ public struct PushAddress: Codable, Sendable, Hashable {
 /// What Piton put in a push, beside what iOS shows.
 public enum PushPayload: Decodable, Sendable, Hashable {
     case show(ShownNotification)
-    /// The user dealt with `session` elsewhere: its notifications up to `at` (Unix ms) can go.
-    case handled(host: String, session: SessionKey, at: UInt64)
+    /// The user dealt with `session` elsewhere: its notifications up to `at` (Unix ms) can go, and the app's icon counts
+    /// `badge` from now on.
+    case handled(host: String, session: SessionKey, at: UInt64, badge: Int)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, host, session, at
+        case kind, host, session, at, badge
     }
 
     private enum Kind: String, Decodable {
@@ -67,7 +68,8 @@ public enum PushPayload: Decodable, Sendable, Hashable {
             self = .handled(
                 host: try container.decode(String.self, forKey: .host),
                 session: try container.decode(SessionKey.self, forKey: .session),
-                at: try container.decode(UInt64.self, forKey: .at))
+                at: try container.decode(UInt64.self, forKey: .at),
+                badge: try container.decode(Int.self, forKey: .badge))
         }
     }
 

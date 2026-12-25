@@ -4507,6 +4507,7 @@ mod tests {
                     host_id: "0123456789abcdef0123456789abcdef".into(),
                     keep_awake: true,
                     notifications: true,
+                    badge: 3,
                     awake: true,
                     sessions: 2,
                     logging: crate::logging::State {

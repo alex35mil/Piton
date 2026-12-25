@@ -30,9 +30,9 @@ const decode = (text: string): Record<string, unknown> => JSON.parse(Buffer.from
 
 describe("the interface", () => {
     it("takes only whole requests that fit a URL and headers", () => {
-        assert.deepEqual(parseRequest(JSON.stringify({ to, push: show() })), { to, push: show() })
+        assert.deepEqual(parseRequest(JSON.stringify({ to, push: show(), badge: 2 })), { to, push: show(), badge: 2 })
         const handled = { kind: "handled", host: "h1", session: 7, at: 9 }
-        assert.deepEqual(parseRequest(JSON.stringify({ to, push: handled }))?.push, handled)
+        assert.deepEqual(parseRequest(JSON.stringify({ to, push: handled, badge: 0 }))?.push, handled)
         for (const bad of [
             { to: { ...to, token: "a/../b" }, push: show() },
             { to: { ...to, topic: "a\nb" }, push: show() },
@@ -41,8 +41,9 @@ describe("the interface", () => {
             { to, push: { ...show(), session: "7" } },
             { to, push: { kind: "other" } },
             { push: show() },
+            { to, push: show(), badge: -1 },
         ])
-            assert.equal(parseRequest(JSON.stringify(bad)), undefined, JSON.stringify(bad))
+            assert.equal(parseRequest(JSON.stringify({ badge: 1, ...bad })), undefined, JSON.stringify(bad))
         assert.equal(parseRequest("{"), undefined)
     })
 })
@@ -71,18 +72,20 @@ describe("Apple's side", () => {
     })
 
     it("carries what the app acts on, within Apple's limit", () => {
-        const sent = JSON.parse(payload(show("Name?")))
+        const sent = JSON.parse(payload(show("Name?"), 3))
+        assert.equal(sent.aps.badge, 3)
         assert.equal(sent.aps.alert.body, "Name?")
         assert.equal(sent.aps.category, "answer")
         assert.deepEqual(sent.piton.action, { kind: "answer", dialog: "d1" })
         for (const wide of ["🙂", "\u0001", "é"]) {
-            const text = payload(show(wide.repeat(5000)))
+            const text = payload(show(wide.repeat(5000)), 3)
             const size = Buffer.byteLength(text)
             assert.ok(size <= PAYLOAD_MAX && size > PAYLOAD_MAX - 10, `${size}`)
             assert.ok(!JSON.parse(text).aps.alert.body.includes("\ufffd"), "no character cut in half")
         }
-        const silent = JSON.parse(payload({ kind: "handled", host: "h1", session: 7, at: 9 }))
-        assert.deepEqual(silent.aps, { "content-available": 1 }, "nothing that shows")
+        const silent = JSON.parse(payload({ kind: "handled", host: "h1", session: 7, at: 9 }, 2))
+        assert.deepEqual(silent.aps, { "content-available": 1 }, "nothing that shows, a badge included")
+        assert.equal(silent.piton.badge, 2)
     })
 
     it("says what to do next", () => {
@@ -124,7 +127,7 @@ describe("the relay on a Mac", () => {
         const server = await serve(relay, 0)
         const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/push`
         const push = async (address: object, body: Push): Promise<unknown> =>
-            (await fetch(url, { method: "POST", body: JSON.stringify({ to: address, push: body }) })).json()
+            (await fetch(url, { method: "POST", body: JSON.stringify({ to: address, push: body, badge: 1 }) })).json()
         try {
             assert.deepEqual(await push(to, show()), { result: "sent" })
             const handled: Push = { kind: "handled", host: "h1", session: 7, at: 9 }
@@ -181,7 +184,7 @@ describe("the relay on a Mac", () => {
         const posted: string[] = []
         const push = async (key: string, address: object): Promise<{ result: string; reason: string }> => {
             const post = async (url: string) => (posted.push(url), { status: 200, body: "" })
-            const body = JSON.stringify({ to: address, push: show() })
+            const body = JSON.stringify({ to: address, push: show(), badge: 1 })
             const request = new Request("http://relay/v1/push", { method: "POST", body })
             return (await new Relay({ app, key, post }).handle(request)).json() as never
         }
@@ -199,7 +202,11 @@ describe("the relay on a Mac", () => {
 describe("the relay as a Worker", () => {
     it("serves the app from TestFlight and the App Store, with its one secret", async () => {
         const push = (environment: string, env: { APNS_KEY?: string }): Promise<Response> => {
-            const body = JSON.stringify({ to: { ...to, topic: "com.alex35mil.piton.ios", environment }, push: show() })
+            const body = JSON.stringify({
+                to: { ...to, topic: "com.alex35mil.piton.ios", environment },
+                push: show(),
+                badge: 1,
+            })
             return worker.fetch(new Request("https://relay/v1/push", { method: "POST", body }), env)
         }
         assert.equal((await push("production", {})).status, 500, "no key yet")

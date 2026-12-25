@@ -19,6 +19,8 @@ public struct DaemonState: Codable, Sendable, Hashable {
     /// Notifications are turned on (`notifications.enabled` in the host's `config.host.toml`): this device asks for
     /// permission only then.
     public let notifications: Bool
+    /// The number on the app's icon: the sessions whose notifications the user hasn't dealt with.
+    public let badge: Int
     /// The Mac is being held awake right now (enabled and at least one live session).
     public let awake: Bool
     public let sessions: Int
@@ -40,7 +42,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
     public let credentialRefresh: CredentialRefresh
 
     enum CodingKeys: String, CodingKey {
-        case version, awake, sessions, logging, settings, theme, notifications
+        case version, awake, sessions, logging, settings, theme, notifications, badge
         case hostID = "host_id"
         case keepAwake = "keep_awake"
         case keyboardShortcuts = "keyboard_shortcuts"
