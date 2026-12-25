@@ -50,7 +50,6 @@ export function picking(question, label) {
 /// `sandbox`: only a sandboxed session is asked (seed.mjs runs the others on the host, dev.mjs all of them).
 export const seeded = {
     "Command on the host": { class: "approval", asks: /on the host/, sandbox: true },
-    "Command in a wider sandbox": { class: "approval", asks: /wider sandbox/, sandbox: true },
     "Long command, long reason": { class: "approval", asks: /on the host/, sandbox: true },
     "Your rule asks about a command": { class: "input", asks: /shell command/ },
     "Tool call": { class: "input", asks: /deploy_preview/ },

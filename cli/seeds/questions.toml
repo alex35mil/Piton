@@ -22,10 +22,6 @@ title = "Command on the host"
 live = "rerun-host The push signs in with your SSH agent, and the sandbox can't reach it. The branch is ready and its tests pass.|echo git push origin 338-piton-questions"
 
 [[projects.sessions]]
-title = "Command in a wider sandbox"
-live = "rerun It writes its cache in your home folder.|echo cargo build --release"
-
-[[projects.sessions]]
 title = "Long command, long reason"
 live = """rerun-host The end-to-end suites start real sandboxes, and those can't be started inside this session's own. I changed how a blocked command is asked about, and only these suites cover it: the unit tests stop at the question's data. They take about four minutes, write only under the temporary folder, and end every process they start. If you'd rather run them yourself, say so and I'll wait for the result before I go on with the review.|echo cargo test --package piton --test e2e -- \
   sandboxed::blocks::a_blocked_command_is_asked_about_and_runs_again --nocapture \
