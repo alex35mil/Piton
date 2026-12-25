@@ -1594,6 +1594,14 @@ mod tests {
         assert!(mise.trusts(&trusted.path).unwrap());
         assert!(!mise.trusts(&untrusted.path).unwrap(), "only new workers are trusted");
 
+        // A deletion that can't move the worker gives its trust back.
+        let blocked = trusted.path.parent().unwrap().join(".deleted");
+        std::fs::write(&blocked, "not a folder").unwrap();
+        let aside = crate::project::deletion::aside_of(&trusted.path, 1).unwrap();
+        assert!(crate::project::deletion::move_aside(&trusted.path, &aside, Some(&mise)).is_err());
+        assert!(trusted.path.is_dir() && mise.trusts(&trusted.path).unwrap());
+        std::fs::remove_file(&blocked).unwrap();
+
         // Deleting drops the trust: a later folder at the same path starts untrusted.
         remove_now(&trusted, true, Some(&mise)).unwrap();
         std::fs::create_dir_all(&trusted.path).unwrap();
