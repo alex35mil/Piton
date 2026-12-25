@@ -118,24 +118,27 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     #expect(await sent(fake, "presence").last?["user"]?["left"] != nil)
 }
 
-@Test @MainActor func aDeviceRegistersOnEveryConnectionAndHearsWhatIsOpen() async throws {
+@Test @MainActor func aDeviceRegistersOnEveryConnectionAndHearsWhatIsOpenAndTheIconsNumber() async throws {
     let fake = daemon { type, _ in
-        type == "devices.register" ? .ok(.object(["open": .array([.integer(7)])])) : .ok(.object([:]))
+        type == "devices.register"
+            ? .ok(.object(["open": .array([.integer(7)]), "badge": .integer(1)])) : .ok(.object([:]))
     }
     let store = store(fake)
-    var open: [Set<SessionKey>] = []
+    var heard: [Registered] = []
     store.takeNotifications(
         .init(device: "d", address: .init(token: Data([1]), topic: "com.x", environment: .production)) {
-            open.append($0)
+            heard.append($0)
         })
     store.start()
     defer { store.stop() }
-    try await until { open == [[7]] }
+    try await until { heard == [Registered(open: [7], badge: 1)] }
     let request = await sent(fake, "devices.register").first
     #expect(request?["device"]?.string == "d")
     #expect(request?["address"]?["environment"]?.string == "production")
     await fake.last?.reset()
-    try await until { open.count == 2 }
+    // The same again: a push may have changed the icon meanwhile.
+    try await until { heard.count == 2 }
+    #expect(heard[1] == heard[0])
     await store.dropNotifications(device: "d")
     #expect(await sent(fake, "devices.unregister").count == 1)
 }

@@ -387,8 +387,8 @@ pub enum ViewRequest {
     #[serde(rename = "presence")]
     Presence { user: UserAtWire },
     /// Sends notifications to this device from now on: `device` is the app's own id for itself, `address` where Apple
-    /// reaches it. Replies `{open}`: the sessions whose notifications the user hasn't dealt with; any other the device
-    /// still shows can go.
+    /// reaches it. Replies `{open, badge}` (`daemon::Registered`): the sessions whose notifications the user hasn't dealt
+    /// with (any other the device still shows can go), and the number for the app's icon.
     #[serde(rename = "devices.register")]
     DevicesRegister {
         device: String,

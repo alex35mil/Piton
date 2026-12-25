@@ -433,6 +433,7 @@ const tests = {
         assert.ok(second, error);
         assert.equal((await service.wait(shows(second))).body.aps.badge, 2);
         await until(async () => (await badge()) === 2, "both counted");
+        assert.equal((await register(phone, "phone", "aa01")).badge, 2, "on every connection");
         const from = service.pushes.length;
         // From elsewhere: a device that acts itself isn't told.
         const mac = viewClient(ctx, "mac", "mac");

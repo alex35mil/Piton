@@ -620,18 +620,18 @@ public final class Store {
 
     // MARK: Notifications
 
-    /// A device's registration, and what hears which sessions' notifications are still open.
+    /// A device's registration, and what hears the host's answer to it.
     public struct PushRegistration {
         public let device: String
         public let address: PushAddress
-        public let open: @MainActor (_ sessions: Set<SessionKey>) -> Void
+        public let registered: @MainActor (_ answer: Registered) -> Void
 
         public init(
-            device: String, address: PushAddress, open: @escaping @MainActor (_ sessions: Set<SessionKey>) -> Void
+            device: String, address: PushAddress, registered: @escaping @MainActor (_ answer: Registered) -> Void
         ) {
             self.device = device
             self.address = address
-            self.open = open
+            self.registered = registered
         }
     }
 
@@ -652,7 +652,8 @@ public final class Store {
         guard let registration else { return }
         Task { [diagnostics] in
             do {
-                registration.open(try await connection.register(device: registration.device, registration.address))
+                registration.registered(
+                    try await connection.register(device: registration.device, registration.address))
             } catch {
                 diagnostics.record("notifications.register_failed error=\(Diagnostics.failure(error))", detail: .info)
             }

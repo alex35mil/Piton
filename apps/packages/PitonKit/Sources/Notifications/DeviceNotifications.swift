@@ -93,7 +93,8 @@ public final class DeviceNotifications: NSObject {
             category("confirm", [choice("yes", "Yes"), choice("no", "No")]),
             category("open", []),
         ])
-        // The icon's number while connected is the host's, with no window too. In between, each push carries it.
+        // The icon's number while connected is the host's, with no window too. In between, each push carries it, and
+        // registering on the next connection sets it again.
         counting = Task { [app] in
             for await badge in Observations({ app.store()?.daemon?.badge }) {
                 if let badge { await self.count(badge) }
@@ -149,8 +150,13 @@ public final class DeviceNotifications: NSObject {
             let environment = PushEnvironment(provisioningProfile: app.profile.flatMap { try? Data(contentsOf: $0) })
         #endif
         store?.takeNotifications(
-            .init(device: device, address: PushAddress(token: token, topic: topic, environment: environment)) { open in
-                Task { await self.remove { $0.host == host && !open.contains($0.session) } }
+            .init(device: device, address: PushAddress(token: token, topic: topic, environment: environment)) {
+                answer in
+                Task {
+                    // Applied even when the app heard the same number before: a push may have changed the icon since.
+                    await self.count(answer.badge)
+                    await self.remove { $0.host == host && !answer.open.contains($0.session) }
+                }
             })
     }
 

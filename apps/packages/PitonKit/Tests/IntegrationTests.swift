@@ -331,18 +331,18 @@ struct IntegrationTests {
         let phone = Store(
             endpoint: .remote(url: try await daemon.webSocketURL()), client: "phone", device: .iphone,
             unsent: daemon.unsent)
-        var open: Set<SessionKey>?
+        var registered: Registered?
         phone.takeNotifications(
             .init(
                 device: "d1", address: .init(token: Data([1, 2]), topic: "com.example.app", environment: .development)
-            ) { open = $0 })
+            ) { registered = $0 })
         phone.presence = Presence(shows: session, use: .active)
         phone.start()
         defer { phone.stop() }
         #expect(await phone.reply(to: .session(session), text: "from the phone", within: .seconds(20)) == .delivered)
         _ = try await next(
             connection.events, settledModel(session) { assistantText($0) == "echo: from the phone" })
-        try await eventually { open == [] }
+        try await eventually { registered == Registered(open: [], badge: 0) }
         // A dialog that's gone is refused, never queued.
         let gone = await phone.reply(to: .session(session), dialog: "none", .confirmed(true), within: .seconds(5))
         guard case .refused = gone else {

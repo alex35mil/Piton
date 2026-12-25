@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::Serialize;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::Daemon;
@@ -43,6 +44,15 @@ pub enum UserAt {
     Session(SessionKey),
     /// At none, their last input `idle` ago.
     Left { idle: Duration },
+}
+
+/// What a device hears when it registers, on every connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Registered {
+    /// The sessions whose notifications the user hasn't dealt with: the app removes any other it still shows.
+    pub open: Vec<SessionKey>,
+    /// The number for the app's icon, which a push may have changed since the app last heard it.
+    pub badge: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -249,15 +259,20 @@ impl Daemon {
         }
     }
 
-    /// A device takes notifications at `address` from now on: the sessions whose notifications the user hasn't dealt
-    /// with, for the app to remove any other it still shows.
-    pub fn register_device(&self, id: String, address: Address) -> Result<Vec<SessionKey>, DeviceError> {
+    /// A device takes notifications at `address` from now on.
+    pub fn register_device(&self, id: String, address: Address) -> Result<Registered, DeviceError> {
         if !address.valid() || id.is_empty() || id.len() > 100 {
             return Err(DeviceError::Address);
         }
-        let state = lock(&self.state);
-        state.put_device(&NotifiedDevice { id, address }, session::now_ms())?;
-        Ok(state.open_notifications()?)
+        let open = {
+            let state = lock(&self.state);
+            state.put_device(&NotifiedDevice { id, address }, session::now_ms())?;
+            state.open_notifications()?
+        };
+        Ok(Registered {
+            open,
+            badge: self.icon_badge(),
+        })
     }
 
     /// A device takes no more notifications.

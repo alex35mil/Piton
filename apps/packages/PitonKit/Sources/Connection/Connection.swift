@@ -648,10 +648,9 @@ public actor Connection {
         try await send(.presence(user))
     }
 
-    /// Registers this device for notifications: the sessions whose notifications the user hasn't dealt with.
-    public func register(device: String, _ address: PushAddress) async throws -> Set<SessionKey> {
-        let reply = try await send(.devicesRegister(device: device, address))
-        return Set((reply["open"]?.array ?? []).compactMap(\.uint64))
+    /// Registers this device for notifications.
+    public func register(device: String, _ address: PushAddress) async throws -> Registered {
+        try decode(try await send(.devicesRegister(device: device, address)), as: Registered.self)
     }
 
     public func unregister(device: String) async throws {

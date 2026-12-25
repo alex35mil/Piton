@@ -935,9 +935,9 @@ fn handle(
         }
         ViewRequest::DevicesRegister { device, address } => daemon
             .register_device(device.clone(), address)
-            .map(|open| {
+            .map(|registered| {
                 *notified = Some(device);
-                json!({"open": open})
+                json!(registered)
             })
             .map_err(|e| e.to_string())
             .into(),
