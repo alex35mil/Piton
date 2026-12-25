@@ -1736,8 +1736,6 @@ mod tests {
         assert_eq!(calls.running().count(), 0);
     }
 
-    /// A refusal goes to its call (running or just ended); a rerun shows what the last run of the same command was
-    /// refused; a process block is offered once.
     #[test]
     fn a_running_call_is_told_once() {
         let mut calls = Calls::new("s");
@@ -1749,6 +1747,8 @@ mod tests {
         assert!(!calls.tell("1", "refused"), "its result is written already");
     }
 
+    /// A refusal goes to its call (running or just ended); a rerun shows what the last run of the same command was
+    /// refused; a process block is offered once.
     #[test]
     fn refusals_follow_their_call() {
         let mut calls = Calls::new("1-x");

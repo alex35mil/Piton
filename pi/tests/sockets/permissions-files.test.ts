@@ -10,7 +10,7 @@ import { describe, it } from "node:test"
 import { Worker } from "node:worker_threads"
 
 import { clearFactsCache } from "../../extensions/__lib/agent.ts"
-import { clearProtectedCache } from "../../extensions/__lib/protected.ts"
+import { clearProtectedCache, writeProtected } from "../../extensions/__lib/protected.ts"
 import { daemonDecides } from "../../extensions/permissions/index.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../../extensions/permissions/protected.ts"
 
@@ -126,6 +126,23 @@ describe("protected files in a session", () => {
             const refused = await h.run("write", protectedArgs("write"))
             assert.equal(refused.isError, true)
             assert.match(textOf(refused), /another protected write/)
+        } finally {
+            await daemon.stop()
+            await h.cleanup()
+        }
+    })
+
+    it("tells project setup why the user rejected its write", async () => {
+        const h = await fixture("allow")
+        const daemon = fakeDaemon(h.root, [
+            { outcome: "rejected", reason: "use Linear", notes: [] },
+            { outcome: "rejected", notes: [note] },
+        ])
+        await daemon.start()
+        try {
+            const file = path.join(h.root, ".piton/config.toml")
+            await assert.rejects(writeProtected(file, "x"), /rejected.*use Linear/)
+            await assert.rejects(writeProtected(file, "x"), (error: Error) => error.message.includes(note.note))
         } finally {
             await daemon.stop()
             await h.cleanup()
