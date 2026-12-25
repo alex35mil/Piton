@@ -742,6 +742,12 @@ public final class ActionHandler {
     /// floating chat, whose screen takes them while it's in front).
     var dispatching: Bool { !ShortcutRecording.shared.isRecording && screenUncovered }
 
+    /// Whether `chord` is an input method's while it composes: Esc cancels the composition, and in a question's text field
+    /// every plain key is its own (↩ commits, the arrows pick), so an unfinished reason is never sent.
+    func leavesToComposition(_ chord: KeyChord) -> Bool {
+        chord == KeyChord(.escape) || (answering != nil && !chord.hasCommandModifier)
+    }
+
     /// Esc while a question in the floating chat has the keys: the question's, before it closes the chat.
     func escapeInFloatingQuestion() -> Bool {
         guard let answering, answering.place.modal != nil else { return false }

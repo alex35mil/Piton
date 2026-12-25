@@ -134,6 +134,21 @@
             #expect(card.isSending)
         }
 
+        /// While an input method composes in a question's field, its plain keys are its own: \u{21A9} commits the text, it
+        /// doesn't send the reason. In the prompt box only Esc is, as before.
+        @Test func aCompositionKeepsItsKeys() throws {
+            let actions = handler()
+            _ = card(try Self.command(), actions, clock: Clock())
+            #expect(actions.leavesToComposition(KeyChord(.escape)))
+            #expect(!actions.leavesToComposition(KeyChord(.return)))
+            _ = actions.press(KeyChord(.tab))
+            _ = actions.press(KeyChord(.digit3))
+            for key in [Key.return, .up, .down, .escape, .tab] {
+                #expect(actions.leavesToComposition(KeyChord(key)), "\(key)")
+            }
+            #expect(!actions.leavesToComposition(KeyChord(.return, [.command])))
+        }
+
         /// A key pressed as one question replaces another does nothing in the one that just appeared.
         @Test func aQuestionThatJustAppearedTakesNothing() throws {
             let actions = handler()

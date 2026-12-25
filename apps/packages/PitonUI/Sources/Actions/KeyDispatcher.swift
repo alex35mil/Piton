@@ -124,8 +124,11 @@ private struct KeyDispatch: ViewModifier {
                             $0.selectedRanges.contains { $0.rangeValue.length > 0 }
                         }
                         if handler.pressInInspector(chord, textSelected: selected ?? false) { return true }
-                        // Only the window's own keys go to the keymap; Esc while composing is the composition's.
-                        guard event.window === window, !(composing && chord == KeyChord(.escape)) else { return false }
+                        // Only the window's own keys go to the keymap; while an input method composes, some are the
+                        // composition's.
+                        guard event.window === window, !(composing && handler.leavesToComposition(chord)) else {
+                            return false
+                        }
                         switch handler.press(chord) {
                         case .passThrough: return false
                         case .run, .pending, .cancelled, .off: return true

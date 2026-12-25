@@ -21,11 +21,5 @@
                 }
             }
         }
-
-        /// Hides it: whatever is being edited gives up its focus.
-        func hide() {
-            UIApplication.shared.sendAction(
-                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
     }
 #endif
