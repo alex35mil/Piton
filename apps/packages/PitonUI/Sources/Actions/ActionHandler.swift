@@ -112,6 +112,12 @@ public final class ActionHandler {
         selection.flatMap { store.entry($0) }
     }
 
+    /// The session the user is looking at: the floating chat's while it's open, even when that chat has none yet, else
+    /// the selected one.
+    var sessionInFront: SessionEntry? {
+        if let floating { store.chat(floating)?.session } else { selectedSession }
+    }
+
     /// The selected standalone session: what the session-only actions act on (Rename). A chat's session is reached
     /// only through its chat, which the daemon names.
     var selectedStandaloneSession: SessionEntry? {
@@ -212,7 +218,7 @@ public final class ActionHandler {
         case .startSessionInCurrentProject, .startSessionFromTrackerInCurrentProject:
             return store.link == .connected && shownProject != nil
         case .renameSession: return store.link == .connected && selectedStandaloneSession != nil
-        case .markSessionUnread: return store.link == .connected && selectedSession?.unread == false
+        case .markSessionUnread: return store.link == .connected && sessionInFront?.unread == false
         case .stopSession: return activeSession != nil
         // The Assistant's or a project's chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
         case .clearContext:
@@ -296,7 +302,7 @@ public final class ActionHandler {
             .runCommand:
             activePicker?.model.run(action)
         case .renameSession: if let session = selectedStandaloneSession { rename(session) }
-        case .markSessionUnread: if let selection { markUnread(selection) }
+        case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
         case .stopSession: if let session = activeSession { confirmStop(session) }
         case .clearContext: if let chat = selectedChat { confirmClear(chat) }
         case .editChatMemory: editingMemory = selectedChat

@@ -344,7 +344,7 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the selected session or chat, which closes), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the floating chat, else the selected session or chat; it closes), `stop_session` (⇧⌘⌫), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),

@@ -187,7 +187,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case startSessionFromTrackerInCurrentProject = "app.start_session_from_tracker_in_current_project"
     /// Renames the active session.
     case renameSession = "app.rename_session"
-    /// Marks the selected session or chat unread, to keep it for later, and closes it. No default key.
+    /// Marks the session or chat in front unread (the floating chat's, else the selected one), to keep it for later, and
+    /// closes it. No default key.
     case markSessionUnread = "app.mark_session_unread"
     /// Stops the active session: the one selected and shown.
     case stopSession = "app.stop_session"

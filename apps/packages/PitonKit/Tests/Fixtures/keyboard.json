@@ -122,7 +122,7 @@
     },
     "app.mark_session_unread": {
       "context": "app",
-      "description": "Marks the selected session (or chat) unread, to keep it for later, and closes it."
+      "description": "Marks the session or chat in front unread (the floating chat, else the selected one), to keep it for later, and closes it."
     },
     "app.stop_session": {
       "context": "app",
