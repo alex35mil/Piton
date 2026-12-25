@@ -71,7 +71,7 @@ struct CodeStyle: Equatable {
     }
 }
 
-/// Code rows (`CodeRow`) as text for one native text view that doesn't wrap: each line a paragraph, its gutter (line
+/// Code rows (`CodeRow`) as text for one native text view that doesn't wrap unless `wraps` says: each line a paragraph, its gutter (line
 /// numbers, a diff's marker) and its band drawn beside it (`CodeLineMark`), so a selection and a copy have only the code;
 /// a gap ("⋯ 12 unchanged lines") is a dim paragraph a copy leaves out. Pieces of 100 lines, so a file builds once and a
 /// change rebuilds from where it starts.
@@ -87,12 +87,13 @@ struct CodeText: TextSource {
     /// Room above the first line and below the last, inside the scrolled text.
     var vertical: CGFloat = 0
 
-    var wraps: Bool { false }
+    /// Whether a line longer than the view goes on under its start.
+    var wraps = false
 
     static let chunk = 100
 
     func pieces(width: CGFloat) -> [TextPiece] {
-        let layout = Layout(rows, style: style, inset: inset)
+        let layout = Layout(rows, style: style, inset: inset, wraps: wraps)
         let count = rows.count
         return stride(from: 0, to: count, by: Self.chunk).map { start in
             let end = min(start + Self.chunk, count)
@@ -121,8 +122,10 @@ struct CodeText: TextSource {
         var new: CGFloat?
         var marker: CGFloat?
         var code: CGFloat
+        let wraps: Bool
 
-        init(_ rows: [CodeRow], style: CodeStyle, inset: CGFloat) {
+        init(_ rows: [CodeRow], style: CodeStyle, inset: CGFloat, wraps: Bool) {
+            self.wraps = wraps
             var oldDigits = 0
             var newDigits = 0
             var markers = false
@@ -165,7 +168,7 @@ struct CodeText: TextSource {
         let paragraph = NSMutableParagraphStyle()
         paragraph.firstLineHeadIndent = layout.code
         paragraph.headIndent = layout.code
-        paragraph.lineBreakMode = .byClipping
+        paragraph.lineBreakMode = layout.wraps ? .byCharWrapping : .byClipping
         paragraph.minimumLineHeight = style.lineHeight
         paragraph.maximumLineHeight = style.lineHeight
         let start = output.length

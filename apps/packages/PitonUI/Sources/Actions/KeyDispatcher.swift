@@ -110,6 +110,8 @@ private struct KeyDispatch: ViewModifier {
                             handler.perform(.cancelEdit, on: handler.path)
                             return true
                         }
+                        // In the floating chat's question too: back a step, then to its box.
+                        if chord == KeyChord(.escape), !composing, handler.escapeInFloatingQuestion() { return true }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
                             handler.modals.closeTop()
@@ -122,8 +124,11 @@ private struct KeyDispatch: ViewModifier {
                             $0.selectedRanges.contains { $0.rangeValue.length > 0 }
                         }
                         if handler.pressInInspector(chord, textSelected: selected ?? false) { return true }
-                        // Only the window's own keys go to the keymap; Esc while composing is the composition's.
-                        guard event.window === window, !(composing && chord == KeyChord(.escape)) else { return false }
+                        // Only the window's own keys go to the keymap; while an input method composes, some are the
+                        // composition's.
+                        guard event.window === window, !(composing && handler.leavesToComposition(chord)) else {
+                            return false
+                        }
                         switch handler.press(chord) {
                         case .passThrough: return false
                         case .run, .pending, .cancelled, .off: return true
@@ -166,7 +171,7 @@ private struct KeyDispatch: ViewModifier {
                 } else if !handler.modals.isEmpty {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
-                    ModalKeyButtons(modals: handler.modals)
+                    ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
                     if let keys = handler.activeMenuKeys {
                         ForEach(keys.chords, id: \.self) { chord in
                             Button("") { _ = handler.activeMenuKeys?.press(chord) }
@@ -217,7 +222,9 @@ private struct KeyDispatch: ViewModifier {
             guard handler.dispatching, handler.pending == nil else { return [] }
             let keymap = handler.keymap
             let path = handler.path
-            let menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
+            var menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
+            // Esc in the floating chat is registered with its modal's (`ModalKeyButtons`).
+            if !handler.modals.isEmpty { menu.insert(KeyChord(.escape)) }
             var seen: Set<KeyChord> = []
             return keymap.active(on: path).filter { binding in
                 guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else {

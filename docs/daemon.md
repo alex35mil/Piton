@@ -321,7 +321,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -373,7 +373,13 @@ defaults:
 - **`session_action_picker.`:** `run_action` (↩).
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
-  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
+  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), and `answer_question` (⇥: moves
+  the keys to the question the session asks).
+- **`question.`:** `return_to_prompt` (⇥), `select_next_row` and `select_previous_row` (↓ and ↑), `choose` (↩), `accept` (⌘↩: sends a
+  filled-in form or finishes a step, never an approval's own answer), `go_back` (Esc: back a step, then to the prompt box), and
+  `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down).
+- **`question_rows.`:** `next_option` and `previous_option` (→ and ←: a switch, such as Sandbox or Host), `toggle_details` (D: unfolds the
+  lists), and `choose_1` to `choose_9` (1 to 9: the row with that number).
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
@@ -384,7 +390,7 @@ defaults:
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
 - **`inspector.`:** `close` (Esc: back to the session; ⌘W closes it too, and can't be rebound), `toggle_view` (⇥: a
   diagram's drawing or source), and `copy` (⌘C on the Mac, the Edit menu's, so not a binding: copies what the Inspector
-  shows unless text is selected, which ⌘C copies as usual; bind it to another key to add one).
+  shows unless text is selected, which ⌘C copies as usual; bind it to another key to add one), and `scroll_up` and `scroll_down` (↑ and ↓: a change's diff).
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds
 (`project` and `folder`; `new` and `started`), a binding may instead be a table from kind to an action or `false`, so
@@ -1470,8 +1476,10 @@ everywhere, which saves a per-command entry for that runtime and runs it. The qu
 file. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
 rerun's output and exit are the agent's result; after a denial, it gets the failed run's.
 
-The apps show every question with one card: where it runs is a switch, **Always allow…** and **Deny with Reason…** open a
-step in the card. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
+The apps show every question with one card: where it runs is a switch, **Always allow…** opens a step
+that shows what it saves, and **Deny…** one that asks why: a reason goes to the agent, and without one the run stops
+([Denying](#denying)). ⇥ moves the keys from the prompt box to the card, nothing is highlighted there at first, and Enter
+alone never approves. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
 question again, so Enter alone never answers; **Switch to: Host** (or **Sandbox**) shows it for the other side; and
 **Always allow in this project…** asks for the pattern next. **Deny** asks why.
 

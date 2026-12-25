@@ -3,11 +3,13 @@ import Foundation
 /// What the window's Inspector shows: one part of a session, looked into on its own, in a view that takes the whole
 /// window (no sidebar, no conversation). The session stays watched under it; closing it returns to the session.
 public struct SessionInspector: Sendable, Hashable, Identifiable {
-    /// What it inspects, and how it shows it. A new kind (code at the session's checkout, a diff) is a new case: every
+    /// What it inspects, and how it shows it. A new kind (code at the session's checkout) is a new case: every
     /// view and action that handles an Inspector must handle it to compile.
     public enum Subject: Sendable, Hashable {
         /// A message's Mermaid diagram, on one of its pages.
         case diagram(MarkdownDiagram, MarkdownDiagram.Page)
+        /// The change a question is about: its whole diff.
+        case change(FileDiff)
     }
 
     /// The session it belongs to.
@@ -19,11 +21,12 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         self.subject = subject
     }
 
-    /// The same part of the session, shown the other way (a diagram's drawing or source).
-    public func toggled() -> SessionInspector {
+    /// The same part of the session, shown the other way (a diagram's drawing or source); nil when there's only one.
+    public func toggled() -> SessionInspector? {
         var next = self
         switch subject {
         case .diagram(let diagram, let page): next.subject = .diagram(diagram, page.toggled)
+        case .change: return nil
         }
         return next
     }
@@ -33,14 +36,16 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         var next = self
         switch subject {
         case .diagram(let diagram, _): next.subject = .diagram(diagram, page)
+        case .change: break
         }
         return next
     }
 
-    /// What a copy of it gives: a diagram's source, whichever page shows.
+    /// What a copy of it gives: a diagram's source, whichever page shows; a change's lines, marked as a diff's are.
     public var copyText: String {
         switch subject {
         case .diagram(let diagram, _): diagram.source
+        case .change(let change): CodeRow.text(CodeRow.diff(change.diff))
         }
     }
 
@@ -48,13 +53,19 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
     public var id: Identity { Identity(inspector: self) }
 
     public struct Identity: Hashable, Sendable {
+        private enum Part: Hashable, Sendable {
+            case diagram(String)
+            case change(FileDiff)
+        }
+
         let session: SessionKey
-        let diagram: String
+        private let part: Part
 
         init(inspector: SessionInspector) {
             session = inspector.session
             switch inspector.subject {
-            case .diagram(let diagram, _): self.diagram = diagram.source
+            case .diagram(let diagram, _): part = .diagram(diagram.source)
+            case .change(let change): part = .change(change)
             }
         }
     }

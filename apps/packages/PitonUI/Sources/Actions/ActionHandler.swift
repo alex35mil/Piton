@@ -15,6 +15,7 @@ public final class ActionHandler {
         didSet {
             guard selected != oldValue else { return }
             contextShown = false
+            questionFocus = nil
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
         }
     }
@@ -44,6 +45,12 @@ public final class ActionHandler {
     var promptBox = PromptBoxState()
     /// The conversation's keys: the last move asked for, which the conversation on screen makes.
     private(set) var scrollRequest: ScrollRequest?
+    /// A key's scroll of the Inspector's content.
+    private(set) var inspectorScroll = KeyScroll()
+    /// The questions on screen: the window's, and the floating chat's over it.
+    private var questions: [QuestionCardModel] = []
+    /// The question the user moved the keys to, by where it is: they stay there as one question follows another.
+    private(set) var questionFocus: QuestionPlace?
     /// Scrolls the session list for the keys.
     let sidebar = SidebarScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
@@ -84,6 +91,10 @@ public final class ActionHandler {
     /// says (a diagram has nothing to focus, and the hidden session's views mustn't take its keys); a later context
     /// inside it (a code browser's) is kept when focus is there.
     var path: [KeymapContext] {
+        if let answering {
+            let around: [KeymapContext] = answering.place.modal == nil ? [.app] : [.app, .floatingChat]
+            return around + [.conversation, .question] + (answering.open.isTyping ? [] : [.questionRows])
+        }
         // The floating chat in front: its context under whatever has focus inside it (its conversation, its box).
         if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
             return [.app, .floatingChat] + focused.path.filter { $0 != .app }
@@ -91,6 +102,37 @@ public final class ActionHandler {
         guard inspector != nil else { return focused.path }
         return focused.isWithin(.inspector) ? focused.path : KeymapContext.inspector.path
     }
+
+    /// The question on the screen in front.
+    private var questionInFront: QuestionCardModel? { questions.last { isFront($0.place.modal) } }
+
+    /// The question that has the keys: the one in front, once the user moved them there. The prompt box has none then.
+    var answering: QuestionCardModel? {
+        guard let question = questionInFront, question.place == questionFocus,
+            inspector == nil || question.place.modal != nil
+        else { return nil }
+        return question
+    }
+
+    func register(question: QuestionCardModel) {
+        questions.removeAll { $0 === question }
+        questions.append(question)
+    }
+
+    /// A question went. The keys go back to the prompt once `noQuestion` says none follows.
+    func unregister(question: QuestionCardModel) {
+        questions.removeAll { $0 === question }
+    }
+
+    private func canPress(_ key: QuestionKey) -> Bool { menu == nil && answering?.canPress(key) ?? false }
+
+    /// Moves the keys to the question at `place`.
+    func answer(at place: QuestionPlace) { questionFocus = place }
+
+    func returnToPrompt() { if questionFocus != nil { questionFocus = nil } }
+
+    /// Nothing is asked at `place` any more.
+    func noQuestion(at place: QuestionPlace) { if questionFocus == place { questionFocus = nil } }
 
     /// The chords of a sequence waiting for its next key.
     var pending: [KeyChord]? {
@@ -297,7 +339,37 @@ public final class ActionHandler {
             .scrollToFirstResponse, .scrollToLastResponse:
             return modals.isEmpty && activeSession != nil
         // An Inspector is open, with no modal over it.
-        case .closeInspector, .toggleInspectorView, .copyInspected: return modals.isEmpty && inspector != nil
+        case .closeInspector, .copyInspected: return modals.isEmpty && inspector != nil
+        case .toggleInspectorView: return modals.isEmpty && inspector?.toggled() != nil
+        case .scrollInspectorUp, .scrollInspectorDown:
+            guard modals.isEmpty, let inspector else { return false }
+            switch inspector.subject {
+            case .change: return true
+            // A diagram is panned and zoomed.
+            case .diagram: return false
+            }
+        // The question in front, while the prompt box has the keys; then the question's own.
+        case .answerQuestion: return menu == nil && inspector == nil && questionInFront != nil && answering == nil
+        case .returnToPrompt: return canPress(.toPrompt)
+        case .selectNextQuestionRow: return canPress(.move(1))
+        case .selectPreviousQuestionRow: return canPress(.move(-1))
+        case .chooseQuestionRow: return canPress(.choose)
+        case .acceptQuestion: return canPress(.accept)
+        case .goBackInQuestion: return canPress(.back)
+        case .scrollQuestionUp: return canPress(.scroll(-1))
+        case .scrollQuestionDown: return canPress(.scroll(1))
+        case .nextQuestionOption: return canPress(.option(1))
+        case .previousQuestionOption: return canPress(.option(-1))
+        case .toggleQuestionDetails: return canPress(.details)
+        case .chooseQuestionRow1: return canPress(.row(1))
+        case .chooseQuestionRow2: return canPress(.row(2))
+        case .chooseQuestionRow3: return canPress(.row(3))
+        case .chooseQuestionRow4: return canPress(.row(4))
+        case .chooseQuestionRow5: return canPress(.row(5))
+        case .chooseQuestionRow6: return canPress(.row(6))
+        case .chooseQuestionRow7: return canPress(.row(7))
+        case .chooseQuestionRow8: return canPress(.row(8))
+        case .chooseQuestionRow9: return canPress(.row(9))
         }
     }
 
@@ -365,8 +437,31 @@ public final class ActionHandler {
         case .scrollToBottom: scroll(.bottom)
         case .scrollToFirstResponse: scroll(.firstResponse)
         case .scrollToLastResponse: scroll(.lastResponse)
+        case .answerQuestion: if let question = questionInFront { answer(at: question.place) }
+        case .returnToPrompt: answering?.press(.toPrompt)
+        case .selectNextQuestionRow: answering?.press(.move(1))
+        case .selectPreviousQuestionRow: answering?.press(.move(-1))
+        case .chooseQuestionRow: answering?.press(.choose)
+        case .acceptQuestion: answering?.press(.accept)
+        case .goBackInQuestion: answering?.press(.back)
+        case .scrollQuestionUp: answering?.press(.scroll(-1))
+        case .scrollQuestionDown: answering?.press(.scroll(1))
+        case .nextQuestionOption: answering?.press(.option(1))
+        case .previousQuestionOption: answering?.press(.option(-1))
+        case .toggleQuestionDetails: answering?.press(.details)
+        case .chooseQuestionRow1: answering?.press(.row(1))
+        case .chooseQuestionRow2: answering?.press(.row(2))
+        case .chooseQuestionRow3: answering?.press(.row(3))
+        case .chooseQuestionRow4: answering?.press(.row(4))
+        case .chooseQuestionRow5: answering?.press(.row(5))
+        case .chooseQuestionRow6: answering?.press(.row(6))
+        case .chooseQuestionRow7: answering?.press(.row(7))
+        case .chooseQuestionRow8: answering?.press(.row(8))
+        case .chooseQuestionRow9: answering?.press(.row(9))
+        case .scrollInspectorUp: inspectorScroll.scroll(-1)
+        case .scrollInspectorDown: inspectorScroll.scroll(1)
         case .closeInspector: inspector = nil
-        case .toggleInspectorView: inspector = inspector?.toggled()
+        case .toggleInspectorView: if let toggled = inspector?.toggled() { inspector = toggled }
         case .copyInspected:
             guard let inspector else { return }
             Pasteboard.copy(inspector.copyText)
@@ -378,6 +473,16 @@ public final class ActionHandler {
     func inspect(_ subject: SessionInspector.Subject) {
         guard let selection else { return }
         inspector = SessionInspector(session: selection, subject: subject)
+    }
+
+    /// Opens `subject` of `session` in the Inspector. From the floating chat, its chat takes the window first: the
+    /// Inspector is the window's.
+    func inspect(_ subject: SessionInspector.Subject, of session: SessionKey) {
+        if selection != session || floating != nil {
+            floating = nil
+            select(session)
+        }
+        inspector = SessionInspector(session: session, subject: subject)
     }
 
     /// The keys the window and Edit menus own (reserved: no binding may take them) that the Inspector answers while it's
@@ -636,6 +741,21 @@ public final class ActionHandler {
     /// Whether the window's keys go to the keymap: not while Settings records a shortcut or a modal is open (but the
     /// floating chat, whose screen takes them while it's in front).
     var dispatching: Bool { !ShortcutRecording.shared.isRecording && screenUncovered }
+
+    /// Whether `chord` is an input method's while it composes: Esc cancels the composition, and in a question's text field
+    /// every plain key is its own (↩ commits, the arrows pick), so an unfinished reason is never sent.
+    func leavesToComposition(_ chord: KeyChord) -> Bool {
+        chord == KeyChord(.escape) || (answering != nil && !chord.hasCommandModifier)
+    }
+
+    /// Esc while a question in the floating chat has the keys: the question's, before it closes the chat.
+    func escapeInFloatingQuestion() -> Bool {
+        guard let answering, answering.place.modal != nil else { return false }
+        switch press(KeyChord(.escape)) {
+        case .run, .pending, .cancelled, .off: return true
+        case .passThrough: return false
+        }
+    }
 
     /// A pressed chord: what the matcher decides for the focus path. An action runs only when it can; one that can't
     /// still takes the key, so it never falls through to a menu item the keymap gave another meaning.
@@ -953,10 +1073,12 @@ private struct ModalKeys: ViewModifier {
 /// Hidden Esc and ⌘W buttons that close the topmost modal.
 struct ModalKeyButtons: View {
     let modals: ModalStack
+    /// What takes Esc before the modal does; true when it did.
+    var escape: () -> Bool = { false }
 
     var body: some View {
         ZStack {
-            Button("") { modals.closeTop() }.keyboardShortcut(.escape, modifiers: [])
+            Button("") { if !escape() { modals.closeTop() } }.keyboardShortcut(.escape, modifiers: [])
             Button("") { modals.closeTop() }.keyboardShortcut("w", modifiers: .command)
         }
         .opacity(0)

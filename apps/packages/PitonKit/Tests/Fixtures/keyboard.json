@@ -5,6 +5,8 @@
     "picker",
     "prompt",
     "new_session_prompt",
+    "question",
+    "question_rows",
     "inspector",
     "session_picker",
     "project_picker",
@@ -98,9 +100,32 @@
     "conversation.scroll_to_bottom",
     "conversation.scroll_to_first_response",
     "conversation.scroll_to_last_response",
+    "conversation.answer_question",
+    "question.return_to_prompt",
+    "question.select_next_row",
+    "question.select_previous_row",
+    "question.choose",
+    "question.accept",
+    "question.go_back",
+    "question.scroll_up",
+    "question.scroll_down",
+    "question_rows.next_option",
+    "question_rows.previous_option",
+    "question_rows.toggle_details",
+    "question_rows.choose_1",
+    "question_rows.choose_2",
+    "question_rows.choose_3",
+    "question_rows.choose_4",
+    "question_rows.choose_5",
+    "question_rows.choose_6",
+    "question_rows.choose_7",
+    "question_rows.choose_8",
+    "question_rows.choose_9",
     "inspector.close",
     "inspector.toggle_view",
     "inspector.copy",
+    "inspector.scroll_up",
+    "inspector.scroll_down",
     "floating_chat.switch_chat",
     "floating_chat.open_in_window"
   ],
@@ -397,6 +422,90 @@
       "context": "conversation",
       "description": "Scrolls the latest turn's last response to the top."
     },
+    "conversation.answer_question": {
+      "context": "conversation",
+      "description": "Moves the keys from the prompt box to the question the session asks."
+    },
+    "question.return_to_prompt": {
+      "context": "question",
+      "description": "Moves the keys from the question back to the prompt box."
+    },
+    "question.select_next_row": {
+      "context": "question",
+      "description": "Selects the question's next field or answer."
+    },
+    "question.select_previous_row": {
+      "context": "question",
+      "description": "Selects the question's previous field or answer."
+    },
+    "question.choose": {
+      "context": "question",
+      "description": "Chooses the selected row: gives the answer, or opens or changes the field."
+    },
+    "question.accept": {
+      "context": "question",
+      "description": "Sends a filled-in form, or finishes the open step. It never gives an approval's own answer."
+    },
+    "question.go_back": {
+      "context": "question",
+      "description": "Goes back a step in the question, then to the prompt box."
+    },
+    "question.scroll_up": {
+      "context": "question",
+      "description": "Scrolls what the question is about up."
+    },
+    "question.scroll_down": {
+      "context": "question",
+      "description": "Scrolls what the question is about down."
+    },
+    "question_rows.next_option": {
+      "context": "question_rows",
+      "description": "Changes the question's switch to its next option (Sandbox to Host)."
+    },
+    "question_rows.previous_option": {
+      "context": "question_rows",
+      "description": "Changes the question's switch to its previous option."
+    },
+    "question_rows.toggle_details": {
+      "context": "question_rows",
+      "description": "Unfolds the question's lists, or folds them all."
+    },
+    "question_rows.choose_1": {
+      "context": "question_rows",
+      "description": "Chooses the question's 1st row."
+    },
+    "question_rows.choose_2": {
+      "context": "question_rows",
+      "description": "Chooses the question's 2nd row."
+    },
+    "question_rows.choose_3": {
+      "context": "question_rows",
+      "description": "Chooses the question's 3rd row."
+    },
+    "question_rows.choose_4": {
+      "context": "question_rows",
+      "description": "Chooses the question's 4th row."
+    },
+    "question_rows.choose_5": {
+      "context": "question_rows",
+      "description": "Chooses the question's 5th row."
+    },
+    "question_rows.choose_6": {
+      "context": "question_rows",
+      "description": "Chooses the question's 6th row."
+    },
+    "question_rows.choose_7": {
+      "context": "question_rows",
+      "description": "Chooses the question's 7th row."
+    },
+    "question_rows.choose_8": {
+      "context": "question_rows",
+      "description": "Chooses the question's 8th row."
+    },
+    "question_rows.choose_9": {
+      "context": "question_rows",
+      "description": "Chooses the question's 9th row."
+    },
     "inspector.close": {
       "context": "inspector",
       "description": "Closes the Inspector."
@@ -408,6 +517,14 @@
     "inspector.copy": {
       "context": "inspector",
       "description": "Copies what the Inspector shows."
+    },
+    "inspector.scroll_up": {
+      "context": "inspector",
+      "description": "Scrolls a change's diff in the Inspector up."
+    },
+    "inspector.scroll_down": {
+      "context": "inspector",
+      "description": "Scrolls a change's diff in the Inspector down."
     },
     "floating_chat.switch_chat": {
       "context": "floating_chat",

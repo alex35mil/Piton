@@ -3,7 +3,7 @@ import Foundation
 /// A question as the user fills it in: each field's value, and what shows with them. It opens with what the question
 /// says, and its answer holds a value for exactly the fields that show, which is what the daemon takes.
 public struct QuestionForm: Sendable, Hashable {
-    public let question: Question
+    public private(set) var question: Question
     private var values: [String: QuestionAnswer.Given] = [:]
 
     public init(_ question: Question) {
@@ -20,6 +20,14 @@ public struct QuestionForm: Sendable, Hashable {
             values[field.id] = field.opensWith
             for option in field.options { open(option.reveals.fields) }
         }
+    }
+
+    /// The same question as it shows now: how many wait and its deadline may have changed. False when it asks something
+    /// else, which a new form has to open.
+    public mutating func refresh(_ question: Question) -> Bool {
+        guard question.asksTheSame(as: self.question) else { return false }
+        self.question = question
+        return true
     }
 
     public mutating func set(_ field: String, _ value: QuestionAnswer.Given) {
@@ -113,6 +121,52 @@ public struct QuestionForm: Sendable, Hashable {
         }
         return QuestionAnswer(offered.offer.kind, fields: filled)
     }
+
+    /// What the user still has to fill in: a field, or one of its settings.
+    public struct Missing: Sendable, Hashable {
+        public let field: String
+        public let setting: String?
+    }
+
+    /// The first of `fields`, with what they reveal, that keeps an answer from being given.
+    public func missing(in fields: [Question.Field]) -> Missing? {
+        for field in visible(fields) {
+            switch field.input {
+            case .settings(let settings):
+                let values = self.settings(field.id)
+                if let open = settings.first(where: { !(values[$0.id]?.isAnswer ?? false) }) {
+                    return Missing(field: field.id, setting: open.id)
+                }
+            case .choice, .choices, .text:
+                if let value = values[field.id], field.takes(value) { continue }
+                return Missing(field: field.id, setting: nil)
+            }
+        }
+        return nil
+    }
+}
+
+extension Question {
+    /// Whether `other` is this question as it shows at another time: everything but its deadline and how many wait.
+    fileprivate func asksTheSame(as other: Question) -> Bool {
+        id == other.id && questionClass == other.questionClass && title == other.title && asker == other.asker
+            && subject == other.subject && notes == other.notes && details == other.details && link == other.link
+            && fields == other.fields && answers == other.answers
+    }
+}
+
+extension Question.Picked {
+    /// Whether it says something: an empty answer of the user's own doesn't.
+    fileprivate var isAnswer: Bool {
+        switch self {
+        case .option: true
+        case .own(let text): !text.isBlank
+        }
+    }
+}
+
+extension String {
+    fileprivate var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 extension Question.Field {
@@ -141,19 +195,12 @@ extension Question.Field {
 
     /// Whether `value` answers it: not an empty text where one is needed, nor a setting left open.
     fileprivate func takes(_ value: QuestionAnswer.Given) -> Bool {
-        func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        func filled(_ picked: Question.Picked) -> Bool {
-            switch picked {
-            case .option: true
-            case .own(let text): !isBlank(text)
-            }
-        }
         switch (input, value) {
-        case (.choice, .picked(let picked)): return filled(picked)
+        case (.choice, .picked(let picked)): return picked.isAnswer
         case (.choices, .chosen): return true
-        case (.text(let text), .text(let value)): return !text.required || !isBlank(value)
+        case (.text(let text), .text(let value)): return !text.required || !value.isBlank
         case (.settings(let settings), .settings(let values)):
-            return settings.allSatisfy { values[$0.id].map(filled) ?? false }
+            return settings.allSatisfy { values[$0.id]?.isAnswer ?? false }
         case (.choice, .text), (.choice, .chosen), (.choice, .settings), (.choices, .text), (.choices, .picked),
             (.choices, .settings), (.text, .chosen), (.text, .picked), (.text, .settings), (.settings, .text),
             (.settings, .chosen), (.settings, .picked):

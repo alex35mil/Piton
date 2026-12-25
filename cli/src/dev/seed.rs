@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{launch::SessionRuntime, project};
 
@@ -28,14 +28,14 @@ pub enum SeedError {
 }
 
 /// What a dev instance starts with.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "SeedFile")]
 pub struct Seed {
     pub projects: Vec<Project>,
 }
 
 /// A scratch project: a Git repository with one commit of `files`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Project {
     pub name: String,
     pub files: BTreeMap<String, String>,
@@ -43,7 +43,7 @@ pub struct Project {
 }
 
 /// A session, `repeat` times.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Session {
     pub title: String,
     pub checkout: Checkout,
@@ -53,14 +53,16 @@ pub struct Session {
 }
 
 /// Where a session runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Checkout {
     Source,
     Worker { name: String },
 }
 
 /// What a session is doing when the app opens.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum State {
     /// Its pi isn't running; its conversation, which ended `minutes_ago`, is there and resumes.
     Stopped { minutes_ago: u64, turns: Vec<Turn> },
@@ -69,7 +71,7 @@ pub enum State {
 }
 
 /// One exchange, `repeat` times.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Turn {
     pub user: String,
@@ -82,7 +84,7 @@ pub struct Turn {
 }
 
 /// A bash call and its result.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {
     pub command: String,

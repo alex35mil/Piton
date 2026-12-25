@@ -1,0 +1,137 @@
+# Every kind of question a session asks, to try the card and its keys: one running session per kind, named for it, one
+# with several at once, and long versions. Send `again` in a session to be asked again (a denied command isn't: Piton
+# doesn't ask twice about one). A denial with a reason lets the run go on; without one it stops, and the run's other
+# questions close. What a yes does is harmless: an echo, a scratch file, a scratch worker, a command that fails.
+# What a prompt does is listed at the top of cli/tests/fixtures/faux-extension.ts.
+
+[[projects]]
+name = "questions"
+# The rules let a session reach the daemon's own question at once, instead of the permission extension's first.
+[projects.files]
+"README.md" = "# Questions\n\nOne paragraph.\n"
+".piton/config.toml" = ""
+".piton/old.toml" = "# Not used any more\n"
+".piton/config.local.toml" = """
+[tools.permissions]
+allow = ["start_session", "bash(touch *)"]
+ask = ["bash(ssh *)"]
+"""
+
+# Approvals
+
+[[projects.sessions]]
+title = "Command on the host"
+live = "rerun-host The push signs in with your SSH agent, and the sandbox can't reach it. The branch is ready and its tests pass.|echo git push origin 338-piton-questions"
+
+[[projects.sessions]]
+title = "Long command, long reason"
+live = """rerun-host The end-to-end suites start real sandboxes, and those can't be started inside this session's own. I changed how a blocked command is asked about, and only these suites cover it: the unit tests stop at the question's data. They take about four minutes, write only under the temporary folder, and end every process they start. If you'd rather run them yourself, say so and I'll wait for the result before I go on with the review.|echo cargo test --package piton --test e2e -- \
+  sandboxed::blocks::a_blocked_command_is_asked_about_and_runs_again --nocapture \
+  sandboxed::blocks::a_denied_command_is_not_asked_about_twice --nocapture \
+  sandboxed::blocks::an_always_answer_is_saved_where_it_says --nocapture \
+  sandboxed::network::a_connection_waits_for_the_answer --nocapture \
+  sandboxed::network::a_denied_connection_tells_the_agent_why --nocapture \
+  sandboxed::processes::a_background_process_is_a_notice --nocapture \
+  sandboxed::lifts::a_lift_opens_one_path_and_closes_it --nocapture \
+  sandboxed::writes::a_protected_write_shows_its_diff --nocapture \
+  sandboxed::writes::a_changed_file_is_not_overwritten --nocapture \
+  sandboxed::workers::deleting_a_worker_shows_what_is_lost --nocapture \
+  sandboxed::starts::a_session_start_is_asked_about --nocapture \
+  --test-threads 1 --color never --format terse"""
+
+[[projects.sessions]]
+title = "Your rule asks about a command"
+live = 'call bash {"command": "ssh build-01.invalid systemctl --version", "reason": "I need the systemd version on the server to pick the right unit options."}'
+
+# Always allow offers a rule for each command.
+[[projects.sessions]]
+title = "No rule allows these commands"
+live = 'call bash {"command": "make preview && make publish", "reason": "The preview has to be built again before it is published."}'
+
+[[projects.sessions]]
+title = "Tool call"
+live = 'call deploy_preview {"repository": "alex35mil/Piton", "branch": "338-piton-questions", "environment": "preview", "wait": "true"}'
+
+[[projects.sessions]]
+title = "File review"
+live = 'call edit {"path": "README.md", "edits": [{"oldText": "One paragraph.", "newText": "Two paragraphs: this is the first one.\n\nAnd this is the second."}]}'
+
+[[projects.sessions]]
+title = "Protected file, long diff"
+live = """call write {"path": ".piton/config.toml", "content": "# Swift builds need the swift preset; without it every build asks. This comment is one long line on purpose, so you can see how the card wraps a line that is wider than the phone, the card, and most windows.\\n[sandbox]\\npresets = [\\"swift\\", \\"rust\\", \\"node\\"]\\n\\n[tools.permissions]\\nallow = [\\n    \\"bash(cargo build*)\\",\\n    \\"bash(cargo test*)\\",\\n    \\"bash(cargo clippy*)\\",\\n    \\"bash(cargo fmt*)\\",\\n    \\"bash(swift build*)\\",\\n    \\"bash(swift test*)\\",\\n    \\"bash(npm test*)\\",\\n    \\"bash(npm run lint*)\\",\\n    \\"bash(git status*)\\",\\n    \\"bash(git diff*)\\",\\n    \\"bash(git log*)\\",\\n    \\"bash(git show*)\\",\\n    \\"bash(rg *)\\",\\n    \\"bash(ls *)\\",\\n]\\nask = [\\n    \\"bash(git push*)\\",\\n    \\"bash(ssh *)\\",\\n    \\"bash(curl *)\\",\\n]\\n\\n[workers.clone]\\nskipped_paths = [\\"target\\", \\"node_modules\\"]\\n"}"""
+
+[[projects.sessions]]
+title = "Delete protected file"
+live = 'call delete_protected_file {"path": ".piton/old.toml"}'
+
+# The first question deletes the worker, the second its unpushed work ("Worker with work" makes it).
+[[projects.sessions]]
+title = "Worker with work"
+worker = "finished"
+live = 'call faux_write {"path": "{cwd}/draft.md"}'
+
+[[projects.sessions]]
+title = "Delete worker, losing its work"
+live = 'call delete_worker {"path": "{cwd}.workers/finished"}'
+
+[[projects.sessions]]
+title = "Start session"
+live = 'call start_session {"work": {"kind": "prompt", "title": "Started by an agent", "text": "hello"}, "settings": {"model": "faux/faux-1"}}'
+
+# Nothing waits on it: it shows once the sandbox's record of the block comes, in a few seconds.
+[[projects.sessions]]
+title = "Blocked process"
+live = 'call faux_write {"path": "{home}/.piton-dev-blocked-write"}'
+
+# Questions that need input
+
+[[projects.sessions]]
+title = "One line of text"
+live = 'call faux_dialog {"method": "input", "title": "What should the branch be called?", "placeholder": "fix-login"}'
+
+[[projects.sessions]]
+title = "Several lines of text"
+live = 'call faux_dialog {"method": "editor", "title": "Any rules for how agents work here?\nYou can add them later.", "prefill": "- Every change to the API updates docs/api.md.\n- Tests stay local."}'
+
+[[projects.sessions]]
+title = "Sign in"
+live = 'call faux_dialog {"method": "input", "title": "Sign in to Linear\nFinish in your browser, or paste the address it ends on.\nhttps://example.com/authorize?client=piton-dev", "placeholder": "http://127.0.0.1/…"}'
+
+[[projects.sessions]]
+title = "Pick one"
+live = """call ask {"question": "Which Task should I start first?", "explanation": "All three are unblocked, and I can take one now.", "fields": [{"kind": "choice", "id": "task", "recommended": "Typed question model", "options": [
+  {"label": "Typed question model", "description": "The other two build on it"}, {"label": "Question card in the apps"}, {"label": "Question order fix", "description": "Small, and on its own"}]}]}"""
+
+[[projects.sessions]]
+title = "Pick several"
+live = """call ask {"question": "Which of these should I file as Todos?", "fields": [{"kind": "choices", "id": "todos", "chosen": ["Sort the worker list by last use", "Show the branch in the session header"], "options": [
+  {"label": "Sort the worker list by last use"}, {"label": "Show the branch in the session header"}, {"label": "Shorten the trust question"}]}]}"""
+
+[[projects.sessions]]
+title = "Form with settings"
+live = """call ask {"question": "Use this setup?", "explanation": "Everything is filled in from what I found in the project. Change what you want, or just send it.", "fields": [
+  {"kind": "settings", "id": "setup", "settings": [
+    {"id": "project", "label": "GitHub Project", "chosen": "New: Piton", "own": true, "options": [{"label": "New: Piton", "description": "Private, linked to the repository"}, {"label": "Roadmap (#4)"}, {"label": "Bugs (#2)"}]},
+    {"id": "branch", "label": "Branch names", "chosen": "338-fix-login", "options": [{"label": "338-fix-login"}, {"label": "alex/338-fix-login"}]},
+    {"id": "phase", "label": "Show the current phase", "description": "Planning, Execution, Self-Review", "chosen": "Yes", "options": [{"label": "Yes"}, {"label": "No"}]}]},
+  {"kind": "choices", "id": "labels", "label": "Labels", "chosen": ["Kind of work"], "options": [{"label": "Kind of work"}, {"label": "Wait for my approval of a plan", "description": "Creates “Gate: Plan”, for issues you mark"}]},
+  {"kind": "text", "id": "rules", "label": "Rules for agents", "placeholder": "Every change to the API updates docs/api.md", "multiline": true, "optional": true}]}"""
+
+# The delete goes first (denied, it needs a reason, or the rest closes with the run). Then start typing in the text: after
+# 20 seconds an approval takes its place, and it comes back as you left it. A long list waits behind it.
+[[projects.sessions]]
+title = "Several at once"
+live = """calls [
+  ["faux_dialog", {"method": "input", "title": "Start typing here: an approval takes its place, then it comes back"}],
+  ["faux_dialog", {"method": "select", "title": "Which file has the bug?", "options": ["cli/src/session/questions.rs", "cli/src/session/question/mod.rs", "cli/src/session/question/answer.rs", "cli/src/session/question/rpc.rs", "cli/src/session/question/extension.rs", "cli/src/session/task/asking.rs", "cli/src/session/task/clients.rs", "cli/src/agent/block.rs", "cli/src/agent/command_question.rs", "cli/src/agent/write.rs", "cli/src/agent/lift.rs", "cli/src/agent/workers.rs"]}],
+  ["bash", {"command": "sleep 20; touch {home}/.piton-dev-blocked-write"}],
+  ["delete_protected_file", {"path": ".piton/old.toml"}]
+]"""
+
+[[projects]]
+name = "strict-network"
+files = { "README.md" = "# Strict network\n", ".piton/config.toml" = "", ".piton/config.local.toml" = "[sandbox]\nprofile = \"strict\"\n\n[tools.permissions]\nallow = [\"bash(curl *)\"]\n" }
+
+[[projects.sessions]]
+title = "Connection"
+live = "bash curl -sf -o /dev/null --max-time 600 http://www.iana.org/"

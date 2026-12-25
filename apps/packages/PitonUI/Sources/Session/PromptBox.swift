@@ -177,6 +177,8 @@ struct PromptBox<Leading: View>: View {
             if focused, actions.promptBox.editable != edits { actions.promptBox.editable = edits }
         }
         .onChange(of: focused) { _, now in
+            // A click in the box takes the keys back from the question.
+            if now { actions.returnToPrompt() }
             let edits = now && upEdits
             if actions.promptBox.editable != edits { actions.promptBox.editable = edits }
             let editing = now && holdsQueued
@@ -259,6 +261,8 @@ struct PromptBox<Leading: View>: View {
             // The Inspector takes the window: the box gives up focus, so typing never reaches it hidden, and takes it
             // back when the Inspector closes.
             .onChange(of: actions.inspector == nil) { takeFocus() }
+            // The question over the box takes the keys (⇥), and gives them back.
+            .onChange(of: actions.answering == nil) { takeFocus() }
             // Back in the window (from another app or window): whatever took the first responder while it was away (the
             // window itself, the hosting view), the box takes focus again. Not over an open menu, and not from another
             // field being edited (a question's pattern), which keeps its focus.
@@ -281,10 +285,20 @@ struct PromptBox<Leading: View>: View {
             .onChange(of: actions.focused) { _, context in
                 switch context {
                 case .sessionList: takeFocus()
-                case .app, .conversation, .prompt, .newSessionPrompt, .picker, .inspector, .sessionPicker,
+                case .app, .conversation, .prompt, .newSessionPrompt, .question, .questionRows, .picker, .inspector,
+                    .sessionPicker,
                     .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
                     .floatingChat:
                     break
+                }
+            }
+        #else
+            // The same with a hardware keyboard; without one, the question has no keys to take.
+            .onChange(of: actions.answering == nil) { _, prompt in
+                guard actions.isFront(inModal) else { return }
+                switch HardwareKeyboard.shared.state {
+                case .connected: focused = prompt && state == .enabled
+                case .absent: break
                 }
             }
         #endif
@@ -344,6 +358,13 @@ struct PromptBox<Leading: View>: View {
         // Shift+Return also breaks the line, as in chat apps. Lock and keypad state aren't held modifiers.
         .onKeyPress(keys: [.return]) { press in
             press.modifiers.subtracting([.capsLock, .numericPad]) == .shift ? insertNewline() : .ignored
+        }
+        // On iPad a focused field sees ⇥ before the window's shortcuts: it goes to the question, when there's one.
+        .tabNavigation { chord in
+            switch actions.press(chord) {
+            case .passThrough: false
+            case .run, .pending, .cancelled, .off: true
+            }
         }
         // Paste with only an image on the pasteboard attaches it; a pasteboard with text pastes the text into the field.
         // On the Mac ⌘V is the Edit menu's key equivalent, which never reaches a key handler: a window key monitor sees
@@ -481,10 +502,11 @@ struct PromptBox<Leading: View>: View {
         }
 
         /// An enabled box takes focus while its screen is in front (no modal over the one it's in) and no Inspector is
-        /// open; a disabled one, or one under the Inspector or a modal, gives it up.
+        /// open, unless the question over it has the keys; a disabled one, or one under the Inspector or a modal, gives it
+        /// up.
         private func takeFocus() {
             switch state {
-            case .enabled where actions.isFront(inModal) && actions.inspector == nil:
+            case .enabled where actions.isFront(inModal) && actions.inspector == nil && actions.answering == nil:
                 // After the modal's own focus has gone: a field that's joining the window can't take it yet.
                 let caret = kept
                 Task {
@@ -531,17 +553,10 @@ struct PromptBox<Leading: View>: View {
         }
     }
 
-    /// Inserts a line break at the caret through the platform's text editing, so the caret and undo stay native.
+    /// Inserts a line break at the caret.
     private func insertNewline() -> KeyPress.Result {
-        #if os(macOS)
-            // A field editor ends editing on a plain newline; this is the action Option+Return sends.
-            NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
-            return .handled
-        #else
-            // UIKit's text input takes the newline as typed text from the first responder.
-            UIApplication.shared.sendAction(#selector(UIKeyInput.insertText(_:)), to: nil, from: "\n", for: nil)
-            return .handled
-        #endif
+        TextEditing.insertNewline()
+        return .handled
     }
 }
 

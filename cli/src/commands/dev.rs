@@ -29,8 +29,12 @@ pub fn run(action: &DevAction) -> ExitCode {
         None => Ok(Seed::empty()),
     };
     let (seed, root) = match action {
-        DevAction::Check { seed } => {
+        DevAction::Check { seed, json } => {
             return match Seed::load(seed, &dev::committed_seeds()) {
+                Ok(seed) if *json => {
+                    println!("{}", serde_json::json!(seed));
+                    ExitCode::SUCCESS
+                }
                 Ok(seed) => {
                     println!(
                         "ok: {} project(s), {} session(s)",
