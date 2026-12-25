@@ -9,6 +9,8 @@ import SwiftUI
 /// Piton's text field: the theme's field surface and shape, with a focus ring while it has focus. `axis: .vertical`
 /// grows with its text (`lines` bounds it), then scrolls (`scrollsOverflow`). Monospaced with `mono`, for patterns and
 /// commands, which are taken exactly as typed (`typedExactly`). With `focusOnAppear`, it takes keyboard focus when it appears (a dialog's only field).
+/// `focus` is for a view that moves the focus itself: the field takes it or gives it up as that says, and tells it when
+/// a click does.
 struct PitonTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -16,13 +18,15 @@ struct PitonTextField: View {
     var lines: ClosedRange<Int> = 1...1
     var mono = false
     var focusOnAppear = false
+    var focus: Binding<Bool>?
     @FocusState private var focused: Bool
     @Environment(\.theme) private var theme
 
     init(
         _ placeholder: String, text: Binding<String>, axis: Axis = .horizontal, lines: ClosedRange<Int> = 1...1,
-        mono: Bool = false, focusOnAppear: Bool = false
+        mono: Bool = false, focusOnAppear: Bool = false, focus: Binding<Bool>? = nil
     ) {
+        self.focus = focus
         self.placeholder = placeholder
         _text = text
         self.axis = axis
@@ -48,6 +52,49 @@ struct PitonTextField: View {
                 await Task.yield()
                 focused = true
             }
+            .onChange(of: focused) { _, now in
+                if let focus, focus.wrappedValue != now { focus.wrappedValue = now }
+            }
+            .onChange(of: focus?.wrappedValue, initial: true) { _, wanted in
+                guard let wanted, wanted != focused else { return }
+                Task {
+                    await Task.yield()
+                    if focus?.wrappedValue == wanted { focused = wanted }
+                }
+            }
+    }
+}
+
+/// What the keys do in the text being edited, through the platform's own text editing, so the caret and undo stay native.
+@MainActor
+enum TextEditing {
+    /// Breaks the line at the caret.
+    static func insertNewline() {
+        #if os(macOS)
+            // A field editor ends editing on a plain newline; this is the action Option+Return sends.
+            NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+        #else
+            // UIKit's text input takes the newline as typed text from the first responder.
+            UIApplication.shared.sendAction(#selector(UIKeyInput.insertText(_:)), to: nil, from: "\n", for: nil)
+        #endif
+    }
+
+    /// Whether the caret is on `text`'s last line (`down`) or its first, so an arrow has no line to go to. On iOS only a
+    /// text of one line counts: its keys are registered before one is pressed, without the caret.
+    static func caretLeaves(_ text: String, down: Bool) -> Bool {
+        guard text.contains("\n") else { return true }
+        #if os(macOS)
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return true }
+            let range = editor.selectedRange()
+            let all = editor.string as NSString
+            let rest =
+                down
+                ? all.substring(from: min(range.upperBound, all.length))
+                : all.substring(to: min(range.location, all.length))
+            return !rest.contains("\n")
+        #else
+            return false
+        #endif
     }
 }
 
@@ -90,7 +137,8 @@ private struct DrawnPlaceholder: ViewModifier {
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(placeholder)
-            .background(alignment: .leading) {
+            // Where the text starts: a field of several lines has it at its top.
+            .background(alignment: lines > 1 ? .topLeading : .leading) {
                 if shown {
                     Text(placeholder)
                         .foregroundStyle(theme.dim)

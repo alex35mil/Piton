@@ -1,0 +1,172 @@
+import PitonKit
+import SwiftUI
+
+/// What a question says between its title and its answers: the agent's reason first, then what it's about, notes, and
+/// lists.
+struct QuestionContent: View {
+    let model: QuestionCardModel
+    /// The diff of the change it's about, from the core.
+    let diff: () async throws -> FileDiff
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    private var question: Question { model.open.question }
+
+    var body: some View {
+        if let reason = question.asker.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(who).font(typography.content(.caption)).foregroundStyle(theme.dim)
+                Text(reason)
+                    .font(typography.content())
+                    .foregroundStyle(theme.text)
+                    .lineSpacing(theme.lineSpacing)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        if let subject = question.subject { subjectView(subject) } else { notes }
+        ForEach(Array(model.open.form.details.enumerated()), id: \.offset) { _, detail in
+            QuestionDetail(detail: detail, isUnfolded: model.open.isUnfolded(detail)) { model.toggle(detail) }
+        }
+        // The address too: a button alone wouldn't say where it goes.
+        if let link = question.link { QuestionCode(link) }
+    }
+
+    private var notes: some View {
+        ForEach(Array(model.open.form.notes.enumerated()), id: \.offset) { _, note in
+            Text(note.text)
+                .font(typography.content(.callout))
+                .foregroundStyle(color(note.tone))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var who: String {
+        switch question.asker.kind {
+        case .agent: "The agent's reason"
+        case .piton, .extension: "Why"
+        }
+    }
+
+    private func color(_ tone: Question.Note.Tone) -> Color {
+        switch tone {
+        case .plain: theme.secondary
+        case .warning: theme.warning.fg
+        case .loss: theme.danger.fg
+        }
+    }
+
+    /// What it's about, then its notes: before a diff, which can be long, and under anything else.
+    @ViewBuilder private func subjectView(_ subject: Question.Subject) -> some View {
+        switch subject {
+        case .command(let command):
+            QuestionCode(command)
+            notes
+        case .change(let path, _):
+            QuestionCode(path)
+            notes
+            ChangeDiff(diff: diff)
+        case .host(let host):
+            QuestionCode(host)
+            notes
+        case .toolCall(let tool, let server, let arguments):
+            let lines = arguments.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+            QuestionCode(([server.map { "\(tool), on \($0)" } ?? tool] + lines).joined(separator: "\n"))
+            notes
+        case .text(let text):
+            QuestionCode(text)
+            notes
+        }
+    }
+}
+
+/// Text to read exactly, in the code font on a well of its own: a command, a path, an entry that's saved.
+struct QuestionCode: View {
+    let text: String
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(typography.data(.footnote))
+            .foregroundStyle(theme.text)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, theme.space.m)
+            .padding(.vertical, theme.space.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .pitonShape(.s, fill: theme.base, border: theme.hairline)
+    }
+}
+
+/// A list: folded until the user opens it, or whole, with nothing to fold, when a yes approves it.
+private struct QuestionDetail: View {
+    let detail: Question.Detail
+    let isUnfolded: Bool
+    let toggle: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            switch detail.role {
+            case .approved:
+                Text(detail.title).font(typography.content(.footnote)).foregroundStyle(theme.secondary)
+            case .context:
+                PitonDisclosure(
+                    isExpanded: Binding(get: { isUnfolded }, set: { _ in toggle() }), size: .footnote
+                ) {
+                    Text("\(detail.title) (\(detail.lines.count))").foregroundStyle(theme.secondary)
+                }
+            }
+            if isUnfolded { QuestionCode(detail.lines.joined(separator: "\n")) }
+        }
+    }
+}
+
+/// The highlighted diff of the change a question is about, its long lines wrapped. The question can be answered while it
+/// loads or when it can't.
+private struct ChangeDiff: View {
+    let diff: () async throws -> FileDiff
+    @State private var loaded: Loaded = .loading
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    private enum Loaded {
+        case loading
+        case rows([CodeRow])
+        case failed(String)
+    }
+
+    var body: some View {
+        Group {
+            switch loaded {
+            case .loading:
+                HStack(spacing: 0) {
+                    PitonSpinner(.inline, tone: .accent, label: "Loading diff").padding(.leading, theme.space.s)
+                    note("Loading diff…")
+                }
+            case .rows(let rows): PitonCode(rows, height: .whole, wraps: true)
+            case .failed(let error): note("Couldn't load the diff: \(error)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .pitonShape(.s, fill: theme.base, border: theme.hairline)
+        .task {
+            do {
+                loaded = .rows(CodeRow.diff(try await diff().diff))
+            } catch {
+                loaded = .failed(String(describing: error))
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(typography.data(.footnote)).foregroundStyle(theme.dim).padding(theme.space.s)
+    }
+}

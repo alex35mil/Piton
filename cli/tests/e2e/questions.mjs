@@ -46,6 +46,39 @@ export function picking(question, label) {
     return answering(question, "send", { fields: { [field.id]: { option: option.id } } });
 }
 
+/// What each session of the `questions` seed asks first, by title: its question's class and what its title says.
+/// `sandbox`: only a sandboxed session is asked (seed.mjs runs the others on the host, dev.mjs all of them).
+export const seeded = {
+    "Command on the host": { class: "approval", asks: /on the host/, sandbox: true },
+    "Command in a wider sandbox": { class: "approval", asks: /wider sandbox/, sandbox: true },
+    "Long command, long reason": { class: "approval", asks: /on the host/, sandbox: true },
+    "Your rule asks about a command": { class: "input", asks: /shell command/ },
+    "Tool call": { class: "input", asks: /deploy_preview/ },
+    "File review": { class: "input", asks: /Make this change/ },
+    "Protected file, long diff": { class: "approval", asks: /config\.toml/ },
+    "Delete protected file": { class: "approval", asks: /Delete old\.toml/ },
+    "Delete worker, losing its work": { class: "approval", asks: /Delete this worker/ },
+    "Start session": { class: "approval", asks: /session/ },
+    "Blocked process": { class: "notice", asks: /The sandbox blocked/, sandbox: true },
+    "Pick one": { class: "input", asks: /Which Task/ },
+    "Pick one, with a recommendation": { class: "input", asks: /Which Task/ },
+    "Pick several": { class: "input", asks: /file as Todos/ },
+    "Form with settings": { class: "input", asks: /Use this setup/ },
+    "One line of text": { class: "input", asks: /branch/ },
+    "Several lines of text": { class: "input", asks: /rules/ },
+    "Sign in": { class: "input", asks: /Sign in to Linear/ },
+    "Several at once": { class: "approval", asks: /Delete old\.toml/, waiting: 2 },
+    Connection: { class: "approval", asks: /www\.iana\.org/, sandbox: true },
+};
+
+/// Whether `question` is what the seed's session `title` asks first.
+export function asksAsSeeded(title, question) {
+    const expected = seeded[title];
+    return (
+        question?.class === expected.class && expected.asks.test(question.title) && question.waiting >= (expected.waiting ?? 0)
+    );
+}
+
 /// Everything the question says, in one text.
 export function said(question) {
     const subject = question.subject ? Object.values(question.subject).join(" ") : "";

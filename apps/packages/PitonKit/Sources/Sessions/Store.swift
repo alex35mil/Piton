@@ -98,6 +98,9 @@ public final class Store {
     /// following its end has none. Not observed: the conversation reads it as it opens, and writes it as it scrolls. Kept
     /// with the view its item is of, so a spot from before pi started again is never looked for among new ids.
     @ObservationIgnored public var readingSpots: [SessionKey: SavedSpot] = [:]
+    /// The questions the user started to answer, by session and question: one that an approval pushed aside, or that's
+    /// left for another session, comes back as it was.
+    @ObservationIgnored private var openQuestions: [SessionKey: [String: OpenQuestion]] = [:]
     /// Whether the user is looking at a session here: told to the host on every change and connection (`Notifications/`).
     public var presence = Presence() {
         didSet { if presence.session != oldValue.session { tellPresence() } }
@@ -499,6 +502,7 @@ public final class Store {
         contexts[session] = nil
         watchFailures[session] = nil
         readingSpots[session] = nil
+        openQuestions[session] = nil
         for message in outbox where message.session == session && message.state == .sending {
             unsentWork.update(message: message.id) { $0.state = .failed("the session ended") }
         }
@@ -1035,8 +1039,24 @@ public final class Store {
         try await require().changeQueue(session, change)
     }
 
+    /// Answers a question; what the user had filled in goes with it.
     public func answer(_ session: SessionKey, question: String, with answer: QuestionAnswer) async throws {
         try await require().answer(session, question: question, with: answer)
+        openQuestions[session]?[question] = nil
+    }
+
+    /// `question` as far as the user got with it.
+    public func openQuestion(_ session: SessionKey, _ question: Question) -> OpenQuestion {
+        guard var open = openQuestions[session]?[question.id] else { return OpenQuestion(question) }
+        open.refresh(question)
+        return open
+    }
+
+    /// Keeps how far the user got with the question `session` shows. The others are kept only while questions wait
+    /// behind it.
+    public func keep(_ session: SessionKey, _ open: OpenQuestion) {
+        if open.question.waiting == 0 { openQuestions[session] = [:] }
+        openQuestions[session, default: [:]][open.question.id] = open
     }
 
     /// The host setting's key: whether the Mac is held awake while sessions are live.

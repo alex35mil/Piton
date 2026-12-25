@@ -16,6 +16,9 @@
 //   "flaky"      fail once with a retryable error ("overloaded"), then answer: pi retries the run
 //   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once, "ask again" a
 //                second one after the first closes. It ignores the run's abort signal, as an extension may
+//   "call <tool> <json>" call any tool with these arguments; "calls [[<tool>, <args>], …]" several at once. In the
+//                arguments, "{cwd}" is the session's folder and "{home}" the user's
+//   "again"      what the prompt before it did, once more
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
@@ -90,7 +93,11 @@ export default async function (pi: ExtensionAPI) {
         if (last?.role === "toolResult") {
             return fauxAssistantMessage(fauxText(`tool finished: ${JSON.stringify(last.content).slice(0, 80)}`));
         }
-        const text = textOf(last?.content);
+        const text = directive(context.messages);
+        const call = /^call (\S+)(?: (.+))?$/s.exec(text);
+        if (call) return callTools([[call[1], JSON.parse(call[2] ?? "{}")]]);
+        const calls = /^calls (.+)$/s.exec(text);
+        if (calls) return callTools(JSON.parse(calls[1]));
         const slow = /^slow (\d+)/.exec(text);
         if (slow) {
             const words = Array.from({ length: Number(slow[1]) }, (_, i) => `word${i}`).join(" ");
@@ -232,6 +239,46 @@ export default async function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
+        name: "faux_dialog",
+        label: "Faux dialog",
+        description: "Ask with any of pi's dialogs: select, confirm, input, editor (test tool).",
+        parameters: {
+            type: "object",
+            properties: {
+                method: { type: "string", enum: ["select", "confirm", "input", "editor"] },
+                title: { type: "string" },
+                options: { type: "array", items: { type: "string" } },
+                message: { type: "string" },
+                placeholder: { type: "string" },
+                prefill: { type: "string" },
+            },
+            required: ["method", "title"],
+        },
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            const { method, title, options, message, placeholder, prefill } = params as Record<string, never>;
+            const ask = {
+                select: () => ctx.ui.select(title, options ?? [], { signal }),
+                confirm: () => ctx.ui.confirm(title, message ?? "", { signal }),
+                input: () => ctx.ui.input(title, placeholder, { signal }),
+                editor: () => ctx.ui.editor(title, prefill),
+            }[method as "select" | "confirm" | "input" | "editor"];
+            const answer = await ask();
+            return { content: [{ type: "text", text: `answered ${JSON.stringify(answer ?? null)}` }], details: {} };
+        },
+    });
+
+    // Not a `faux_*` name: no permission rule of the dev instance allows it, so its call is asked about.
+    pi.registerTool({
+        name: "deploy_preview",
+        label: "Deploy preview",
+        description: "Deploy nothing (test tool).",
+        parameters: { type: "object", properties: {}, additionalProperties: true },
+        async execute() {
+            return { content: [{ type: "text", text: "nothing was deployed" }], details: {} };
+        },
+    });
+
+    pi.registerTool({
         name: "faux_status",
         label: "Faux status",
         description: "Set or clear a status line and a widget (test tool).",
@@ -344,6 +391,28 @@ export default async function (pi: ExtensionAPI) {
             },
         });
     });
+}
+
+/** What the last prompt asks for; "again" is the prompt before it. */
+function directive(messages: Array<{ role: string; content: unknown }>): string {
+    const prompts = messages.filter((m) => m.role === "user").map((m) => textOf(m.content));
+    return prompts.findLast((text) => text.trim() !== "again") ?? "";
+}
+
+/** Calls `calls` in one message: pi runs them side by side. */
+function callTools(calls: Array<[string, unknown]>) {
+    const placed = (value: unknown): unknown => {
+        if (typeof value === "string") return value.replaceAll("{cwd}", process.cwd()).replaceAll("{home}", os.homedir());
+        if (Array.isArray(value)) return value.map(placed);
+        if (value && typeof value === "object") {
+            return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, placed(inner)]));
+        }
+        return value;
+    };
+    return fauxAssistantMessage(
+        calls.map(([tool, args]) => fauxToolCall(tool, placed(args) as Record<string, never>)),
+        { stopReason: "toolUse" },
+    );
 }
 
 function textOf(content: unknown): string {

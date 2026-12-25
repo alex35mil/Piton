@@ -720,8 +720,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.check(try seq("return"), for: .startSession, in: .conversation, on: ClientDevice.allCases) == .ok)
 }
 
-/// ↑ in the prompt box edits the queued message closest to it, by default; it's the one action whose key goes on to the
-/// box (the caret) when it can't run.
+/// ↑ in the prompt box edits the queued message closest to it, by default; its key goes on to the box (the caret) when
+/// it can't run, as few actions' do.
 @Test func upEditsTheLastQueuedMessage() throws {
     let keymap = Keymap(file: [], device: .mac)
     let prompt: [KeymapContext] = [.app, .conversation, .prompt]
@@ -734,7 +734,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         AppAction.allCases.filter(\.passesThroughWhenUnavailable) == [
             .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab, .editLastQueued,
-            .cancelEdit,
+            .cancelEdit, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
+            .scrollQuestionUp, .scrollQuestionDown, .scrollInspectorUp, .scrollInspectorDown,
         ])
 }
 

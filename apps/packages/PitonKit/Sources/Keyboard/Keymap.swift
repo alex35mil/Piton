@@ -545,6 +545,39 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.left, [.option, .command])), .action(.scrollToFirstResponse)),
                 (KeySequence(KeyChord(.right, [.option, .command])), .action(.scrollToLastResponse)),
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
+                // Only while the session asks something: otherwise ⇥ is the box's.
+                (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
+            ]),
+        // The question's, while it has the keys. The ones that type (digits, D) only while none of its fields is typed in.
+        KeymapBlock(
+            context: [.conversation, .question],
+            values: [
+                (KeySequence(KeyChord(.tab)), .action(.returnToPrompt)),
+                (KeySequence(KeyChord(.down)), .action(.selectNextQuestionRow)),
+                (KeySequence(KeyChord(.up)), .action(.selectPreviousQuestionRow)),
+                (KeySequence(KeyChord(.return)), .action(.chooseQuestionRow)),
+                (KeySequence(KeyChord(.return, [.command])), .action(.acceptQuestion)),
+                (KeySequence(KeyChord(.escape)), .action(.goBackInQuestion)),
+                (KeySequence(KeyChord(.up, [.shift])), .action(.scrollQuestionUp)),
+                (KeySequence(KeyChord(.down, [.shift])), .action(.scrollQuestionDown)),
+                (KeySequence(KeyChord(.pageUp)), .action(.scrollQuestionUp)),
+                (KeySequence(KeyChord(.pageDown)), .action(.scrollQuestionDown)),
+            ]),
+        KeymapBlock(
+            context: [.conversation, .question, .questionRows],
+            values: [
+                (KeySequence(KeyChord(.right)), .action(.nextQuestionOption)),
+                (KeySequence(KeyChord(.left)), .action(.previousQuestionOption)),
+                (KeySequence(KeyChord(.d)), .action(.toggleQuestionDetails)),
+                (KeySequence(KeyChord(.digit1)), .action(.chooseQuestionRow1)),
+                (KeySequence(KeyChord(.digit2)), .action(.chooseQuestionRow2)),
+                (KeySequence(KeyChord(.digit3)), .action(.chooseQuestionRow3)),
+                (KeySequence(KeyChord(.digit4)), .action(.chooseQuestionRow4)),
+                (KeySequence(KeyChord(.digit5)), .action(.chooseQuestionRow5)),
+                (KeySequence(KeyChord(.digit6)), .action(.chooseQuestionRow6)),
+                (KeySequence(KeyChord(.digit7)), .action(.chooseQuestionRow7)),
+                (KeySequence(KeyChord(.digit8)), .action(.chooseQuestionRow8)),
+                (KeySequence(KeyChord(.digit9)), .action(.chooseQuestionRow9)),
             ]),
         KeymapBlock(
             context: [.prompt],
@@ -634,6 +667,8 @@ public struct Keymap: Sendable, Hashable {
             values: [
                 (KeySequence(KeyChord(.escape)), .action(.closeInspector)),
                 (KeySequence(KeyChord(.tab)), .action(.toggleInspectorView)),
+                (KeySequence(KeyChord(.up)), .action(.scrollInspectorUp)),
+                (KeySequence(KeyChord(.down)), .action(.scrollInspectorDown)),
             ]),
     ]
 
