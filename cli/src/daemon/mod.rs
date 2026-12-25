@@ -27,6 +27,7 @@ mod route;
 mod rpc;
 mod session_starts;
 mod socket;
+mod source_updates;
 mod titles;
 mod tracker;
 mod watch;
@@ -60,6 +61,7 @@ pub use self::{
     refusals::Refusal,
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError, WorkerSessions},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
+    source_updates::{SourceUpdateError, SourceUpdated},
     workers::{DeleteConsent, DeleteSeen, Deleted},
 };
 #[cfg(test)]

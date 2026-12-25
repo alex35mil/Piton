@@ -232,7 +232,7 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
 
 /// A worker deletion's outcome: done, or refused with a reason to show (`changed`: check again).
 public enum WorkerDeleteOutcome: Sendable, Hashable {
-    case deleted(warning: String?)
+    case deleted
     /// The worker changed since the check: show the confirmation again.
     case changed
     case refused(String)

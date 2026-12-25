@@ -10,19 +10,14 @@ use serde::{Deserialize, Serialize};
 
 use super::{Daemon, protocol::WorkerEntry};
 use crate::{
-    project::{
-        CreateRequest, Relation, WorkerInfo, WorkerRefusal, Workspace,
-        update::{DeleteUpdate, SourceGit},
-    },
+    project::{CreateRequest, WorkerInfo, WorkerRefusal, Workspace},
     session::{Lifecycle, Placement, SessionKey, StopReason, WorkerPlacement, lock},
 };
 
-/// A deleted worker: the sessions that were running in it and got stopped, and a warning when the worker's base branch
-/// in the source wasn't brought up to date afterwards.
+/// A deleted worker: the sessions that were running in it and got stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deleted {
     pub stopped: usize,
-    pub warning: Option<String>,
 }
 
 /// How a worker deletion was agreed to.
@@ -395,15 +390,10 @@ impl Daemon {
             .collect())
     }
 
-    /// Checks a deletion and plans the source's update, so every question comes before anything changes; then stops
+    /// Checks a deletion, so every question comes before anything changes; then stops
     /// the worker's sessions, deletes its files, and archives or deletes its sessions. A parent's worker takes its
     /// children's workers with it: each is checked and planned first, then deleted before the parent's.
-    pub async fn delete_worker(
-        self: &Arc<Self>,
-        path: PathBuf,
-        consent: DeleteConsent,
-        update: DeleteUpdate,
-    ) -> Result<Deleted> {
+    pub async fn delete_worker(self: &Arc<Self>, path: PathBuf, consent: DeleteConsent) -> Result<Deleted> {
         let daemon = self.clone();
         let worker = blocking(move || daemon.worker_info(&path)).await?;
         let _held = self.source_lock(&worker.source).await;
@@ -444,56 +434,24 @@ impl Daemon {
             let path = planned.last().map(|(w, _, _)| w.path.clone()).unwrap_or_default();
             return Err(WorkerRefusal::Changed { path });
         }
-        let mut deleted = Deleted {
-            stopped: 0,
-            warning: None,
-        };
+        let mut deleted = Deleted { stopped: 0 };
         let mut removals = Vec::new();
-        let last = planned.len().saturating_sub(1);
-        for (index, (target, name, held)) in planned.into_iter().enumerate() {
-            // The children's base branches aren't brought up to date in the source: only the parent's is, as asked.
-            let update = match index == last {
-                true => update.clone(),
-                false => DeleteUpdate::Skip,
-            };
-            removals.push((self.plan_worker_removal(target, force, update).await?, name, held));
+        for (target, name, held) in planned {
+            removals.push((self.plan_worker_removal(target, force).await?, name, held));
         }
         for (removal, name, held) in removals {
             let child = self.remove_planned(removal, name, held, sessions).await?;
             deleted.stopped += child.stopped;
-            deleted.warning = child.warning;
         }
         Ok(deleted)
     }
 
-    /// Plans one worker's removal: its leftovers (unless `force`) and its source's update.
-    async fn plan_worker_removal(
-        &self,
-        worker: WorkerInfo,
-        force: bool,
-        update: DeleteUpdate,
-    ) -> Result<PlannedRemoval> {
-        // Deletion doesn't depend on the source's sandbox: without it, the source is only left as it is.
-        let workspace = Workspace {
-            path: worker.source.clone(),
-            checkout: worker.source.clone(),
-            relation: Relation::Source,
-        };
-        let git: Arc<std::result::Result<crate::launch::git::CheckoutGit, String>> = Arc::new(
-            self.checkout_git(&workspace)
-                .await
-                .map_err(|refusal| refusal.to_string()),
-        );
-        let paths = self.config().paths.clone();
-        let filter = self.source_filter(&worker.source);
-        let removal = blocking({
-            let git = git.clone();
-            move || crate::project::plan_removal(worker, force, &update, source_git(&git), &paths, &filter)
-        })
-        .await?;
+    /// Plans one worker's removal: its leftovers (unless `force`).
+    async fn plan_worker_removal(&self, worker: WorkerInfo, force: bool) -> Result<PlannedRemoval> {
+        let removal = blocking(move || crate::project::plan_removal(worker, force)).await?;
         // Before any session stops: mise, for the worker's trust, enabled but not installed refuses the deletion.
         let mise = self.worker_mise()?;
-        Ok(PlannedRemoval { removal, git, mise })
+        Ok(PlannedRemoval { removal, mise })
     }
 
     /// Carries out one planned removal: stops the worker's sessions, deletes its files, archives or deletes its
@@ -505,7 +463,7 @@ impl Daemon {
         held: super::route::HeldSessions,
         sessions: crate::daemon::WorkerSessions,
     ) -> Result<Deleted> {
-        let PlannedRemoval { removal, git, mise } = planned;
+        let PlannedRemoval { removal, mise } = planned;
         let worker = removal.worker.clone();
         let handles: Vec<_> = lock(&self.sessions)
             .values()
@@ -523,15 +481,14 @@ impl Daemon {
         // Leftovers were checked above (or forced); the sessions just stopped can't have added commits worth keeping
         // without the user seeing them, but check again unless forced.
         let retiring = self.worker_parent_chat(&worker.source, worker.item_id.as_deref());
-        let warning =
-            blocking(move || crate::project::remove_worker(&removal, mise.as_ref(), source_git(&git))).await?;
+        blocking(move || crate::project::remove_worker(&removal, mise.as_ref())).await?;
         self.worker_deleted(&worker.path);
         self.archive_worker_sessions(&name, held, sessions);
         // The parent's work is done: its chat goes to the project's History with the worker's sessions.
         if let Some(chat) = retiring {
             self.retire_chat(chat);
         }
-        Ok(Deleted { stopped, warning })
+        Ok(Deleted { stopped })
     }
 
     /// Refuses a confirmed deletion when a worker changed since the user saw it: the parent's (`role`) against `seen`
@@ -585,9 +542,9 @@ impl Daemon {
             .map_or(crate::config::GrantFilter::None, |state| state.filter())
     }
 
-    /// Git for a checkout (a new worker, or a source after a deletion), run in the sandbox a launch there gets, with
-    /// the source's trust decision. Creation needs it; deletion goes on without it.
-    async fn checkout_git(&self, workspace: &Workspace) -> Result<crate::launch::git::CheckoutGit> {
+    /// Git for a checkout (a new worker, or a source after shipping), run in the sandbox a launch there gets, with the
+    /// source's trust decision.
+    pub(super) async fn checkout_git(&self, workspace: &Workspace) -> Result<crate::launch::git::CheckoutGit> {
         let filter = self.source_filter(workspace.source());
         crate::launch::git::CheckoutGit::for_workspace(
             &self.config(),
@@ -638,7 +595,6 @@ impl ChildWorker {
 /// A worker removal checked and planned, with what carrying it out needs.
 struct PlannedRemoval {
     removal: crate::project::Removal,
-    git: Arc<std::result::Result<crate::launch::git::CheckoutGit, String>>,
     mise: Option<crate::project::Mise>,
 }
 
@@ -682,14 +638,6 @@ fn worker_name(worker: &WorkerInfo) -> Result<String> {
         .ok_or_else(|| WorkerRefusal::NotAWorker {
             path: worker.path.clone(),
         })
-}
-
-/// The sandboxed Git a deletion uses, or why there's none.
-fn source_git(git: &std::result::Result<crate::launch::git::CheckoutGit, String>) -> SourceGit<'_> {
-    match git {
-        Ok(git) => SourceGit::Ready(git),
-        Err(why) => SourceGit::Unavailable(why.clone()),
-    }
 }
 
 #[cfg(test)]

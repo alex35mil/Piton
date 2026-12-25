@@ -36,6 +36,8 @@ pub enum Question {
     Worker(agent::workers::Asked),
     /// A chat's agent asks to start a session, or for its permission to.
     SessionStart(agent::session_starts::Asked),
+    /// Updating the source's branch after shipping changes protected files.
+    SourceUpdate(agent::source_updates::Asked),
     /// An explicit lift from code in pi's process.
     Lift(PendingLift),
 }
@@ -155,6 +157,7 @@ impl Question {
             Question::Network(_) => "network",
             Question::Worker(_) => "worker",
             Question::SessionStart(_) => "start",
+            Question::SourceUpdate(_) => "source_update",
             Question::Lift(_) => "lift",
         }
     }
@@ -166,6 +169,7 @@ impl Question {
             | Question::Network(_)
             | Question::Worker(_)
             | Question::SessionStart(_)
+            | Question::SourceUpdate(_)
             | Question::Lift(_) => Timeout::Approval,
             Question::Process(_) => Timeout::Never,
         }
@@ -189,6 +193,7 @@ impl Question {
             Question::Network(network) => network.prune(),
             Question::Worker(asked) => asked.abandoned(),
             Question::SessionStart(asked) => asked.abandoned(),
+            Question::SourceUpdate(asked) => asked.abandoned(),
             Question::Lift(lift) => lift.reply.is_closed(),
         }
     }
@@ -230,6 +235,7 @@ impl Question {
             // Dropping it closes its reply: the operation doesn't happen.
             (Question::Worker(_), Unanswered::RunEnded | Unanswered::TimedOut | Unanswered::AskerLeft) => None,
             (Question::SessionStart(_), Unanswered::RunEnded | Unanswered::TimedOut | Unanswered::AskerLeft) => None,
+            (Question::SourceUpdate(_), Unanswered::RunEnded | Unanswered::TimedOut | Unanswered::AskerLeft) => None,
             (Question::Lift(lift), _) => {
                 let _ = lift.reply.send(agent::lift::LiftDecision::Refused {
                     reason: ran_out("ask again if it's still needed"),
@@ -294,6 +300,7 @@ impl Questions {
                         | Question::Process(_)
                         | Question::Worker(_)
                         | Question::SessionStart(_)
+                        | Question::SourceUpdate(_)
                         | Question::Lift(_) => None,
                     }) {
                     Some(same) => {
@@ -308,6 +315,7 @@ impl Questions {
             | Question::Process(_)
             | Question::Worker(_)
             | Question::SessionStart(_)
+            | Question::SourceUpdate(_)
             | Question::Lift(_)) => question,
         };
         self.waiting.push_back(Queued {
@@ -331,6 +339,7 @@ impl Questions {
             | Question::Network(_)
             | Question::Worker(_)
             | Question::SessionStart(_)
+            | Question::SourceUpdate(_)
             | Question::Lift(_) => None,
         }
     }
@@ -398,6 +407,7 @@ impl Questions {
             | Question::Network(_)
             | Question::Worker(_)
             | Question::SessionStart(_)
+            | Question::SourceUpdate(_)
             | Question::Lift(_)) => {
                 self.showing = Some(Showing {
                     question: other,
@@ -599,6 +609,7 @@ mod tests {
             | Question::Network(_)
             | Question::Worker(_)
             | Question::SessionStart(_)
+            | Question::SourceUpdate(_)
             | Question::Lift(_) => String::new(),
         }
     }

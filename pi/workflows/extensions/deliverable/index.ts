@@ -36,6 +36,7 @@ import { runUmbrellaPush, runUmbrellaSync, UmbrellaInputSchema, UmbrellaInputVal
 import { beginUserReview, endUserReview } from "./user-review.js"
 import { submitTask, SubmitTaskSchema, SubmitTaskValidator } from "./submit.js"
 import { shipTask, ShipTaskSchema, ShipTaskValidator } from "./ship.js"
+import { SOURCE_UPDATE_TOOL, SourceUpdateSchema, SourceUpdateValidator, updateSourceBranch } from "./source-update.js"
 
 const UserReviewInputSchema = Type.Object(
     { entityDir: Type.String({ minLength: 1, description: "Task directory" }) },
@@ -167,6 +168,16 @@ export default function (pi: ExtensionAPI): void {
                 content: [{ type: "text" as const, text: JSON.stringify(result) }],
                 details: result,
             }
+        },
+    })
+    tools.registerTool({
+        name: SOURCE_UPDATE_TOOL,
+        label: SOURCE_UPDATE_TOOL,
+        description:
+            "After a merge, bring the branch it went into up to date in the user's own checkout, through piton's daemon, which asks the user about protected files. Never undoes the merge; `next` says what to report.",
+        parameters: SourceUpdateSchema,
+        async execute(_toolCallId, params, signal) {
+            return text(await updateSourceBranch(parse(SourceUpdateValidator, params), signal))
         },
     })
     tools.registerTool({

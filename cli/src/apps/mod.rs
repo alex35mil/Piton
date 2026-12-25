@@ -576,7 +576,6 @@ fn handle(
             path,
             seen,
             delete_sessions,
-            update,
         } => {
             crate::log!("view client {watcher}: delete worker {}", path.display());
             let daemon = daemon.clone();
@@ -588,11 +587,9 @@ fn handle(
                         false => crate::daemon::WorkerSessions::Archive,
                     };
                     let consent = crate::daemon::DeleteConsent::Confirmed { seen, sessions };
-                    match daemon.delete_worker(path, consent, update).await {
-                        Ok(crate::daemon::Deleted { stopped, warning }) => {
-                            Ok(json!({"stopped": stopped, "warning": warning}))
-                        }
-                        // A question (protected files) or `changed`: the client asks and sends again.
+                    match daemon.delete_worker(path, consent).await {
+                        Ok(crate::daemon::Deleted { stopped }) => Ok(json!({"stopped": stopped})),
+                        // `changed`: the client asks and sends again.
                         Err(refusal) => Ok(json!({"refused": refusal, "message": refusal.to_string()})),
                     }
                 }

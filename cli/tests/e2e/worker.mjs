@@ -103,9 +103,9 @@ await runTests({
         assert.equal(git(ctx.source, "status", "--porcelain"), status, "and its changes");
     },
 
-    // A new worker's reset and the source's fast-forward after a deletion run in sandboxes that can't write protected
-    // files: an update that changes them waits for the user's approval of that exact commit, before anything changes.
-    async "an update that changes protected files asks first"(ctx) {
+    // A new worker's reset and the source's update after shipping run in sandboxes that can't write protected files: an
+    // update that changes them waits for the user's approval of that exact commit, before anything changes.
+    async "an update that changes protected files asks first, and deleting never updates the source"(ctx) {
         const upstream = join(ctx.dir, "upstream");
         execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), upstream]);
         git(upstream, "config", "user.email", "t@t");
@@ -150,19 +150,24 @@ await runTests({
         assert.equal(readFileSync(join(approved.json.worker.path, ".pi/settings.json"), "utf8"), "{}\n");
         assert.equal(head(), before, "the source still hasn't moved");
 
-        // Deleting fast-forwards the source, which changes its protected files: asked too, before deleting.
-        const worker = one.json.worker.path;
-        const asked = await cli(ctx, ["worker", "delete", worker, "--json"]);
-        assert.equal(asked.json.refusal.kind, "protected_files_update");
-        assert.equal(asked.json.refusal.into.kind, "source");
-        assert.ok(existsSync(worker), "nothing deleted before the answer");
-        const skipped = await cli(ctx, ["worker", "delete", worker, "--skip-source-update", "--json"]);
-        assert.equal(skipped.code, 0, skipped.err);
-        assert.ok(!existsSync(worker));
+        // Deleting asks nothing about the source and leaves it where it is.
+        for (const worker of [one.json.worker.path, approved.json.worker.path]) {
+            const deleted = await cli(ctx, ["worker", "delete", worker, "--json"]);
+            assert.equal(deleted.code, 0, deleted.err);
+            assert.ok(!existsSync(worker));
+        }
         assert.equal(head(), before);
-        const updated = await cli(ctx, ["worker", "delete", approved.json.worker.path, "--approve-protected-files", target, "--json"]);
-        assert.equal(updated.code, 0, updated.err);
-        assert.equal(head(), target, "deleting updated the source");
+
+        // Shipping updates it, from a session: a branch no record names is left alone, and protected files are asked
+        // about in that session. (Git runs in the source's sandbox: worker-host.mjs has the update itself.)
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const update = (branch) => agentRequest(relay, token, { type: "source_update", branch });
+        assert.deepEqual(await update("release/1.x"), { type: "source_update", outcome: { kind: "not_tracked" } });
+        assert.equal(head(), before);
+        c.close();
     },
 
     // A session's agent asks the daemon over its channel; the daemon decides from `[sessions.permissions]` and asks the

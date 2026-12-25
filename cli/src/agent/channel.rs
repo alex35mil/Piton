@@ -465,6 +465,9 @@ pub enum Request {
     WorkerList {},
     /// Delete one of the session's source's workers, as `[sessions.permissions] delete_worker` says.
     WorkerDelete { path: std::path::PathBuf },
+    /// A pull request into `branch` shipped: bring the branch up to date in the session's source checkout
+    /// (`source_updates.rs`).
+    SourceUpdate { branch: String },
     /// Widen pi's sandbox for one action, after the user approves (`lift.rs`): the tokens come back, pi consumes them,
     /// acts, and releases them.
     Lift {
@@ -590,6 +593,7 @@ impl Request {
             Request::Launched { .. } => "launched",
             Request::WorkerList {} => "worker_list",
             Request::WorkerDelete { .. } => "worker_delete",
+            Request::SourceUpdate { .. } => "source_update",
             Request::Lift { .. } => "lift",
             Request::Lifts {} => "lifts",
             Request::Changed { .. } => "changed",
@@ -633,6 +637,12 @@ impl Request {
             // Asks as `[sessions.permissions]` says; listing never asks.
             Request::WorkerDelete { .. } => Asks::When(super::workers::WorkerAnswer::OFFERED),
             Request::WorkerList {} => Asks::Never,
+            // Only when it changes protected files: this commit's, or not.
+            Request::SourceUpdate { .. } => Asks::When(super::answer::Offered {
+                narrowest: super::answer::Narrowest::Once,
+                session: false,
+                always: false,
+            }),
             // Not when a session approval already covers every target.
             Request::Lift { .. } => Asks::When(super::lift::LiftAnswer::OFFERED),
             Request::Lifts {} => Asks::Never,
@@ -692,6 +702,10 @@ pub enum Authorized {
     Worker {
         session: SessionKey,
         request: super::workers::WorkerRequest,
+    },
+    SourceUpdate {
+        session: SessionKey,
+        branch: String,
     },
     Lift {
         session: SessionKey,
@@ -794,6 +808,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             request: super::workers::WorkerRequest::Delete { path },
         }),
+        (Request::SourceUpdate { branch }, Caller::Pi { session }) => Ok(Authorized::SourceUpdate { session, branch }),
         (Request::Lift { targets, reason }, Caller::Pi { session }) => Ok(Authorized::Lift {
             session,
             request: super::lift::LiftRequest { targets, reason },
@@ -973,6 +988,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::UserRequest { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
+            | Request::SourceUpdate { .. }
             | Request::WorkflowEntityStarted { .. }
             | Request::WorkflowEntityChanged { .. }
             | Request::WorkflowEntityWorkflow { .. }
@@ -1191,6 +1207,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"lifts"}}"#,
             r#"{"token":"t","request":{"type":"worker_list"}}"#,
             r#"{"token":"t","request":{"type":"worker_delete","path":"/p/r.workers/x"}}"#,
+            r#"{"token":"t","request":{"type":"source_update","branch":"main"}}"#,
             r#"{"token":"t","request":{"type":"changed","server":"github"}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"tracked","item":{"id":"github:o/r#1","title":"X"}},"shape":{"kind":"task","branch":{"name":"1-x","start":"main","target":"main"}},"workflow":{"kind":"feature"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_changed","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"local","title":"X"},"shape":{"kind":"parent_task","branches":{"base":"main","relation":"none"}},"parent":"github:o/r#9","workflow":{},"revision":3}}"#,
@@ -1240,7 +1257,8 @@ mod tests {
                 // sandbox.
                 [true, false, false, false],
                 [true, false, false, false],
-                // Only pi's process asks for worker operations.
+                // Only pi's process asks for worker operations, and for the source's update after shipping.
+                [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
                 // Only pi's process reports its MCP writes: its MCP calls run there.
@@ -1263,7 +1281,7 @@ mod tests {
                 [true, false, false, false],
             ]
         );
-        for line in &lines[13..] {
+        for line in &lines[14..] {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,

@@ -285,7 +285,7 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                         name: name.clone(),
                         label: None,
                         item_id: None,
-                        update: project::update::CreateUpdate::Ask,
+                        update: project::update::ProtectedFilesAnswer::Ask,
                     };
                     if workers.insert(name) {
                         let worker = project::clone_worker(&request, None, None, &instance.paths(), &GrantFilter::None)

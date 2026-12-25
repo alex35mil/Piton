@@ -14,8 +14,8 @@ The whole remaining sequence, without another merge or cleanup question: [submis
 Call `ship_task` and run its `next`; follow the [repository merge contract](../integrations/forge/merge.md). Never merge locally.
 
 1. Before the merge it asks for the PR read and a `commitTitle`: write it with the `commit` skill's message rules, summarizing the Task's title (a part's PR title, for a part). Its `next` is the merge, unchanged, and the PR read after it. When the merge reports failed checks, stop.
-2. Call `ship_task` again with that read. Only a merged read returns the rest: Done with Phase cleared, the unblocked report, `cleanup_delivery_branch`, and `inspect_session_analysis`. When that returns `enabled`, read [session analysis](../session-analysis.md). A part gets `record_task_part` instead of Done and cleanup ([parts](./parts.md)).
-3. A failed unblocked read or cleanup is reported in one line and doesn't undo the merge or Done.
+2. Call `ship_task` again with that read. Only a merged read returns the rest: Done with Phase cleared, the unblocked report, `cleanup_delivery_branch`, `update_source_branch`, and `inspect_session_analysis`. When that returns `enabled`, read [session analysis](../session-analysis.md). A part gets `record_task_part` instead of Done and cleanup ([parts](./parts.md)).
+3. A failed unblocked read, cleanup, or source update is reported in one line and doesn't undo the merge or Done.
 
 When GitHub rejects the merge because the PR conflicts with its target, stop and read [conflict resolution](./conflicts.md).
 

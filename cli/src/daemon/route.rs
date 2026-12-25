@@ -20,7 +20,7 @@ use crate::{
     project::{
         WorkerRefusal,
         name::Naming,
-        update::{CreateUpdate, Sha},
+        update::{ProtectedFilesAnswer, Sha},
     },
     relations::TrackerItem,
     session::{
@@ -1818,8 +1818,8 @@ impl Daemon {
             label: record.title.clone(),
             item_id: record.item.as_ref().map(|item| item.id.to_string()),
             update: match approve {
-                Some(target) => CreateUpdate::Approve { target },
-                None => CreateUpdate::Ask,
+                Some(target) => ProtectedFilesAnswer::Approve { target },
+                None => ProtectedFilesAnswer::Ask,
             },
         };
         let worker = self

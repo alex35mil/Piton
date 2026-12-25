@@ -91,27 +91,31 @@ and runs `git clean -fd`; ignored files such as build caches stay. The base is t
 worker made for a workflow item (`--item-id`), Piton finds it in the workflow's records, so an Epic's Task under an
 umbrella branch starts there; otherwise it's the default branch. `piton worker create` prints the base and why.
 
-Deleting a worker brings that base branch in your checkout up to the remote (the worker's shipped changes are there):
-it fast-forwards it when you're on it and clean, moves it when you're on another branch, and creates it when you
-don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is with a warning. The
+Deleting a worker leaves your checkout as it is. Shipping updates it: once a workflow's pull request merged, Piton
+brings the branch it merged into up to the remote in your checkout. It
+fast-forwards it when you're on it and clean, moves it when you're on another branch, and creates it when you
+don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is, and the session says
+so. Only your default branch and the branches Piton's workflow records name as a base are updated; a pull request you
+merge yourself on GitHub updates nothing. The
 fetch, checkout, and fast-forward run in the sandbox a session in that checkout gets, with your hooks on; nothing of
 them runs outside the sandbox. Moving or creating a branch you don't have checked out changes no files. The fetch authenticates the way an agent's Git does: over SSH through your
 SSH agent with `~/.ssh/config` and `~/.ssh/known_hosts` readable (the `standard` profile's entries), over HTTPS with
 the keychain readable (`"~/Library/Keychains" = "read"` in `[sandbox.filesystem]`). When it can't, creating a worker
-fails naming that; deleting one leaves the source as it is, with a warning. The same happens when the remote doesn't
+fails naming that; after shipping, your checkout stays as it is and the session says why. The same happens when the remote doesn't
 answer: Piton gives it 30 seconds to list its branches and 2 minutes for a fetch.
 
 Protected files the sandbox can't write need your approval: a new worker's `.pi/` (or fnox files) that would differ
 from yours, since pi loads them there, and a source update that changes `.piton/` or `.pi/`. Piton asks before
 changing anything, naming the files. Approved, Piton writes exactly those files from the upstream commit itself, and
 the rest, with your hooks, still runs in the sandbox, so a hook can't change any other protected file. Declined,
-nothing is created (when deleting, you can delete without updating the source). The Neovim plugin and a session's
-question ask; `piton worker` refuses (`protected_files_update`) and prints the flag that answers it
-(`--approve-protected-files <sha>`, or `--skip-source-update` when deleting). To answer once for all of them, set
+nothing is created, or your checkout stays as it is. For your checkout, the session that shipped asks; for a new worker,
+the apps ask, and `piton worker create` refuses (`protected_files_update`) and prints the flag that answers it
+(`--approve-protected-files <sha>`). To answer once for all of them, set
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
-creating a worker and leaves the source as it is when deleting one.
+creating a worker and leaves your checkout as it is after shipping.
 
-Operations on one source run one at a time, whoever asks: a second create or delete there waits for the first.
+Operations on one source run one at a time, whoever asks: a second create, delete, or update there waits for
+the first.
 
 ## pi.nvim
 

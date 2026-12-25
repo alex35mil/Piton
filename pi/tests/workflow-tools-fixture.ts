@@ -146,6 +146,7 @@ export const expectedWorkflowTools = [
     "discard_task_part",
     "start_next_task_part",
     "cleanup_delivery_branch",
+    "update_source_branch",
     "prepare_merge_resolution_comment",
     "sync_umbrella_branch",
     "push_umbrella_branch",

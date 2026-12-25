@@ -195,7 +195,7 @@ the real secrets into the requests its rules allow. Before that:
   case) is denied anywhere, as one regex rule (`Target::FnoxDaemonSocket`). Checked against Seatbelt on the host: the
   regex applies to Unix-socket connects and binds, and a socket can't be hard-linked or renamed out of a closed folder
   or reached through a symlink. A `$TMPDIR` socket entry, an approved command (`all`), and a live lift don't reopen it.
-- The daemon's Git on a checkout (`CheckoutGit`: a new worker's checkout, the source's fast-forward after a deletion)
+- The daemon's Git on a checkout (`CheckoutGit`: a new worker's checkout, the source's update after shipping)
   is resolved through the same `prepare_sandbox` as a launch in that checkout, so fnox's files are closed to it too,
   it's refused where launches are, and hooks never run in a sandbox that can read the keychain.
   That Git doesn't run behind the proxy: it authenticates as an agent's Git does without fnox.
@@ -396,25 +396,32 @@ says "worker".
 
   The pi package's Task issue processing records a parent's planned children whenever it completes, so a parent fills
   them in on its next resume.
-- **`piton worker delete <path> [--force] [--with-children] [--approve-protected-files <sha> | --skip-source-update]`:**
+- **`piton worker delete <path> [--force] [--with-children]`:**
   a parent's worker (an Epic's, a parent Task's) takes its children's workers with it, nested parents' included: their
   items are the relations' children of its item, and each child's worker is the one made for its item. Without
   `--with-children` it refuses with `has_children`, naming each (`#13 oauth`, with `(not done)` when its item isn't Done
-  or Canceled); the Neovim plugin asks once and sends it again. A child's base isn't brought up to date in the source;
-  the parent's is. Children still in progress don't refuse. It refuses with
-  the uncommitted changes and unpushed commits unless forced, and plans the update of the worker's base branch in the
-  source, both before changing anything, for every worker it deletes; then stops the worker's sessions, drops mise's trust in the folder, unlinks
-  `.piton/.local`, deletes the folder, and brings the base up to the remote's commit, since a shipped worker's changes
-  are there now. Whatever the source has checked out:
-  - on the base, clean and behind: fast-forward in the sandbox, with the protected-files question below;
-  - on another branch, with the base behind the remote: its ref moves forward (`update-ref`, compare-and-swap, on the
+  or Canceled); the Neovim plugin asks once and sends it again. Children still in progress don't refuse. It refuses with
+  the uncommitted changes and unpushed commits unless forced, before changing anything, for every worker it deletes;
+  then stops the worker's sessions, drops mise's trust in the folder, unlinks `.piton/.local`, and deletes the folder.
+  It uses no network, and leaves the source as it is.
+- **The source's branch after shipping** (`daemon/source_updates.rs`). A merged pull request leaves the branch it went
+  into behind in the user's own checkout, which a worker's session can't write. Once the merge is confirmed, the
+  workflow's `update_source_branch` asks the daemon (`source_update {branch}` on the channel) to bring it to the
+  remote's commit. The daemon takes only the source's default branch and the bases its work relations name
+  (`State::base_branches`: Tasks' targets, parents' bases and umbrella branches), since an agent names the branch; any
+  other answers `not_tracked`. It holds the source's lock. Whatever the source has checked out:
+  - on the branch, clean and behind: fast-forward in the sandbox, with the protected-files question below;
+  - on another branch, with this one behind the remote: its ref moves forward (`update-ref`, compare-and-swap, on the
     host with hooks off); no file changes, so nothing is asked;
-  - without the base: it's created at the remote's commit, tracking `origin/<base>`;
-  - on the base with uncommitted changes, a base with commits the remote lacks, a base checked out in another
-    worktree, or a fetch that fails: left as it is, with a warning;
-  - a base the remote no longer has (it shipped and was deleted): nothing to update, logged.
+  - without the branch: it's created at the remote's commit, tracking `origin/<branch>`;
+  - on it with uncommitted changes, with commits the remote lacks, or checked out in another worktree: `left` as it
+    is, with the reason;
+  - the remote no longer has it (it shipped and was deleted): `gone`, nothing to update.
+
+  Each outcome is logged with how long it took, and the workflow reports it in one line. A failure never undoes the
+  merge. A pull request merged outside the workflow updates nothing.
 - **Updating a checkout.** Two checkouts are updated: a new worker, checked out at the remote's commit of its base,
-  and the source's base branch after a deletion. A sandboxed agent may have worked in either (the worker's clone is a copy of
+  and the source's branch after shipping. A sandboxed agent may have worked in either (the worker's clone is a copy of
   the source's working tree, hooks and all), so what Git runs there (hooks, `core.fsmonitor`, and the files they read,
   including ones Git ignores, like husky's `.husky/_/`) may be the agent's. The daemon fetches, checks out, cleans,
   and fast-forwards inside the sandbox a launch in that checkout gets (`CheckoutGit`), with every hook on: the user's
@@ -430,11 +437,11 @@ says "worker".
     are its `.pi/` and fnox files that differ from the target on disk or in the index, or are untracked: the worker
     would get files the user didn't run in the source, and pi loads them there. For the source they're its `.piton/`,
     `.pi/`, and fnox files a fast-forward of the checked-out base changes (moving or creating a branch that isn't
-    checked out changes no file). The daemon refuses with `protected_files_update` before changing
-    anything (a new worker is removed): `into` names the checkout (`{kind: "new_worker", source, worker}` or
-    `{kind: "source", checkout}`), with `upstream`, the `target` commit, and the `files`. The client asks and retries
-    with `--approve-protected-files <target>`; deletion can instead `--skip-source-update`. An approval of a commit the
-    remote has since moved past asks again.
+    checked out changes no file). Nothing changes before the answer. Creating refuses with `protected_files_update`
+    (the new worker is removed): `into` names the checkout (`{kind: "new_worker", source, worker}`), with `upstream`,
+    the `target` commit, and the `files`; the client asks and retries with `--approve-protected-files <target>`. The
+    source's update asks in the session that shipped (`agent/source_updates.rs`): write these files, or leave the
+    checkout as it is. An approval of a commit the remote has since moved past asks again.
   - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit (by hash,
     with its mode), or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
     Then the checkout or merge runs in the sandbox with every rule in place, finding those paths done. Nothing is
@@ -443,8 +450,7 @@ says "worker".
     `HEAD`.
   - The user's settings can answer before anyone is asked: `update_protected_files` in `[workers.permissions]` of the
     source checkout's chain. `"allow"` writes the protected files without asking, through the same approval path;
-    `"deny"` refuses creation (`update_denied`) and, on deletion, deletes the worker and leaves the source as it is,
-    with a warning; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
+    `"deny"` refuses creation (`update_denied`) and leaves the source as it is after shipping, saying why; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
     `"allow"` counts only once the user trusts the repository.
   - An incoming-PR review that the pi package's `/pr` tools left untouched isn't an uncommitted change. Piton reads
     `.piton/.local/pull-requests/<number>/checkout.json`, which pi writes, and checks four fields: `phase`,
@@ -478,8 +484,8 @@ says "worker".
   permissions extension leaves these tools to the daemon, so nothing is configured in two places or asked twice.
   - The source is the session's own (its workspace's source); a delete of a checkout that isn't one of that
     source's workers is refused (`not_a_worker`, `outside_project`).
-  - Follow-up questions come after the first answer and before anything changes: protected files the source's update
-    changes (as the CLI's `protected_files_update` refusal, answered in the question), and uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
+  - Follow-up questions come after the first answer and before anything changes: a parent's children's workers, and
+    uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
   - The questions wait their turn in the session's questions ("Questions" under "The channel to the daemon"); a
     delete the user allowed for this session while its question waited is answered without showing it.
   - Only the wait for the first answer is tied to the agent's connection: closing it withdraws the question. Once
@@ -1508,7 +1514,7 @@ arrive out of request order.
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
 | `worker.delete_check {path}` | `{worker: {name, path, label?}, sessions: [{key, title?, fate}], chat?: {chat, name}, leftovers, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what deleting does to it (`stops`, `archived`, `removed`), the parent's chat that moves to History with it, its uncommitted changes and unpushed commits, and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
-| `worker.delete {path, seen, delete_sessions?, update?}` | `{stopped, warning?}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, or a child's worker came or went (check again), or a protected-files question about the source's update. Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
+| `worker.delete {path, seen, delete_sessions?}` | `{stopped}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
@@ -3431,6 +3437,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `lift` | pi | unless a session approval covers it | once |
 | `lifts` | pi | no (a stream) | — |
 | `worker_delete` | pi | as `[sessions.permissions]` says | once |
+| `source_update` | pi | when it changes protected files | once |
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `message_send` | pi | no | — |
 | `worker_list` | pi | no | — |
@@ -3440,7 +3447,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
 caller (`channel::authorize`, exhaustive), and dispatches to the request's handler (`facts.rs`, `write.rs`, `run.rs`,
-`lift.rs`, `workers.rs`, `relations.rs`, the launch). `lift` and `lifts` are described under "Lifts for pi's live sandbox" below, and
+`lift.rs`, `workers.rs`, `source_updates.rs`, `relations.rs`, the launch). `lift` and `lifts` are described under "Lifts for pi's live sandbox" below, and
 `run` from pi's process under "Runs from pi's process".
 
 **Relations** (`agent/relations.rs`, the model in `relations/`, kept in the state database). The workflow tools

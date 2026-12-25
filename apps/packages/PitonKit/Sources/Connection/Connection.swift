@@ -504,12 +504,11 @@ public actor Connection {
         try decode(try await send(.workerDeleteCheck(path: path)), as: WorkerDeleteCheck.self)
     }
 
-    /// Deletes a worker the user confirmed from `check`. A protected-files question on the source's update isn't asked
-    /// here: the daemon reports it as a refusal to show.
+    /// Deletes a worker the user confirmed from `check`.
     public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
         let reply = try await send(
             .workerDelete(path: check.worker.path, seen: check.seen, deleteSessions: deleteSessions))
-        guard let refused = reply["refused"] else { return .deleted(warning: reply["warning"]?.string) }
+        guard let refused = reply["refused"] else { return .deleted }
         if refused["kind"]?.string == "changed" { return .changed }
         return .refused(reply["message"]?.string ?? refused["kind"]?.string ?? "refused")
     }

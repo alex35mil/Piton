@@ -45,7 +45,7 @@ The Project stays In Review through all feedback, drafts, rebase, fix publicatio
 Under the request to ship, call `ship_incoming_pr` with the `reference` and the review round's PR read as `reviewed`, and run what it returns, passing each read back under its `as` key:
 
 1. **Merge:** it asks for a fresh PR read, then a `commitTitle` (the `commit` skill's message rules, from the existing PR title; the PR title stays). Its `next` is the merge, pinned to the reviewed head, and the read after it. A changed head or base stops it for reassessment and renewed approval. A blocked or rejected merge stops: never bypass branch protections, substitute the method, or retry automatically.
-2. **Finish:** called again with the merged read, it returns Project Done (asking for the board reads when a Project is configured), then `cleanup_incoming_pr_checkout` with its completion proof and `inspect_session_analysis`. When that returns `enabled`, read [session analysis](../session-analysis.md).
+2. **Finish:** called again with the merged read, it returns Project Done (asking for the board reads when a Project is configured), then `cleanup_incoming_pr_checkout` with its completion proof, `update_source_branch` for the maintainer's own checkout, and `inspect_session_analysis`. When that returns `enabled`, read [session analysis](../session-analysis.md).
 3. An uncertain merge is reconciled through the same step: a merged read finishes, never merges again. A failed cleanup keeps the merge and Done.
 
 **What cleanup checks and keeps:**

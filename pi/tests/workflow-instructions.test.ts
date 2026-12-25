@@ -311,6 +311,7 @@ describe("workflow guidance structure", () => {
             "prepare_integration_shipping",
             "prepare_integration_merge",
             "cleanup_delivery_branch",
+            "update_source_branch",
             "prepare_merge_resolution_comment",
             "inspect_delivery_gate",
         ]
@@ -341,7 +342,7 @@ describe("workflow guidance structure", () => {
                 "preflight_task",
                 "init_local_task",
             ],
-            pr: ["inspect_session_analysis", "inspect_integrations"],
+            pr: ["inspect_session_analysis", "inspect_integrations", "update_source_branch"],
             "project-setup": ["inspect_permissions", "inspect_project_setup"],
         }
         for (const [skill, tools] of Object.entries(required)) {

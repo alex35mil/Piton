@@ -204,9 +204,6 @@ pub enum ViewRequest {
         /// Delete the worker's sessions too, with their pi files; otherwise their conversations are archived.
         #[serde(default)]
         delete_sessions: bool,
-        /// The user's answer to the source checkout's protected-files update, as for `piton worker rm`.
-        #[serde(default)]
-        update: crate::project::update::DeleteUpdate,
     },
     /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.

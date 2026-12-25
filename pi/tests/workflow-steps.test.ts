@@ -998,10 +998,12 @@ describe("workflow step tools", () => {
                         { name: "Phase", value: null },
                         "read_blocked_items",
                         "cleanup_delivery_branch",
+                        "update_source_branch",
                         "inspect_session_analysis",
                     ],
                 )
                 assert.deepEqual(result.next[3].arguments, { entityDir: f.entityDir, evidence: merged })
+                assert.deepEqual(result.next[4].arguments, { branch: "main" })
                 // The daemon keeps the PR merged and the issue Done with no Phase, as the tool set them.
                 const source = fakeDaemon.source(f.root)
                 assert.equal(source.pullRequests.find((pull) => pull.number === 7)?.state?.value, "merged")
@@ -1030,6 +1032,7 @@ describe("workflow step tools", () => {
                         "record_task_part",
                         { name: "Status", value: "In Progress" },
                         { name: "Phase", value: "Execution" },
+                        "update_source_branch",
                     ],
                 )
                 assert.deepEqual(result.next[0].arguments, { entityDir: f.entityDir, evidence: merged })

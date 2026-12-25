@@ -72,6 +72,7 @@ allowed-tools:
     - "discard_task_part"
     - "start_next_task_part"
     - "cleanup_delivery_branch"
+    - "update_source_branch"
     - "prepare_merge_resolution_comment"
     - "begin_user_review"
     - "end_user_review"

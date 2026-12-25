@@ -73,6 +73,7 @@ None of these turn identity, lifecycle, or merge facts into cache. They call pro
   - Epic and Task reviewers read files with `read`, `grep`, `find`, and `ls`, and Git with the read-only `git_read`. They run headless under your permission settings, so with `default_mode = "ask"` those tools must be allowed. Incoming-PR reviewers get file reads only.
 - **Delivery:** PR creation, shipping, cleanup, and user review work on a delivered branch: a Task's branch into its target, the current part of a Task that ships in parts into the Task's base, or a parent's umbrella branch into its base. A parent without one has none, and a Task between parts has none; they refuse both.
 - **Delivery cleanup:** `cleanup_delivery_branch` takes the merged PR read as `evidence`. It doesn't establish Done or authorize cleanup outside the shipping gates. It refuses a part.
+- **The user's checkout:** `update_source_branch` has piton's daemon bring the merged-into branch up to date in the project's source checkout, after every merge. The daemon asks the user about protected files. It updates only the default branch and branches the workflow records name as a base.
 - **Kind:** `set_task_kind` records a Kind change ([changing kind](./deliverable/extras.md#changing-kind)).
 - **Parts:** `mark_task_in_parts` marks a Task as shipping in parts before its first PR, and `reopen_task_in_parts` turns a Task whose PR merged into one, that PR its first part. `record_task_part` records a merged part and `drop_task_part` a closed one, each from the PR read; `discard_task_part` discards a part branch with no PR; `start_next_task_part` starts the next part ([parts](./deliverable/parts.md)).
 - **Conflict resolution comment:** `prepare_merge_resolution_comment` returns the PR comment call that records a pushed conflict resolution.
@@ -81,7 +82,7 @@ None of these turn identity, lifecycle, or merge facts into cache. They call pro
 
 ## Incoming PRs
 
-- **Start and ship:** `start_pr_review` returns the board's review start, the fetch, and the evidence reads from the PR read; `ship_incoming_pr` returns the merge, then Project Done, cleanup, and session analysis.
+- **Start and ship:** `start_pr_review` returns the board's review start, the fetch, and the evidence reads from the PR read; `ship_incoming_pr` returns the merge, then Project Done, cleanup, the source update, and session analysis.
 - **Context and merge:** `inspect_incoming_pr_context`, `plan_incoming_pr_merge`.
 - **Board:** `plan_incoming_pr_intake`, `plan_incoming_pr_review`, `plan_incoming_pr_shipping`, `plan_incoming_pr_cancellation`. They return scoped native calls without running them.
 - **Review:** `review_pull_request`, `record_pull_request_review_response`.

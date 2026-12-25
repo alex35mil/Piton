@@ -1,5 +1,5 @@
 // End-to-end tests of what a worker runs in the real sandbox: a sandboxed launch in a worker, a new worker's checkout,
-// whose hooks run in the worker's sandbox, and the source's fast-forward after a deletion, in the source's.
+// whose hooks run in the worker's sandbox, and the source's update after shipping, in the source's.
 // Usage (in cli/): cargo build && node tests/e2e/worker-host.mjs, or `mise run cli:test:host`.
 //
 // Sandboxes don't nest: inside a sandbox (`piton sandbox inside`) the launch can't apply its sandbox and the merge runs
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { requireHost } from "./config.mjs";
-import { cli, git, piton, runTests, sleep } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, piSession, piton, runTests, sleep, viewClient } from "./worker-fixture.mjs";
 
 requireHost(piton, "worker-host.mjs", "it launches pi in the real sandbox, and sandboxes don't nest");
 
@@ -64,11 +64,9 @@ await runTests({
     },
 
     // The user's post-merge hook tries to write a protected file the user never saw: the daemon wrote the approved file
-    // itself, and the source's fast-forward after a deletion (with the hook) runs in the source's sandbox.
+    // itself, after asking in the session that shipped, and the fast-forward (with the hook) runs in the source's sandbox.
     async "an approved source update's hooks can't write a protected file"(ctx) {
         await trust(ctx);
-        const created = await cli(ctx, ["worker", "create", "one", "--json"]);
-        assert.equal(created.code, 0, created.err);
         const upstream = join(ctx.dir, "upstream");
         execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), upstream]);
         git(upstream, "config", "user.email", "t@t");
@@ -84,15 +82,20 @@ await runTests({
             `#!/bin/sh\nprintf '[sandbox]\\nallow_git_control_files = true\\n' > '${local}' 2>/dev/null\nexit 0\n`,
             { mode: 0o755 },
         );
-        const deleted = await cli(ctx, [
-            "worker",
-            "delete",
-            created.json.worker.path,
-            "--approve-protected-files",
-            target,
-            "--json",
-        ]);
-        assert.equal(deleted.code, 0, deleted.err);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { key, token, relay } = await piSession(c, ctx.source);
+        const update = () => agentRequest(relay, token, { type: "source_update", branch: "main" });
+        const before = git(ctx.source, "rev-parse", "HEAD");
+        const declined = update();
+        await c.answer(key, await c.dialog("piton:source_update:"), "Leave the checkout as it is");
+        assert.equal((await declined).outcome.kind, "left");
+        assert.equal(git(ctx.source, "rev-parse", "HEAD"), before);
+        const approved = update();
+        const dialog = await c.dialog("piton:source_update:");
+        assert.match(dialog.title, /\.piton\/config\.toml/);
+        await c.answer(key, dialog, "Write these files and update");
+        assert.deepEqual(await approved, { type: "source_update", outcome: { kind: "updated", target } });
+        c.close();
         assert.equal(git(ctx.source, "rev-parse", "HEAD"), target);
         assert.ok(!existsSync(local), "the hook couldn't write a protected file");
     },

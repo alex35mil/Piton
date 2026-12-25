@@ -222,6 +222,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::SourceUpdate { session, branch } => {
+            // Closing the connection withdraws a question; an update that's running finishes (`source_updates.rs`).
+            tokio::select! {
+                response = super::source_updates::serve(daemon.clone(), session, branch) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::UserRequest { session, op } => {
             send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
         }
