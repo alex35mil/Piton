@@ -37,19 +37,18 @@ pub struct LiftRequest {
 }
 
 /// The user's answer to an explicit lift: once (one action, which the client bounds by releasing), for this session,
-/// or deny. There's no saved form: code that always needs a path asks for an entry instead.
-pub type LiftAnswer = Answer<Once<()>, (), Never, ()>;
+/// or deny, with why. There's no saved form: code that always needs a path asks for an entry instead.
+pub type LiftAnswer = Answer<Once<()>, (), Never, Option<String>>;
 
 /// What the session decided about an explicit lift.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiftDecision {
     /// Approved (or covered by a session approval): issue for these, resolved.
     Granted(Vec<LiveLift>),
-    Denied,
+    /// With why, when the user said.
+    Denied { reason: Option<String> },
     /// Not asked: a target is floor or unsupported, or the question ended unanswered.
-    Refused {
-        reason: String,
-    },
+    Refused { reason: String },
 }
 
 /// What `lift` answers.
@@ -57,15 +56,15 @@ pub enum LiftDecision {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LiftResponse {
     /// The tokens, one per target in order, bound to the requesting process.
-    Granted {
-        tokens: Vec<String>,
+    Granted { tokens: Vec<String> },
+    /// The user denied it, with why when they said.
+    Denied {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
-    Denied,
     /// Not asked or not issued: a target is floor, no answer came (timed out, the run ended), the kernel refused a token. Not
     /// `refused`, which is the channel's own refusal of a request it didn't handle.
-    NotGranted {
-        reason: String,
-    },
+    NotGranted { reason: String },
     /// Not macOS.
     Unsupported,
     /// The session ended before the user answered.
@@ -101,7 +100,7 @@ pub async fn request(
             }
             LiftResponse::Granted { tokens }
         }
-        Ok(LiftDecision::Denied) => LiftResponse::Denied,
+        Ok(LiftDecision::Denied { reason }) => LiftResponse::Denied { reason },
         Ok(LiftDecision::Refused { reason }) => LiftResponse::NotGranted { reason },
         Err(_) => LiftResponse::Ended,
     }
@@ -120,7 +119,7 @@ pub fn issue_for(lift: &LiveLift, peer: &super::channel::Peer) -> Result<String,
     }
 }
 
-/// The question for an explicit lift. Deny takes no reason: the reply has no place for one.
+/// The question for an explicit lift.
 pub fn question(targets: &[LiveLift], reason: &str) -> Question {
     let targets: Vec<String> = targets.iter().map(LiveLift::describe).collect();
     Question {
@@ -141,7 +140,7 @@ pub fn question(targets: &[LiveLift], reason: &str) -> Question {
         answers: vec![
             Offer::Once { loses_work: false }.labeled("Allow once"),
             Offer::Session.labeled("Allow for this session"),
-            Offer::Deny { reason: false }.labeled("Deny"),
+            Offer::Deny { reason: true }.labeled("Deny"),
         ],
     }
 }
@@ -151,7 +150,7 @@ pub fn read_answer(answer: &Checked) -> Result<LiftAnswer, Unfit> {
     Ok(match answer.answer {
         Kind::Once => LiftAnswer::Narrowest(Once(())),
         Kind::Session => LiftAnswer::Session(()),
-        Kind::Deny => LiftAnswer::Deny(()),
+        Kind::Deny => LiftAnswer::Deny(answer.reason.clone()),
         other @ (Kind::UntilSettled | Kind::Always | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => {
             return Err(Unfit::NotOffered(other));
         }
@@ -329,7 +328,12 @@ mod tests {
         };
         assert_eq!(read("once"), Ok(LiftAnswer::Narrowest(Once(()))));
         assert_eq!(read("session"), Ok(LiftAnswer::Session(())));
-        assert_eq!(read("deny"), Ok(LiftAnswer::Deny(())));
+        assert_eq!(read("deny"), Ok(LiftAnswer::Deny(None)));
+        let why = serde_json::from_value(serde_json::json!({"answer": "deny", "reason": "use git"})).unwrap();
+        assert_eq!(
+            read_answer(&question.check(why).unwrap()),
+            Ok(LiftAnswer::Deny(Some("use git".into())))
+        );
         assert!(read("always").is_err(), "nothing is saved");
     }
 

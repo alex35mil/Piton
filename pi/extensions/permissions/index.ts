@@ -32,7 +32,9 @@
  * Without a matching explicit rule, the session mode replaces allow rules and defaultMode.
  *
  * A deny blocks only that call and returns its cause (matched rule, session mode, defaultMode, ...)
- * to the model; the turn continues. Rejecting an ask prompt ends the turn.
+ * to the model; the turn continues. An ask goes to the user: through piton's daemon in a session it launched
+ * (`approval.ts`), where a denial with a reason keeps the turn going and one without ends it; elsewhere with pi's own
+ * dialog, where rejecting ends the turn.
  *
  * Argument matching depends on the tool:
  *   bash  — matched against command string
@@ -54,8 +56,11 @@ import {
     type Sharing,
 } from "../__lib/settings.js"
 import { analyzeBash } from "./bash.js"
+import { requestApproval } from "../__lib/approval.js"
+import { type AskedCall, notApproved, permissionApproval } from "./approval.js"
 import { registerPermissionFiles } from "./files.js"
 import {
+    type AskCause,
     denyReason,
     getMatchValue,
     matchesAnyRule,
@@ -74,7 +79,7 @@ import {
 import { mergeSkillAllowRules, skillGrants } from "./skill-grants.js"
 import { PROTECTED_TOOLS, registerProtectedTools } from "./protected.js"
 import { registerCodemode } from "./codemode.js"
-import { registerSandboxBash } from "./sandbox.js"
+import { registerBash } from "./sandbox.js"
 import { ASK_TOOL } from "../__lib/form.js"
 import { WORKER_TOOLS } from "../__lib/workers.js"
 import { channel, type LiftsStream } from "../__lib/agent.js"
@@ -87,6 +92,8 @@ interface ResolvedPermissions {
     runtime: SessionRuntime
     // Files that exist and were merged, in merge order.
     files: { level: LevelKind; scope: PermissionScope; sharing: Sharing; path: string }[]
+    // Each with its own rules, in merge order.
+    sources: PermissionSource[]
 }
 
 type SettingsResult = ResolvedPermissions | { error: Error }
@@ -104,7 +111,7 @@ const SessionModeOverrides = new Map<string, Mode>()
 
 export default async function (pi: ExtensionAPI) {
     const runtime = await currentRuntime()
-    await registerSandboxBash(pi)
+    await registerBash(pi)
     let mcpCatalog: McpToolCatalog = new Map()
     const disposeMcpCatalogListener = pi.events.on(MCP_TOOL_CATALOG_EVENT, (data) => {
         mcpCatalog = data instanceof Map ? new Map(data as McpToolCatalog) : new Map()
@@ -244,6 +251,23 @@ export default async function (pi: ExtensionAPI) {
             mcpCatalog.get(toolName),
         )
 
+    /** A call as its question needs it, with the file of the `ask` rule that asked: the nearest that has it. */
+    const askedCall = (
+        resolved: ResolvedPermissions,
+        tool: string,
+        input: Record<string, unknown>,
+        cause: AskCause,
+    ): AskedCall => ({
+        tool,
+        input,
+        cause,
+        ruleFile:
+            cause.kind === "rule"
+                ? [...resolved.sources].reverse().find((source) => source.settings.ask?.includes(cause.rule))?.path
+                : undefined,
+        metadata: mcpCatalog.get(tool),
+    })
+
     registerPermissionFiles(pi, async (kind, input, ctx) => {
         const result = loadResolvedPermissionSettings(pi, ctx.cwd)
         updatePermissionSettingsErrorDisplay(result, ctx)
@@ -252,7 +276,14 @@ export default async function (pi: ExtensionAPI) {
             throw new Error(`${STATUS_REJECTED} ${formatPermissionSettingsError(result.error)}`)
         }
         const decision = await callMode(result.settings, kind, input, ctx)
-        return decision.mode === "deny" ? { mode: "deny", reason: denyReason(kind, decision.cause) } : decision
+        switch (decision.mode) {
+            case "allow":
+                return decision
+            case "ask":
+                return { mode: "ask", approval: permissionApproval(askedCall(result, kind, input, decision.cause)) }
+            case "deny":
+                return { mode: "deny", reason: denyReason(kind, decision.cause) }
+        }
     })
     // Deleting and renaming protected files go to piton's daemon, which asks the user; without it, nothing to ask.
     const session = channel()
@@ -304,17 +335,31 @@ export default async function (pi: ExtensionAPI) {
                     }
                 }
 
-                switch (event.toolName) {
-                    case "edit":
-                    case "write": {
-                        // File review runs only after every tool_call gate has completed.
-                        return undefined
+                // File review runs only after every tool_call gate has completed.
+                if (event.toolName === "edit" || event.toolName === "write") return undefined
+                if (event.toolName === "bash" && !argValue) return { block: true, reason: "No command provided" }
+                if (session.kind === "session") {
+                    const input = event.input as Record<string, unknown>
+                    const call = askedCall(settingsResult, event.toolName, input, decision.cause)
+                    try {
+                        const outcome = await requestApproval(session, permissionApproval(call), ctx.signal)
+                        const reason = notApproved(outcome)
+                        return reason === undefined ? undefined : { block: true, reason }
+                    } catch (error) {
+                        const message = error instanceof Error ? error.message : String(error)
+                        return { block: true, reason: `${STATUS_REJECTED} Can't ask the user: ${message}` }
                     }
+                }
+
+                switch (event.toolName) {
                     case "bash": {
-                        if (!argValue) return { block: true, reason: "No command provided" }
-                        const allowed = await ctx.ui.confirm("Agent wants to run shell command. Allow?", argValue, {
-                            signal: ctx.signal,
-                        })
+                        const allowed = await ctx.ui.confirm(
+                            "Agent wants to run shell command. Allow?",
+                            argValue ?? "",
+                            {
+                                signal: ctx.signal,
+                            },
+                        )
                         if (!allowed) {
                             ctx.abort()
                             return { block: true, reason: `${STATUS_REJECTED} Rejected by user` }
@@ -416,6 +461,7 @@ function loadSettings(cwd: string): ResolvedPermissions {
     return {
         runtime,
         settings,
+        sources,
         files: sources.map(({ level, scope, sharing, path: file }) => ({ level, scope, sharing, path: file })),
     }
 }

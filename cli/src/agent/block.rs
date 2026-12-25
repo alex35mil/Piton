@@ -285,24 +285,31 @@ pub enum Connecting {
     Pi,
 }
 
+impl Connecting {
+    /// How the user is told of it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Connecting::Command(_) => "a command",
+            Connecting::PiRun => "a run of an extension or a workflow tool",
+            Connecting::Pi => "pi, an MCP server, or an extension",
+        }
+    }
+}
+
 /// The question for a connection the gate holds: who asked, where to, and per place the exact entry it saves. Allow
 /// applies at once, no restart (the gate reads the configuration again).
 pub fn network_question(who: &Connecting, to: &crate::launch::sandbox::Destination, files: &ScopeFiles) -> Question {
     let entry = sandbox_entry(&network_entry(to));
-    let (name, details) = match who {
-        Connecting::Command(command) => (
-            "a command",
-            command
-                .iter()
-                .map(|command| Detail::approved("The command", command.lines().map(str::to_string).collect()))
-                .collect(),
-        ),
-        Connecting::PiRun => ("a run of an extension or a workflow tool", Vec::new()),
-        Connecting::Pi => ("pi, an MCP server, or an extension", Vec::new()),
+    let details = match who {
+        Connecting::Command(command) => command
+            .iter()
+            .map(|command| Detail::approved("The command", command.lines().map(str::to_string).collect()))
+            .collect(),
+        Connecting::PiRun | Connecting::Pi => Vec::new(),
     };
     Question {
         class: Class::Approval,
-        title: format!("Let {name} connect to {}?", to.host),
+        title: format!("Let {} connect to {}?", who.name(), to.host),
         asker: Asker::Piton,
         subject: Some(Subject::Host { host: to.to_string() }),
         notes: vec![Note::plain(

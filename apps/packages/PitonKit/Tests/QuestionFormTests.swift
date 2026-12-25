@@ -44,9 +44,9 @@ private func offered(_ kind: QuestionAnswer.Kind, in question: Question) throws 
     let write = try question("Write config.toml?")
     #expect(write.subject == .change(path: "/w/.piton/config.toml", language: "toml"))
     #expect(write.notes.map(\.tone) == [.warning])
-    #expect(write.answers.map(\.offer) == [.once(losesWork: false), .deny(reason: false)])
+    #expect(write.answers.map(\.offer) == [.once(losesWork: false), .deny(reason: true)])
     let denied = QuestionForm(write).answer(try offered(.deny, in: write), reason: "later")
-    #expect(denied == QuestionAnswer(.deny), "it takes no reason")
+    #expect(denied == QuestionAnswer(.deny, reason: "later"))
 }
 
 /// A form opens filled in: what its options reveal shows and is part of the answer only while they're chosen.

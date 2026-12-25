@@ -46,8 +46,8 @@ every new file.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
-  (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, and `form.rs`, a form
-  from code in pi's process); showing and answering
+  (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, and what code in pi's
+  process asks: `approval.rs`, an approval such as a permission prompt, and `form.rs`, a form); showing and answering
   them is `session/task/asking.rs`. A new kind is a variant of `Ask` with a `Question`, never a dialog of its own.
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),

@@ -890,7 +890,7 @@ with the settings `state` answers:
   a new session's extensions before it answers `new_session`, and the chain records the rotation only after that
   answer; `chat.send` sends the prompt only once it has. Whether to add it is decided from the session's own entries.
 - **Essential memory** (every chat): read at each prompt into the `<piton>` section with each entry's id and source;
-  `remember` and `forget` follow the write mode (`always-ask` asks in a dialog; `manual` has no tools).
+  `remember` and `forget` follow the write mode (`always-ask` asks for an approval; `manual` has no tools).
 - **History** (rotating chats with search on): `history_search` and `history_read` over the ops above. The search
   matches words, not meaning (meaning-based search is #740).
 - **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by scope. The Assistant helps with
@@ -1278,7 +1278,7 @@ Pi has one stdin, so the daemon multiplexes:
   aside, and any the run still asks before it settles: pi's abort waits for the run, and the run for its dialogs. A dialog asked before the run stays, and so does a command's, through the run's end too: one
   asked while pi runs a command (it answers the command's `prompt` when its handler ends) that isn't waiting for another
   dialog already. Forms from code in pi's process follow the same rule, and say themselves whose they are (`form` under
-  "The channel to the daemon").
+  "The channel to the daemon"). The run's approvals end with an abort too.
 - **Order:** each pi's stdout has one reader; every connection gets records in pi's order. Responses to other clients'
   commands are filtered out, never reordered.
 
@@ -2120,7 +2120,7 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
 - **Bounds:** code over 2 MB, or that takes over 2 s, comes back plain. A grammar is loaded on first use (Swift's takes
   about 180 ms). All of it runs on blocking threads, never a session's task, and results are cached by content
   (16 MB of code). The apps cache replies too, and ask once per finished block.
-- **File reviews:** a question about a file's change (pi's `write` and `edit` reviews, the daemon's protected writes)
+- **File reviews:** a question about a file's change (an approval of pi's `write` or `edit`, the daemon's protected writes)
   has the subject `{kind: "change", path, language?}`; only `rpc` clients get pi's file review format.
   `session.file_review` returns its diff:
   - `files` when both versions of the whole file are known: a protected write's `current`, or the file read from the
@@ -3452,6 +3452,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | --- | --- | --- | --- |
 | `facts` | pi, a process pi started, a bash call | no | — |
 | `write` | pi | yes (diff) | once |
+| `approve` | pi | yes (what the caller is about to do), unless the user approved the same for this session | once |
 | `config_set` | pi, a process pi started | yes (the diff the daemon plans), unless nothing changes | once |
 | `delete`, `rename` | pi | yes (what it does) | once |
 | `run` | pi | for a rerun, or a widened or host run from pi's process | once |
@@ -3554,12 +3555,31 @@ one it doesn't offer can't be built.
   not `agent_end` (retries, compaction, steering, and follow-ups continue after it). A kind offers one, never both.
 - **For this session:** until the session ends; nothing saved.
 - **Always:** saved where the kind says, only for kinds that have a saved form.
-- **Deny,** with the user's reason where the daemon words the refusal the agent reads (a command, a connection, a worker,
-  a session start).
+- **Deny,** with the user's reason, which reaches the agent in the result of the call it's about. A connection's goes in
+  the result of the command that made it (`note`, kept on the call until it ends), or, when no running command did, as a
+  queued message of the user's that joins the run.
+- **Denied without a reason, the run stops** (`session/task/asking.rs`): the daemon sends pi an abort, for every approval
+  and from either protocol, so no caller has to. With no run going on it only refuses. An empty reason, a dismissed dialog,
+  and a review rejected without notes are all denials without one; a timeout isn't a denial.
+
+**Approvals from pi's process** (`agent/approval.rs`, `pi/extensions/__lib/approval.ts`). Code there asks the user to approve
+what it's about to do, and does it itself: the permissions extension for a call its rules ask about and for a file review, a
+chat's `remember` and `forget`.
+
+- **`approve {title, asker, subject, notes?, details?, allow?, session?, always?}`**: `subject` is a `command`, a `tool_call`,
+  a `host`, a `text`, or a `change` (pi's `write` or `edit`: `toolName`, `toolInput`), which `rpc` clients get as pi's file
+  review. `asker` is the agent or an extension, never Piton. `allow` names the first answer.
+- **`session {key, label}`** offers "for this session". The session keeps the key, which only the caller reads, until its pi
+  ends, and approves later requests with it without asking, one waiting already included.
+- **`always`** (`{commands}` or `{rules}`) offers to add allow rules to `[tools.permissions]`, one text to edit for each and at
+  most five: the caller names it only where such a rule would end the question. The daemon refuses a rule the extension
+  couldn't read (`PermissionRule`), since one of those blocks every tool.
+- **It answers** `approval` with an `outcome`: `approved`; `applied {content?, notes}`, a change pi.nvim wrote itself as the user
+  accepted it, so the caller doesn't; `denied {reason?, notes}`; or `not_answered {reason}`. Or `ended`.
 
 **Questions** (`session/questions.rs`, #416). Everything a session asks the user is one value of one sum type (`Ask`):
 a protected write, delete, or rename, a command (the agent's rerun, Piton's own, or a run from pi's process), a blocked
-process, a connection, a worker operation, a session start, a lift, a form, or a dialog of pi's own. The session holds the one
+process, a connection, a worker operation, a session start, a lift, anything else code in pi's process asks to approve, a form, or a dialog of pi's own. The session holds the one
 showing and the rest in one queue, with one path to show, answer, settle, and expire; nothing is refused because another
 question is open.
 
@@ -3575,9 +3595,10 @@ question is open.
   its steps got, and can still be answered meanwhile: an answer names its question.
 - **Per kind**, `agent/` says what's asked (a typed `Question`) and what an answer means; the queue asks only what
   happens when it ends unanswered and whether its asker stopped waiting (its connection closed).
-- **Whose it is.** Each records whether the run asked it. When the run settles, its forms and pi dialogs close and a showing
-  approval is refused and the agent told; a process or network question stays, under a new dialog for `rpc` clients.
-  An abort takes the run's forms and pi dialogs wherever they are ("Multiple clients on one session").
+- **Whose it is.** Each records whether the run asked it. When the run settles or is aborted, everything it asked ends wherever
+  it is, showing, waiting, or pushed aside, and its asker is told, since pi waits for the code that asked; what the run
+  still asks after an abort ends at once. A process or network question stays, under a new dialog for `rpc` clients once
+  the run settled ("Multiple clients on one session").
 - **Ending unanswered.** A waiting question whose asker stops waiting is dropped without showing; the showing one ends
   and closes in every client (`SessionCmd::Settle`, sent when the asker's wait ends).
 - **Network questions** gather every held connection to the same destination, showing or waiting; one answer settles
@@ -3606,8 +3627,11 @@ client shows, so a client decides nothing.
   shows it again (clients highlight the first option, and pi's `select` has no unselected state), so Enter alone never
   answers; a choice in the question is a "Switch to: …" option; "always" is an option per place, and asks its text
   after. A form asks its fields one after another, with what its options mean above them. Context lists ten lines each;
-  what a yes approves is whole. Dismissing says no. A protected write is
-  pi's file review format instead, which pi.nvim opens as its diff, and answers with the user's own version and notes.
+  what a yes approves is whole. Deny asks for its reason with an `input`. Dismissing says no, without one. A protected write
+  and an approval of a change are pi's file review format instead, which pi.nvim opens as its diff, and answers with the
+  user's own version and notes. A dialog of a question with a deadline carries what's left of it as pi's `timeout`, each
+  time it's sent: pi.nvim writes a reviewed file as the user accepts it, so a diff mustn't stay open once the agent was
+  told nobody answered.
 - **pi's own dialogs** (`question/extension.rs`) become input questions: a `select` is a choice, a `confirm` yes and no,
   `input` and `editor` a text, and a file review a change with yes and no. The title's first line is the question's, a
   last line that's an `https://` address its link, the rest a note. `rpc` clients get pi's record as it is, and their

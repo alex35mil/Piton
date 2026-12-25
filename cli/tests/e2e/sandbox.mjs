@@ -22,7 +22,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { pitonArgs } from "./config.mjs";
-import { attach, away, piton, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
+import { attach, away, decline, piton, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 /// Paths outside every grant: in the run's folder, made on first use (after the suite's sandboxed-session skip).
 const outside = () => join(away(), "sandbox");
@@ -105,11 +105,7 @@ async function session(ctx) {
     let asked = 0;
     const a = await attach(ctx, {
         onRecord(rec, c) {
-            if (rec.type !== "extension_ui_request" || rec.method !== "select") return;
-            const decline = rec.options?.find((o) => o === "Deny" || o === "Not now");
-            if (!decline) return;
-            asked++;
-            c.send({ type: "extension_ui_response", id: rec.id, value: decline });
+            if (decline(rec, c)) asked++;
         },
     });
     a.asked = () => asked;

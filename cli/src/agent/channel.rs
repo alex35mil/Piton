@@ -442,6 +442,9 @@ pub enum Request {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
     },
+    /// Ask the user to approve something the caller then does itself: a permission prompt, a file review
+    /// (`approval.rs`).
+    Approve(Box<super::approval::ApprovalRequest>),
     /// Change configuration keys of one file, after the user approves the diff the daemon plans (`config.rs`).
     ConfigSet(super::config::ConfigSetRequest),
     /// Run a bash call, a `!` command, or a program from pi's process through the daemon (`run.rs`).
@@ -586,6 +589,7 @@ impl Request {
             Request::Write { .. } => "write",
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
+            Request::Approve(_) => "approve",
             Request::ConfigSet(_) => "config_set",
             Request::Run { .. } => "run",
             Request::Launched { .. } => "launched",
@@ -626,6 +630,8 @@ impl Request {
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
             Request::Delete { .. } | Request::Rename { .. } => Asks::Always(super::write::ChangeAnswer::OFFERED),
+            // Not when the user approved the same for this session.
+            Request::Approve(_) => Asks::When(super::approval::Answer::OFFERED),
             // A write of the file the daemon planned; nothing to ask when nothing changes.
             Request::ConfigSet(_) => Asks::When(super::write::WriteAnswer::OFFERED),
             // A plain call, a typed command, or a run in the session's own sandbox runs as the policy and saved entries
@@ -682,6 +688,10 @@ pub enum Authorized {
     Protected {
         session: SessionKey,
         request: super::write::ProtectedRequest,
+    },
+    Approve {
+        session: SessionKey,
+        request: Box<super::approval::ApprovalRequest>,
     },
     ConfigSet {
         session: SessionKey,
@@ -773,6 +783,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             request: super::write::ProtectedRequest::Rename(super::write::RenameRequest { from, to }),
         }),
+        (Request::Approve(request), Caller::Pi { session }) => Ok(Authorized::Approve { session, request }),
         // pi, and a process pi started (`piton mcp`): it names keys, never a file's text, and the user approves the
         // diff. Not a bash call: its sandbox is the session's boundary, as for `write`.
         (Request::ConfigSet(request), Caller::Pi { session } | Caller::PiChild { session }) => {
@@ -967,7 +978,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             request: super::relations::RelationRequest::Relations { by },
         }),
         (
-            request @ (Request::Write { .. }
+            request @ (Request::Approve(_)
+            | Request::Write { .. }
             | Request::Delete { .. }
             | Request::Rename { .. }
             | Request::Run { .. }
@@ -1196,6 +1208,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"write","path":"/p","content":""}}"#,
             r#"{"token":"t","request":{"type":"delete","path":"/p"}}"#,
             r#"{"token":"t","request":{"type":"rename","from":"/p","to":"/q"}}"#,
+            r#"{"token":"t","request":{"type":"approve","title":"Run this command?","asker":{"kind":"agent"},"subject":{"kind":"command","command":"ls"},"always":{"commands":["ls"]}}}"#,
             r#"{"token":"t","request":{"type":"run","origin":{"kind":"bash_call","call_id":"c","command":"ls"},"cwd":"/w"}}"#,
             r#"{"token":"t","request":{"type":"run","origin":{"kind":"pi","program":{"kind":"exec","argv":["git","branch","-D","x"]},"runtime":{"kind":"widened","grants":{"allow_git_control_files":true}}},"cwd":"/w","reason":"r"}}"#,
             r#"{"token":"t","request":{"type":"launched","upstream":"http://u"}}"#,
@@ -1243,6 +1256,8 @@ mod tests {
                 [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
+                // Only code in pi's process asks to approve what it's about to do.
+                [true, false, false, false],
                 // Runs: a bash call's run and a run from pi's process, both pi's own requests; a call, or a process pi
                 // started, can't ask for more than its own sandbox.
                 [true, false, false, false],
@@ -1276,10 +1291,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            serde_json::from_str::<Envelope>(lines[25]).unwrap().request.asks(),
+            serde_json::from_str::<Envelope>(lines[26]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in &lines[13..25] {
+        for line in &lines[14..26] {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,

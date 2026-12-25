@@ -9,6 +9,7 @@ import { describe, it } from "node:test"
 import { createEventBus, SessionManager, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 
 import { describeChatRefusal, type ChatAgent, type ChatSettings } from "../extensions/__lib/agent.ts"
+import { type ApprovalOutcome, type ApprovalRequest } from "../extensions/__lib/approval.ts"
 import { gatherContributions } from "../extensions/piton-context/index.ts"
 import chat, { registerChat } from "../extensions/chat/index.ts"
 import {
@@ -325,10 +326,20 @@ describe("chat extension", () => {
 
         it("writes in always-ask only after the user's yes", async () => {
             const writes: unknown[] = []
+            const asked: ApprovalRequest[] = []
+            const answers: ApprovalOutcome[] = [
+                { outcome: "denied", reason: "too narrow", notes: [] },
+                { outcome: "not_answered", reason: "nobody answered in time" },
+                { outcome: "approved" },
+            ]
             const memory = { entries: [], size: 0, budget: 10, write_mode: "always-ask" as const }
             const cache = new MemoryCache(
                 { kind: "session", socket: "/nowhere", token: "t" },
-                { read: async () => memory, write: async (_s, change) => (writes.push(change), memory) },
+                {
+                    read: async () => memory,
+                    write: async (_s, change) => (writes.push(change), memory),
+                    approve: async (_s, request) => (asked.push(request), answers.shift()!),
+                },
             )
             const tools = new Map<string, ToolDefinition>()
             registerMemoryTools(
@@ -337,11 +348,17 @@ describe("chat extension", () => {
                 "always-ask",
             )
             const remember = tools.get("remember")!
-            const ctx = (answer: boolean) => ({ hasUI: true, ui: { confirm: async () => answer } }) as never
-            await remember.execute("1", { text: "no" }, undefined, undefined, ctx(false))
+            const save = async (text: string) =>
+                JSON.stringify((await remember.execute("1", { text }, undefined, undefined, {} as never)).content)
+            assert.match(await save("no"), /too narrow/)
+            assert.match(await save("later"), /in time/)
             assert.deepEqual(writes, [])
-            await remember.execute("2", { text: "yes" }, undefined, undefined, ctx(true))
+            assert.match(await save("yes"), /Saved/)
             assert.deepEqual(writes, [{ kind: "add", text: "yes" }])
+            assert.deepEqual(
+                asked.map((request) => request.subject),
+                ["no", "later", "yes"].map((text) => ({ kind: "text", text })),
+            )
         })
 
         it("words a memory refusal with both kinds", () => {

@@ -504,9 +504,7 @@ async fn ask<T>(
     }
     // Wakes the session when the asker stops waiting, so it drops the question or closes its dialog at once.
     let _wake = super::socket::WakeOnDrop(handle.tx.clone());
-    answer
-        .await
-        .map_err(|_| not_done("the user didn't answer (dismissed, timed out, or the run ended)"))
+    answer.await.map_err(|_| not_done(super::answer::UNANSWERED))
 }
 
 /// Deletes the worker, asking about a parent's children's workers, leftovers ("Delete anyway", once), and a
