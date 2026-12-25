@@ -39,8 +39,8 @@ updates it along with the daemon. Installing or updating it ends no session.
 
 Apple takes a notification only when it's signed with a key of the app's developer, a `.p8` file from the Apple developer
 account. Make one per relay, limited to its two apps (its "topics": `com.example.piton.ios` and
-`com.example.piton.macos`) and to Apple's sandbox environment (`development`) or production. Apple documents no way to add an
-app to a key later: make a new one. An app Apple doesn't list needs its bundle ID registered with Push Notifications on.
+`com.example.piton.macos`) and to Apple's sandbox environment (`development`) or production. An app can be
+added to a key's topics later, in the account's Keys page; the key stays the same. An app Apple doesn't list needs its bundle ID registered with Push Notifications on.
 
 Keep the keys in a secret store, never on disk. On a Mac, a fnox file of the checkout (`fnox.local.toml`, which Git
 ignores) names them, here as files attached to 1Password items:
