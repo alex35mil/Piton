@@ -9,10 +9,12 @@ import type { McpServerConfig } from "@earendil-works/pi-coding-agent"
 import { LIFT_GRANTED_EVENT } from "../extensions/__lib/lift.ts"
 import { clearSettingsCache } from "../extensions/__lib/settings.ts"
 import {
+    mcpDisconnected,
     mcpResponsePayload,
     mcpResponseValue,
     MCP_TOOL_DECORATORS_EVENT,
     requireMcpTool,
+    resolveMcpTool,
     type McpToolDecorators,
 } from "../extensions/__lib/mcp.ts"
 import { changeReporter, reportsChange } from "../extensions/mcp/changes.ts"
@@ -89,6 +91,19 @@ describe("MCP provider evidence", () => {
             (error: Error) =>
                 error.message.includes("mcp__github__create_pull_request") && /unavailable/.test(error.message),
         )
+    })
+
+    it("tells a server that isn't connected from one without the operation", () => {
+        const catalog = workflowMcpCatalog("github")
+        assert.equal(mcpDisconnected("github", catalog), undefined)
+        assert.match(mcpDisconnected("linear", catalog) ?? "", /"linear" isn't connected.*\/mcp reconnect linear/)
+        const reason = (server: string, operation: string) => {
+            const address = resolveMcpTool(server, operation, catalog)
+            return address.state === "unavailable" ? address.reason : undefined
+        }
+        assert.match(reason("linear", "get_issue") ?? "", /linear\/get_issue.*isn't connected/)
+        assert.match(reason("github", "no_such") ?? "", /connected but doesn't offer it/)
+        assert.equal(reason("github", "issue_read"), undefined)
     })
 })
 

@@ -6,7 +6,7 @@ import { compile, parse } from "../../../extensions/__lib/schema.js"
 import { workflowTools } from "../__lib/tools.js"
 
 import * as project from "../../../extensions/__lib/project.js"
-import { getMcpToolName, observeMcpTools, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
+import { getMcpToolName, mcpDisconnected, observeMcpTools, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import { acceptPlanTasks } from "../__lib/plan-task-acceptance.js"
 import {
     type EntityStatus,
@@ -1024,9 +1024,16 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
             ? roleAddress("tracker", roles.tracker, trackerAddress)
             : { state: "disabled" as const, reason: LOCAL_TASK_TRACKER }
     const forgeCalls = () => roleAddress("forge", roles.forge, forgeAddress)
+    // `unavailable`: why the calls of a role this step uses can't be made now. A role is enabled by the configuration
+    // alone, so without it an agent learns that a server is down only from a tool that doesn't exist.
+    const servers = new Set<string>()
+    if (role !== "forge" && entityTracker) servers.add(entityTracker.mcpServer)
+    if (role !== "tracker" && configuredForge) servers.add(configuredForge.mcpServer)
+    const unavailable = [...servers].flatMap((server) => mcpDisconnected(server, tools) ?? [])
     const base = <O extends WorkflowContextInput["operation"]>(operation: O) => ({
         state: "enabled" as const,
         operation,
+        ...(unavailable.length ? { unavailable } : {}),
     })
 
     // Each operation returns only what its next step reads. The full configuration, label catalog included, is

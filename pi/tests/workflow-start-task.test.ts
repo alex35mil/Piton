@@ -359,7 +359,7 @@ describe("start_task", () => {
         const cwd = repo()
         await assert.rejects(
             start(cwd, { reads: githubStart(4) }, workflowMcpCatalog("linear")),
-            /"github" MCP server, which isn't connected; run \/mcp reconnect github/,
+            /server "github" isn't connected.*\/mcp reconnect github/,
         )
     })
 
