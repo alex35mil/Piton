@@ -7,8 +7,9 @@
 #   scripts/relay-service.sh status
 #
 # It runs from a copy, never from the checkout: a branch switch or a deleted worker can't break it, and a sandboxed
-# session, which can write the checkout, can't change what runs on the host. The copy has the checkout's fnox files, which
-# name the key's place; the key is read at each start and is never on disk.
+# session, which can write the checkout, can't change what runs on the host. The copy has fnox files of its own, which name
+# the key's place: the checkout's when they have the key's entry, else the ones it has (a worker's may be older than the
+# entry). The key is read at each start and is never on disk.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,6 +19,9 @@ plist="$HOME/Library/LaunchAgents/$label.plist"
 copy="${XDG_DATA_HOME:-$HOME/.local/share}/piton/relay"
 log="$HOME/.local/state/piton/logs/relay/current.log"
 port=7360
+fnox_files=(fnox.toml fnox.local.toml)
+# The key's entry in them, as an inline value or a table of its own (`secret` in scripts/relay.sh).
+key_entry='^[[:space:]]*(PITON_LOCAL_APNS_KEY[[:space:]]*=|\[secrets\.PITON_LOCAL_APNS_KEY\])'
 
 if [ -x cli/target/debug/piton ] && [ "$(cli/target/debug/piton sandbox inside)" = true ]; then
   echo "error: the relay's service is host-only" >&2
@@ -36,20 +40,30 @@ stop() {
   exit 1
 }
 
+# Gives the copy this checkout's fnox files, all or none: they work together, and one left from before could win over them.
+take_fnox_files() {
+  local file
+  if ! grep -Eqs "$key_entry" "${fnox_files[@]}"; then
+    echo "the relay keeps the fnox files it has: this checkout's have no PITON_LOCAL_APNS_KEY"
+    return
+  fi
+  for file in "${fnox_files[@]}"; do
+    rm -f "$copy/$file"
+    [ ! -f "$file" ] || install -m 600 "$file" "$copy/$file"
+  done
+}
+
 set_up() {
   stop
   if answers; then
     echo "error: something else is on port $port: stop \`mise run relay:local\` first" >&2
     exit 1
   fi
-  # A checkout without fnox files, such as a worker's, leaves the ones it has.
   rm -rf "$copy/relay" "$copy/scripts"
   mkdir -p "$copy/relay" "$copy/scripts" "$(dirname "$log")" "$(dirname "$plist")"
   cp -R relay/src relay/package.json "$copy/relay/"
   cp scripts/relay.sh "$copy/scripts/"
-  for file in fnox.toml fnox.local.toml; do
-    [ ! -f "$file" ] || install -m 600 "$file" "$copy/$file"
-  done
+  take_fnox_files
   # The agent's program: macOS shows its file name in Login Items. It goes through a login shell, since launchd's
   # environment is minimal, and node and fnox are on the user's PATH. The log starts over with each start, so one that
   # keeps failing doesn't fill it.

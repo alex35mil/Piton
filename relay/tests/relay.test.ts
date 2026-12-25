@@ -71,6 +71,14 @@ describe("Apple's side", () => {
         await assert.rejects(new Signer("T", "K", "hello").bearer(1))
     })
 
+    it("shares one token between sends at the same time, so Apple sees no more than it allows", async () => {
+        const signer = new Signer("TEAM", "KEY", pem)
+        for (const now of [1000, 1000 + 50 * 60]) {
+            const [one, other] = await Promise.all([signer.bearer(now), signer.bearer(now)])
+            assert.equal(one, other, `at ${now}`)
+        }
+    })
+
     it("carries what the app acts on, within Apple's limit", () => {
         const sent = JSON.parse(payload(show("Name?"), 3))
         assert.equal(sent.aps.badge, 3)
