@@ -273,7 +273,7 @@ pub enum RunLine {
     OverMemory {
         message: String,
     },
-    /// What the agent is told about processes of the run that still run, before how it ended.
+    /// What the agent is told about the run before how it ended: processes that still run, connections refused and why.
     Note {
         text: String,
     },
@@ -329,6 +329,9 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: RunRequest, wr
     let Some(end) = execute(daemon, &approved, session, write).await else {
         return;
     };
+    if !tell(&handle, &asked_for.origin, write).await {
+        return;
+    }
     let asks_after_failure = match &asked_for.origin {
         Origin::BashCall { .. } => true,
         Origin::Typed { .. } | Origin::Pi { .. } => false,
@@ -379,7 +382,9 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: RunRequest, wr
             }
             let reason = match decision.await {
                 Ok(RunDecision::Run(rerun)) => {
-                    if let Some(last) = execute(daemon, &rerun, session, write).await {
+                    if let Some(last) = execute(daemon, &rerun, session, write).await
+                        && tell(&handle, &asked_for.origin, write).await
+                    {
                         send(write, &last).await;
                     }
                     return;
@@ -392,6 +397,25 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: RunRequest, wr
             }
         }
     }
+}
+
+/// Sends what the session has for the agent about the bash call that just ran (why its connections were refused), before
+/// how it ended. False when the agent stopped listening.
+async fn tell(handle: &crate::session::SessionHandle, origin: &Origin, write: &mut Writer) -> bool {
+    let call = match origin {
+        Origin::BashCall { call_id, .. } => call_id.clone(),
+        Origin::Typed { .. } | Origin::Pi { .. } => return true,
+    };
+    let (reply, told) = tokio::sync::oneshot::channel();
+    if handle.tx.send(SessionCmd::Told { call, reply }).is_err() {
+        return true;
+    }
+    for text in told.await.unwrap_or_default() {
+        if !send(write, &RunLine::Note { text }).await {
+            return false;
+        }
+    }
+    true
 }
 
 /// Runs `approved` and streams its output: the `ran` line first when it isn't the session's own sandbox. A sandboxed

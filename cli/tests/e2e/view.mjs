@@ -77,6 +77,7 @@ function setup(options = {}) {
             projects: options.roots === false ? {} : { folders: [root] },
             development: { socket },
             logging: { file: join(dir, "piton.log") },
+            ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
             pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
@@ -230,6 +231,30 @@ function agentRequest(socket, token, request) {
     });
 }
 
+/// An idle session watched by `c`, with what a test of approvals needs: `approve` sends the request from pi's process.
+async function approving(ctx, c) {
+    const { key } = await live(c, ctx.ws, { prompt: "env" });
+    await c.req("session.watch", { session: key });
+    const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+    const env = () => c.model(key).items.find((i) => i.type === "tool" && i.status === "done");
+    await c.wait(() => env() && c.model(key).state?.status === "idle", 20000);
+    const output = await c.req("session.tool_output", { session: key, call_id: env().call_id });
+    const { token, relay } = JSON.parse(output.content[0].text);
+    const question = () => c.model(key).state?.question ?? null;
+    const shows = async () => {
+        await c.wait(() => question());
+        return question();
+    };
+    return {
+        key,
+        question,
+        shows,
+        idle,
+        approve: (request) => agentRequest(relay, token, { type: "approve", ...request }),
+        answer: (asked, kind, more) => c.req("session.answer", { session: key, question: asked.id, answer: answering(asked, kind, more) }),
+    };
+}
+
 const tests = {
     async "protected writes: asked of the user in every client, written by the daemon"(ctx) {
         const c = viewClient(ctx, "mac");
@@ -356,8 +381,9 @@ const tests = {
         const over = await shows(byPi);
         assert.match(over.id, /^piton:write:/);
         assert.equal(over.waiting, 1);
-        await answer(over, "deny");
-        assert.equal((await ahead).outcome, "rejected");
+        // Denied with a reason, the agent gets it and the run goes on.
+        await answer(over, "deny", { reason: "not now" });
+        assert.deepEqual(await ahead, { type: "write", outcome: "rejected", reason: "not now", notes: [] });
         await c.wait(() => question()?.id === byPi.id);
         assert.equal(editor.dialogs.filter((d) => d.id === byPi.id).length, 2, "sent again under its id");
         await c.req("session.answer", { session: key, question: byPi.id, answer: picking(question(), "alpha") });
@@ -392,9 +418,9 @@ const tests = {
 
         // Deletes and renames: asked like a write, with a question that says what happens; only protected files.
         const change = (request) => agentRequest(relay, token, request);
-        const answerChange = async (pending, kind) => {
+        const answerChange = async (pending, kind, more) => {
             const asked = await shows();
-            await answer(asked, kind);
+            await answer(asked, kind, more);
             const outcome = await pending;
             await none();
             return [asked, outcome];
@@ -411,8 +437,8 @@ const tests = {
         assert.deepEqual(renamed, { type: "rename", outcome: "done" });
         const moved = join(ctx.ws, ".pi", "extensions", "new.json");
         assert.ok(existsSync(moved) && !existsSync(old));
-        const [, kept] = await answerChange(change({ type: "delete", path: moved }), "deny");
-        assert.deepEqual(kept, { type: "delete", outcome: "denied" });
+        const [, kept] = await answerChange(change({ type: "delete", path: moved }), "deny", { reason: "in use" });
+        assert.deepEqual(kept, { type: "delete", outcome: "denied", reason: "in use" });
         assert.ok(existsSync(moved), "denied: nothing deleted");
         const [remove, deleted] = await answerChange(change({ type: "delete", path: moved }), "once");
         assert.match(remove.id, /^piton:delete:/);
@@ -442,8 +468,8 @@ const tests = {
         assert.deepEqual(await approvedSet, { outcome: "approved", path: realpathSync(config), edited_by_user: false });
         assert.match(readFileSync(config, "utf8"), /stamps = false/);
         const rejectedSet = configSet({ "chats.project.timestamps": true });
-        await answer(await shows(set), "deny");
-        assert.equal((await rejectedSet).outcome, "rejected");
+        await answer(await shows(set), "deny", { reason: "I read them" });
+        assert.deepEqual([(await rejectedSet).outcome, (await rejectedSet).reason], ["rejected", "I read them"]);
         await none();
         assert.match(readFileSync(config, "utf8"), /stamps = false/, "rejected: nothing written");
         assert.equal((await configSet({ "chats.project.timestamps": false })).outcome, "unchanged");
@@ -457,6 +483,127 @@ const tests = {
         const ended = await agentRequest(socket, token, { type: "write", path: target, content: "{}" });
         assert.deepEqual([ended.type, ended.reason], ["refused", "unknown_token"]);
         c.close();
+    },
+
+    async "approvals: kept for the session, saved as rules, and denied by one rule"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const { key, approve, question, shows, answer, idle } = await approving(ctx, c);
+        const push = {
+            title: "Run this command?",
+            asker: { kind: "agent", reason: "to publish" },
+            subject: { kind: "command", command: "git push origin main" },
+            notes: [{ text: "No rule allows this command, so it asks." }],
+            session: { key: "push", label: "Allow for this session" },
+            always: { commands: ["git push origin main"] },
+        };
+        // For the session: the one that waits already, and later ones, are approved without asking.
+        const [first, second] = [approve(push), approve(push)];
+        await c.wait(() => question()?.waiting === 1);
+        const asked = question();
+        assert.equal(asked.class, "approval");
+        assert.match(said(asked), /^Run this command\?\nto publish\n.*git push origin main\nNo rule allows/);
+        assert.deepEqual(asked.answers.map((a) => a.answer), ["once", "session", "always", "deny"]);
+        await answer(asked, "session");
+        for (const outcome of [first, second, approve(push)]) {
+            assert.deepEqual(await outcome, { type: "approval", outcome: "approved" });
+        }
+        await c.wait(() => !question());
+
+        // Always, in a host session too: the rule as the user edited it, in the project's own file.
+        const build = approve({ ...push, session: undefined, always: { commands: ["cargo build -q"] } });
+        const always = await shows();
+        const bad = await c.reqRaw("session.answer", { session: key, question: always.id,
+            answer: answering(always, "always", { fields: { rule0: "mcp__github__x" } }) });
+        assert.match(bad.error, /mcp\(server, tool\)/, "a rule the extension can't read is refused");
+        await answer(always, "always", { fields: { rule0: "bash(cargo *)" } });
+        assert.equal((await build).outcome, "approved");
+        assert.match(readFileSync(join(ctx.ws, ".piton/config.local.toml"), "utf8"), /\[tools\.permissions\]\nallow = \["bash\(cargo \*\)"\]/);
+        await c.wait(() => !question());
+
+        // With no run going on, a denial only refuses the action.
+        const text = { title: "Create this?", asker: { kind: "extension" }, subject: { kind: "text", text: "a label" } };
+        const alone = approve(text);
+        await answer(await shows(), "deny");
+        assert.deepEqual(await alone, { type: "approval", outcome: "denied", notes: [] });
+        await c.wait(() => !question());
+
+        // During one: with a reason it goes on, without one it stops, and nothing else it asked shows meanwhile.
+        await idle();
+        await c.req("session.send", { session: key, message_id: "r", text: "slow 400" });
+        await c.wait(() => c.model(key).state.status === "working");
+        const refused = approve(text);
+        await answer(await shows(), "deny", { reason: "use the old one" });
+        assert.deepEqual(await refused, { type: "approval", outcome: "denied", reason: "use the old one", notes: [] });
+        await sleep(300);
+        assert.equal(c.model(key).state.status, "working", "the run goes on");
+        const stopped = approve(text);
+        const behind = approve({ ...text, title: "And this?" });
+        await c.wait(() => question()?.waiting === 1);
+        const from = c.lines.length;
+        await answer(question(), "deny");
+        assert.equal((await stopped).outcome, "denied");
+        const later = await shows();
+        assert.equal(later.title, "And this?");
+        const news = c.lines.slice(from).filter((m) => m.type === "change").map((m) => m.change);
+        const ended = news.findIndex((change) => change.item?.type === "run" && change.item.outcome === "aborted");
+        const next = news.findIndex((change) => change.state?.question?.title === "And this?");
+        assert.ok(ended >= 0 && ended < next, "the run stopped, and only then did another question show");
+        await answer(later, "deny");
+        assert.equal((await behind).outcome, "denied");
+        await c.wait(() => !question());
+
+        // The editor: Deny asks why. A change opens as its diff, which the editor writes itself as the user accepts it.
+        await idle();
+        const editor = attachedDialogs(ctx);
+        const inEditor = approve(text);
+        const select = await editor.dialog((d) => d.title?.startsWith("Create this?"));
+        assert.ok(select.timeout > 0 && select.timeout <= 600_000, `the time left: ${select.timeout}`);
+        editor.respond(select.id, { value: "Deny" });
+        const why = await editor.dialog((d) => d.method === "input");
+        assert.ok(why.timeout > 0);
+        editor.respond(why.id, { value: "too early" });
+        assert.equal((await inEditor).reason, "too early");
+        await c.wait(() => !question());
+        const file = join(ctx.ws, "a.txt");
+        writeFileSync(file, "old\n");
+        const edit = { title: "Edit a.txt?", asker: { kind: "agent" },
+            subject: { kind: "change", toolName: "edit", toolInput: { path: file, edits: [{ oldText: "old", newText: "new" }] } } };
+        for (const [value, outcome] of [
+            ["Accept", { outcome: "approved" }],
+            [JSON.stringify({ result: "Accepted" }), { outcome: "applied", notes: [] }],
+            [JSON.stringify({ result: "AcceptModified", content: "mine" }), { outcome: "applied", content: "mine", notes: [] }],
+            [JSON.stringify({ result: "Rejected", notes: [{ note: "n" }] }), { outcome: "denied", notes: [{ note: "n" }] }],
+        ]) {
+            const change = approve(edit);
+            const review = await shows();
+            const { diff } = await c.req("session.file_review", { session: key, question: review.id });
+            assert.deepEqual(diff.lines.map((l) => l.kind), ["removed", "added"]);
+            const dialog = await editor.dialog((d) => d.id === review.id);
+            assert.equal(JSON.parse(dialog.title).toolName, "edit");
+            assert.ok(dialog.timeout > 0, "a diff left open closes in time, so it can't write the file later");
+            editor.respond(dialog.id, { value });
+            assert.deepEqual(await change, { type: "approval", ...outcome });
+            await c.wait(() => !question());
+        }
+        editor.close();
+        c.close();
+    },
+
+    "approvals: no answer in time isn't a denial": {
+        setup: { approvals: "1s" },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            const { key, approve, question } = await approving(ctx, c);
+            await c.req("session.send", { session: key, message_id: "r", text: "slow 200" });
+            await c.wait(() => c.model(key).state.status === "working");
+            const outcome = await approve({ title: "Go?", asker: { kind: "agent" }, subject: { kind: "text", text: "x" } });
+            assert.equal(outcome.outcome, "not_answered");
+            assert.match(outcome.reason, /didn't answer in time/);
+            await c.wait(() => !question() && c.model(key).state.status === "idle", 30000);
+            const run = c.model(key).items.findLast((i) => i.type === "run");
+            assert.equal(run.outcome, "done", "the run went on to its end");
+            c.close();
+        },
     },
 
     "tracker: the creation route's issues say why there are none, and a missing credential is named, never sent": {

@@ -85,13 +85,14 @@ pub enum WriteOutcome {
         content: String,
         notes: Vec<Value>,
     },
+    /// With why, or the user's notes on the change, when they gave some.
     Rejected {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
         notes: Vec<Value>,
     },
     /// Not done, with why: not protected, outside this session, another request pending, a write failure.
-    Refused {
-        reason: String,
-    },
+    Refused { reason: String },
 }
 
 /// What a delete or rename came to.
@@ -100,8 +101,11 @@ pub enum WriteOutcome {
 pub enum ChangeOutcome {
     /// The user approved, and it's done.
     Done,
-    /// The user denied it.
-    Denied,
+    /// The user denied it, with why when they said.
+    Denied {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Not done, with why and what works instead: not protected, missing, a folder, the target exists, a failure.
     Refused { reason: String },
 }
@@ -163,7 +167,14 @@ pub async fn serve(
 
 /// What the user decided, from a client's answer to the dialog: once (the write is one operation the daemon bounds),
 /// or deny, each with the user's notes. A write changes what later sessions may do, so nothing broader is offered.
-pub type WriteAnswer = super::answer::Answer<Once<WriteApproval>, Never, Never, Vec<Value>>;
+pub type WriteAnswer = super::answer::Answer<Once<WriteApproval>, Never, Never, WriteDenial>;
+
+/// A denied write: why, from the apps' card, or the user's notes, from pi.nvim's diff.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WriteDenial {
+    pub reason: Option<String>,
+    pub notes: Vec<Value>,
+}
 
 /// An approved write: the user's own version, when they changed it, and their notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,15 +183,50 @@ pub struct WriteApproval {
     pub notes: Vec<Value>,
 }
 
+/// An `rpc` client's answer to a file review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewAnswer {
+    /// As proposed; the client wrote nothing.
+    Accepted,
+    /// pi.nvim's diff wrote the file as the user accepted it: `content` is their own version, when they changed it.
+    Applied {
+        content: Option<String>,
+        notes: Vec<Value>,
+    },
+    Rejected {
+        notes: Vec<Value>,
+    },
+}
+
+impl ReviewAnswer {
+    /// Whether it denies the change with nothing for the agent.
+    pub fn says_only_no(&self) -> bool {
+        match self {
+            ReviewAnswer::Rejected { notes } => notes.is_empty(),
+            ReviewAnswer::Accepted | ReviewAnswer::Applied { .. } => false,
+        }
+    }
+}
+
+impl From<ReviewAnswer> for WriteAnswer {
+    fn from(answer: ReviewAnswer) -> Self {
+        let approved = |content, notes| WriteAnswer::Narrowest(Once(WriteApproval { content, notes }));
+        match answer {
+            ReviewAnswer::Accepted => approved(None, Vec::new()),
+            ReviewAnswer::Applied { content, notes } => approved(content, notes),
+            ReviewAnswer::Rejected { notes } => WriteAnswer::Deny(WriteDenial { reason: None, notes }),
+        }
+    }
+}
+
 /// Reads an `rpc` client's `extension_ui_response` fields: `value` from a select (pi.nvim's JSON or a plain option),
 /// `cancelled` or a missing value as a rejection.
-pub fn read_review_answer(answer: &serde_json::Map<String, Value>) -> WriteAnswer {
-    let approve = |content, notes| WriteAnswer::Narrowest(Once(WriteApproval { content, notes }));
+pub fn read_review_answer(answer: &serde_json::Map<String, Value>) -> ReviewAnswer {
     let Some(value) = answer.get("value").and_then(Value::as_str) else {
-        return WriteAnswer::Deny(Vec::new());
+        return ReviewAnswer::Rejected { notes: Vec::new() };
     };
     match value {
-        "Accept" => approve(None, Vec::new()),
+        "Accept" => ReviewAnswer::Accepted,
         text => {
             let parsed: Option<serde_json::Map<String, Value>> = serde_json::from_str(text).ok();
             let notes = parsed
@@ -190,16 +236,16 @@ pub fn read_review_answer(answer: &serde_json::Map<String, Value>) -> WriteAnswe
                 .cloned()
                 .unwrap_or_default();
             match parsed.as_ref().and_then(|p| p.get("result")).and_then(Value::as_str) {
-                Some("Accepted") => approve(None, notes),
-                Some("AcceptModified") => approve(
-                    parsed
+                Some("Accepted") => ReviewAnswer::Applied { content: None, notes },
+                Some("AcceptModified") => ReviewAnswer::Applied {
+                    content: parsed
                         .as_ref()
                         .and_then(|p| p.get("content"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
                     notes,
-                ),
-                Some(_) | None => WriteAnswer::Deny(notes),
+                },
+                Some(_) | None => ReviewAnswer::Rejected { notes },
             }
         }
     }
@@ -213,7 +259,10 @@ pub fn read_write_answer(answer: &Checked) -> Result<WriteAnswer, Unfit> {
             content: None,
             notes: Vec::new(),
         })),
-        ChangeAnswer::Deny(()) => WriteAnswer::Deny(Vec::new()),
+        ChangeAnswer::Deny(reason) => WriteAnswer::Deny(WriteDenial {
+            reason,
+            notes: Vec::new(),
+        }),
         ChangeAnswer::Session(never) | ChangeAnswer::Always(never) => match never {},
     })
 }
@@ -238,8 +287,7 @@ pub fn write_review(path: &Path, controls: super::Controls, current: Option<&str
     }
 }
 
-/// A question about one change to a protected file: `verb` it once, or don't. Deny takes no reason: the reply has no
-/// place for one.
+/// A question about one change to a protected file: `verb` it once, or don't, with why.
 fn change_question(verb: &str, path: &Path, subject: Subject, notes: Vec<Note>) -> Question {
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
     Question {
@@ -253,7 +301,7 @@ fn change_question(verb: &str, path: &Path, subject: Subject, notes: Vec<Note>) 
         fields: Vec::new(),
         answers: vec![
             Offer::Once { loses_work: false }.labeled(verb),
-            Offer::Deny { reason: false }.labeled("Deny"),
+            Offer::Deny { reason: true }.labeled("Deny"),
         ],
     }
 }
@@ -370,15 +418,15 @@ pub fn check_rename(
     Ok((source, target))
 }
 
-/// What the user decided about a delete or rename: once, or deny. Like a write, it changes what later sessions may do,
-/// so nothing broader is offered.
-pub type ChangeAnswer = super::answer::Answer<Once<()>, Never, Never, ()>;
+/// What the user decided about a delete or rename: once, or deny, with why. Like a write, it changes what later sessions
+/// may do, so nothing broader is offered.
+pub type ChangeAnswer = super::answer::Answer<Once<()>, Never, Never, Option<String>>;
 
 /// The user's answer to a delete's or rename's question.
 pub fn read_change_answer(answer: &Checked) -> Result<ChangeAnswer, Unfit> {
     Ok(match answer.answer {
         Kind::Once => ChangeAnswer::Narrowest(Once(())),
-        Kind::Deny => ChangeAnswer::Deny(()),
+        Kind::Deny => ChangeAnswer::Deny(answer.reason.clone()),
         other @ (Kind::UntilSettled
         | Kind::Session
         | Kind::Always
@@ -761,37 +809,30 @@ mod tests {
 
     #[test]
     fn reads_pi_nvims_review_answers() {
-        let approved = |content: Option<&str>, notes| {
-            WriteAnswer::Narrowest(Once(WriteApproval {
-                content: content.map(str::to_string),
-                notes,
-            }))
-        };
         assert_eq!(
             read_review_answer(&answer(json!({"value": "Accept"}))),
-            approved(None, vec![])
+            ReviewAnswer::Accepted
         );
-        assert_eq!(
-            read_review_answer(&answer(json!({"value": "Reject"}))),
-            WriteAnswer::Deny(vec![])
-        );
-        assert_eq!(
-            read_review_answer(&answer(json!({"cancelled": true}))),
-            WriteAnswer::Deny(vec![])
-        );
+        for no in [json!({"value": "Reject"}), json!({"cancelled": true})] {
+            let no = read_review_answer(&answer(no));
+            assert!(no.says_only_no(), "{no:?}");
+            assert_eq!(WriteAnswer::from(no), WriteAnswer::Deny(WriteDenial::default()));
+        }
         let note = json!({"path": "p", "note": "why"});
         assert_eq!(
             read_review_answer(&answer(json!({
                 "value": json!({"result": "AcceptModified", "content": "mine", "notes": [note]}).to_string()
             }))),
-            approved(Some("mine"), vec![note.clone()])
+            ReviewAnswer::Applied {
+                content: Some("mine".into()),
+                notes: vec![note.clone()]
+            }
         );
-        assert_eq!(
-            read_review_answer(&answer(json!({
-                "value": json!({"result": "Rejected", "notes": [note]}).to_string()
-            }))),
-            WriteAnswer::Deny(vec![note])
-        );
+        let noted = read_review_answer(&answer(json!({
+            "value": json!({"result": "Rejected", "notes": [note]}).to_string()
+        })));
+        assert!(!noted.says_only_no(), "notes are for the agent");
+        assert_eq!(noted, ReviewAnswer::Rejected { notes: vec![note] });
     }
 
     #[test]
@@ -1022,7 +1063,11 @@ mod tests {
         }
         let read = |answer: Value| read_change_answer(&delete.check(serde_json::from_value(answer).unwrap())?);
         assert_eq!(read(json!({"answer": "once"})), Ok(ChangeAnswer::Narrowest(Once(()))));
-        assert_eq!(read(json!({"answer": "deny"})), Ok(ChangeAnswer::Deny(())));
+        assert_eq!(read(json!({"answer": "deny"})), Ok(ChangeAnswer::Deny(None)));
+        assert_eq!(
+            read(json!({"answer": "deny", "reason": "it's used"})),
+            Ok(ChangeAnswer::Deny(Some("it's used".into())))
+        );
         assert!(read(json!({"answer": "session"})).is_err());
     }
 

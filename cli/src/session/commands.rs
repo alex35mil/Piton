@@ -51,6 +51,8 @@ pub struct BashCall {
     pub declined: bool,
     /// What the user's grant for it (a saved entry, or an approval for the session) came to.
     pub granted: Granted,
+    /// What its result tells the agent: why the connections it made were refused.
+    pub told: Vec<String>,
 }
 
 /// What a user's grant for a call's command came to: whether a rerun of it still has the grant to try.
@@ -310,7 +312,7 @@ impl Commands {
     }
 
     /// The files a question's "always" saves in.
-    pub fn scope_files(&self) -> Result<ScopeFiles, String> {
+    fn scope_files(&self) -> Result<ScopeFiles, String> {
         ScopeFiles::of(&self.paths, &self.source)
     }
 }
@@ -388,6 +390,7 @@ impl Calls {
                         asked: false,
                         declined,
                         granted,
+                        told: Vec::new(),
                     },
                 );
             }
@@ -448,6 +451,25 @@ impl Calls {
             call.refusals.push(refusal);
         }
         true
+    }
+
+    /// Keeps `text` for the result of the running call `id`, once. False when it isn't running: its result is written.
+    pub fn tell(&mut self, id: &str, text: &str) -> bool {
+        let Some(call) = self.calls.get_mut(id) else {
+            return false;
+        };
+        if !call.told.iter().any(|told| told == text) {
+            call.told.push(text.to_string());
+        }
+        true
+    }
+
+    /// Takes what the result of the call `id` tells the agent.
+    pub fn told(&mut self, id: &str) -> Vec<String> {
+        self.calls
+            .get_mut(id)
+            .map(|call| std::mem::take(&mut call.told))
+            .unwrap_or_default()
     }
 
     /// The command of the call `id`, running or recently ended.
@@ -1716,6 +1738,17 @@ mod tests {
 
     /// A refusal goes to its call (running or just ended); a rerun shows what the last run of the same command was
     /// refused; a process block is offered once.
+    #[test]
+    fn a_running_call_is_told_once() {
+        let mut calls = Calls::new("s");
+        start(&mut calls, "1", "curl a", false);
+        assert!(calls.tell("1", "refused") && calls.tell("1", "refused"));
+        assert_eq!(calls.told("1"), ["refused"]);
+        assert!(calls.told("1").is_empty(), "taken");
+        calls.track("tool_execution_end", json!({"toolCallId": "1"}).as_object().unwrap());
+        assert!(!calls.tell("1", "refused"), "its result is written already");
+    }
+
     #[test]
     fn refusals_follow_their_call() {
         let mut calls = Calls::new("1-x");

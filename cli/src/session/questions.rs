@@ -52,6 +52,8 @@ pub enum Ask {
     SessionStart(agent::session_starts::Asked),
     /// An explicit lift from code in pi's process.
     Lift(PendingLift),
+    /// Anything else code in pi's process asks to approve (`agent.sock` `approve`): a permission prompt, a file review.
+    Approval(PendingApproval),
     /// pi's own dialog, from an extension: pi takes its answer.
     Extension(PiDialog),
 }
@@ -151,6 +153,12 @@ pub struct PendingLift {
     pub reply: oneshot::Sender<agent::lift::LiftDecision>,
 }
 
+/// An approval waiting for the user.
+pub struct PendingApproval {
+    pub request: agent::approval::ApprovalRequest,
+    pub reply: oneshot::Sender<agent::approval::ApprovalOutcome>,
+}
+
 /// Why a question ended without an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unanswered {
@@ -173,6 +181,7 @@ impl Ask {
             Ask::Worker(_) => "worker",
             Ask::SessionStart(_) => "start",
             Ask::Lift(_) => "lift",
+            Ask::Approval(_) => "approval",
             Ask::Extension(_) => "extension",
         }
     }
@@ -184,7 +193,8 @@ impl Ask {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => Class::Approval,
+            | Ask::Lift(_)
+            | Ask::Approval(_) => Class::Approval,
             Ask::Extension(_) => Class::Input,
             Ask::Process(_) => Class::Notice,
         }
@@ -203,7 +213,8 @@ impl Ask {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
-                | Ask::Lift(_),
+                | Ask::Lift(_)
+                | Ask::Approval(_),
             ) => None,
         }
     }
@@ -219,11 +230,12 @@ impl Ask {
             Ask::Worker(asked) => asked.abandoned(),
             Ask::SessionStart(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
+            Ask::Approval(approval) => approval.reply.is_closed(),
         }
     }
 
-    /// Ends the question unanswered: its asker hears why, or, when it's asked again later, it comes back.
-    fn unanswered(self, why: Unanswered) -> Option<Ask> {
+    /// Ends the question unanswered: its asker hears why, unless it's asked again later.
+    fn unanswered(self, why: Unanswered) -> Left {
         let ran_out = |what: &str| match why {
             Unanswered::RunEnded => format!("the run ended before the user answered; {what}"),
             Unanswered::TimedOut => format!("the user didn't answer in time; {what}"),
@@ -231,21 +243,20 @@ impl Ask {
         };
         match (self, why) {
             // Nothing waits on its answer, and the block stays: it's asked again.
-            (ask @ Ask::Process(_), Unanswered::RunEnded) => Some(ask),
-            (Ask::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft) => None,
+            (ask @ Ask::Process(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
+            (Ask::Process(_), Unanswered::TimedOut | Unanswered::AskerLeft) => Left::Nothing,
             // The connections keep waiting.
-            (ask @ Ask::Network(_), Unanswered::RunEnded) => Some(ask),
+            (ask @ Ask::Network(_), Unanswered::RunEnded) => Left::Again(Box::new(ask)),
             (Ask::Network(network), Unanswered::TimedOut | Unanswered::AskerLeft) => {
-                let verdict = network::refused(&network.to, "the user didn't answer in time");
-                network.settle(&verdict);
-                None
+                let reason = network::unanswered(&network.to, "the user didn't answer in time");
+                Left::Refused(network.refuse(reason))
             }
             (Ask::Protected(change), why) => {
                 change.unanswered(|undone| match why {
                     Unanswered::TimedOut => ran_out(undone),
                     Unanswered::RunEnded | Unanswered::AskerLeft => ran_out("ask again if it's still needed"),
                 });
-                None
+                Left::Nothing
             }
             (Ask::Command(command), why) => {
                 let _ = command.reply.send(agent::RunDecision::NotRun {
@@ -254,20 +265,35 @@ impl Ask {
                         Unanswered::RunEnded | Unanswered::AskerLeft => "the run ended before the user answered".into(),
                     },
                 });
-                None
+                Left::Nothing
             }
             // Dropping it closes its reply: the operation doesn't happen.
-            (Ask::Worker(_) | Ask::SessionStart(_), _) => None,
+            (Ask::Worker(_) | Ask::SessionStart(_), _) => Left::Nothing,
             (Ask::Lift(lift), _) => {
                 let _ = lift.reply.send(agent::lift::LiftDecision::Refused {
                     reason: ran_out("ask again if it's still needed"),
                 });
-                None
+                Left::Nothing
+            }
+            (Ask::Approval(approval), _) => {
+                let _ = approval.reply.send(agent::approval::ApprovalOutcome::NotAnswered {
+                    reason: ran_out("it wasn't approved"),
+                });
+                Left::Nothing
             }
             // pi stopped waiting by itself.
-            (Ask::Extension(_), _) => None,
+            (Ask::Extension(_), _) => Left::Nothing,
         }
     }
+}
+
+/// What a question that ended unanswered leaves.
+enum Left {
+    Nothing,
+    /// It's asked again.
+    Again(Box<Ask>),
+    /// Connections refused, for what made them to be told.
+    Refused(network::RefusedConnections),
 }
 
 /// What a question asks, made as it shows, and how `rpc` clients get it.
@@ -311,11 +337,20 @@ impl Shown {
         }
     }
 
-    /// The dialog `rpc` clients get now.
+    /// The dialog `rpc` clients get now. One with a deadline carries what's left of it as pi's `timeout`, so a client
+    /// closes it in time: pi.nvim writes a reviewed file as the user accepts it, which mustn't happen once the agent was
+    /// told nobody answered.
     fn dialog(&self, ask: &Ask) -> Arc<str> {
+        let timed = |mut dialog: Value| -> Arc<str> {
+            if let Some(deadline) = self.deadline {
+                let left = deadline.at.saturating_duration_since(Instant::now());
+                dialog["timeout"] = (left.as_millis() as u64).into();
+            }
+            dialog.to_string().into()
+        };
         match (&self.rpc, ask) {
-            (Rpc::Steps { steps, dialog }, _) => steps.dialog(&self.question, dialog).to_string().into(),
-            (Rpc::Review(review), _) => review.dialog(&self.id).to_string().into(),
+            (Rpc::Steps { steps, dialog }, _) => timed(steps.dialog(&self.question, dialog)),
+            (Rpc::Review(review), _) => timed(review.dialog(&self.id)),
             (Rpc::Pi, Ask::Extension(pi)) => pi.line.clone(),
             (
                 Rpc::Pi,
@@ -325,7 +360,8 @@ impl Shown {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
-                | Ask::Lift(_),
+                | Ask::Lift(_)
+                | Ask::Approval(_),
             ) => unreachable!("only pi's dialogs go out as pi's record"),
         }
     }
@@ -416,6 +452,8 @@ pub struct Ended {
     pub id: String,
     pub kind: &'static str,
     pub why: Unanswered,
+    /// The connections refused with it: what made each is told.
+    pub refused: Option<network::RefusedConnections>,
 }
 
 /// Why a `view` client's answer isn't taken.
@@ -465,6 +503,7 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::Lift(_)
+            | Ask::Approval(_)
             | Ask::Extension(_)) => ask,
         };
         self.asked += 1;
@@ -489,6 +528,7 @@ impl Questions {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::Lift(_)
+                | Ask::Approval(_)
                 | Ask::Extension(_) => None,
             })
     }
@@ -504,10 +544,12 @@ impl Questions {
 
     /// Shows the next question when it's another one's turn: nothing shows, or one of a later class. `render` says what
     /// it asks now, or answers it without asking (`None`). Questions whose asker stopped waiting are dropped on the way.
+    /// `aborting`: the run is being stopped, so nothing it asked shows; that ends with the calls that asked.
     pub fn next(
         &mut self,
         now: Instant,
         approval: crate::config::Timeout,
+        aborting: bool,
         mut render: impl FnMut(Ask) -> Option<(Ask, Rendered)>,
     ) -> Option<Showed> {
         self.waiting.retain_mut(|entry| !entry.ask.abandoned());
@@ -516,6 +558,7 @@ impl Questions {
                 .waiting
                 .iter()
                 .enumerate()
+                .filter(|(_, entry)| !(aborting && entry.in_run))
                 .min_by_key(|(_, entry)| entry.place())
                 .map(|(at, entry)| (at, entry.ask.class()))?;
             if self
@@ -551,7 +594,8 @@ impl Questions {
                         | Ask::Network(_)
                         | Ask::Worker(_)
                         | Ask::SessionStart(_)
-                        | Ask::Lift(_)) => self.next_id(ask.kind()),
+                        | Ask::Lift(_)
+                        | Ask::Approval(_)) => self.next_id(ask.kind()),
                     };
                     let rpc = self.rpc(&ask, &id, &rendered, true);
                     let deadline = ask.deadline(now, approval).map(|at| Deadline {
@@ -632,7 +676,8 @@ impl Questions {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => false,
+            | Ask::Lift(_)
+            | Ask::Approval(_) => false,
         })
     }
 
@@ -753,7 +798,8 @@ impl Questions {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
-                | Ask::Lift(_) => None,
+                | Ask::Lift(_)
+                | Ask::Approval(_) => None,
             })
             .collect()
     }
@@ -769,7 +815,8 @@ impl Questions {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => false,
+            | Ask::Lift(_)
+            | Ask::Approval(_) => false,
         };
         let showed = self.showing.take_if(|entry| is(entry)).is_some();
         let before = self.waiting.len();
@@ -800,20 +847,25 @@ impl Questions {
         let kind = entry.ask.kind();
         let mut shown = entry.shown?;
         let id = shown.id.clone();
-        if let Some(ask) = entry.ask.unanswered(why) {
-            // The run it showed in is over: a new dialog, the question itself unchanged. No run asks it any more.
-            shown.rpc = Rpc::Steps {
-                steps: Steps::new(&shown.question),
-                dialog: self.next_id(kind),
-            };
-            self.waiting.push(Entry {
-                ask,
-                order: entry.order,
-                in_run: false,
-                shown: Some(shown),
-            });
-        }
-        Some(Ended { id, kind, why })
+        let refused = match entry.ask.unanswered(why) {
+            Left::Nothing => None,
+            Left::Refused(refused) => Some(refused),
+            Left::Again(ask) => {
+                // The run it showed in is over: a new dialog, the question itself unchanged. No run asks it any more.
+                shown.rpc = Rpc::Steps {
+                    steps: Steps::new(&shown.question),
+                    dialog: self.next_id(kind),
+                };
+                self.waiting.push(Entry {
+                    ask: *ask,
+                    order: entry.order,
+                    in_run: false,
+                    shown: Some(shown),
+                });
+                None
+            }
+        };
+        Some(Ended { id, kind, why, refused })
     }
 }
 
@@ -828,7 +880,8 @@ impl Entry {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => false,
+            | Ask::Lift(_)
+            | Ask::Approval(_) => false,
         }
     }
 
@@ -841,7 +894,8 @@ impl Entry {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => None,
+            | Ask::Lift(_)
+            | Ask::Approval(_) => None,
         }
     }
 }
@@ -933,7 +987,8 @@ mod tests {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
-            | Ask::Lift(_) => serde_json::from_value(json!({
+            | Ask::Lift(_)
+            | Ask::Approval(_) => serde_json::from_value(json!({
                 "class": ask.class(), "title": ask.kind(), "asker": {"kind": "piton"},
                 "answers": [{"answer": "once", "label": "Allow"}, {"answer": "deny", "label": "Deny"}]
             }))
@@ -943,7 +998,7 @@ mod tests {
     }
 
     fn show_at(questions: &mut Questions, now: Instant, approval: Timeout) -> Option<Showed> {
-        questions.next(now, approval, render)
+        questions.next(now, approval, false, render)
     }
 
     /// Shows the next question: its id.
@@ -1112,6 +1167,64 @@ mod tests {
         let ended = questions.settle().unwrap();
         assert_eq!((ended.kind, ended.why), ("write", Unanswered::AskerLeft));
         assert!(show(&mut questions).unwrap().starts_with("piton:process:"));
+    }
+
+    /// While the run is being stopped, nothing it asked shows, so the user isn't asked, or told, about what's going away;
+    /// what it didn't ask does.
+    #[test]
+    fn a_run_being_stopped_asks_nothing_more() {
+        let mut questions = Questions::default();
+        let ((w, _w), (l, _l)) = (write(), lift());
+        questions.enqueue(w, true);
+        questions.enqueue(l, false);
+        let stopping = |questions: &mut Questions| questions.next(Instant::now(), NEVER, true, render).is_some();
+        assert!(stopping(&mut questions));
+        let lift = questions.view().unwrap();
+        assert_eq!((lift.question.title.as_str(), lift.waiting), ("lift", 1));
+        questions.answer(&lift.id, answer("once")).ok().unwrap();
+        assert!(!stopping(&mut questions));
+        assert!(
+            show(&mut questions).is_some(),
+            "once it settled, if its asker still waits"
+        );
+    }
+
+    /// A dialog of a question with a deadline carries what's left of it, each time it's sent; pi closes its own.
+    #[test]
+    fn dialogs_carry_the_time_left() {
+        let left = |dialog: &str| serde_json::from_str::<Value>(dialog).unwrap()["timeout"].as_u64();
+        let approval = Timeout::After(ConfigDuration::from_millis(60_000));
+        let mut questions = Questions::default();
+        let (w, _outcome) = write();
+        questions.enqueue(w, true);
+        let asked = Instant::now() - Duration::from_secs(20);
+        let first = show_at(&mut questions, asked, approval).unwrap();
+        assert!(left(&first.dialog).is_some_and(|left| (30_000..=40_000).contains(&left)));
+        assert!(questions.dialog().and_then(|dialog| left(&dialog)).is_some());
+        let id = questions.view().unwrap().id;
+        let Responded::Step(Some(next)) = respond(&mut questions, &id, crate::session::question::rpc::CHOOSE_BELOW)
+        else {
+            panic!("asked again")
+        };
+        assert!(left(&next).is_some_and(|left| left <= 40_000));
+        let mut unlimited = Questions::default();
+        unlimited.enqueue(process("/a"), true);
+        assert_eq!(left(&show_at(&mut unlimited, asked, approval).unwrap().dialog), None);
+    }
+
+    /// A connection nobody answered about in time says who made it, so they're told.
+    #[tokio::test]
+    async fn connections_that_ran_out_say_who_waited() {
+        let approval = Timeout::After(ConfigDuration::from_millis(1000));
+        let now = Instant::now();
+        let mut questions = Questions::default();
+        let (c, verdict) = connection("a.com:443");
+        questions.enqueue(c, true);
+        show_at(&mut questions, now, approval).unwrap();
+        let refused = questions.expire(now + Duration::from_secs(1)).unwrap().refused.unwrap();
+        assert_eq!(refused.users, [User("pi".into())]);
+        assert!(refused.reason.contains("in time"));
+        assert!(matches!(verdict.await, Ok(Verdict::Deny { reason }) if reason == refused.reason));
     }
 
     /// The run ends: an approval it asked is refused; a process or network question it asked is asked again; what a

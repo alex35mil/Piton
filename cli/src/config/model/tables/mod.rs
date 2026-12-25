@@ -29,7 +29,7 @@ pub use self::{
     forge::ForgeTable,
     integration::RoleTable,
     models::ModelsTable,
-    permissions::{PermissionMode, PermissionSettings},
+    permissions::{PermissionMode, PermissionRule, PermissionSettings},
     rules::RulesTable,
     sandbox::{
         AllGrant, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime, Effect, FileAccess,
