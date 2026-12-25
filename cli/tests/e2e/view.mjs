@@ -119,9 +119,14 @@ function viewClient(ctx, name, device = "mac") {
     c.wait = (pred, ms = 15000) => {
         const hit = c.lines.find(pred);
         if (hit) return Promise.resolve(hit);
+        // Made here, so its stack names the wait that timed out.
+        const late = new Error();
         return new Promise((res, rej) => {
             c.waiters.push({ pred, resolve: res });
-            setTimeout(() => rej(new Error(`${name}: timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`)), ms);
+            setTimeout(() => {
+                late.message = `${name}: timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`;
+                rej(late);
+            }, ms);
         });
     };
     c.waitNew = (pred, ms) => {
@@ -668,6 +673,57 @@ const tests = {
         c.close();
     },
 
+    async "an abort closes the run's questions, whoever asked them, and the run ends"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = await settled(c, ctx.ws);
+        const dialogs = () => c.model(key).state.dialogs;
+        // One question, two at once, and one that's followed by another: the tool ignores the abort.
+        for (const [text, open] of [["ask", 1], ["ask twice", 2], ["ask again", 1]]) {
+            await c.req("session.send", { session: key, message_id: `m-${text}`, text });
+            await c.wait(() => dialogs().length === open);
+            const closed = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle", 5000);
+            await c.req("session.abort", { session: key });
+            await closed;
+            assert.deepEqual(dialogs(), [], text);
+        }
+        // A command's question asked during the run isn't the run's: it stays, through the run's end too.
+        await c.req("session.send", { session: key, message_id: "m-env", text: "env" });
+        const env = () => c.model(key).items.find((i) => i.type === "tool" && i.name === "faux_env" && i.status === "done");
+        await c.wait(() => env() && c.model(key).state.status === "idle");
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: env().call_id })).content[0].text);
+        const servers = [{ name: "chat", state: { kind: "needs_sign_in" } }];
+        assert.equal((await agentRequest(relay, token, { type: "mcp_servers", servers })).type, "ok");
+        await c.req("session.send", { session: key, message_id: "m-beside", text: "ask" });
+        await c.wait(() => dialogs().length === 1);
+        await c.req("session.mcp_server", { session: key, server: "chat", action: "sign_in" });
+        await c.wait(() => dialogs().length === 2);
+        const signIn = dialogs().find((d) => d.title.startsWith("Waiting"));
+        await c.req("session.abort", { session: key });
+        await c.wait(() => dialogs().length === 1);
+        assert.equal(dialogs()[0].id, signIn.id);
+        await c.req("session.send", { session: key, message_id: "m-after", text: "after" });
+        await c.wait(() => /echo: after/.test(JSON.stringify(c.model(key).items)));
+        assert.equal(dialogs()[0]?.id, signIn.id);
+        await c.req("session.answer", { session: key, request_id: signIn.id, answer: { value: "http://127.0.0.1/" } });
+        await c.wait(() => dialogs().length === 0);
+
+        // What the run asks while a command waits for its own question is still the run's.
+        await c.wait(() => c.model(key).state.status === "idle");
+        await c.req("session.send", { session: key, message_id: "m-both", text: "ask again" });
+        await c.wait(() => dialogs().length === 1);
+        const first = dialogs()[0];
+        const command = c.req("session.mcp_server", { session: key, server: "chat", action: "reconnect" });
+        await c.wait(() => dialogs().length === 2);
+        const waiting = dialogs().find((d) => d.title.startsWith("Waiting"));
+        await c.req("session.answer", { session: key, request_id: first.id, answer: { value: "alpha" } });
+        await c.wait(() => dialogs().some((d) => d.title === "Second"));
+        await c.req("session.abort", { session: key });
+        assert.deepEqual(dialogs().map((d) => d.id), [waiting.id]);
+        await c.req("session.answer", { session: key, request_id: waiting.id, answer: { value: "done" } });
+        await command;
+        await c.wait(() => dialogs().length === 0);
+        c.close();
+    },
     async "an edit call carries its kind, and session.tool_diff returns its diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);

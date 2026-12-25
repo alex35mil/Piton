@@ -21,7 +21,7 @@ import {
 } from "../__lib/mcp.js"
 import { channel, reportDialogClosed, reportMcpServers } from "../__lib/agent.js"
 import { LIFT_GRANTED_EVENT, type LiftGranted } from "../__lib/lift.js"
-import { MCP_ACTION_COMMAND, mcpCommandContext, startMcpAction, type Notify } from "./actions.js"
+import { MCP_ACTION_COMMAND, mcpCommandContext, startMcpAction, type CommandQuestions, type Notify } from "./actions.js"
 import { changeReporter } from "./changes.js"
 import { createMcpRecovery, type McpRecoveryOptions, type McpServer } from "./recovery.js"
 
@@ -55,6 +55,14 @@ export function registerNativeMcp(
     // pi's own `/mcp`, which recovery runs.
     let mcpCommand: RegisteredCommand["handler"] | undefined
 
+    /** In a Piton session, each question is named on pi's stream just before it, where only the daemon reads it. */
+    const questionsIn = (ctx: ExtensionContext): CommandQuestions => ({
+        asking(title) {
+            if (channel().kind === "session") ctx.ui.setStatus("piton:command_dialog", title)
+        },
+        closed: dialogClosed,
+    })
+
     /** Runs pi's `/mcp` outside a user's command, returning what it reports; `show` hears it as it comes. */
     const runMcpCommand = async (args: string, cancel?: AbortSignal, show?: Notify): Promise<string> => {
         if (!mcpCommand || !sessionContext) throw new Error("The session's /mcp command isn't available")
@@ -63,7 +71,7 @@ export function registerNativeMcp(
             notices.push(text)
             show?.(text, type)
         }
-        const context = mcpCommandContext(sessionContext, notice, dialogClosed, cancel)
+        const context = mcpCommandContext(sessionContext, notice, questionsIn(sessionContext), cancel)
         await mcpCommand(args, context as ExtensionCommandContext)
         return notices.join("\n")
     }
@@ -220,7 +228,7 @@ export function registerNativeMcp(
                     startAction(`sign_in ${name}`, notify)
                     return
                 }
-                const running = handler(args, inTerminal ? ctx : mcpCommandContext(ctx, notify, dialogClosed))
+                const running = handler(args, inTerminal ? ctx : mcpCommandContext(ctx, notify, questionsIn(ctx)))
                 if (!inTerminal && action === "login") {
                     // pi picks the server, and may ask which: the user's messages don't wait for the sign-in either.
                     void Promise.resolve(running)

@@ -412,6 +412,37 @@ describe("MCP permission lifecycle", () => {
         )
     })
 
+    it("asks with the run's abort signal, so cancelling the run closes the question", async () => {
+        const project = createProjectSettings(JSON.stringify({ defaultMode: "ask" }))
+        try {
+            const harness = await createPermissionHarness()
+            const { signal } = new AbortController()
+            const { ctx } = createContext(project.cwd)
+            const signals: unknown[] = []
+            const asking = {
+                ...ctx,
+                signal,
+                ui: {
+                    ...ctx.ui,
+                    async confirm(_title: string, _message: string, options?: { signal?: AbortSignal }) {
+                        signals.push(options?.signal)
+                        return true
+                    },
+                },
+            } as unknown as ExtensionContext
+            for (const [toolName, input] of [
+                ["bash", { command: "make" }],
+                ["read", { path: "file" }],
+            ] as const) {
+                await harness.handler("tool_call")({ toolName, toolCallId: toolName, input }, asking)
+            }
+            assert.equal(signals.length, 2)
+            assert.ok(signals.every((passed) => passed === signal))
+        } finally {
+            project.cleanup()
+        }
+    })
+
     it("keeps the turn on configured denial and aborts on user rejection", async () => {
         for (const testCase of [
             { settings: { defaultMode: "deny" }, approval: true, reason: /Denied by default_mode `deny`/, aborts: 0 },
