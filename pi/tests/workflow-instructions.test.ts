@@ -212,16 +212,14 @@ describe("workflow guidance structure", () => {
     const reference = (file: string) => `workflows/references/${file}`
 
     it("keeps each skill's up-front load within its limit", () => {
-        // Every skill under 20 KB up front (#448), except:
-        // - project-setup: it runs about once per repository, and its decisions are its content; reaching 20 KB needs
-        //   a setup redesign (user decision, #534), which Load project setup in stages (#547) does.
+        // Every skill under 20 KB up front (#448).
         const limits: Record<string, number> = {
             backlog: 20 * KB,
             todo: 20 * KB,
             task: 20 * KB,
             epic: 20 * KB,
             pr: 20 * KB,
-            "project-setup": 44 * KB,
+            "project-setup": 20 * KB,
         }
         assert.deepEqual(Object.keys(limits).sort(), fs.readdirSync("workflows/skills").sort())
         for (const [skill, limit] of Object.entries(limits)) {

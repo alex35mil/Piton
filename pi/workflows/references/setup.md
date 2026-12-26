@@ -1,6 +1,6 @@
 # Project setup configuration contract
 
-The source of truth for files that project setup creates or changes, whether started with `/project-setup` or in natural language. The setup skill owns the interactive sequence, this file owns the configuration files, and provider references own provider behavior.
+The source of truth for files that project setup creates or changes, whether started with `/project-setup` or in natural language. `run_project_setup` owns the sequence in a Piton session, [setup in the conversation](./setup/conversation.md) elsewhere; this file owns the configuration files, and provider references own provider behavior.
 
 Step files, read when the step is reached:
 
@@ -20,7 +20,7 @@ Step files, read when the step is reached:
 
 ## Read-only setup context
 
-`/project-setup` and the `inspect_project_setup` tool use the same inspector. The command puts its snapshot in the kickoff prompt; natural-language setup calls the tool when no snapshot was supplied. The tool takes an empty object and returns the snapshot as JSON text and structured details, without injecting a user message.
+`run_project_setup`, `/project-setup`, and the `inspect_project_setup` tool use the same inspector. Outside a Piton session the command puts its snapshot in the kickoff prompt; natural-language setup calls the tool when no snapshot was supplied. The tool takes an empty object and returns the snapshot as JSON text and structured details, without injecting a user message.
 
 **The snapshot contains:**
 
@@ -46,6 +46,14 @@ It works before configuration exists or while it's invalid, and touches no files
 - Inspection makes no provider calls or file or index changes, prepares no artifacts, and repairs nothing.
 - Its inventory shows configured registrations, not active tools. Provider availability and provisioning or file approvals are separate.
 - Operational `inspect_integrations` validation runs only after valid, approved configuration is saved.
+
+## Kept answers
+
+`run_project_setup` keeps the user's answers in `.piton/.local/project-setup.json` after each step, so setup goes on where it was left, and removes the file once everything is saved.
+
+- They approve nothing: each run previews and asks again before anything changes.
+- Git ignores the file from the first answer on: setup adds `/.piton/.local` to `.git/info/exclude` when no rule covers it yet.
+- Never edit it. To change an answer, run setup with `from`.
 
 ## Project configuration
 
@@ -181,9 +189,10 @@ Example returned configuration for a Project-contained tracker (use the actual o
 
 - `inspect_label_setup` reads the catalog, with usage, and the managed set setup last applied. `preview_label_setup` plans the changes and reports every decision the user must answer. `apply_label_setup` takes the approved `planHash`.
 - Preview and apply take the complete tracker to save, with the desired labels. Piton checks it with the rules it reads `config.toml` with, before any provider change; an error names the key at fault.
-- Labels outside the configuration are always the user's decision: remove or keep, and for a label retired outside setup, leave retired, restore and keep, or delete. Setup suggests no default.
+- Labels outside the configuration are always the user's decision: remove or keep, and for a label retired outside setup, leave retired, restore and keep, or delete. The forms keep every one, and leave a retired one retired, unless the user picks it for removal; in the conversation, suggest no default.
 - A removal deletes an unused label and retires one items carry (archives it on GitHub). Present every removal with its usage before approval.
 - **Misplaced labels:** on first setup, a label with a configured name but in the wrong group, or a group of the wrong type, is a decision. Adopt moves it into place and keeps its items. Replace deletes it and creates the configured label, and is offered only when nothing carries it and, for a group, it has no child labels.
+- **Matching:** the forms use a label that's already there as a group's value under its own name, color, and description, so nothing about it changes.
 - **Remap:** to make existing labels configured values, pass them as `remap`. Setup renames, moves, and restyles each in place, so items keep it. Each value takes at most one label; setup never merges labels. Remaps aren't saved.
 - **Single-select moves:** Linear keeps one label of a single-select group per item. When adopt or remap moves used labels into one, setup asks before planning it; present the warning and its alternatives.
 - **Name clashes:** removing an unused label clears a clash with its name. A retired label keeps its name taken. Every conflict that no answer clears carries a `resolution`; follow it, then preview again.

@@ -47,7 +47,7 @@ Optional, per project: `[workflows] enabled = false` in any `config.toml` (the g
 
 [`workflows/`](workflows/) contains reusable workflows for Epics and Tasks:
 
-- `/project-setup` — interactively configure the tracker, forge, branches, and policies;
+- `/project-setup` — configure the tracker, forge, branches, and policies in prefilled forms;
 - `/epic` — plan and maintain an initiative of Tasks; accepting the plan creates a queued issue per Task;
 - `/task` — start or resume a Task: standalone work, or one of an Epic's queued Tasks;
 - `/backlog` — future-work intake of Epics and standalone Tasks into the tracker;

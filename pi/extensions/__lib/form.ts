@@ -6,8 +6,17 @@
 
 import { send, type SessionChannel } from "./agent.js"
 
-/** The tool the agent asks with. Here so the permissions extension can leave it alone without importing the tool's. */
+/** The tool the agent asks with. */
 export const ASK_TOOL = "ask"
+
+/** The workflows' tool that asks project setup's forms and approvals. */
+export const PROJECT_SETUP_TOOL = "run_project_setup"
+
+/**
+ * The tools that only ask the user, and do nothing the user didn't answer or approve there. Here so the permissions
+ * extension can leave them alone without importing them.
+ */
+export const ASKING_TOOLS: readonly string[] = [ASK_TOOL, PROJECT_SETUP_TOOL]
 
 /** A choice's value: an option by its id, or the user's own answer. */
 export type Picked = { option: string } | { own: string }

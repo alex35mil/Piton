@@ -1,5 +1,16 @@
 # Project setup extension
 
+`run_project_setup` is setup in a Piton session: `guided/` asks everything in prefilled forms and calls the operations below. The other tools are its parts, for setup in a conversation (a pi Piton didn't launch) and for an agent fixing a problem.
+
+- `guided/index.ts`: the steps in order, what moves between them, and the outcome the agent gets.
+- `guided/asking.ts`: the host (forms, approvals, saves, keys, connected servers) the flow runs over, and reading a form's answer. The session's host is in `index.ts` here; the tests and the `project-setup` dev seed have doubles.
+- `guided/progress.ts`: the kept answers, `.piton/.local/project-setup.json`, and their schema.
+- `guided/tools.ts` (where work lives, connecting a server), `guided/github.ts` and `guided/linear.ts` (each tracker's sheet), `guided/branches.ts` (the branch names every sheet has), `guided/labels.ts`.
+- `guided/provision.ts`: the approval of the tracker's changes in plain words, bound to the plans' hashes, applying them, and the step only GitHub's page can do. A new kind of action has to be put into words here to compile.
+- `guided/files.ts`: permissions, policies, and every file's content for the one save.
+
+- `guided/reload.ts`: the reload after a server is registered. The tool can't reload, so `agent_settled` sends `/piton-setup-reload`, and `session_start` with the reason `reload` goes on with setup once, by the mark in the kept answers.
+
 Registers `/project-setup` and the setup-owned `inspect_project_setup`, `prepare_artifacts`, `configure_mcp`, `inspect_permissions`, `configure_permissions`, `inspect_linear_workspace`, `preview_linear_status_setup`, `apply_linear_status_setup`, the named GitHub inspection/preview/apply operations, the label setup operations, and side-effect-free `render_incoming_pr_intake` tools.
 
 `incoming-pr-intake.ts` renders an opt-in fork-only metadata workflow with a verified full-commit Action pin, exact selected Project/repository, Actions secret name and activation prerequisites. It only adds membership, relying on the native Backlog default; no Status writes, contributor checkout/execution, credentials, provider changes or deployment. Setup inspection includes the managed `.github/workflows/incoming-pr-project.yml` path, and the exact local file requires approval. See [automation](../../references/pr/automation.md).

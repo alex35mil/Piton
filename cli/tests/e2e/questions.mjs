@@ -24,7 +24,10 @@ function filled(fields, given) {
         const value = given[field.id] ?? opensWith(field);
         values[field.id] = value;
         const chosen = field.kind === "choices" ? value : [value?.option];
-        const options = (field.options ?? []).filter((o) => chosen.includes(o.id));
+        const options =
+            field.kind === "settings"
+                ? field.settings.flatMap((s) => s.options.filter((o) => o.id === value[s.id]?.option))
+                : (field.options ?? []).filter((o) => chosen.includes(o.id));
         for (const option of options) Object.assign(values, filled(option.reveals?.fields ?? [], given));
     }
     return values;
@@ -44,6 +47,33 @@ export function picking(question, label) {
     const option = field.options.find((o) => o.label === label);
     if (!option) throw new Error(`${question.id} has no option ${label}`);
     return answering(question, "send", { fields: { [field.id]: { option: option.id } } });
+}
+
+/// The states a watched session showed, through the client `c`.
+export const statesOf = (c, key) =>
+    c.lines
+        .filter((l) => l.session === key && (l.type === "snapshot" || l.change?.op === "state"))
+        .map((l) => (l.type === "snapshot" ? l.state : l.change.state));
+
+/// Answers every question session `key` asks, as it opens or with `given` by title, until its run ends: the titles.
+/// Approvals are approved.
+export async function answerAll(c, key, given = {}) {
+    const titles = [];
+    let last;
+    while (true) {
+        let question;
+        for (let i = 0; !question; i++) {
+            const state = statesOf(c, key).at(-1);
+            if (state?.question && state.question.id !== last) question = state.question;
+            else if (state?.status === "idle" && !state.question) return titles;
+            else if (i === 600) throw new Error(`it waits after ${titles.at(-1)}`);
+            else await new Promise((done) => setTimeout(done, 50));
+        }
+        last = question.id;
+        titles.push(question.title);
+        const answer = answering(question, question.class === "approval" ? "once" : "send", { fields: given[question.title] });
+        await c.req("session.answer", { session: key, question: question.id, answer });
+    }
 }
 
 /// What each session of the `questions` seed asks first, by title: its question's class and what its title says.

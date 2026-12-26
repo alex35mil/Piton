@@ -25,6 +25,10 @@ comes from `pi/extensions/__lib/`; nothing outside `pi/workflows/` imports from 
   `phase.ts`, `gate.ts`).
 - **Name shared code by the concept,** not by its first caller.
 
+`project-setup/` has one file per thing setup can do at a provider or in a file, each with its tools' schemas, and
+`guided/`: the forms over them, one file per step or tracker. Provider and file logic stays in the former; `guided/` only
+asks, and calls it.
+
 Each folder's README names its files; update it in the same change when a file moves or a concept changes owner.
 
 `pi/workflows/metrics/` is developer tooling, not loaded by pi: `mise run workflows:measure` reads pi session files
