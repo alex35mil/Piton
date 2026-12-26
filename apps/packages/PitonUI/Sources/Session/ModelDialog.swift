@@ -10,7 +10,7 @@ import SwiftUI
 /// applies it and closes. In a list (the menu list's own keys) ↑↓ move, typing searches models, ↩ picks and returns to
 /// the overview, ⌘↩ picks and closes; here, ← (with nothing typed) and Esc go back. Esc on the overview and ⌘W close.
 @MainActor @Observable
-final class ModelDialog: MenuKeys {
+final class ModelDialog: OverlayKeys {
     /// Where the dialog is.
     enum Place: Equatable {
         case overview

@@ -25,7 +25,7 @@ struct NewSessionPicker: View {
     }
 
     var body: some View {
-        PickerOverlay(model: flow.model, close: close)
+        PickerOverlay(model: flow.model, limit: .shared, close: close)
             .opacity(flow.skipping ? 0 : 1)
             .allowsHitTesting(!flow.skipping)
             .task { await flow.start() }

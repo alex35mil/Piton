@@ -7,7 +7,9 @@
     "new_session_prompt",
     "question",
     "question_rows",
-    "inspector",
+    "diagram",
+    "explorer",
+    "changes",
     "session_picker",
     "project_picker",
     "tracker_picker",
@@ -43,6 +45,8 @@
     "app.open_project_chat",
     "app.open_workstream_chat",
     "app.refresh_credentials",
+    "app.open_files",
+    "app.open_changes",
     "app.open_command_palette",
     "app.switch_session",
     "app.show_session_actions",
@@ -125,11 +129,21 @@
     "question_rows.choose_7",
     "question_rows.choose_8",
     "question_rows.choose_9",
-    "inspector.close",
-    "inspector.toggle_view",
-    "inspector.copy",
-    "inspector.scroll_up",
-    "inspector.scroll_down",
+    "diagram.close",
+    "diagram.toggle_view",
+    "diagram.copy",
+    "explorer.close",
+    "explorer.toggle_view",
+    "explorer.toggle_diff_layout",
+    "explorer.show_more_context",
+    "explorer.show_less_context",
+    "explorer.scroll_lines_up",
+    "explorer.scroll_lines_down",
+    "explorer.copy",
+    "changes.close",
+    "changes.scroll_lines_up",
+    "changes.scroll_lines_down",
+    "changes.copy",
     "floating_chat.switch_chat",
     "floating_chat.open_in_window"
   ],
@@ -197,6 +211,14 @@
     "app.refresh_credentials": {
       "context": "app",
       "description": "Clears rotated secrets from the credential proxy and restarts the sessions that use them."
+    },
+    "app.open_files": {
+      "context": "app",
+      "description": "Opens the explorer on the files of the shown session's checkout."
+    },
+    "app.open_changes": {
+      "context": "app",
+      "description": "Opens the explorer on the unstaged and staged changes in the shown session's checkout."
     },
     "app.open_command_palette": {
       "context": "app",
@@ -526,25 +548,65 @@
       "context": "question_rows",
       "description": "Chooses the question's 9th answer."
     },
-    "inspector.close": {
-      "context": "inspector",
-      "description": "Closes the Inspector."
+    "diagram.close": {
+      "context": "diagram",
+      "description": "Closes the open diagram."
     },
-    "inspector.toggle_view": {
-      "context": "inspector",
-      "description": "Switches the Inspector between its views (a diagram's drawing and source)."
+    "diagram.toggle_view": {
+      "context": "diagram",
+      "description": "Switches the open diagram between its drawing and its source."
     },
-    "inspector.copy": {
-      "context": "inspector",
-      "description": "Copies what the Inspector shows."
+    "diagram.copy": {
+      "context": "diagram",
+      "description": "Copies the open diagram's source."
     },
-    "inspector.scroll_up": {
-      "context": "inspector",
-      "description": "Scrolls a change's diff in the Inspector up."
+    "explorer.close": {
+      "context": "explorer",
+      "description": "Closes the open file."
     },
-    "inspector.scroll_down": {
-      "context": "inspector",
-      "description": "Scrolls a change's diff in the Inspector down."
+    "explorer.toggle_view": {
+      "context": "explorer",
+      "description": "Switches the open file between its text and its diff."
+    },
+    "explorer.toggle_diff_layout": {
+      "context": "explorer",
+      "description": "Switches the open diff between inline and side by side (Mac and iPad)."
+    },
+    "explorer.show_more_context": {
+      "context": "explorer",
+      "description": "Shows 5 more unchanged lines on each side of the open diff's changes."
+    },
+    "explorer.show_less_context": {
+      "context": "explorer",
+      "description": "Shows 5 fewer unchanged lines on each side of the open diff's changes, down to the 3 it opens with."
+    },
+    "explorer.scroll_lines_up": {
+      "context": "explorer",
+      "description": "Scrolls the open file up 15 lines."
+    },
+    "explorer.scroll_lines_down": {
+      "context": "explorer",
+      "description": "Scrolls the open file down 15 lines."
+    },
+    "explorer.copy": {
+      "context": "explorer",
+      "description": "Copies the open file's text."
+    },
+    "changes.close": {
+      "context": "changes",
+      "description": "Closes the open changes of a question."
+    },
+    "changes.scroll_lines_up": {
+      "context": "changes",
+      "description": "Scrolls the open changes up 15 lines."
+    },
+    "changes.scroll_lines_down": {
+      "context": "changes",
+      "description": "Scrolls the open changes down 15 lines."
+    },
+    "changes.copy": {
+      "context": "changes",
+      "description": "Copies the open changes."
     },
     "floating_chat.switch_chat": {
       "context": "floating_chat",

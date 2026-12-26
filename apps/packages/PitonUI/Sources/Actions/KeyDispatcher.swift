@@ -98,7 +98,7 @@ private struct KeyDispatch: ViewModifier {
                         // before Esc and ⌘W close it. While an input method composes, its plain keys (↩ commits,
                         // Esc cancels, the arrows pick) are the composition's.
                         if !(composing && !chord.hasCommandModifier) {
-                            if handler.activeMenuKeys?.press(chord) == true || handler.pressInPicker(chord) {
+                            if handler.activeOverlayKeys?.press(chord) == true || handler.pressInPicker(chord) {
                                 return true
                             }
                         }
@@ -120,12 +120,15 @@ private struct KeyDispatch: ViewModifier {
                         }
                         // ⌘W and ⌘C with no modal: the Inspector's, before the window and Edit menus (⌘C only with no
                         // text selected: a selection is the Edit menu's to copy). Its other keys are keymap bindings.
-                        let selected = (event.window?.firstResponder as? NSTextView).map {
-                            $0.selectedRanges.contains { $0.rangeValue.length > 0 }
-                        }
-                        if handler.pressInInspector(chord, textSelected: selected ?? false) { return true }
+                        let selected =
+                            switch event.window?.firstResponder {
+                            case let text as NSTextView: text.selectedRanges.contains { $0.rangeValue.length > 0 }
+                            case let code as CodeCanvasView: code.hasSelection
+                            default: false
+                            }
+                        if handler.pressInInspector(chord, textSelected: selected) { return true }
                         // ⌘C on a question's page copies its address.
-                        if chord == KeyChord(.c, [.command]), selected != true, handler.answering?.copyLink() == true {
+                        if chord == KeyChord(.c, [.command]), !selected, handler.answering?.copyLink() == true {
                             return true
                         }
                         // Only the window's own keys go to the keymap; while an input method composes, some are the
@@ -192,9 +195,9 @@ private struct KeyDispatch: ViewModifier {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
                     ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
-                    if let keys = handler.activeMenuKeys {
+                    if let keys = handler.activeOverlayKeys {
                         ForEach(keys.chords, id: \.self) { chord in
-                            Button("") { _ = handler.activeMenuKeys?.press(chord) }
+                            Button("") { _ = handler.activeOverlayKeys?.press(chord) }
                                 .keyboardShortcut(KeyEquivalents.shortcut(chord))
                                 .opacity(0)
                                 .accessibilityHidden(true)

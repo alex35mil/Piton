@@ -1,0 +1,18 @@
+{
+  "type": "notification",
+  "notification": {
+    "title": "Fix login",
+    "subtitle": "app · #12",
+    "body": "Worker wasn't deleted: no",
+    "payload": {
+      "kind": "show",
+      "host": "0123456789abcdef0123456789abcdef",
+      "session": 7,
+      "chat": 3,
+      "at": 5,
+      "action": {
+        "kind": "open"
+      }
+    }
+  }
+}

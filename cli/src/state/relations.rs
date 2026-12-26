@@ -1294,6 +1294,36 @@ impl State {
         }
     }
 
+    /// The branches `source`'s started entities ship into: each Task's target, each parent's base, and the umbrella
+    /// branches their children ship into.
+    pub fn base_branches(&self, source: &Path) -> Result<std::collections::BTreeSet<String>> {
+        let tx = self.transaction()?;
+        let shapes: Vec<String> = {
+            let mut statement = tx
+                .tx
+                .prepare("SELECT shape FROM workflow_entities WHERE source = ?1 AND shape IS NOT NULL")
+                .map_err(|e| tx.sql(e))?;
+            statement
+                .query_map(params![source.to_string_lossy()], |row| row.get(0))
+                .and_then(Iterator::collect)
+                .map_err(|e| tx.sql(e))?
+        };
+        let mut branches = std::collections::BTreeSet::new();
+        for shape in shapes {
+            match tx.decode::<WorkflowEntityShape>("entity shape", &shape)? {
+                WorkflowEntityShape::Task { branch } => {
+                    branches.insert(branch.target);
+                }
+                WorkflowEntityShape::Epic { branches: parent }
+                | WorkflowEntityShape::ParentTask { branches: parent } => {
+                    branches.insert(parent.base);
+                    branches.extend(parent.umbrella);
+                }
+            }
+        }
+        Ok(branches)
+    }
+
     /// The Epic's or parent Task's item that `item`'s entity in `source` belongs to: a messaging session's parent. None
     /// when no entity is that item, or it has no parent.
     pub fn parent_item(&self, source: &Path, item: &TrackerItemId) -> Result<Option<TrackerItem>> {
@@ -2559,6 +2589,13 @@ mod tests {
             None,
             "another source"
         );
+
+        // What the source's work ships into: never a Task's own branch.
+        assert_eq!(
+            state.base_branches(source).unwrap().into_iter().collect::<Vec<_>>(),
+            ["10-e", "main"]
+        );
+        assert!(state.base_branches(Path::new("/p/other")).unwrap().is_empty());
 
         // An umbrella relation before its branch is recorded: a planned Task has no base yet.
         let mut no_umbrella = current(&state, epic(10));

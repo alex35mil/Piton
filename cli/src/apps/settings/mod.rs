@@ -615,8 +615,8 @@ use Section::{
     Appearance, Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Workers, Workflows, Workspace,
 };
 
-const NOTIFICATIONS_ENABLED: &str = "notifications.enabled";
-const NOTIFICATIONS_RELAY: &str = "notifications.relay";
+const PUSH_ENABLED: &str = "notifications.push.enabled";
+const PUSH_RELAY: &str = "notifications.push.relay";
 
 /// Every setting the apps show, in the order Settings lists them: by section, then by subsection in the order each
 /// first appears, then as listed.
@@ -641,23 +641,26 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("Sessions start with your login shell's environment ($SHELL -l)"),
     host(
-        NOTIFICATIONS_ENABLED,
+        PUSH_ENABLED,
         at(General, "Notifications"),
-        "Notifications",
+        "Push Notifications",
         Bool,
         Live,
-        |c| json!(c.notifications.turned_on()),
+        |c| json!(c.push.turned_on()),
     )
-    .described("Tell your devices when a session finishes, asks something, or fails while you're not looking at it"),
+    .described(
+        "Tell all your devices, also while Piton is closed. The text passes through the relay and Apple. When off, a Mac \
+         shows notifications itself while Piton is open.",
+    ),
     host(
-        NOTIFICATIONS_RELAY,
+        PUSH_RELAY,
         at(General, "Notifications"),
         "Relay Address",
         Text,
         Live,
         null,
     )
-    .described("Where notifications are sent, to be handed to Apple"),
+    .described("Where push notifications are sent, to be handed to Apple"),
     // Connection
     // Unset: what the daemon does without a file's say, used when installed (`integration_defaults`).
     host(
@@ -783,6 +786,18 @@ pub static CATALOG: &[CatalogEntry] = &[
         |_| json!(crate::config::ColumnWidth::DEFAULT),
     )
     .described("The widest the conversation and prompt box get"),
+    catalog_entry_of(
+        Scope::Client,
+        DIFF_LAYOUT,
+        at(Workspace, "Explorer"),
+        "Diff Layout",
+        ValueType::Choice {
+            options: &crate::config::DiffLayout::CHOICES,
+        },
+        Live,
+        |_| json!(crate::config::DiffLayout::default()),
+    )
+    .described("How a diff opens on the Mac and iPad; on iPhone it's always inline"),
     host(
         "workspace.runs.verbs.built_in",
         at(Workspace, "Run Verbs"),
@@ -1415,6 +1430,8 @@ pub const CORNER_CHAMFER_L: &str = "appearance.tokens.\"corner.chamfer.l\"";
 
 /// The conversation column's maximum width.
 pub const COLUMN_MAX_WIDTH: &str = "workspace.conversation.max_width";
+/// How the explorer opens a diff.
+pub const DIFF_LAYOUT: &str = "workspace.explorer.diff_layout";
 /// The session list's card density.
 pub const SESSION_CARDS: &str = "workspace.session_list.cards";
 /// The session's widgets, in order, with their options.
@@ -1686,13 +1703,13 @@ impl Snapshot {
         }
     }
 
-    /// The warning on the notifications switch while it's on with no address to send to.
+    /// The warning on the push switch while it's on with no address to send to.
     fn missing_relay(&self, id: Id) -> Option<String> {
         let written = |key| self.values.get(&(Scope::Host, key));
-        let missing = id == (Scope::Host, NOTIFICATIONS_ENABLED)
-            && written(NOTIFICATIONS_ENABLED) == Some(&json!(true))
-            && written(NOTIFICATIONS_RELAY).is_none_or(Value::is_null);
-        missing.then(|| "Nothing is sent yet: enter a relay address below.".into())
+        let missing = id == (Scope::Host, PUSH_ENABLED)
+            && written(PUSH_ENABLED) == Some(&json!(true))
+            && written(PUSH_RELAY).is_none_or(Value::is_null);
+        missing.then(|| "Nothing is pushed yet: enter a relay address below.".into())
     }
 
     /// The list as a client on `device` sees it: client settings resolved for that device.
@@ -2235,25 +2252,25 @@ mod tests {
         assert_eq!(list.iter().filter(|s| s.warning.is_some()).count(), 1);
     }
 
-    /// Notifications are off until turned on, and turned on with no address they say what's missing.
+    /// Push is off until turned on, and turned on with no address it says what's missing.
     #[test]
-    fn notifications_say_when_they_need_a_relay() {
+    fn push_says_when_it_needs_a_relay() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(dir.path());
         std::fs::create_dir_all(&paths.global).unwrap();
         let shown = |text: &str| {
             std::fs::write(paths.global.join("config.host.toml"), text).unwrap();
             let list = Snapshot::new(&paths, &no_tools()).info(Device::Iphone);
-            let setting = info(&list, Scope::Host, NOTIFICATIONS_ENABLED);
+            let setting = info(&list, Scope::Host, PUSH_ENABLED);
             (setting.value.clone(), setting.warning.is_some())
         };
         assert_eq!(shown(""), (json!(false), false));
         assert_eq!(
-            shown("[notifications]\nrelay = \"https://r.example\"\n"),
+            shown("[notifications.push]\nrelay = \"https://r.example\"\n"),
             (json!(false), false)
         );
-        assert_eq!(shown("[notifications]\nenabled = true\n"), (json!(true), true));
-        let both = "[notifications]\nenabled = true\nrelay = \"https://r.example\"\n";
+        assert_eq!(shown("[notifications.push]\nenabled = true\n"), (json!(true), true));
+        let both = "[notifications.push]\nenabled = true\nrelay = \"https://r.example\"\n";
         assert_eq!(shown(both), (json!(true), false));
     }
 
@@ -2431,7 +2448,7 @@ mod tests {
                     json!(unset != json!(true))
                 }
                 // An address, as its file checks.
-                Text if entry.key == NOTIFICATIONS_RELAY => json!("https://relay.example.com"),
+                Text if entry.key == PUSH_RELAY => json!("https://relay.example.com"),
                 Text => json!("/x"),
                 ValueType::CommandLine => json!("/x --name 'two words'"),
                 // `workers.clone.skipped_paths` takes relative paths.
@@ -3427,6 +3444,7 @@ mod tests {
         assert_eq!(seen("appearance.mode"), (json!("system"), 0, None));
         assert_eq!(seen(SESSION_CARDS), (json!("normal"), 0, None));
         assert_eq!(seen(COLUMN_MAX_WIDTH), (json!(860), 0, None));
+        assert_eq!(seen(DIFF_LAYOUT), (json!("auto"), 0, None));
         assert_eq!(
             seen(SESSION_WIDGETS),
             (Value::Null, 0, None),

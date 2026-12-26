@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 import { answering, statesOf } from "./questions.mjs";
-import { cli, git, piton, sleep, viewClient } from "./worker-fixture.mjs";
+import { cli, git, sleep, viewClient } from "./worker-fixture.mjs";
 
 const cliRoot = resolve(import.meta.dirname, "../..");
 

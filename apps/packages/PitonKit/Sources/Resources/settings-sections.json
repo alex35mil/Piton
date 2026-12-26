@@ -12,7 +12,7 @@
         },
         {
           "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
+          "caption": "config.host.toml › [notifications.push]"
         }
       ]
     },
@@ -61,6 +61,10 @@
         {
           "title": "Conversation",
           "caption": "config.client.toml › [workspace.conversation]"
+        },
+        {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
         },
         {
           "title": "Run Verbs",
@@ -261,7 +265,7 @@
         },
         {
           "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
+          "caption": "config.host.toml › [notifications.push]"
         }
       ]
     },
@@ -310,6 +314,10 @@
         {
           "title": "Conversation",
           "caption": "config.client.toml › [workspace.conversation]"
+        },
+        {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
         },
         {
           "title": "Run Verbs",
@@ -503,7 +511,7 @@
         },
         {
           "title": "Notifications",
-          "caption": "config.host.toml › [notifications]"
+          "caption": "config.host.toml › [notifications.push]"
         }
       ]
     },
@@ -552,6 +560,10 @@
         {
           "title": "Conversation",
           "caption": "config.client.toml › [workspace.conversation]"
+        },
+        {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
         },
         {
           "title": "Run Verbs",

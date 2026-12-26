@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::super::{Caller, Daemon};
+use super::{
+    super::{Caller, Daemon},
+    parents::parent_kind,
+};
 use crate::{
     chat::{Chat, ChatId, ChatScope},
     relations::{ParentKind, ParentRecord},
@@ -32,8 +35,8 @@ pub struct ChatEntry {
     pub created_at: u64,
     /// What the apps call it.
     pub name: String,
-    /// A parent's chat's kind (Epic or parent Task), from the project's relations; none for the others, and for a
-    /// parent the relations don't record (yet).
+    /// A parent's chat's kind (Epic or parent Task): the project's relations', else the one kept with the chat since it
+    /// was started or opened; none for the others, and for a parent neither has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentKind>,
     /// Its session's entry, while it has one.
@@ -102,12 +105,10 @@ impl Daemon {
             .map(|chat| ChatEntry {
                 name: chat_name(&chat.scope),
                 parent: match &chat.scope {
-                    ChatScope::Parent { source, item } => parents
-                        .entry(source.clone())
-                        .or_insert_with(|| self.parents(source))
-                        .iter()
-                        .find(|p| p.item == item.id)
-                        .map(|p| p.kind),
+                    ChatScope::Parent { source, .. } => parent_kind(
+                        &chat,
+                        parents.entry(source.clone()).or_insert_with(|| self.parents(source)),
+                    ),
                     ChatScope::App | ChatScope::Project { .. } => None,
                 },
                 session: chat.session.and_then(|key| self.session_entry(key)),
@@ -302,6 +303,7 @@ mod tests {
             session: None,
             chain: vec![link(Some(5)), link(Some(9)), link(None)],
             place: crate::chat::Place::Listed,
+            parent_kind: None,
             gates: None,
             models: Default::default(),
         };

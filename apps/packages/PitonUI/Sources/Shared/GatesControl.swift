@@ -96,7 +96,7 @@ struct GatesControl: View {
 
 /// The gates control's open dialog: the gates as they are now, the highlighted one, and the keys the window hands it.
 @MainActor @Observable
-final class GatesDialog: MenuKeys {
+final class GatesDialog: OverlayKeys {
     var gates: Gates
     private(set) var focus: Gates.Gate = .plan
     /// The window menu showing it: the control compares it with the window's to know it's still open.

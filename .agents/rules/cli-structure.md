@@ -30,14 +30,19 @@ every new file.
   A type read by a custom deserializer writes its schema next to it (`described!`).
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
-  every caller shares), `agent/workers.rs` (what a session's agent may ask). Chats follow the same split: `chat/`,
+  every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the
+  work it would lose), `project/deletion.rs` (its states, and what's done to the clone), `daemon/worker_deletions.rs`, `state/worker_deletions.rs`. The source's branch after shipping:
+  `project/update.rs` (the rules, which new workers share), `daemon/source_updates.rs`, `agent/source_updates.rs`
+  (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
   is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.
   Sessions an agent (a chat or a standalone session, `session::Starter`) starts: `session/started_by.rs` (who started a
   session), `config/model/tables/sessions.rs` (`max_working` and its pool, `WorkingCap`), `daemon/session_starts.rs`
   (resolving, counting working sessions against the cap, per-starter answers, creating),
-  `agent/session_starts.rs` (the requests and the user's question). Messages between agents: `messages/` (the model;
+  `agent/session_starts.rs` (the requests and the user's question). Failed starts: `session/failed_start.rs` (who handles
+  one, and what's kept about it), `daemon/failed_starts.rs` (reporting, telling the user later, the agent's retry),
+  `agent/failed_starts.rs` (`session_retry`), `state/failed_starts.rs` (the table). Messages between agents: `messages/` (the model;
   `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
   (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
@@ -46,7 +51,7 @@ every new file.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
-  (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, and what code in pi's
+  (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, `source_updates.rs`, and what code in pi's
   process asks: `approval.rs`, an approval such as a permission prompt, `save.rs`, several files written with one
   approval, and `form.rs`, a form); showing and answering
   them is `session/task/asking.rs`. A new kind is a variant of `Ask` with a `Question`, never a dialog of its own.

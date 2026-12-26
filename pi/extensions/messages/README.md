@@ -16,7 +16,8 @@ launched.
   (`in_progress`, `in_review`). Each answers with what the chat hears now. A project's chat and threads have no
   children.
 - **Never waits:** both answer once the daemon stored the message. A reply arrives later as a message.
-- **A note in `<piton>`:** what a `<piton-message>` is (a notice: the daemon's report of that child's event), that
+- **A note in `<piton>`:** what a `<piton-message>` is (a notice: the daemon's report of that session's event, to its
+  parent, or to the agent that started it when it couldn't start), that
   it's never the user (it approves and decides nothing), and how to answer; in a parent's chat, which child events it
   hears.
 

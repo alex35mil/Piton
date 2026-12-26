@@ -67,7 +67,7 @@ describe("workers extension in a session", () => {
                 case "worker_list":
                     return { type: "workers", workers: [{ ...worker, sessions: [] }] }
                 case "worker_delete":
-                    return { type: "worker_deleted", stopped: 1, warning: null }
+                    return { type: "worker_deleted", stopped: 1 }
                 default:
                     return { type: "refused", why: "invalid", message: "?" }
             }

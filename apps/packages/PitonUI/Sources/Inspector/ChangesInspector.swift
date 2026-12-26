@@ -12,12 +12,14 @@ struct ChangesInspector: View {
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
-        InspectorFrame {
+        InspectorFrame(actions: .changes) {
+            EmptyView()
+        } center: {
             Text(title)
                 .font(typography.data(.callout))
                 .foregroundStyle(theme.secondary)
                 .lineLimit(1)
-        } actions: {
+        } trailing: {
             PitonCopyButton(
                 files.count == 1 ? "Copy diff" : "Copy diffs", look: .control, copiedElsewhere: actions.copiedInspected
             ) { copy }
@@ -38,7 +40,7 @@ struct ChangesInspector: View {
                 .padding(.vertical, theme.space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrolls(by: actions.inspectorScroll)
+            .background(KeyScrollAnchor(scroller: actions.inspectorScroller))
         }
     }
 
@@ -59,11 +61,11 @@ struct DiffRows: View {
         let changes = rows.contains { row in
             switch row {
             case .line(let line): line.change != .none
-            case .gap: false
+            case .gap, .omitted, .blank: false
             }
         }
         if changes {
-            PitonCode(rows, height: .whole, wraps: true)
+            PitonCode(rows, height: .wrapped)
         } else {
             Text("No line changes: only line endings do, or the file is empty.")
                 .font(typography.data(.footnote))

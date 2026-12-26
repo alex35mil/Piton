@@ -25,6 +25,14 @@ private func snapshotState() throws -> ViewState {
     #expect(waiting.changeable)
 }
 
+@Test func aRunPausedForAnEditDecodes() throws {
+    let run = try JSON.object([
+        "verb": .string("Cooking"), "doing": .object(["type": .string("paused_for_edit")]),
+    ]).decode(ActiveRun.self)
+    #expect(run.doing == .pausedForEdit)
+    #expect(try JSONDecoder().decode(ActiveRun.self, from: JSONEncoder().encode(run)) == run)
+}
+
 @Test func onlyWaitingAndPausedMessagesChange() {
     let message = { (state: QueuedState) in QueuedMessage(id: 1, lane: .steer, text: "s", state: state) }
     #expect(message(.waiting).changeable)

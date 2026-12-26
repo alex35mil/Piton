@@ -32,18 +32,83 @@ extension NSMutableAttributedString {
     }
 }
 
-/// A code line's gutter and band, drawn in the room the line's head indent leaves: its numbers right-aligned in their
-/// columns, its diff marker, and its change's band across the whole line. Never part of the text, so a selection and a
-/// copy have only the code.
+/// A code line's gutter and backdrop, drawn in the room the line's head indent leaves: its numbers right-aligned in
+/// their columns, its diff marker, and what's behind the whole line. Never part of the text, so a selection and a copy
+/// have only the code.
 final class CodeLineMark: NSObject, @unchecked Sendable {
     /// Text drawn in the gutter, each right-aligned at its trailing edge.
     let gutter: [(text: NSAttributedString, trailing: CGFloat)]
-    /// The band behind the line: from the container's leading edge, as wide as the view.
-    let band: CGColor?
+    /// What's behind the line: from the container's leading edge, as wide as the view.
+    let backdrop: Backdrop?
 
-    init(gutter: [(text: NSAttributedString, trailing: CGFloat)], band: CGColor?) {
+    enum Backdrop {
+        /// A change's color, stronger behind the parts of the line that differ (UTF-16 ranges in it), if it says which.
+        case band(CGColor, parts: [Range<Int>], strong: CGColor, radius: CGFloat)
+        /// Diagonal lines: no line here, only on a side-by-side diff's other side.
+        case hatch(CGColor)
+        /// A bar with a line along its top and bottom: lines left out.
+        case fold(CGColor, edge: CGColor, width: CGFloat)
+    }
+
+    init(gutter: [(text: NSAttributedString, trailing: CGFloat)], backdrop: Backdrop?) {
         self.gutter = gutter
-        self.band = band
+        self.backdrop = backdrop
+    }
+
+    /// Where a line is drawn.
+    struct Place {
+        /// The whole row, as wide as the view and as tall as the line with the room after it.
+        let row: CGRect
+        /// The line's own top and height, without that room.
+        let top: CGFloat
+        let height: CGFloat
+        /// The row's top from the text's: a hatch runs on from one row to the next.
+        let textTop: CGFloat
+    }
+
+    /// Draws what's behind the line; `rects` is where a part of it (UTF-16 offsets) is, one for each line it wraps over.
+    func drawBackdrop(at place: Place, in context: CGContext, rects: (Range<Int>) -> [CGRect]) {
+        switch backdrop {
+        case .band(let color, let parts, let strong, let radius):
+            context.setFillColor(color)
+            context.fill(place.row)
+            context.setFillColor(strong)
+            for rect in parts.flatMap(rects) where rect.width > 0 {
+                let corner = min(radius, rect.width / 2, rect.height / 2)
+                context.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                context.fillPath()
+            }
+        case .hatch(let color): Self.hatch(place, color: color, in: context)
+        case .fold(let fill, let edge, let line):
+            // The line's own height: the room after it stays clear.
+            let bar = CGRect(x: place.row.minX, y: place.top, width: place.row.width, height: place.height)
+            context.setFillColor(fill)
+            context.fill(bar)
+            context.setFillColor(edge)
+            context.fill(CGRect(x: bar.minX, y: bar.minY, width: bar.width, height: line))
+            context.fill(CGRect(x: bar.minX, y: bar.maxY - line, width: bar.width, height: line))
+        case nil: break
+        }
+    }
+
+    /// Diagonal lines across a row, placed by the row's place in the text.
+    private static func hatch(_ place: Place, color: CGColor, in context: CGContext) {
+        let step: CGFloat = 8
+        // Along a line x + y stays the same, y counted from the text's top.
+        let (row, top) = (place.row, place.textTop)
+        context.saveGState()
+        context.clip(to: row)
+        var sum = (top / step).rounded(.down) * step
+        while sum < top + row.height + row.width {
+            let x = row.minX + sum - top
+            context.move(to: CGPoint(x: x, y: row.minY))
+            context.addLine(to: CGPoint(x: x - row.height, y: row.maxY))
+            sum += step
+        }
+        context.setStrokeColor(color)
+        context.setLineWidth(1)
+        context.strokePath()
+        context.restoreGState()
     }
 }
 
@@ -243,14 +308,27 @@ final class DecoratedFragment: NSTextLayoutFragment, @unchecked Sendable {
         }
     }
 
-    /// A code line's band, as tall as the line's fragment and as wide as the container (the view's width: bands meet
+    /// A code line's backdrop, as tall as the line's fragment and as wide as the container (the view's width: bands meet
     /// with no gap), and its gutter.
     private func drawCodeLine(_ mark: CodeLineMark, at point: CGPoint, in context: CGContext) {
         let origin = point.x - layoutFragmentFrame.minX
-        if let band = mark.band {
-            let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
-            context.setFillColor(band)
-            context.fill(CGRect(x: origin, y: point.y, width: width, height: layoutFragmentFrame.height))
+        let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
+        let (top, bottom) = textBounds
+        let place = CodeLineMark.Place(
+            row: CGRect(x: origin, y: point.y, width: width, height: layoutFragmentFrame.height),
+            top: point.y + top, height: bottom - top, textTop: layoutFragmentFrame.minY)
+        mark.drawBackdrop(at: place, in: context) { part in
+            textLineFragments.compactMap { line in
+                let shown = line.characterRange
+                let (from, to) = (max(part.lowerBound, shown.location), min(part.upperBound, NSMaxRange(shown)))
+                guard from < to else { return nil }
+                let bounds = line.typographicBounds
+                let start = bounds.minX + line.locationForCharacter(at: from).x
+                // Past a wrapped line's last character is the next line's first.
+                let wrapsHere = to == NSMaxRange(shown) && line !== textLineFragments.last
+                let end = wrapsHere ? bounds.maxX : bounds.minX + line.locationForCharacter(at: to).x
+                return CGRect(x: point.x + start, y: point.y + bounds.minY, width: end - start, height: bounds.height)
+            }
         }
         guard let line = textLineFragments.first else { return }
         let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y

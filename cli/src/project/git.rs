@@ -6,6 +6,11 @@ use std::{path::Path, process::Command};
 
 /// `git <args>` in `dir`: its trimmed stdout, or its message (stderr, else stdout) when it fails.
 pub fn read(dir: &Path, args: &[&str]) -> Result<String, String> {
+    bytes(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// The same, its stdout as Git wrote it: a file's content, or NUL-separated names.
+pub fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = command(dir, args).output().map_err(|e| format!("can't run git: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(if out.stderr.is_empty() {
@@ -15,10 +20,10 @@ pub fn read(dir: &Path, args: &[&str]) -> Result<String, String> {
         });
         return Err(err.trim().to_string());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(out.stdout)
 }
 
-/// The command itself, for callers that need more than stdout (an index of their own, raw bytes).
+/// The command itself, for callers that need more than stdout (an index of their own).
 pub fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command

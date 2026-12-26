@@ -422,6 +422,41 @@ const scenarios = {
         await pi.close();
     },
 
+    // A `turn_end` handler that waits (#935): an abort, a closed stdin, and a SIGTERM meanwhile, with a handler that ends on
+    // the run's signal and one that waits its 6 s out; then a wait of five minutes before it hands over a steer.
+    async "hold-turn"() {
+        const stops = {
+            abort: (pi) => pi.call({ type: "abort" }),
+            stdin: (pi) => pi.close(),
+            sigterm: (pi) => (pi.child.kill("SIGTERM"), pi.exited),
+        };
+        for (const [name, stop] of Object.entries(stops)) {
+            for (const listens of [true, false]) {
+                const env = { PITON_FAUX_HOLD_TURN_MS: "6000", ...(listens ? { PITON_FAUX_HOLD_ENDS_ON_ABORT: "1" } : {}) };
+                const pi = startPi(scratch(), [], env);
+                await pi.call({ type: "prompt", message: "bash echo hi" });
+                await pi.wait((r) => r.message === "held");
+                const t = Date.now();
+                const res = await stop(pi);
+                log(`${name}, handler ${listens ? "ends on" : "ignores"} the signal:`, Date.now() - t, "ms", JSON.stringify({ success: res.success, code: res.code }));
+                if (name === "abort") await pi.close();
+            }
+        }
+        const pi = startPi(scratch(), [], { PITON_FAUX_HOLD_TURN_MS: "300000" });
+        await pi.call({ type: "prompt", message: "bash echo hi" });
+        await pi.wait((r) => r.message === "held");
+        const t = Date.now();
+        await sleep(200_000);
+        log("after 200 s: isStreaming", (await pi.call({ type: "get_state" })).data.isStreaming);
+        await pi.wait((r) => r.type === "agent_settled", 150_000);
+        const order = pi.records.flatMap((r) => {
+            if (r.type === "message_end") return [[r.message.role, r.message.stopReason].filter(Boolean).join("/")];
+            return ["agent_start", "agent_settled"].includes(r.type) ? [r.type] : [];
+        });
+        log("settled after", Date.now() - t, "ms:", order.join(", "));
+        await pi.close();
+    },
+
     // A custom message an extension sends as a steer at `turn_end` (#847): where it lands after a tool's turn and after a
     // tool-free one, and what tells the handler that the user stopped the run during the tool.
     async "custom-steer"() {

@@ -72,8 +72,8 @@ See "Attaching from pi.nvim" in [design](../docs/design.md) for the full contrac
   the folder layout itself. Use this from your own tab-close action to distinguish workers from ordinary tabs.
 - **`close_tab(agent)`** offers “Close tab” or “Delete agent”. Closing only closes the editor tab: the daemon's pi keeps
   running. Deleting uses the daemon, which checks everything before changing anything, and confirms each question in
-  turn: discarding modified buffers, a dirty/unpushed checkout, and, when the source's update changes protected files,
-  applying them or else deleting without updating the source. Answering no to all keeps the agent. The worker's
+  turn: discarding modified buffers, a parent's children's workers, and a dirty/unpushed checkout. Answering no to any
+  keeps the agent. The source isn't changed: shipping updates it. The worker's
   sessions stop and move to the project's History in the apps. Its tab stays open until the deletion succeeds; then it
   closes and the worker's buffers are removed.
 

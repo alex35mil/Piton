@@ -55,7 +55,14 @@ impl Daemon {
                     .is_some_and(|outcome| outcome.forced);
                 ControlResponse::Stopped { forced }
             }
-            ControlRequest::WorkerCreate(request) => match self.create_worker(request).await {
+            // The CLI waits for the worker, however long its remote takes: nobody follows the phases.
+            ControlRequest::WorkerCreate(request) => match self
+                .create_worker(
+                    request,
+                    tokio::sync::watch::Sender::new(crate::project::WorkerPhase::Waiting),
+                )
+                .await
+            {
                 Ok(worker) => ControlResponse::Worker { worker },
                 Err(refusal) => ControlResponse::WorkerRefused { refusal },
             },
@@ -67,13 +74,12 @@ impl Daemon {
                 path,
                 force,
                 with_children,
-                update,
             } => {
                 match self
-                    .delete_worker(path, super::DeleteConsent::Leftovers { force, with_children }, update)
+                    .delete_worker(path, super::DeleteConsent::Leftovers { force, with_children })
                     .await
                 {
-                    Ok(super::Deleted { stopped, warning }) => ControlResponse::WorkerDeleted { stopped, warning },
+                    Ok(super::Deleted { stopped }) => ControlResponse::WorkerDeleted { stopped },
                     Err(refusal) => ControlResponse::WorkerRefused { refusal },
                 }
             }

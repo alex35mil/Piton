@@ -51,6 +51,8 @@ pub enum Ask {
     Worker(agent::workers::Asked),
     /// A chat's agent asks to start a session, or for its permission to.
     SessionStart(agent::session_starts::Asked),
+    /// Updating the source's branch after shipping changes protected files.
+    SourceUpdate(agent::source_updates::Asked),
     /// An explicit lift from code in pi's process.
     Lift(PendingLift),
     /// Anything else code in pi's process asks to approve (`agent.sock` `approve`): a permission prompt, a file review.
@@ -191,6 +193,7 @@ impl Ask {
             Ask::Network(_) => "network",
             Ask::Worker(_) => "worker",
             Ask::SessionStart(_) => "start",
+            Ask::SourceUpdate(_) => "source_update",
             Ask::Lift(_) => "lift",
             Ask::Approval(_) => "approval",
             Ask::Save(_) => "save",
@@ -206,6 +209,7 @@ impl Ask {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_) => Class::Approval,
@@ -227,6 +231,7 @@ impl Ask {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
+                | Ask::SourceUpdate(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
@@ -245,6 +250,7 @@ impl Ask {
             Ask::Network(network) => network.prune(),
             Ask::Worker(asked) => asked.abandoned(),
             Ask::SessionStart(asked) => asked.abandoned(),
+            Ask::SourceUpdate(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
             Ask::Approval(approval) => approval.reply.is_closed(),
             Ask::Save(save) => save.reply.is_closed(),
@@ -259,6 +265,7 @@ impl Ask {
             | Ask::Command(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -314,7 +321,7 @@ impl Ask {
                 Left::Nothing
             }
             // Dropping it closes its reply: the operation doesn't happen.
-            (Ask::Worker(_) | Ask::SessionStart(_), _) => Left::Nothing,
+            (Ask::Worker(_) | Ask::SessionStart(_) | Ask::SourceUpdate(_), _) => Left::Nothing,
             (Ask::Lift(lift), _) => {
                 let _ = lift.reply.send(agent::lift::LiftDecision::Refused {
                     reason: ran_out("ask again if it's still needed"),
@@ -438,6 +445,7 @@ impl Shown {
                 | Ask::Network(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
+                | Ask::SourceUpdate(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
@@ -588,6 +596,7 @@ impl Questions {
             | Ask::Process(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -615,6 +624,7 @@ impl Questions {
                 | Ask::Process(_)
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
+                | Ask::SourceUpdate(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
@@ -667,6 +677,7 @@ impl Questions {
                         | Ask::Network(_)
                         | Ask::Worker(_)
                         | Ask::SessionStart(_)
+                        | Ask::SourceUpdate(_)
                         | Ask::Lift(_)
                         | Ask::Approval(_)
                         | Ask::Save(_)
@@ -756,6 +767,7 @@ impl Questions {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -949,6 +961,7 @@ impl Entry {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -1051,6 +1064,7 @@ mod tests {
             | Ask::Network(_)
             | Ask::Worker(_)
             | Ask::SessionStart(_)
+            | Ask::SourceUpdate(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_) => serde_json::from_value(json!({

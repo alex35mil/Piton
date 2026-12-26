@@ -102,6 +102,21 @@
             #expect(abs(text.size().width - bare.size().width - style.codeRoom * 4) < 0.01)
         }
 
+        /// A long line goes on under its start only when it's asked to: a change the user approves is read whole.
+        @Test func codeWrapsOnlyWhenAsked() throws {
+            let long = [CodeRow.line(CodeLine(runs: [CodeRun(text: "let a = 1")], number: .one(1), change: .added))]
+            for (wraps, mode) in [(true, NSLineBreakMode.byCharWrapping), (false, .byClipping)] {
+                let source = CodeText(
+                    rows: long, style: CodeStyle(theme: theme, typography: theme.typography, size: .message(.text)),
+                    inset: 0, minWidth: 0, trailing: 0, wraps: wraps)
+                let text = joined(source.pieces(width: 600))
+                let paragraph = try #require(
+                    text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+                #expect(source.wraps == wraps && paragraph.lineBreakMode == mode)
+                #expect(paragraph.headIndent == paragraph.firstLineHeadIndent)
+            }
+        }
+
         @Test(arguments: emoji)
         func aCodeLinesMark(emoji: String) {
             let lines = ["\(emoji) = 1", "b"].enumerated().map { index, line in

@@ -14,7 +14,7 @@ Registered only in a session piton's daemon launched.
   asks the user in the session: once, for this session, always (saves `"allow"`), or deny. The permissions extension
   leaves these tools alone, so `[tools.permissions]` rules don't apply to them and the user is never asked twice.
 - **Its own project only:** the session's source checkout and that source's workers.
-- **Follow-ups:** the source's update, when it changes protected files the sandbox can't write, and uncommitted or unpushed work ("Delete anyway", every time).
+- **Follow-ups:** a parent's children's workers, and uncommitted or unpushed work ("Delete anyway", every time).
 - **Deleting the worker the session runs in** ends the session; the worker is still deleted.
 - Results are short text for the model, with the typed outcome (`done`, `refused` with the daemon's `WorkerRefusal`, or
   `notDone` with why) in `details`.

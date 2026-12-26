@@ -245,27 +245,34 @@ final class FakeDaemon: @unchecked Sendable {
     /// `else`, and `return` are keywords, `nil` a constant, a quoted word a string. Everything else is plain.
     private static func highlight(_ request: JSON) -> JSON {
         let code = request["code"]?.string ?? ""
-        let lines = code.split(separator: "\n", omittingEmptySubsequences: false).map { line -> JSON in
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
-                return .array([.object(["text": .string(String(line)), "meaning": .string("comment")])])
-            }
-            var runs: [JSON] = []
-            for (index, word) in line.split(separator: " ", omittingEmptySubsequences: false).enumerated() {
-                if index > 0 { runs.append(.object(["text": .string(" ")])) }
-                if word.isEmpty { continue }
-                let meaning: String? =
-                    switch word {
-                    case "let", "guard", "else", "return": "keyword"
-                    case "nil": "constant"
-                    default: word.hasPrefix("\"") ? "string" : nil
-                    }
-                var run: [String: JSON] = ["text": .string(String(word))]
-                if let meaning { run["meaning"] = .string(meaning) }
-                runs.append(.object(run))
-            }
-            return .array(runs)
+        var runs = Data()
+        func add(_ text: Substring, _ meaning: CodeMeaning?) {
+            guard !text.isEmpty else { return }
+            let length = text.utf16.count
+            let place = meaning.flatMap { CodeMeaning.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+            runs.append(contentsOf: [UInt8(length & 0xFF), UInt8(length >> 8), UInt8(place)])
         }
-        return .object(["language": request["language"] ?? .null, "lines": .array(lines)])
+        let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
+        for line in lines {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                add(line, .comment)
+                continue
+            }
+            for (index, word) in line.split(separator: " ", omittingEmptySubsequences: false).enumerated() {
+                if index > 0 { add(" ", nil) }
+                let meaning: CodeMeaning? =
+                    switch word {
+                    case "let", "guard", "else", "return": .keyword
+                    case "nil": .constant
+                    default: word.hasPrefix("\"") ? .string : nil
+                    }
+                add(word, meaning)
+            }
+        }
+        return .object([
+            "language": request["language"] ?? .null, "text": .string(lines.map { $0 + "\n" }.joined()),
+            "runs": .string(runs.base64EncodedString()),
+        ])
     }
 
     private func sendSessions() {

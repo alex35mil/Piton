@@ -1,19 +1,30 @@
 import PitonKit
 import SwiftUI
 
-/// Scrolls the session list for the keys (`app.scroll_sidebar_up`, `app.scroll_sidebar_down`), gliding as the
-/// conversation does (`ScrollGlider`). SwiftUI gives no way to move its scroll view a frame at a time, so this finds the
-/// AppKit or UIKit one behind the list, from a view the list puts there (`SidebarAnchor`).
+/// Scrolls one SwiftUI scroll view for the keys (the session list, the Inspector's file, the explorer's preview), gliding
+/// as the conversation does (`ScrollGlider`). SwiftUI gives no way to move its scroll view a frame at a time, so this
+/// finds the AppKit or UIKit one, from a view its screen puts behind it (`KeyScrollAnchor`).
 @MainActor
-final class SidebarScroller: NSObject, GlidingScroll {
-    /// The view behind the list on screen.
-    fileprivate(set) weak var anchor: PlatformView?
-    /// A line's height, the conversation's (`ScrollGlider.line`): the list says it as the theme and fonts change.
+final class KeyScroller: NSObject, GlidingScroll {
+    /// The views behind what's scrolled, the newest last. More than one while a page replaces another: SwiftUI makes the
+    /// new one before the old one goes, and may update either last, so which is on screen is looked up (`target`).
+    private var anchors: [Anchor] = []
+
+    private struct Anchor {
+        weak var view: PlatformView?
+    }
+
+    fileprivate func add(_ view: PlatformView) {
+        anchors.removeAll { $0.view == nil }
+        anchors.append(Anchor(view: view))
+    }
+
+    /// A line's height, the conversation's (`ScrollGlider.line`): the anchor says it as the theme and fonts change.
     fileprivate(set) var line: CGFloat = 0
     private(set) lazy var glider = ScrollGlider(self, reducesMotion: reducesMotion)
     private let reducesMotion: @MainActor () -> Bool
     #if os(iOS)
-        /// The list whose drags end a glide.
+        /// The scroll view whose drags end a glide.
         private weak var watched: PlatformScrollView?
     #endif
 
@@ -29,29 +40,29 @@ final class SidebarScroller: NSObject, GlidingScroll {
         #endif
     }
 
-    /// Whether the list is on screen: not with the sidebar hidden, or another screen in its place.
-    var canScroll: Bool { list != nil }
+    /// Whether it's on screen: the session list isn't with the sidebar hidden, or another screen in its place.
+    var canScroll: Bool { target != nil }
 
     /// Down by `count` lines, up when negative.
     func scroll(lines count: Int) {
-        guard let list else { return }
+        guard let target else { return }
         #if os(iOS)
-            if watched !== list {
-                list.panGestureRecognizer.addTarget(self, action: #selector(dragged))
-                watched = list
+            if watched !== target {
+                target.panGestureRecognizer.addTarget(self, action: #selector(dragged))
+                watched = target
             }
             // A flick still slowing down stops first.
-            if list.isDecelerating { list.setContentOffset(list.contentOffset, animated: false) }
+            if target.isDecelerating { target.setContentOffset(target.contentOffset, animated: false) }
         #endif
         _ = glider.move(by: CGFloat(count) * line)
     }
 
-    /// Something else moves the list: the glide ends where it is.
+    /// Something else moves it: the glide ends where it is.
     func stop() { glider.stop() }
 
     #if os(macOS)
         @objc private func userScrolled(_ note: Notification) {
-            if let scrolled = note.object as? NSScrollView, scrolled === list { stop() }
+            if let scrolled = note.object as? NSScrollView, scrolled === target { stop() }
         }
     #else
         @objc private func dragged(_ pan: UIPanGestureRecognizer) {
@@ -63,17 +74,17 @@ final class SidebarScroller: NSObject, GlidingScroll {
 
     var glideOffset: CGFloat {
         #if os(macOS)
-            list?.contentView.bounds.minY ?? 0
+            target?.contentView.bounds.minY ?? 0
         #else
-            list?.contentOffset.y ?? 0
+            target?.contentOffset.y ?? 0
         #endif
     }
 
     var glideRange: ClosedRange<CGFloat> {
-        guard let list else { return 0...0 }
+        guard let target else { return 0...0 }
         #if os(macOS)
             // As the clip view allows, its insets included.
-            let clip = list.contentView
+            let clip = target.contentView
             func reach(_ y: CGFloat) -> CGFloat {
                 clip.constrainBoundsRect(NSRect(origin: NSPoint(x: clip.bounds.minX, y: y), size: clip.bounds.size))
                     .minY
@@ -81,30 +92,35 @@ final class SidebarScroller: NSObject, GlidingScroll {
             let top = reach(-1_000_000)
             return top...max(reach(1_000_000), top)
         #else
-            let insets = list.adjustedContentInset
-            return -insets.top...max(list.contentSize.height + insets.bottom - list.bounds.height, -insets.top)
+            let insets = target.adjustedContentInset
+            return -insets.top...max(target.contentSize.height + insets.bottom - target.bounds.height, -insets.top)
         #endif
     }
 
-    var glideView: PlatformView? { list }
+    var glideView: PlatformView? { target }
 
     func glide(to offset: CGFloat) {
-        guard let list else { return }
+        guard let target else { return }
         #if os(macOS)
-            list.contentView.scroll(to: NSPoint(x: list.contentView.bounds.minX, y: offset))
-            list.reflectScrolledClipView(list.contentView)
+            target.contentView.scroll(to: NSPoint(x: target.contentView.bounds.minX, y: offset))
+            target.reflectScrolledClipView(target.contentView)
         #else
-            list.contentOffset.y = offset
+            target.contentOffset.y = offset
         #endif
     }
 
     func glideRested() {}
 
-    // MARK: The list's scroll view
+    // MARK: The scroll view
 
-    /// The scroll view over the anchor, while it shows in the window: the nearest one that covers the anchor's middle.
-    private var list: PlatformScrollView? {
-        guard let anchor, let window = anchor.window else { return nil }
+    /// The scroll view on screen: over the newest anchor that shows in a window.
+    private var target: PlatformScrollView? {
+        anchors.reversed().lazy.compactMap { $0.view.flatMap(Self.scrollView(over:)) }.first
+    }
+
+    /// The scroll view over `anchor`, while it shows in its window: the nearest one that covers the anchor's middle.
+    private static func scrollView(over anchor: PlatformView) -> PlatformScrollView? {
+        guard let window = anchor.window else { return nil }
         let middle = anchor.convert(CGPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), to: nil)
         #if os(macOS)
             let shown =
@@ -115,7 +131,7 @@ final class SidebarScroller: NSObject, GlidingScroll {
         guard shown else { return nil }
         var ancestor = anchor.superview
         while let current = ancestor {
-            if let found = Self.scrollView(in: current, over: middle) { return found }
+            if let found = scrollView(in: current, over: middle) { return found }
             ancestor = current.superview
         }
         return nil
@@ -135,14 +151,14 @@ final class SidebarScroller: NSObject, GlidingScroll {
     }
 }
 
-/// The view behind the session list that says where it is.
+/// The view behind what a `KeyScroller` scrolls that says where it is.
 @MainActor
-struct SidebarAnchor {
-    let scroller: SidebarScroller
+struct KeyScrollAnchor {
+    let scroller: KeyScroller
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
 
-    init(scroller: SidebarScroller) {
+    init(scroller: KeyScroller) {
         self.scroller = scroller
     }
 
@@ -151,22 +167,22 @@ struct SidebarAnchor {
         #if os(iOS)
             view.isUserInteractionEnabled = false
         #endif
+        scroller.add(view)
         return view
     }
 
     fileprivate func update(_ view: PlatformView) {
-        scroller.anchor = view
         scroller.line = ScrollGlider.line(theme: theme, typography: typography)
     }
 }
 
 #if os(macOS)
-    extension SidebarAnchor: NSViewRepresentable {
+    extension KeyScrollAnchor: NSViewRepresentable {
         func makeNSView(context: Context) -> NSView { make() }
         func updateNSView(_ view: NSView, context: Context) { update(view) }
     }
 #else
-    extension SidebarAnchor: UIViewRepresentable {
+    extension KeyScrollAnchor: UIViewRepresentable {
         func makeUIView(context: Context) -> UIView { make() }
         func updateUIView(_ view: UIView, context: Context) { update(view) }
     }

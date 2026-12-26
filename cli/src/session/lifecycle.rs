@@ -11,7 +11,11 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::pi::models::ModelChoice;
+use super::{PiEnd, StopReason};
+use crate::{
+    launch::LaunchError,
+    pi::{models::ModelChoice, title::TitleError},
+};
 
 /// One run of the creation steps, with the pi file it runs on: a first run (pi may have saved one before it failed),
 /// or a resume of a stopped session's file.
@@ -90,13 +94,48 @@ impl Step {
     }
 }
 
+/// What kept pi from being launched, as far as it decides who can fix it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchCause {
+    /// Invalid configuration, or an integration that's turned on and not installed: only a changed setting helps.
+    Settings,
+    /// Anything else, and what a saved error that doesn't say reads as.
+    #[default]
+    Other,
+}
+
+impl LaunchCause {
+    fn of(error: &LaunchError) -> LaunchCause {
+        match error {
+            LaunchError::Config(_) | LaunchError::Integration(_) => LaunchCause::Settings,
+            LaunchError::NotADirectory { .. }
+            | LaunchError::EnvTool { .. }
+            | LaunchError::Spawn { .. }
+            | LaunchError::Helper(_)
+            | LaunchError::WorkspaceLink { .. }
+            | LaunchError::Project(_)
+            | LaunchError::Sandbox(_)
+            | LaunchError::Fnox(_)
+            | LaunchError::TrustNeeded(_)
+            | LaunchError::State(_)
+            | LaunchError::Package(_)
+            | LaunchError::Model(_) => LaunchCause::Other,
+        }
+    }
+}
+
 /// Why a step failed, with what a client needs to explain it or answer it before a retry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StepError {
     /// The title couldn't be made: pi failed, answered nothing, or its model couldn't be found.
     #[error("{message}")]
-    Title { message: String },
+    Title {
+        message: String,
+        #[serde(default)]
+        cause: LaunchCause,
+    },
     /// The new worker was refused: a `protected_files_update` refusal carries the files and the commit a retry
     /// approves.
     #[error("{refusal}")]
@@ -105,18 +144,80 @@ pub enum StepError {
     #[error("{needed}")]
     TrustNeeded { needed: crate::trust::TrustNeeded },
     #[error("{message}")]
-    Launch { message: String },
+    Launch {
+        message: String,
+        #[serde(default)]
+        cause: LaunchCause,
+    },
     /// pi refused the prompt, or ended before answering it.
     #[error("{message}")]
     Prompt { message: String },
     #[error("the {} step didn't finish within {}s", step.name(), after_secs)]
     TimedOut { step: Step, after_secs: u64 },
+    /// A client stopped the session before it was ready.
+    #[error("stopped before the session was ready")]
+    Stopped,
     /// The daemon stopped while the step ran.
     #[error("the daemon restarted during the {} step", step.name())]
     Interrupted { step: Step },
     /// Another live session's pi has the session's file open (pi switched to it there).
     #[error("session {session} has this conversation open")]
     FileInUse { session: u64 },
+}
+
+impl StepError {
+    /// A launch that failed on nothing a setting changes.
+    pub fn launch(message: impl Into<String>) -> StepError {
+        StepError::Launch {
+            message: message.into(),
+            cause: LaunchCause::Other,
+        }
+    }
+
+    /// A title that failed on nothing a setting changes.
+    pub fn title(message: impl Into<String>) -> StepError {
+        StepError::Title {
+            message: message.into(),
+            cause: LaunchCause::Other,
+        }
+    }
+
+    /// Why a run in progress failed when its pi ended with `end`.
+    fn pi_ended(end: PiEnd) -> StepError {
+        match end {
+            PiEnd::Stopped(StopReason::Requested) => StepError::Stopped,
+            PiEnd::Stopped(StopReason::Restart | StopReason::DaemonShutdown) | PiEnd::Exited => {
+                StepError::launch("pi ended before the session was ready")
+            }
+        }
+    }
+}
+
+impl From<LaunchError> for StepError {
+    fn from(e: LaunchError) -> Self {
+        let cause = LaunchCause::of(&e);
+        let message = e.to_string();
+        // The one a client answers before a retry; `LaunchCause::of` covers every other.
+        if let LaunchError::TrustNeeded(needed) = e {
+            return StepError::TrustNeeded { needed: *needed };
+        }
+        StepError::Launch { message, cause }
+    }
+}
+
+impl From<TitleError> for StepError {
+    fn from(e: TitleError) -> Self {
+        let cause = match &e {
+            TitleError::Launch(launch) => LaunchCause::of(launch),
+            TitleError::Lookup(_) | TitleError::Failed { .. } | TitleError::Empty | TitleError::TimedOut { .. } => {
+                LaunchCause::Other
+            }
+        };
+        StepError::Title {
+            message: e.to_string(),
+            cause,
+        }
+    }
 }
 
 /// A session's state where its checkout exists.
@@ -214,7 +315,7 @@ pub enum Event {
         file: PathBuf,
     },
     /// pi ended: requested, exited, or crashed. A daemon shutdown isn't one: the state stays for the next start.
-    PiEnded,
+    PiEnded(PiEnd),
     /// pi ended for a restart: a live session resumes on its file at once, so a client reconnecting
     /// meanwhile finds it starting, never stopped.
     PiRestarting,
@@ -254,7 +355,7 @@ fn refusal(state: &'static str, event: &Event) -> TransitionError {
             Event::Retry { .. } => "be retried",
             Event::Resume => "be resumed",
             Event::FileChanged { .. } => "change its file",
-            Event::PiEnded => "end its pi",
+            Event::PiEnded(_) => "end its pi",
             Event::PiRestarting => "restart its pi",
             Event::EndedWithDaemon => "end with the daemon",
             Event::Discard => "be discarded",
@@ -375,7 +476,7 @@ impl Lifecycle {
                 step: *step,
                 error: error.clone(),
             })),
-            (Lifecycle::Live { file }, Event::PiEnded) => Ok(Moved::To(Lifecycle::Stopped { file: file.clone() })),
+            (Lifecycle::Live { file }, Event::PiEnded(_)) => Ok(Moved::To(Lifecycle::Stopped { file: file.clone() })),
             (Lifecycle::Stopped { file }, Event::EndedWithDaemon) => {
                 Ok(Moved::To(Lifecycle::Live { file: file.clone() }))
             }
@@ -385,12 +486,10 @@ impl Lifecycle {
             })),
             // pi ended before the run finished (it crashed at once, or was stopped): the run fails at its launch, keeping
             // the prompt, so a retry starts pi again.
-            (Lifecycle::Creating { run, .. }, Event::PiEnded) => Ok(Moved::To(Lifecycle::Failed {
+            (Lifecycle::Creating { run, .. }, Event::PiEnded(end)) => Ok(Moved::To(Lifecycle::Failed {
                 run: run.clone(),
                 step: Step::Launch,
-                error: StepError::Launch {
-                    message: "pi ended before the session was ready".into(),
-                },
+                error: StepError::pi_ended(end),
             })),
             (
                 _,
@@ -401,7 +500,7 @@ impl Lifecycle {
                 | Event::Retry { .. }
                 | Event::Resume
                 | Event::FileChanged { .. }
-                | Event::PiEnded
+                | Event::PiEnded(_)
                 | Event::PiRestarting
                 | Event::EndedWithDaemon
                 | Event::Discard
@@ -491,7 +590,7 @@ impl PendingWorkerStatus {
                 | Event::Retry { .. }
                 | Event::Resume
                 | Event::FileChanged { .. }
-                | Event::PiEnded
+                | Event::PiEnded(_)
                 | Event::PiRestarting
                 | Event::EndedWithDaemon
                 | Event::Discard
@@ -548,6 +647,11 @@ impl Placement {
         }
     }
 
+    /// Whether the session is still on its first run: it has never been live.
+    pub fn on_first_run(&self) -> bool {
+        self.choice().is_some()
+    }
+
     /// The lifecycle where the checkout exists; `None` while a worker is pending and once it's archived.
     pub fn lifecycle(&self) -> Option<&Lifecycle> {
         match self {
@@ -557,6 +661,28 @@ impl Placement {
             } => Some(lifecycle),
             Placement::Worker {
                 worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. },
+            } => None,
+        }
+    }
+
+    /// Why the session's start failed, while it's failed: at any step, its worker created or not.
+    pub fn failure(&self) -> Option<&StepError> {
+        match self {
+            Placement::Source { lifecycle }
+            | Placement::Worker {
+                worker: WorkerPlacement::Active { lifecycle, .. },
+            } => match lifecycle {
+                Lifecycle::Failed { error, .. } => Some(error),
+                Lifecycle::Creating { .. } | Lifecycle::Live { .. } | Lifecycle::Stopped { .. } => None,
+            },
+            Placement::Worker {
+                worker: WorkerPlacement::Pending { status, .. },
+            } => match status {
+                PendingWorkerStatus::Failed { error, .. } => Some(error),
+                PendingWorkerStatus::Creating { .. } => None,
+            },
+            Placement::Worker {
+                worker: WorkerPlacement::Archived { .. },
             } => None,
         }
     }
@@ -846,7 +972,7 @@ mod tests {
             next: Some(Step::Worker),
         }));
         assert_eq!(cloning, pending(PendingWorkerStatus::Creating { step: Step::Worker }));
-        let failed = state(cloning.next(Event::StepFailed(StepError::Launch { message: "x".into() })));
+        let failed = state(cloning.next(Event::StepFailed(StepError::launch("x"))));
         assert!(failed.takes_draft());
         assert!(!cloning.takes_draft());
         let retried = state(failed.next(Event::Retry { live: false }));
@@ -883,9 +1009,7 @@ mod tests {
         let failed = source(Lifecycle::Failed {
             run: Run::first(ModelChoice::default()),
             step: Step::Launch,
-            error: StepError::Launch {
-                message: "Model not found".into(),
-            },
+            error: StepError::launch("Model not found"),
         });
         let changed = state(failed.next(Event::Choose(chosen.clone())));
         assert_eq!(changed.choice(), Some(&chosen));
@@ -908,7 +1032,7 @@ mod tests {
             source(Lifecycle::Failed {
                 run: Run::Resume { file: file() },
                 step: Step::Launch,
-                error: StepError::Launch { message: "x".into() },
+                error: StepError::launch("x"),
             })
             .next(Event::Choose(chosen.clone()))
             .is_err()
@@ -918,7 +1042,7 @@ mod tests {
             worker: WorkerPlacement::Pending {
                 status: PendingWorkerStatus::Failed {
                     step: Step::Worker,
-                    error: StepError::Launch { message: "x".into() },
+                    error: StepError::launch("x"),
                 },
                 choice: Box::default(),
             },
@@ -945,7 +1069,7 @@ mod tests {
             run: first_run(None),
             step: Step::Launch,
         });
-        let failed = state(creating.next(Event::StepFailed(StepError::Launch { message: "x".into() })));
+        let failed = state(creating.next(Event::StepFailed(StepError::launch("x"))));
         assert!(failed.takes_draft());
         assert_eq!(
             state(failed.next(Event::Retry { live: false })),
@@ -986,15 +1110,68 @@ mod tests {
             run: first_run(Some(file())),
             step: Step::Prompt,
         });
+        for (end, stopped) in [
+            (PiEnd::Exited, false),
+            (PiEnd::Stopped(StopReason::Restart), false),
+            (PiEnd::Stopped(StopReason::Requested), true),
+        ] {
+            let failed = state(creating.next(Event::PiEnded(end)));
+            assert!(matches!(
+                failed.lifecycle(),
+                Some(Lifecycle::Failed { step: Step::Launch, .. })
+            ));
+            assert_eq!(failed.failure() == Some(&StepError::Stopped), stopped, "{end:?}");
+        }
+    }
+
+    /// A session failed before its worker exists has no lifecycle, and its failure is found all the same.
+    #[test]
+    fn a_failure_is_found_in_every_failed_state() {
+        let error = StepError::Interrupted { step: Step::Worker };
+        let waiting = pending(PendingWorkerStatus::Creating { step: Step::Worker });
+        assert_eq!(waiting.failure(), None);
+        assert_eq!(
+            state(waiting.next(Event::StepFailed(error.clone()))).failure(),
+            Some(&error)
+        );
+        assert!(waiting.on_first_run());
+        assert_eq!(waiting.at_start().failure(), Some(&error));
+        let launching = active(Lifecycle::Creating {
+            run: first_run(None),
+            step: Step::Launch,
+        });
+        assert_eq!(
+            state(launching.next(Event::StepFailed(error.clone()))).failure(),
+            Some(&error)
+        );
+        let stopped = source(Lifecycle::Stopped { file: file() });
+        assert_eq!(stopped.failure(), None);
+        let resuming = state(stopped.next(Event::Resume));
+        let failed = state(resuming.next(Event::StepFailed(error.clone())));
+        assert_eq!((failed.failure(), failed.on_first_run()), (Some(&error), false));
+    }
+
+    /// A saved error from before it named its cause still reads.
+    #[test]
+    fn a_launch_error_without_a_cause_reads() {
+        let saved = serde_json::json!({"kind": "launch", "message": "x"});
+        assert_eq!(
+            serde_json::from_value::<StepError>(saved).unwrap(),
+            StepError::launch("x")
+        );
+        let refused = LaunchError::NotADirectory { path: "/p".into() };
         assert!(matches!(
-            state(creating.next(Event::PiEnded)).lifecycle(),
-            Some(Lifecycle::Failed { step: Step::Launch, .. })
+            StepError::from(refused),
+            StepError::Launch {
+                cause: LaunchCause::Other,
+                ..
+            }
         ));
     }
 
     #[test]
     fn stopped_resumes_on_its_file_and_a_failed_resume_goes_back() {
-        let stopped = state(source(Lifecycle::Live { file: file() }).next(Event::PiEnded));
+        let stopped = state(source(Lifecycle::Live { file: file() }).next(Event::PiEnded(PiEnd::Exited)));
         assert_eq!(stopped, source(Lifecycle::Stopped { file: file() }));
         let resuming = state(stopped.next(Event::Resume));
         assert_eq!(
@@ -1004,7 +1181,7 @@ mod tests {
                 step: Step::Launch
             })
         );
-        let failed = state(resuming.next(Event::StepFailed(StepError::Launch { message: "x".into() })));
+        let failed = state(resuming.next(Event::StepFailed(StepError::launch("x"))));
         assert!(!failed.takes_draft());
         assert_eq!(state(failed.next(Event::Discard)), stopped);
         // pi switching files moves the session with it.
@@ -1058,7 +1235,7 @@ mod tests {
             active(Lifecycle::Failed {
                 run: first_run(None),
                 step: Step::Launch,
-                error: StepError::Launch { message: "x".into() }
+                error: StepError::launch("x")
             })
             .next(Event::CheckoutDeleted),
             Ok(Next::Removed)
@@ -1087,7 +1264,7 @@ mod tests {
                 .is_err()
         );
         let stopped = source(Lifecycle::Stopped { file: file() });
-        assert!(stopped.next(Event::PiEnded).is_err());
+        assert!(stopped.next(Event::PiEnded(PiEnd::Exited)).is_err());
         assert!(source(Lifecycle::Live { file: file() }).next(Event::Resume).is_err());
     }
 

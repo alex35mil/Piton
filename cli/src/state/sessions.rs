@@ -101,6 +101,7 @@ impl State {
                     params![key as i64],
                 )
             })
+            .and_then(|_| conn.execute("DELETE FROM failed_starts WHERE session = ?1", params![key as i64]))
             .and_then(|_| conn.execute("DELETE FROM sessions WHERE key = ?1", params![key as i64]))
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())

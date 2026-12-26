@@ -7,11 +7,10 @@ import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, newSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 import { answering, picking, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
@@ -40,6 +39,38 @@ async function waitLive(c, key) {
     }
     throw new Error(`session ${key} never went live`);
 }
+
+/// Highlighted code's runs, unpacked: each one's text and the place of its meaning (0 is plain; 1 keyword, 9 string).
+function runsOf({ text, runs }) {
+    const bytes = Buffer.from(runs ?? "", "base64");
+    const out = [];
+    let at = 0;
+    for (let i = 0; i < bytes.length; i += 3) {
+        while (text[at] === "\n") at += 1;
+        const length = bytes.readUInt16LE(i);
+        out.push([text.slice(at, at + length), bytes[i + 2]]);
+        at += length;
+    }
+    return out;
+}
+
+/// A `files` diff's lines as a patch shows them, each after its marker.
+function patchOf({ kind, blocks, old, new: made }) {
+    assert.equal(kind, "files");
+    const [removed, shown] = [old, made].map((side) => side.code.text.split("\n"));
+    const take = (from, count, marker) => from.splice(0, count).map((line) => marker + line);
+    return blocks.flatMap((block) => {
+        switch (block.kind) {
+            case "gap": return ["⋯"];
+            case "same": return take(shown, block.lines, " ");
+            case "changed": return [...take(removed, block.removed, "-"), ...take(shown, block.added, "+")];
+            default: throw new Error(`a diff has no block ${block.kind}`);
+        }
+    });
+}
+
+/// The markers of a diff's lines.
+const markers = (diff) => patchOf(diff).map((line) => line[0]);
 
 /// The faux model makes the project's titles, so a draft's session gets past its title step.
 async function writeTitleModel(ctx) {
@@ -352,8 +383,8 @@ const tests = {
         const [review] = (await c.req("session.file_review", { session: key, question: asked.id })).files;
         assert.equal(review.language, "toml");
         assert.equal(review.diff.kind, "files");
-        assert.deepEqual(review.diff.lines.map((l) => l.kind), ["added"]);
-        assert.ok(review.diff.lines[0].runs.some((r) => r.meaning === "string" && r.text === '"read"'), JSON.stringify(review));
+        assert.deepEqual(review.diff.blocks, [{ kind: "changed", old: 1, removed: 0, new: 1, added: 1 }]);
+        assert.ok(runsOf(review.diff.new.code).some(([text, meaning]) => text === '"read"' && meaning === 9), JSON.stringify(review));
         // One at a time: a second write waits its turn instead of being refused, and shows once the first is answered.
         const second = write(target, "{}");
         await c.wait(() => question()?.waiting === 1);
@@ -372,7 +403,7 @@ const tests = {
         assert.match(next1.id, /^piton:write:/);
         // Its diff is against the file as it is when it's shown: the first write's content.
         const [against] = (await c.req("session.file_review", { session: key, question: next1.id })).files;
-        assert.deepEqual(against.diff.lines.map((l) => l.kind), ["removed", "added"]);
+        assert.deepEqual(markers(against.diff), ["-", "+"]);
         await answer(next1, "deny");
         assert.equal((await second).outcome, "rejected");
         await none();
@@ -467,10 +498,9 @@ const tests = {
         const approvedSet = configSet({ "chats.project.timestamps": false });
         const set = await shows();
         assert.equal(set.subject.files[0].path, realpathSync(config));
-        const setDiff = (await c.req("session.file_review", { session: key, question: set.id })).files[0].diff.lines;
-        const lines = (kind) => setDiff.filter((l) => l.kind === kind).map((l) => l.runs.map((r) => r.text).join(""));
-        assert.ok(lines("added").some((l) => l.includes("stamps = false")), JSON.stringify(setDiff));
-        assert.deepEqual(lines("removed"), [], "what the file had stays");
+        const setDiff = patchOf((await c.req("session.file_review", { session: key, question: set.id })).files[0].diff);
+        assert.ok(setDiff.some((l) => l.startsWith("+") && l.includes("stamps = false")), JSON.stringify(setDiff));
+        assert.ok(!setDiff.some((l) => l.startsWith("-")), "what the file had stays");
         await answer(set, "once");
         assert.deepEqual(await approvedSet, { outcome: "approved", path: realpathSync(config), edited_by_user: false });
         assert.match(readFileSync(config, "utf8"), /stamps = false/);
@@ -581,7 +611,7 @@ const tests = {
             const change = approve(edit);
             const review = await shows();
             const [{ diff }] = (await c.req("session.file_review", { session: key, question: review.id })).files;
-            assert.deepEqual(diff.lines.map((l) => l.kind), ["removed", "added"]);
+            assert.deepEqual(markers(diff), ["-", "+"]);
             const dialog = await editor.dialog((d) => d.id === review.id);
             assert.equal(JSON.parse(dialog.title).toolName, "edit");
             assert.ok(dialog.timeout > 0, "a diff left open closes in time, so it can't write the file later");
@@ -626,7 +656,7 @@ const tests = {
         assert.match(asked.subject.files[0].notes[0].text, /loosen the sandbox/);
         const diffs = (await c.req("session.file_review", { session: key, question: asked.id })).files;
         assert.deepEqual(diffs.map((f) => f.path), files.map((f) => f.path));
-        assert.deepEqual(diffs.map((f) => f.diff.lines.map((l) => l.kind)), [["added", "added"], ["same", "added"], ["added"]]);
+        assert.deepEqual(diffs.map((f) => markers(f.diff)), [["+", "+"], [" ", "+"], ["+"]]);
         writeFileSync(at(".gitignore"), "theirs\n");
         await answer(asked, "once");
         assert.deepEqual(await stale, { type: "save", outcome: "changed", files: [ignore.path] });
@@ -987,9 +1017,10 @@ const tests = {
         // Code is highlighted by its name, and comes back plain without one it knows.
         const code = await c.req("code.highlight", { language: "rs", code: "fn x() {}\n" });
         assert.equal(code.language, "rust");
-        assert.deepEqual(code.lines[0][0], { text: "fn", meaning: "keyword" });
+        assert.equal(code.text, "fn x() {}\n");
+        assert.deepEqual(runsOf(code)[0], ["fn", 1]);
         const plain = await c.req("code.highlight", { language: "haskell", code: "main = 1" });
-        assert.deepEqual(plain, { lines: [[{ text: "main = 1" }]] });
+        assert.deepEqual(plain, { text: "main = 1\n" });
         await c.req("session.answer", { session: key, question: question.id, answer: picking(question, "beta") });
         const late = await c.reqRaw("session.answer", { session: key, question: question.id, answer: picking(question, "alpha") });
         assert.equal(late.ok, false, "a second answer is refused");
@@ -1208,11 +1239,39 @@ const tests = {
         const diff = await c.req("session.tool_diff", { session: key, call_id: tool.call_id });
         assert.equal(diff.language, "rust");
         assert.equal(diff.diff.kind, "files");
-        const changed = diff.diff.lines.filter((l) => l.kind === "removed" || l.kind === "added");
-        assert.deepEqual(changed.map((l) => [l.kind, l.old ?? l.new]), [["removed", 2], ["added", 2]]);
+        const changed = diff.diff.blocks.filter((b) => b.kind === "changed");
+        assert.deepEqual(changed, [{ kind: "changed", old: 2, removed: 1, new: 2, added: 1 }]);
         const unknown = await c.reqRaw("session.tool_diff", { session: key, call_id: "nope" });
         assert.equal(unknown.ok, false);
         assert.match(unknown.error, /isn't an edit or a write/);
+        c.close();
+    },
+
+    async "a session's checkout is browsed: its files, one file, its changes, and a change's diff"(ctx) {
+        const c = viewClient(ctx, "phone");
+        const key = await settled(c, ctx.ws);
+        writeFileSync(join(ctx.ws, "browsed.rs"), "fn a() {}\n");
+        execFileSync("git", ["-C", ctx.ws, "add", "browsed.rs"]);
+        writeFileSync(join(ctx.ws, "browsed.rs"), "fn b() {}\n");
+        const { files, truncated } = await c.req("session.files", { session: key });
+        assert.ok(files.includes("browsed.rs"));
+        assert.equal(truncated, false);
+        const { content: file } = await c.req("session.file", { session: key, path: "browsed.rs", preview: true });
+        assert.equal(file.kind, "text");
+        assert.equal(file.more, 0);
+        assert.deepEqual(runsOf(file.shown)[0], ["fn", 1]);
+        const changes = await c.req("session.changes", { session: key });
+        const status = (list) => list.find((f) => f.path === "browsed.rs")?.status;
+        assert.deepEqual([status(changes.staged), status(changes.unstaged)], ["added", "modified"]);
+        const texts = async (scope) => {
+            const { content } = await c.req("session.change_diff", { session: key, path: "browsed.rs", scope });
+            return [content.shown.old.code.text, content.shown.new.code.text];
+        };
+        assert.deepEqual(await texts("staged"), ["", "fn a() {}\n"]);
+        assert.deepEqual(await texts("unstaged"), ["fn a() {}\n", "fn b() {}\n"]);
+        assert.deepEqual(await texts("uncommitted"), ["", "fn b() {}\n"]);
+        const outside = await c.req("session.file", { session: key, path: "../../etc/hosts" });
+        assert.equal(outside.content.kind, "unavailable");
         c.close();
     },
 
@@ -1841,7 +1900,7 @@ const tests = {
             credential_refresh: { state: "none" },
             host_id: "e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0",
             keep_awake: true,
-            notifications: false,
+            push_notifications: false,
             badge: 0,
             awake: false,
             sessions: 0,
@@ -2353,15 +2412,25 @@ const tests = {
 
         // Deleting a worker: the check lists its sessions and what the deletion does to each; the deletion archives a
         // stopped session (out of the list, into History, not resumable) and stops a live one first.
+        // Gone from its place, then from the list: the deletion goes on after its answer.
+        const gonePath = async (path) => {
+            for (let i = 0; i < 400; i++) {
+                const { sessions } = await c.req("sessions.list");
+                if (!existsSync(path) && !sessions.some((s) => s.workspace === path)) return;
+                await sleep(50);
+            }
+            assert.fail(`${path} is still there`);
+        };
         const fixWorker = join(ctx.root, "repo.workers", "fix-login");
         await c.req("session.stop", { session: second.key });
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === second.key)?.state !== "stopped"; i++) await sleep(50);
         const check = await c.req("worker.delete_check", { path: fixWorker });
         assert.deepEqual(
-            check.sessions.map((s) => [s.key, s.fate]).sort(),
-            [[created.key, "stops"], [second.key, "archived"]].sort(),
+            check.sessions.map((s) => [s.key, s.now, s.fate]).sort(),
+            [[created.key, "idle", "archived"], [second.key, "stopped", "archived"]].sort(),
         );
-        assert.deepEqual(check.leftovers, []);
+        const none = { state: "listed", first: [], total: 0 };
+        assert.deepEqual(check.leftovers, { changes: none, commits: none });
         // A stale confirmation is refused: a session added after the check wasn't seen.
         const late = await live(c, repo, { checkout: { worker: "fix-login" } });
         const stale = await c.req("worker.delete", { path: fixWorker, seen: check.seen });
@@ -2369,7 +2438,8 @@ const tests = {
         assert.ok(existsSync(fixWorker));
         const fresh = await c.req("worker.delete_check", { path: fixWorker });
         const deleted = await c.req("worker.delete", { path: fixWorker, seen: fresh.seen });
-        assert.equal(deleted.refused, undefined, JSON.stringify(deleted));
+        assert.deepEqual(deleted, { state: "deleting" });
+        await gonePath(fixWorker);
         assert.ok(!existsSync(fixWorker));
         const listed = (await c.req("sessions.list")).sessions;
         for (const key of [created.key, second.key, late.key]) assert.ok(!listed.some((s) => s.key === key), `session ${key} left the list`);
@@ -2387,6 +2457,7 @@ const tests = {
         const itemFile = itemSession.pi_file;
         const itemCheck = await c.req("worker.delete_check", { path: itemPath });
         await c.req("worker.delete", { path: itemPath, seen: itemCheck.seen, delete_sessions: true });
+        await gonePath(itemPath);
         assert.ok(!existsSync(itemPath));
         assert.ok(!existsSync(itemFile), "the session's conversation went with it");
         assert.ok(!(await c.req("project.sessions", { project: repo })).sessions.some((s) => s.key === drafted.key));
@@ -2413,8 +2484,16 @@ const tests = {
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === race.key)?.state !== "stopped"; i++) await sleep(50);
         const raceCheck = await c.req("worker.delete_check", { path: racePath });
         await c.req("session.resume", { session: race.key });
-        const raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
-        assert.equal(raced.refused, undefined, JSON.stringify(raced));
+        // The session was stopped when the user looked. Still launching, it's busy, so they're asked again; a launch that
+        // was over by then left it idle, which is no surprise.
+        let raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
+        if (raced.refused) {
+            assert.equal(raced.refused.kind, "changed", JSON.stringify(raced));
+            const launching = await c.req("worker.delete_check", { path: racePath });
+            raced = await c.req("worker.delete", { path: racePath, seen: launching.seen });
+        }
+        assert.deepEqual(raced, { state: "deleting" });
+        await gonePath(racePath);
         assert.ok(!existsSync(racePath));
         const after = (await c.req("sessions.list")).sessions;
         assert.ok(!after.some((s) => s.key === race.key), "no live pi left for it");
@@ -2515,14 +2594,15 @@ const tests = {
             for (const [id, text, mode] of [["q1", "first steer", "steer"], ["q2", "second steer", "steer"], ["q3", "a follow-up", "follow_up"], ["q4", "dropped", "follow_up"], ["q5", "switched", "follow_up"]]) {
                 await c.req("session.send", { session: key, message_id: id, text, mode });
             }
-            await c.wait(() => queue().length === 5);
-            assert.deepEqual(queue().map((m) => [m.lane, m.text, m.state]), [
-                ["steer", "first steer", "waiting"],
-                ["steer", "second steer", "waiting"],
-                ["follow_up", "a follow-up", "waiting"],
-                ["follow_up", "dropped", "waiting"],
-                ["follow_up", "switched", "waiting"],
+            // The steers are one message, as they'll be sent, which both sends landed as.
+            await c.wait(() => queue().some((m) => m.text === "switched"));
+            assert.deepEqual(queue().map((m) => [m.lane, m.text, m.state, m.message_ids]), [
+                ["steer", "first steer\n\nsecond steer", "waiting", ["q1", "q2"]],
+                ["follow_up", "a follow-up", "waiting", ["q3"]],
+                ["follow_up", "dropped", "waiting", ["q4"]],
+                ["follow_up", "switched", "waiting", ["q5"]],
             ]);
+            await c.wait(() => (c.model(key).state?.arriving ?? []).length === 0);
             const id = (t) => queue().find((m) => m.text === t).id;
             // Removed and switched; a message that's gone is refused with its code.
             const dropped = id("dropped");
@@ -2530,36 +2610,37 @@ const tests = {
             const again = await c.req("queue.remove", { session: key, message: dropped });
             assert.equal(again.refused.code, "already_sent", JSON.stringify(again));
             await c.req("queue.switch", { session: key, message: id("switched") });
+            const steers = "first steer\n\nsecond steer\n\nswitched";
+            await c.wait(() => queue().some((m) => m.text === steers));
             // Opened in the prompt box, which had text: the box shows it, and it's held there.
             await c.req("draft.save", { draft: "box-1", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
-            const opened = await c.req("queue.edit", { session: key, message: id("second steer"), draft: "box-1" });
-            assert.equal(opened.draft.text, "second steer");
-            await c.wait(() => queue().find((m) => m.text === "second steer")?.state === "editing");
-            const busy = await c.req("queue.remove", { session: key, message: id("second steer") });
+            const opened = await c.req("queue.edit", { session: key, message: id(steers), draft: "box-1" });
+            assert.equal(opened.draft.text, steers);
+            await c.wait(() => queue().find((m) => m.text === steers)?.state === "editing");
+            const busy = await c.req("queue.remove", { session: key, message: id(steers) });
             assert.equal(busy.refused.code, "being_edited");
 
-            // The tool ends: the steers before the one being edited go; it and what's after it (the switched one) wait,
-            // and the follow-ups wait behind the steers, so the run ends with them all queued.
-            await c.wait(() => users().some(([t]) => t === "first steer"), 20000);
-            await c.wait(() => c.model(key).state?.status === "idle", 20000);
-            assert.deepEqual(users().at(-1), ["first steer", "steer"]);
+            // The tool ends: the agent waits there, and the state says so.
+            await c.wait(() => c.model(key).state?.run?.doing?.type === "paused_for_edit", 20000);
+            await sleep(500);
+            assert.equal(c.model(key).state.status, "working");
+            assert.ok(!users().some(([, delivery]) => delivery), "nothing delivered");
             assert.deepEqual(queue().map((m) => [m.lane, m.text, m.state]), [
-                ["steer", "second steer", "editing"],
+                ["steer", steers, "editing"],
                 ["follow_up", "a follow-up", "waiting"],
-                ["steer", "switched", "waiting"],
             ]);
 
-            // Saved from the box (⌥↩ too keeps its lane): in its place. The agent is idle, so what's next goes at once:
-            // the steers, merged, then the follow-up when that run would stop.
+            // Saved from the box (⌥↩ too keeps its lane): it goes at that boundary, then the follow-up when the same run
+            // would stop.
             // Without the box's key, as a box sends a text-only message: the box gets its text back under its own key.
-            const sent = await c.req("session.send", { session: key, message_id: "q-edit", text: "second, edited", mode: "follow_up" });
+            const sent = await c.req("session.send", { session: key, message_id: "q-edit", text: "steers, edited", mode: "follow_up" });
             assert.equal(sent.disposition, "edited", JSON.stringify(sent));
             assert.equal(sent.draft?.text, "half-written", "the box gets back what it had");
             assert.equal(sent.draft?.key, "box-1");
             await c.wait(() => queue().length === 0 && users().some(([t]) => t === "a follow-up") && c.model(key).state?.status === "idle", 30000);
             assert.deepEqual(users().slice(-3), [
-                ["first steer", "steer"],
-                ["second, edited\n\nswitched", "steer"],
+                ["tool", null],
+                ["steers, edited", "steer"],
                 ["a follow-up", "follow_up"],
             ]);
 
@@ -2620,6 +2701,93 @@ const tests = {
         },
     },
 
+    "the queue: the agent waits at a turn's end while a steer is edited, until it's cancelled, emptied, or stopped": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            await c.req("sessions.subscribe");
+            const key = await settled(c, ctx.ws);
+            const state = () => c.model(key).state;
+            const queue = () => state()?.queue?.messages ?? [];
+            const text = (i) => (typeof i.content === "string" ? i.content : i.content.find((b) => b.type === "text")?.text);
+            const items = (type) => c.model(key).items.filter((i) => i.type === type);
+            const lastUser = () => text(items("user").at(-1));
+            const paused = () => state()?.run?.doing?.type === "paused_for_edit";
+            const idle = () => c.wait(() => state()?.status === "idle", 20000);
+            let sends = 0;
+            const send = (text, mode) => c.req("session.send", { session: key, message_id: `w-${++sends}`, text, mode });
+            // A run whose tool is running, with `message` queued and open in the prompt box.
+            const editing = async (message, mode = "steer") => {
+                const before = items("tool").length;
+                await send("tool");
+                await c.wait(() => items("tool").length > before && items("tool").at(-1).status === "running", 20000);
+                await send(message, mode);
+                await c.wait(() => queue().length === 1);
+                await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-w" });
+            };
+            const cancel = () => c.req("queue.cancel_edit", { session: key, draft: "box-w" });
+
+            // Cancelled: the original goes at that boundary, joined by a steer that came meanwhile (from an attached
+            // client, as pi.nvim: the box's own send would save the edit).
+            await editing("original");
+            await c.wait(paused, 20000);
+            const attached = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "ignore", "ignore"] });
+            attached.stdin.write(`${JSON.stringify({ type: "prompt", id: "a-1", message: "meanwhile", streamingBehavior: "steer" })}\n`);
+            await c.wait(() => queue().length === 2, 20000);
+            assert.deepEqual(queue().map((m) => [m.text, m.state]), [["original", "editing"], ["meanwhile", "waiting"]]);
+            assert.ok(paused());
+            await cancel();
+            await c.wait(() => lastUser() === "original\n\nmeanwhile", 20000);
+            await idle();
+            attached.stdin.end();
+
+            // Saved empty: removed, and the run goes on.
+            await editing("unwanted");
+            await c.wait(paused, 20000);
+            await send("");
+            await idle();
+            assert.equal(lastUser(), "tool");
+            assert.equal(queue().length, 0);
+            assert.match(text(items("assistant").at(-1)), /^tool finished/);
+
+            // An edit that ends before the turn does pauses nothing, and neither does a follow-up's.
+            const from = c.lines.length;
+            await editing("early");
+            await cancel();
+            await c.wait(() => lastUser() === "early", 20000);
+            await idle();
+            await editing("later", "follow_up");
+            await idle();
+            assert.equal(queue()[0].state, "editing");
+            await cancel();
+            await c.wait(() => lastUser() === "later", 20000);
+            await idle();
+            assert.ok(!c.lines.slice(from).some((m) => m.change?.state?.run?.doing?.type === "paused_for_edit"));
+
+            // Stopped during the pause: at once, and the steer is kept.
+            await editing("kept");
+            await c.wait(paused, 20000);
+            const stopping = Date.now();
+            await c.req("session.abort", { session: key });
+            await idle();
+            assert.ok(Date.now() - stopping < 5000, `${Date.now() - stopping} ms`);
+            await cancel();
+            await c.wait(() => queue()[0]?.state === "paused");
+            await sleep(300);
+            assert.equal(queue()[0].text, "kept");
+            assert.equal(lastUser(), "tool", "not delivered");
+            await c.req("queue.remove", { session: key, message: queue()[0].id });
+
+            // Restarted during the pause: pi exits by itself, well before it would be terminated (15 s).
+            await editing("lost");
+            await c.wait(paused, 20000);
+            const restarting = Date.now();
+            assert.deepEqual(await c.req("session.restart", { session: key, interrupt: true }), { state: "restarted" });
+            assert.ok(Date.now() - restarting < 10000, `${Date.now() - restarting} ms`);
+            c.close();
+        },
+    },
+
     "a send is tagged with its message_id where it lands: its user item, or its queue entry": {
         setup: { queue: true },
         async run(ctx) {
@@ -2645,7 +2813,7 @@ const tests = {
 
             // During the run: queued, and its queue entry carries its id; nothing is left arriving.
             await c.req("session.send", { session: key, message_id: "t-queued", text: "later", mode: "follow_up" });
-            await c.wait(() => state()?.queue?.messages?.some((m) => m.message_id === "t-queued"));
+            await c.wait(() => state()?.queue?.messages?.some((m) => m.message_ids?.includes("t-queued")));
             await c.wait(() => (state()?.arriving ?? []).length === 0);
             // Delivered from the queue: the hand-off's item isn't the send's (the queue entry was).
             await c.wait(() => state()?.status === "idle" && (state()?.queue?.messages ?? []).length === 0, 30000);
@@ -2656,7 +2824,7 @@ const tests = {
             const b = c.req("session.send", { session: key, message_id: "t-b", text: "second" });
             await Promise.all([a, b]);
             await c.wait(() => tagged("t-a"), 20000);
-            await c.wait(() => tagged("t-b") || state()?.queue?.messages?.some((m) => m.message_id === "t-b"), 20000);
+            await c.wait(() => tagged("t-b") || state()?.queue?.messages?.some((m) => m.message_ids?.includes("t-b")), 20000);
             await c.wait(() => state()?.status === "idle" && (state()?.arriving ?? []).length === 0, 30000);
             c.close();
         },

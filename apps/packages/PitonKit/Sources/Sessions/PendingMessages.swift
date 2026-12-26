@@ -47,7 +47,7 @@ extension SessionModel {
             case .assistant, .tool, .summary, .notice, .run, .other, .rotation, .carryOver, .agentMessage: false
             }
         }
-        return item || (state?.queue.messages.contains { $0.messageID == id } ?? false)
+        return item || (state?.queue.messages.contains { $0.messageIDs.contains(id) } ?? false)
     }
 }
 

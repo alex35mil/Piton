@@ -10,15 +10,16 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
 
 - **Use the components.** Buttons are `PitonButton` styles, fields `PitonTextField`/`PitonSearchField`, lists
   `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
-  tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, a number or a word `PitonNumberOrWord`, toggles, segmented controls,
+  tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, a number or a word `PitonNumberOrWord`, toggles, segmented controls (`PitonSegmented`; `PitonNestedSegmented`, whose chosen option holds a switch of its own),
+  large side-by-side choices that each need explaining (`PitonChoiceCards`),
   filter chips (`PitonFilterChips`), a touch row's swipe action (`pitonSwipeAction`), a floating view swiped up out of sight on touch (`pitonSwipeAway`), badges, keycaps, shortcut fields
   (`PitonShortcutField`), settings pages (`PitonPage`, with an accessory in its head that stays while it scrolls; a long section pushes pages, never jumps within one), sections (`PitonSection`, with a caption, a description, and an Advanced fold),
   settings rows (`PitonSettingRow`), list and map editors (`PitonListEditor`, `PitonMapEditor`: entries on a nested
   panel, each row's own scope, and one `EditorRowTrailing`: its selects or a control; a list's entry may be a pair of text fields, and is dragged by a handle where the
   order matters: `RowReorder`), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
   (`PitonColorWell`: a hex field and a swatch that opens the system's color picker), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
-  `ActionHandler.dialog`, a sheet's over its content), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
-  blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,
+  `ActionHandler.dialog`, a sheet's over its content; a short title, what it's about as its `DialogSubject`, and what it touches as `PitonDialogBlock`s of `PitonDialogRow`s), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
+  blocks, files, diffs) is `PitonCode` (a diff's two sides, `PitonSideBySideCode`), and Markdown is `PitonMarkdown`. Colors, fonts,
   spacing, corners, and borders come from the theme (`@Environment(\.theme)`), never literals. Surfaces are levels
   (`SurfaceLevel`: base, raised, overlay): a view draws one step above the `surfaceLevel` it sits on.
 - **A settings row says what kind of control it has; it never lays itself out for the phone.** `PitonSettingRow` draws

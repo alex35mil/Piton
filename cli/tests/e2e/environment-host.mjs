@@ -7,8 +7,8 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { requireHost } from "./config.mjs";
-import { cli, piton, runTests } from "./environment-fixture.mjs";
+import { piton, requireHost } from "./config.mjs";
+import { cli, runTests } from "./environment-fixture.mjs";
 
 requireHost(piton, "environment-host.mjs", "mise must run in the launch's sandbox, and sandboxes don't nest");
 

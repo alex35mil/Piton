@@ -27,7 +27,7 @@ struct SessionStateView: View {
                 existing: session.draft?.text)
             let images = DraftImages(store: store, draft: draft, attached: session.draft?.images ?? [])
             _box = State(initialValue: (draft, images))
-        case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped:
+        case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped, .deleting, .deleteFailed:
             _box = State(initialValue: nil)
         }
     }
@@ -76,7 +76,7 @@ struct SessionStateView: View {
     /// Disabled while the steps run; enabled once they failed, to edit and send again.
     private var promptState: PromptState {
         switch session.state {
-        case .creating: .disabled
+        case .creating, .deleting, .deleteFailed: .disabled
         case .failed, .live, .stopped: .enabled
         }
     }
@@ -102,7 +102,7 @@ struct SessionStateView: View {
             switch error {
             case .trustNeeded(let needed): askTrust(needed)
             case .worker(let files?): askApproval(files)
-            case .title, .worker(nil), .launch, .prompt, .timedOut, .interrupted, .fileInUse:
+            case .title, .worker(nil), .launch, .prompt, .timedOut, .stopped, .interrupted, .fileInUse:
                 try await store.retry(key)
             }
         }

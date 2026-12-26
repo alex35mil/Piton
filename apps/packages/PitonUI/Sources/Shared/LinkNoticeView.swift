@@ -6,7 +6,8 @@ extension View {
     /// bar, and a chip under it with the words. Both float over the content and take no room, so nothing moves when
     /// they come and go. An app's root applies it once per window.
     public func linkNotice(_ store: Store) -> some View {
-        overlay(alignment: .top) { LinkNoticeView(store: store) }
+        // Another store's link starts over: a notice is never about the one before.
+        overlay(alignment: .top) { LinkNoticeView(store: store).id(ObjectIdentifier(store)) }
     }
 }
 
@@ -131,7 +132,7 @@ private struct LinkChip: View {
         }
         .padding(.horizontal, theme.space.m)
         .padding(.vertical, theme.space.s)
-        .pitonShape(.l, fill: theme.color("overlay.background"), border: theme.hairline)
+        .pitonShape(.l, fill: theme.color("overlay.background"), border: theme.color("overlay.border.color"))
         .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
         .contentShape(Rectangle())
         .onTapGesture { tap?() }

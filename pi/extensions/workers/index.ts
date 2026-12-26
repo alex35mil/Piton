@@ -65,9 +65,7 @@ export function registerWorkerTools(pi: ExtensionAPI, session: SessionChannel): 
         }),
         async execute(_id, params, signal) {
             const outcome = await deleteWorker(session, (params as { path: string }).path, signal)
-            return result(outcome, ({ stopped, warning }) =>
-                [`Deleted; ${stopped} session(s) stopped.`, warning].filter(Boolean).join("\n"),
-            )
+            return result(outcome, ({ stopped }) => `Deleted; ${stopped} session(s) stopped.`)
         },
     })
 }

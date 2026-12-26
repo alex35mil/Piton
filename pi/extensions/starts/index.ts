@@ -6,9 +6,10 @@
  * decides its worker, first prompt, and base branch, and an Epic's item starts the Epic's own chat) or a prompt, with
  * the settings the user named. `request_start_permission` asks the user for this agent's permission up front, so a chat
  * the user tells to drive an Epic doesn't wait on them for each start. The daemon decides and asks
- * (`cli/src/agent/session_starts.rs`). The Assistant has no project and gets neither, and outside a session piton's
- * daemon launched nothing is registered. Only a parent's chat follows what it starts; every other agent starts work and
- * forgets it.
+ * (`cli/src/agent/session_starts.rs`). An agent is told when a start it asked for fails, and may retry it once
+ * (`retry_session`, `cli/src/agent/failed_starts.rs`). The Assistant has no project and gets none of them, and outside a
+ * session piton's daemon launched nothing is registered. Only a parent's chat follows what it starts beyond that; every
+ * other agent starts work and forgets it.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
@@ -17,6 +18,7 @@ import { Type } from "typebox"
 import {
     channel,
     requestStartPermission,
+    retrySession,
     sessionFacts,
     startSession,
     type FactOwner,
@@ -26,12 +28,13 @@ import {
     type Started,
 } from "../__lib/agent.js"
 
-export const START_TOOLS = ["start_session", "request_start_permission"] as const
+export const START_TOOLS = ["start_session", "request_start_permission", "retry_session"] as const
 
 /** The daemon's requests, replaceable in tests. */
 export interface StartApi {
     start: typeof startSession
     permission: typeof requestStartPermission
+    retry: typeof retrySession
 }
 
 type Text = { content: Array<{ type: "text"; text: string }>; details: unknown }
@@ -59,7 +62,7 @@ export function describeStarted(started: Started): string {
         case "session": {
             const { key, title, workspace } = started.session
             const where = workspace ? ` in ${workspace}` : " in a new worker"
-            return `Started session ${key}${title ? ` (${title})` : ""}${where}. It runs in the background; tell the user it started.`
+            return `Started session ${key}${title ? ` (${title})` : ""}${where}. It runs in the background; tell the user it started. If it can't start after all, you get a notice.`
         }
         case "chat":
             return `Started the item's own chat (chat ${started.chat}): its agent takes it from here. Tell the user it started.`
@@ -92,12 +95,12 @@ const SETTINGS = Type.Object({
     ),
 })
 
-/** Registers both tools when the session's owner starts sessions: every one but the Assistant, which has no project. */
+/** Registers the start tools when the session's owner starts sessions: every one but the Assistant, which has no project. */
 export function registerStartTools(
     pi: ExtensionAPI,
     session: SessionChannel,
     owner: FactOwner,
-    api: StartApi = { start: startSession, permission: requestStartPermission },
+    api: StartApi = { start: startSession, permission: requestStartPermission, retry: retrySession },
 ): void {
     switch (owner.kind) {
         case "standalone":
@@ -154,6 +157,29 @@ export function registerStartTools(
         async execute(_id, params, signal) {
             const outcome = await api.permission(session, (params as { reason: string }).reason, signal)
             return result(outcome, () => "Allowed: you start the sessions the user asks for without asking again.")
+        },
+    })
+
+    pi.registerTool({
+        name: "retry_session",
+        label: "retry session",
+        description:
+            "Retry a session whose start failed, in the same session, from the step that failed. Use it when a \"Couldn't start\" notice offers it; start_session would make a second session for the item. It works once per failed start: when it fails again, or the notice says it's the user's, the user has been told. A refusal says why.",
+        parameters: Type.Object({
+            session: Type.Integer({ description: "The session that failed: the notice's `session`" }),
+        }),
+        async execute(_id, params, signal) {
+            const { session: failed } = params as { session: number }
+            const outcome = await api.retry(session, failed, signal)
+            switch (outcome.kind) {
+                case "retried":
+                    return text(
+                        `Session ${failed} is starting again. If it fails again, you get a notice and the user is told.`,
+                        outcome,
+                    )
+                case "refused":
+                    return text(`Not retried (${outcome.refusal.kind}): ${outcome.message}`, outcome)
+            }
         },
     })
 }

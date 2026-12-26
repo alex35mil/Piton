@@ -25,6 +25,7 @@
 //! - [`chats`]: a chat session's requests: its chat's state, history search and reads, and memory.
 //! - [`session_starts`]: sessions a chat's agent starts for the user: `[sessions.permissions]`, the user's question,
 //!   and the start.
+//! - [`failed_starts`]: an agent retries the failed start of a session it started or manages.
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
@@ -41,6 +42,7 @@ mod command;
 pub mod command_question;
 pub mod config;
 pub mod facts;
+mod failed_starts;
 mod filter;
 pub mod form;
 mod git;
@@ -55,6 +57,7 @@ pub mod run;
 pub mod save;
 pub mod session_starts;
 mod socket;
+pub mod source_updates;
 mod user_request;
 pub mod workers;
 mod write;

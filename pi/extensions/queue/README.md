@@ -12,8 +12,12 @@ queues as it always does.
   there (`queue` `next`, with how the turn or run ended) and gives it to pi with `sendUserMessage` (`deliverAs` its
   lane; at `agent_settled` none, which starts a run), with `expandPromptTemplates` so skills and prompt templates expand
   as they would have. pi awaits these handlers before it reads its own queue, so the message goes at that boundary.
-- **What the daemon hands over** (`cli/src/session/queue.rs`): the steers waiting at a boundary merged into one message,
-  or one follow-up when the run would stop; nothing after an abort (the queue waits for the user), and nothing after an
+- **Waiting for an edit:** while a queued steer is being edited, the daemon answers a turn's end only once the edit is
+  done, so the agent waits there, however long it takes. pi answers an abort, and exits, only when the handler returns:
+  when the run's signal aborts, the extension tells the daemon (`queue` `stopped`), which answers with nothing. When the
+  connection is lost, the run goes on without a message.
+- **What the daemon hands over** (`cli/src/session/queue.rs`): the waiting steer (steers merge as they're queued), or one
+  follow-up when the run would stop; nothing after an abort (the queue waits for the user), and nothing after an
   error pi may retry or a cut-off reply until the run settles. A run the user stopped during a tool ends that turn as
   any other, so an aborted `ctx.signal` is reported as an abort whatever the turn's message says.
 - **Other agents' messages** (`messages` extension): when the user's queue has nothing for a boundary, the daemon may

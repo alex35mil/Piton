@@ -13,6 +13,7 @@ const SESSION = { kind: "session", socket: "/nowhere", token: "t" } as const
 const refusing: StartApi = {
     start: async () => ({ kind: "notDone", reason: "unused" }),
     permission: async () => ({ kind: "notDone", reason: "unused" }),
+    retry: async () => ({ kind: "refused", refusal: { kind: "unused" }, message: "unused" }),
 }
 
 /** The tools registered for a session whose owner is `owner`. */
@@ -60,6 +61,7 @@ describe("starts extension", () => {
                     return { kind: "done", value: { kind: "session", session: { key: 4, title: "Fix login" } } }
                 },
                 permission: async () => ({ kind: "notDone", reason: "the user denied it" }),
+                retry: refusing.retry,
             },
         )
         const input = { work: { kind: "item", item: "#12" }, settings: { gates: { plan: true } } }
@@ -76,6 +78,30 @@ describe("starts extension", () => {
             {} as never,
         )
         assert.match((denied.content[0] as { text: string }).text, /^Not done/)
+    })
+
+    it("retries the session a notice names, and says why when it can't", async () => {
+        const asked: number[] = []
+        const tools = registered(
+            { kind: "standalone" },
+            {
+                ...refusing,
+                retry: async (_session, failed) => {
+                    asked.push(failed)
+                    return asked.length === 1
+                        ? { kind: "retried" }
+                        : { kind: "refused", refusal: { kind: "retried_already", session: failed }, message: "used up" }
+                },
+            },
+        )
+        const retry = tools.find((t) => t.name === "retry_session")!
+        const call = async () => {
+            const out = await retry.execute("r", { session: 7 } as never, undefined, undefined, {} as never)
+            return (out.content[0] as { text: string }).text
+        }
+        assert.match(await call(), /session 7/i)
+        assert.match(await call(), /retried_already.*used up/)
+        assert.deepEqual(asked, [7, 7])
     })
 
     it("registers nothing outside a Piton session", async () => {

@@ -15,8 +15,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { pitonArgs } from "./config.mjs";
-import { attach, away, piton, runSuite, setup, sleep } from "./sandboxed.mjs";
+import { piton, pitonArgs } from "./config.mjs";
+import { attach, away, runSuite, setup, sleep } from "./sandboxed.mjs";
 
 // A command's question in either runtime.
 const QUESTION = /^Run this (again )?(in a wider sandbox|on the host, outside the sandbox)\?/;

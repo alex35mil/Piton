@@ -1,6 +1,6 @@
 # Relay
 
-Hands Piton's notifications to Apple. A daemon sends every notification to one address (`[notifications] relay`),
+Hands Piton's push notifications to Apple. A daemon sends every one to one address (`[notifications.push] relay`),
 and the relay signs it, hands it to Apple, and says what came of it. No daemon and no app ever has a key.
 
 **One relay, one Piton, one key.** A relay serves a Piton's iPhone and Mac apps, and refuses any other app:

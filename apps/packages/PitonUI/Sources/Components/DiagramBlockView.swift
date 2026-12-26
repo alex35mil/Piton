@@ -91,7 +91,7 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
             actions: [
                 toggle,
                 .init(
-                    kind: .run(symbol: "arrow.up.left.and.arrow.down.right", label: "Open in Inspector") {
+                    kind: .run(symbol: "arrow.up.left.and.arrow.down.right", label: "Open Diagram") {
                         [weak self] in
                         guard let self else { return }
                         // On the page it shows here.

@@ -18,7 +18,7 @@ enum Role: Equatable {
         }
     }
 
-    /// The symbol that marks something in this role: a banner's, a section header's.
+    /// The symbol that marks something in this role: a banner's.
     var symbol: String {
         switch self {
         case .danger: "exclamationmark.octagon"

@@ -56,6 +56,8 @@
     "overlay.width": 576.0,
     "panel.padding": 20.0,
     "picker.height": 0.9,
+    "picker.max.height": 900.0,
+    "picker.rows.max": 10.0,
     "picker.rows.min": 3.0,
     "prompt.control.height": 28.0,
     "prompt.gap": 12.0,

@@ -9,10 +9,6 @@ local tabs = require("piton.tabs")
 
 local M = {}
 
---- What approving a protected update does.
-M.PROTECTED_UPDATE_NOTE =
-    "The sandbox can't write them, so Piton writes exactly these files from that commit; the rest, your Git hooks included, runs in the sandbox."
-
 ---@param agent Agent
 function M.close_tab(agent)
     require("snacks").picker({
@@ -39,29 +35,6 @@ function M.close_tab(agent)
     })
 end
 
---- The answer to an update of the source that changes protected files: nil keeps the agent.
----@param agent Agent
----@param refusal { kind: "protected_files_update", target: string, into: { kind: "source", checkout: string } }
----@return PitonProtectedUpdate?
-local function source_update(agent, refusal)
-    local checkout = refusal.into.checkout
-    local question = cli.describe(refusal)
-        .. "\n\n"
-        .. M.PROTECTED_UPDATE_NOTE
-        .. "\n\nDelete agent "
-        .. agent.label
-        .. " and apply these changes to "
-        .. checkout
-        .. "?"
-    if config.confirm(question) then
-        return { kind = "approve", target = refusal.target }
-    end
-    if config.confirm("Delete agent " .. agent.label .. " without updating " .. checkout .. "?") then
-        return { kind = "skip" }
-    end
-    return nil
-end
-
 --- Deletes the agent after every question is answered; its tab stays open until then.
 ---@param agent Agent
 function M.delete(agent)
@@ -83,10 +56,9 @@ function M.delete(agent)
             end
         end
 
-        -- The daemon checks a parent's children, leftovers, then the source's update, before it changes anything: each
-        -- answer retries.
-        local force, update, with_children = false, nil, false
-        local result = cli.delete(agent.path, force, update, with_children)
+        -- The daemon checks a parent's children, then leftovers, before it changes anything: each answer retries.
+        local force, with_children = false, false
+        local result = cli.delete(agent.path, force, with_children)
         if result.kind == "refused" and result.refusal.kind == "has_children" then
             local message = "Agent "
                 .. agent.label
@@ -97,7 +69,7 @@ function M.delete(agent)
                 return
             end
             with_children = true
-            result = cli.delete(agent.path, force, update, with_children)
+            result = cli.delete(agent.path, force, with_children)
         end
         if result.kind == "refused" and result.refusal.kind == "leftovers" then
             local message = "Agent " .. agent.label .. " isn't clean:\n" .. table.concat(result.refusal.lines, "\n")
@@ -106,15 +78,7 @@ function M.delete(agent)
                 return
             end
             force = true
-            result = cli.delete(agent.path, force, update, with_children)
-        end
-        if result.kind == "refused" and result.refusal.kind == "protected_files_update" then
-            update = source_update(agent, result.refusal --[[@as { kind: "protected_files_update", target: string, into: { kind: "source", checkout: string } }]])
-            if not update then
-                log.info("Kept agent: " .. agent.path)
-                return
-            end
-            result = cli.delete(agent.path, force, update, with_children)
+            result = cli.delete(agent.path, force, with_children)
         end
 
         if result.kind == "refused" then
@@ -129,9 +93,6 @@ function M.delete(agent)
                 pcall(vim.api.nvim_buf_delete, buffer.buf, { force = true })
             end
             log.info("Deleted agent: " .. agent.path)
-            if result.warning then
-                log.warn("Source not updated: " .. result.warning)
-            end
         end
     end)
 end

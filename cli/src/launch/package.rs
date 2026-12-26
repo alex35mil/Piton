@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{ConfigError, DaemonConfig, Workflows};
 
-/// Where the bundled package sits relative to the binary: `Contents/MacOS/piton` → `Contents/Resources/pi`.
+/// Where the bundled package sits relative to the binary: `Contents/Helpers/piton` → `Contents/Resources/pi`.
 const BUNDLED: &str = "../Resources/pi";
 /// The workflows' part, inside the package.
 const WORKFLOWS: &str = "workflows";
@@ -198,8 +198,8 @@ mod tests {
     fn the_override_wins_then_the_bundled_copy() {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("Piton.app/Contents");
-        std::fs::create_dir_all(app.join("MacOS")).unwrap();
-        let exe = app.join("MacOS/piton");
+        std::fs::create_dir_all(app.join("Helpers")).unwrap();
+        let exe = app.join("Helpers/piton");
         let mut config = DaemonConfig::for_tests();
         assert_eq!(
             PiPackage::locate(&config, Some(&exe)),

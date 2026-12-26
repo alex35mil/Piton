@@ -35,7 +35,11 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with all its sessions. See "Sessions" in [design.md](design.md).
+file, and can delete a worker with all its sessions.
+
+The apps don't wait for a worker's deletion: its sessions show "Deleting" until they leave the list, and a restart of the
+daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
+session, which shows why, with Keep Worker and Retry. See "Sessions" in [design.md](design.md).
 
 ## Workers
 
@@ -91,26 +95,32 @@ and runs `git clean -fd`; ignored files such as build caches stay. The base is t
 worker made for a workflow item (`--item-id`), Piton finds it in the workflow's records, so an Epic's Task under an
 umbrella branch starts there; otherwise it's the default branch. `piton worker create` prints the base and why.
 
-Deleting a worker brings that base branch in your checkout up to the remote (the worker's shipped changes are there):
-it fast-forwards it when you're on it and clean, moves it when you're on another branch, and creates it when you
-don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is with a warning. The
+Deleting a worker leaves your checkout as it is. Shipping updates it: once a workflow's pull request merged, Piton
+brings the branch it merged into up to the remote in your checkout. It
+fast-forwards it when you're on it and clean, moves it when you're on another branch, and creates it when you
+don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is, and the session says
+so. Only your default branch and the branches Piton's workflow records name as a base are updated; a pull request you
+merge yourself on GitHub updates nothing. The
 fetch, checkout, and fast-forward run in the sandbox a session in that checkout gets, with your hooks on; nothing of
 them runs outside the sandbox. Moving or creating a branch you don't have checked out changes no files. The fetch authenticates the way an agent's Git does: over SSH through your
 SSH agent with `~/.ssh/config` and `~/.ssh/known_hosts` readable (the `standard` profile's entries), over HTTPS with
 the keychain readable (`"~/Library/Keychains" = "read"` in `[sandbox.filesystem]`). When it can't, creating a worker
-fails naming that; deleting one leaves the source as it is, with a warning.
+fails naming that; after shipping, your checkout stays as it is and the session says why. The same happens when the
+connection keeps failing: Piton drops one that sends nothing for 30 seconds and tries up to three times in all.
 
 Protected files the sandbox can't write need your approval: a new worker's `.pi/` (or fnox files) that would differ
 from yours, since pi loads them there, and a source update that changes `.piton/` or `.pi/`. Piton asks before
 changing anything, naming the files. Approved, Piton writes exactly those files from the upstream commit itself, and
 the rest, with your hooks, still runs in the sandbox, so a hook can't change any other protected file. Declined,
-nothing is created (when deleting, you can delete without updating the source). The Neovim plugin and a session's
-question ask; `piton worker` refuses (`protected_files_update`) and prints the flag that answers it
-(`--approve-protected-files <sha>`, or `--skip-source-update` when deleting). To answer once for all of them, set
+nothing is created, or your checkout stays as it is. For your checkout, the session that shipped asks; for a new worker,
+the apps ask, and `piton worker create` refuses (`protected_files_update`) and prints the flag that answers it
+(`--approve-protected-files <sha>`). To answer once for all of them, set
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
-creating a worker and leaves the source as it is when deleting one.
+creating a worker and leaves your checkout as it is after shipping.
 
-Operations on one source run one at a time, whoever asks: a second create or delete there waits for the first.
+Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
+for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
+files removed from there; anything left is removed when the daemon next starts.
 
 ## pi.nvim
 
@@ -220,9 +230,9 @@ port = 7357
 heartbeat = "10s"         # ping each app this often; drop it after three unanswered pings
 retry = "10s"             # while Tailscale isn't up, try again this often
 
-[notifications]
-enabled = false           # true: tell your devices when a session needs you (below); it also takes a relay
-relay = "https://relay.example.com"     # the address notifications are sent to
+[notifications.push]
+enabled = false           # true: push to your devices when a session needs you (below); it also takes a relay
+relay = "https://relay.example.com"     # the address push notifications are sent to
 
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
@@ -273,6 +283,10 @@ cards = { default = "normal", iphone = "compact" }  # normal, compact: how much 
 [workspace.conversation]
 max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get; unset: 860
 
+[workspace.explorer]
+diff_layout = { default = "auto", ipad = "inline" }  # how a diff opens: auto (side by side when the window is wide enough),
+                                                     # side_by_side, inline; unset: auto; on iPhone always inline
+
 [workspace.widgets.shown] # the session's widgets, in order: a name, or a table with its name and options;
                           # unset: all five, none extended
 default = [{ name = "work", extended = true }, "diff", "context", "limits", "environment"]
@@ -321,7 +335,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -351,7 +365,9 @@ defaults:
   `rename_session` (⌃⌘R), `mark_session_unread` (no key: the floating chat, else the selected session or chat; it closes), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
-  the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
+  the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
+  the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
+  `open_command_palette` (⌘P),
   `switch_session` (⌘T), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
   them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
@@ -377,7 +393,7 @@ defaults:
   the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
   (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
-  `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⌘D: unfolds the lists), and
+  `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⇧⌘D, which works in a text too: unfolds the lists), and
   `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down). In a question's text, what sends and what breaks
   the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`).
 - **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer), `toggle` (Space: ticks a box, flips a switch,
@@ -391,9 +407,18 @@ defaults:
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
-- **`inspector.`:** `close` (Esc: back to the session; ⌘W closes it too, and can't be rebound), `toggle_view` (⇥: a
-  diagram's drawing or source), and `copy` (⌘C on the Mac, the Edit menu's, so not a binding: copies what the Inspector
-  shows unless text is selected, which ⌘C copies as usual; bind it to another key to add one), and `scroll_up` and `scroll_down` (↑ and ↓: a change's diff).
+- **`diagram.` (an open diagram):** `close` (Esc: back to the session), `toggle_view` (⇥: its drawing or its source), and
+  `copy` (its source).
+- **`explorer.` (an open file or diff):** `close` (Esc: back to the session), `toggle_view` (⇥: the file or its diff),
+  `toggle_diff_layout` (⇧⇥: a diff inline or side by side, on the Mac and the iPad), `show_more_context` (+, with ⇧ or
+  without: the `equal` key) and `show_less_context` (-: 5 unchanged lines more or fewer around each change, never fewer
+  than the 3 a diff opens with), `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌃↑ and ⌃↓, which macOS keeps for
+  Mission Control unless that's turned off, or ⌥⌘↑ and ⌥⌘↓), and `copy` (the file's text; a diff copies only what's
+  selected).
+- **`changes.` (the whole diffs a question opened):** `close` (Esc: back to the question), `scroll_lines_up` and
+  `scroll_lines_down` (15 lines, ↑ and ↓, and the explorer's keys), and `copy` (the changes).
+- In all three, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
+  it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds
 (`project` and `folder`; `new` and `started`), a binding may instead be a table from kind to an action or `false`, so
@@ -610,12 +635,16 @@ requires only pi and lists the integrations with their state.
 
 ### Notifications
 
-The daemon tells your iPhone, iPad, and Macs when a session finishes, asks something, or fails (what is sent when is in
-docs/design.md, "Notifications"). Every device gets them the same way, the Mac the daemon runs on too.
+Piton tells you when a session finishes, asks something, fails, or can't start, or when a worker wasn't deleted (what is
+told when is in docs/design.md, "Notifications").
 
-- **Off by default.** Turn them on in Settings › General › Notifications, or with `[notifications] enabled = true`, and
-  give a relay's address. Each device then asks for permission the next time Piton is open there. Turning them off
-  keeps the address. To silence one device, use its own system settings.
+- **On your Mac,** the Piton app shows notifications itself while it's open, with nothing to set up. Nothing leaves your
+  Mac, or the connection to the Mac Piton runs on. macOS asks for permission once; to silence them, use its settings.
+- **Push notifications** reach your iPhone, iPad, and Macs, also while Piton is closed there. They're off by default,
+  since their text passes through a relay and Apple. Turn them on in Settings › General › Notifications, or with
+  `[notifications.push] enabled = true`, and give a relay's address. Each device then asks for permission the next time
+  Piton is open there. Every device gets them the same way, and your Mac shows only these. Turning them off keeps the
+  address.
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
@@ -623,20 +652,20 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
   for any other question. Yes allows what was asked, once where that's offered, and never saves anything. To deny, go to the
   chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
   does nothing.
-- **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
-  failed, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
+- **Unread sessions** have a red bell in the session list, with push off too: one finished, asked something,
+  failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
   `app.mark_session_unread`) puts the bell back, to keep a session for later. It closes the session on that device, and
   notifies none.
-- **The number on Piton's icon** is how many sessions are unread, while notifications are on. On a device
+- **The number on Piton's icon** is how many sessions are unread; on an iPhone or iPad, only while push is on. On a device
   where Piton is closed it can lag behind until you open it.
-- **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.
+- **`[notifications.push] relay`** is the one thing the daemon knows about pushing: an address every push goes to.
   The relay there (`relay/README.md`) serves one Piton's apps, has the key Apple asks for, and hands them to Apple. Changes apply
   at once.
 - **On your own Mac,** for a Piton you installed from it: `mise run relay:install` once in the checkout, and the
   address `http://127.0.0.1:7360`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
-- **When something isn't sent,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
-- A notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
+- **When something isn't pushed,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
+- A push notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 
 ### Models
 
@@ -827,7 +856,8 @@ the project's default, and Piton decides the worker (the item's own when it has 
 branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
 under their Epic, in the project's default runtime: the agent can't choose the host. The Assistant has no project
 and starts nothing. Only an Epic's or parent Task's chat follows what it starts; the project's chat and sessions
-start work and forget it: what they start has no parent to report to (it can still write to them, below).
+start work and forget it: what they start has no parent to report to (it can still write to them, below). They hear only
+when it couldn't start.
 
 ```toml
 [sessions]
@@ -843,6 +873,12 @@ On `"ask"`, the agent asks you, showing the work, where it runs, and its setting
 the daemon restarts), always in this project (`.piton/config.local.toml`), everywhere (the global `config.toml`), or
 deny. Telling a chat to drive an Epic, it can ask for that permission up front, so you answer once and leave. A
 repository's committed `"allow"` counts only once you trust the repository.
+
+**When a start fails** (the worker can't be created, pi doesn't launch), you're notified and the session is marked
+unread: at once for a session you started, or when only you can settle it (trust, protected files, a setting). A session
+an agent started is that agent's first, whichever agent it is: it's told why, and may retry it once in the same
+session. You're told when that fails too, or when it hasn't retried within 5 minutes. With `start_session = "deny"` it
+can't retry. A session you stop while it starts tells no one.
 
 `max_working` guards against an agent starting sessions in a loop; it isn't a limit on open work. It counts the
 sessions working right now (running a turn, or being created), whoever started them, yours included. Sessions that are

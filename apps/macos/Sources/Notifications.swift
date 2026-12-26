@@ -5,6 +5,7 @@ extension DeviceNotifications {
     static let shared = DeviceNotifications(
         app: App(
             store: { AppDelegate.connection?.store },
+            showsItself: true,
             registerWithApple: { NSApp.registerForRemoteNotifications() },
             // Opening the app again shows a window when none is open, as a click in the Dock does.
             showWindow: { NSWorkspace.shared.open(Bundle.main.bundleURL) },

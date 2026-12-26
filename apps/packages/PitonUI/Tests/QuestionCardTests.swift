@@ -104,7 +104,7 @@
             #expect(card.hasKeys && card.open.highlighted == .answer(.session))
         }
 
-        /// The keys of a list: R flips the switch from any row, ⌘D unfolds, → and ← go into a step and back, a number
+        /// The keys of a list: R flips the switch from any row, D unfolds, → and ← go into a step and back, a number
         /// answers.
         @Test func theKeysOfAList() throws {
             let actions = handler()
@@ -112,7 +112,7 @@
             _ = actions.press(KeyChord(.r))
             #expect(card.open.form.picked("runtime") == .option("sandbox"))
             #expect(card.open.highlighted == .answer(.once))
-            _ = actions.press(KeyChord(.d, [.command]))
+            _ = actions.press(KeyChord(.d))
             #expect(card.open.isUnfolded(card.open.form.details[0]))
             _ = actions.press(KeyChord(.space))
             #expect(!card.isSending, "Space answers nothing")
@@ -129,6 +129,31 @@
             #expect(card.isSending, "Allow for this session")
             _ = actions.press(KeyChord(.digit5))
             #expect(card.open.step == nil, "one answer at a time")
+        }
+
+        /// A form of texts alone unfolds its details too: D types there, and \u{21E7}\u{2318}D doesn't.
+        @Test func detailsUnfoldFromAText() throws {
+            let question = try JSON.object([
+                "id": .string("t"), "class": .string("input"), "title": .string("Why?"),
+                "asker": .object(["kind": .string("extension")]), "waiting": .integer(0),
+                "details": .array([
+                    .object([
+                        "title": .string("Files"), "lines": .array([.string("a")]), "role": .string("context"),
+                    ])
+                ]),
+                "fields": .array([
+                    .object([
+                        "id": .string("text"), "label": .string(""), "kind": .string("text"),
+                        "value": .string(""), "multiline": .bool(false), "required": .bool(false),
+                    ])
+                ]),
+                "answers": .array([.object(["label": .string("Send"), "answer": .string("send")])]),
+            ]).decode(Question.self)
+            let actions = handler()
+            let card = card(question, actions, clock: Clock(), boxIsEmpty: true)
+            #expect(card.open.isTyping && actions.press(KeyChord(.d)) == .passThrough)
+            #expect(actions.press(KeyChord(.d, [.shift, .command])) == .run(.toggleQuestionDetails))
+            #expect(card.open.isUnfolded(card.open.form.details[0]))
         }
 
         /// \u{2303}C says no at once, as it stops a command in a terminal.
@@ -294,14 +319,15 @@
         /// Long diffs with a line wider than the card: they wrap, so the keys that scroll down read all of every one.
         @Test(arguments: [1, 3]) func longDiffsAreReadToTheirEnd(files: Int) async throws {
             let actions = handler()
-            let lines = (1...80).map { n in
-                #"{"kind": "added", "new": \#(n), "runs": [{"text": "\#(String(repeating: "word ", count: n == 9 ? 60 : 2))"}]}"#
-            }
+            let lines = (1...80).map { n in String(repeating: "word ", count: n == 9 ? 60 : 2) + #"\n"# }
             let change = try JSONDecoder().decode(
                 FileDiff.self,
                 from: Data(
-                    #"{"path": "/w/a.toml", "diff": {"kind": "files", "lines": [\#(lines.joined(separator: ","))]}}"#
-                        .utf8))
+                    #"""
+                    {"path": "/w/a.toml", "diff": {"kind": "files",
+                        "blocks": [{"kind": "changed", "old": 1, "removed": 0, "new": 1, "added": 80}],
+                        "old": {"code": {"text": ""}}, "new": {"code": {"text": "\#(lines.joined())"}}}}
+                    """#.utf8))
             let question = try JSON.object([
                 "id": .string("w"), "class": .string("approval"), "title": .string("Write a.toml?"),
                 "asker": .object(["kind": .string("agent")]), "waiting": .integer(0),

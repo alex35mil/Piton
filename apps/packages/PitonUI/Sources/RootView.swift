@@ -8,12 +8,12 @@ public enum RootMode: Hashable, Sendable {
 }
 
 /// The app: a sidebar and the content beside it. On the Mac and the iPhone it shows sessions only; their settings live
-/// elsewhere (the Settings window, the phone's Settings tab). On the iPad (`settings` set) a switcher at the bottom of
+/// elsewhere (the Settings window, the phone's Settings tab). On the iPad (`address` set) a switcher at the bottom of
 /// the sidebar flips it between sessions and settings; each keeps its selection while the other is shown.
 public struct RootView: View {
     @Environment(\.theme) private var theme
     let store: Store
-    let settings: DeviceSettings?
+    let address: HostAddressSetting?
     @State private var mode = RootMode.sessions
     /// The window's actions, and the state they change: the selection, the new-session sheet, the palette.
     @State private var actions: ActionHandler
@@ -28,23 +28,12 @@ public struct RootView: View {
     /// The window's width: the conversation column is centered on it (`SessionLayout`).
     @State private var windowWidth: CGFloat = 0
 
-    /// What the iPad's settings mode needs: the Mac's address, a device setting.
-    public struct DeviceSettings {
-        let host: Binding<String>
-        let port: Binding<Int>
-
-        public init(host: Binding<String>, port: Binding<Int>) {
-            self.host = host
-            self.port = port
-        }
-    }
-
     /// `store` is owned by the app, which starts and stops it (on the Mac it's shared with the menu bar item). With
-    /// `settings`, the sidebar can switch to the settings (the iPad). With `initialSession`, the window opens with that
-    /// session selected (the conversation bench, `piton-bench`).
-    public init(store: Store, settings: DeviceSettings? = nil, initialSession: SessionKey? = nil) {
+    /// `address`, the Mac's, the sidebar can switch to the settings, which edit it (the iPad). With `initialSession`, the
+    /// window opens with that session selected (the conversation bench, `piton-bench`).
+    public init(store: Store, address: HostAddressSetting? = nil, initialSession: SessionKey? = nil) {
         self.store = store
-        self.settings = settings
+        self.address = address
         let actions = ActionHandler(store: store)
         if let initialSession { actions.select(initialSession) }
         _actions = State(initialValue: actions)
@@ -107,7 +96,7 @@ public struct RootView: View {
             .canvasBars()
             #if os(iOS)
                 .toolbar {
-                    if settings != nil {
+                    if address != nil {
                         ToolbarItem(placement: .bottomBar) {
                             Picker("Show", selection: $mode) {
                                 Label("Sessions", systemImage: "bubble.left.and.text.bubble.right")
@@ -135,7 +124,10 @@ public struct RootView: View {
                         InspectorView(inspector: inspector)
                             .canvasBars()
                             .toolbar(.hidden, for: .automatic)
-                            #if os(iOS)
+                            #if os(macOS)
+                                // Its bar is the window's top row, level with the traffic lights, as the detail's is.
+                                .ignoresSafeArea(.container, edges: .top)
+                            #else
                                 .toolbar(.hidden, for: .tabBar)
                             #endif
                     }
@@ -195,6 +187,26 @@ public struct RootView: View {
                     .modalKeys()
             }
         }
+        // The explorer: a panel over the window (the Inspector too), a sheet on the iPhone. A file opened from it closes
+        // it.
+        .sheet(
+            isPresented: Binding(
+                get: { actions.explorerShown != nil && PanelPresentation.current == .sheet },
+                // Dismissed by the user; hidden by an opened file, it's off screen already.
+                set: { if !$0, actions.explorerShown != nil { actions.closeExplorer() } })
+        ) {
+            if let explorer = actions.explorer?.model {
+                ExplorerPanel(model: explorer, presentation: .sheet) { actions.closeExplorer() }
+                    .modalKeys()
+            }
+        }
+        .overlay {
+            if let explorer = actions.explorerShown, PanelPresentation.current == .floating {
+                ExplorerPanel(model: explorer, presentation: .floating) { actions.closeExplorer() }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.explorerShown?.modal)
         // The floating chat (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
         .overlay {
             if let chat = actions.floating, PanelPresentation.current == .floating {
@@ -362,7 +374,7 @@ public struct RootView: View {
     }
 
     @ViewBuilder private var sidebar: some View {
-        switch (mode, settings) {
+        switch (mode, address) {
         case (.sessions, _), (.settings, nil):
             SessionListView(store: store, selected: selectedBinding)
         case (.settings, .some):
@@ -375,15 +387,15 @@ public struct RootView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        switch (mode, settings) {
+        switch (mode, address) {
         case (.sessions, _), (.settings, nil):
             sessionDetail
-        case (.settings, .some(let device)):
+        case (.settings, .some(let address)):
             #if os(iOS)
                 NavigationStack {
                     SettingsPage(
                         section: settingsSelection.section, store: store,
-                        connection: .device(host: device.host, port: device.port))
+                        connection: .device(address))
                 }
                 .id(settingsSelection)
                 // Around the stack, so the pages a section pushes have them too. The split view's detail has a

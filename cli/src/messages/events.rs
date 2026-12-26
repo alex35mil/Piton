@@ -1,18 +1,18 @@
 //! A child's events the daemon reports to its parent itself, with no agent involved: its item's Status changed, or its
-//! session failed. A parent hears only what it acts on: Done, Canceled, and a failure always; another Status only when
-//! its chat subscribed to it ([`Subscriptions`]), as a parent driving its Tasks does for In Review, to start more.
-//! What's sent wakes the parent, as an agent's message does. Each is sent once per change: a Status when the relations'
-//! kept value changes (so a restart or a read that confirms it sends nothing), a failure when it differs from the last
-//! one sent ([`LastSent`]). A child waiting for the user isn't one: no parent can answer it, and the user sees the
-//! question in the child.
+//! session failed, or couldn't start. A parent hears only what it acts on: Done, Canceled, and a failure always; another
+//! Status only when its chat subscribed to it ([`Subscriptions`]), as a parent driving its Tasks does for In Review, to
+//! start more. What's sent wakes the parent, as an agent's message does. Each is sent once per change: a Status when the relations'
+//! kept value changes (so a restart or a read that confirms it sends nothing), a failure when it happens. A child
+//! waiting for the user isn't one: no parent can answer it, and the user sees the question in the child. A start that
+//! failed is told to the agent that asked for it too, which is the only event an agent that's no parent hears.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     relations::{Lifecycle, TrackerItemStatus},
-    session::SessionKey,
+    session::failed_start::{AGENT_WAIT, NextStep, WhyUser},
 };
 
 /// What happened to a child.
@@ -21,7 +21,9 @@ use crate::{
 pub enum ChildEvent {
     /// Its item's Status is now this.
     Status { status: TrackerItemStatus },
-    /// Its session failed at a step, or its pi exited by itself while it worked, with why.
+    /// Its session couldn't start, with why, and what the agent told may do about it.
+    StartFailed { error: String, next: NextStep },
+    /// Its pi exited by itself while it worked.
     Failed { error: String },
 }
 
@@ -30,6 +32,27 @@ impl ChildEvent {
     pub fn text(&self) -> String {
         match self {
             ChildEvent::Status { status } => format!("{}.", status_name(status)),
+            ChildEvent::StartFailed { error, next } => {
+                let next = match next {
+                    NextStep::Retry => format!(
+                        "The user hasn't been told. Retry it once with retry_session; if it isn't retried, they're told {} \
+                         minutes after it failed.",
+                        AGENT_WAIT.as_secs() / 60
+                    ),
+                    NextStep::StarterRetries => {
+                        "The agent that started it was told and may retry it; else the user is told. Leave it to them."
+                            .to_string()
+                    }
+                    NextStep::User { why } => match why {
+                        WhyUser::RetriedAlready => "It was retried already, so it's the user's now. They were told.",
+                        WhyUser::Decides => "Only the user can settle it. They were told.",
+                        WhyUser::StartedIt => "The user started it, and was told.",
+                        WhyUser::NoAgent => "The user was told.",
+                    }
+                    .to_string(),
+                };
+                format!("Couldn't start: {error}\n\n{next}")
+            }
             ChildEvent::Failed { error } => format!("Failed: {error}"),
         }
     }
@@ -37,7 +60,7 @@ impl ChildEvent {
     /// Whether a parent whose chat has `subscriptions` hears it.
     pub fn sent(&self, subscriptions: &Subscriptions) -> bool {
         match self {
-            ChildEvent::Failed { .. } => true,
+            ChildEvent::StartFailed { .. } | ChildEvent::Failed { .. } => true,
             ChildEvent::Status { status } => match status {
                 TrackerItemStatus::Lifecycle { lifecycle } => match lifecycle {
                     Lifecycle::Done | Lifecycle::Canceled => true,
@@ -101,30 +124,6 @@ impl Subscriptions {
     }
 }
 
-/// The failure last sent for each child session, so a repeated one sends nothing. Kept until the daemon restarts: a
-/// session's state is the live session's, and a restart ends no run of its own.
-#[derive(Debug, Default)]
-pub struct LastSent(HashMap<SessionKey, ChildEvent>);
-
-impl LastSent {
-    /// Whether `event` about `session` is a change to send: true the first time and whenever it differs from the last.
-    /// A Status is never decided here: the relations' kept value decides it.
-    pub fn is_new(&mut self, session: SessionKey, event: &ChildEvent) -> bool {
-        match self.0.get(&session) {
-            Some(last) if last == event => false,
-            Some(_) | None => {
-                self.0.insert(session, event.clone());
-                true
-            }
-        }
-    }
-
-    /// The session works again (a new run): its next failure is new even when the same as the last.
-    pub fn session_moved(&mut self, session: SessionKey) {
-        self.0.remove(&session);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,19 +132,6 @@ mod tests {
         ChildEvent::Status {
             status: TrackerItemStatus::Lifecycle { lifecycle },
         }
-    }
-
-    #[test]
-    fn each_failure_is_sent_once_per_run() {
-        let mut last = LastSent::default();
-        let failed = ChildEvent::Failed { error: "x".into() };
-        assert!(last.is_new(5, &failed));
-        assert!(!last.is_new(5, &failed), "a repeat sends nothing");
-        let other = ChildEvent::Failed { error: "y".into() };
-        assert!(last.is_new(5, &other), "another failure");
-        assert!(last.is_new(6, &failed), "another session has its own");
-        last.session_moved(5);
-        assert!(last.is_new(5, &other), "a new run's failure is news");
     }
 
     #[test]
@@ -201,6 +187,26 @@ mod tests {
             .text(),
             "Failed: launch: pi exited"
         );
+        let start = |next| {
+            ChildEvent::StartFailed {
+                error: "no network".into(),
+                next,
+            }
+            .text()
+        };
+        // Only a failure the agent may retry names the tool that does.
+        assert!(start(NextStep::Retry).contains("retry_session"));
+        assert!(!start(NextStep::StarterRetries).contains("retry_session"));
+        for why in [
+            WhyUser::RetriedAlready,
+            WhyUser::Decides,
+            WhyUser::StartedIt,
+            WhyUser::NoAgent,
+        ] {
+            let text = start(NextStep::User { why });
+            assert!(text.starts_with("Couldn't start: no network"), "{text}");
+            assert!(!text.contains("retry_session"), "{text}");
+        }
         let wire = serde_json::to_value(ChildEvent::Failed { error: "x".into() }).unwrap();
         assert_eq!(wire, serde_json::json!({"event": "failed", "error": "x"}));
     }

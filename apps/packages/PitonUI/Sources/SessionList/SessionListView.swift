@@ -81,7 +81,7 @@ struct SessionListView: View {
             // always shown and take room.
             .scrollIndicators(.never)
             // Where the keys that scroll it find its scroll view.
-            .background(SidebarAnchor(scroller: actions.sidebar))
+            .background(KeyScrollAnchor(scroller: actions.sidebar))
             .background(GridBackground())
             #if os(macOS)
                 .onChange(of: selection) { _, key in
@@ -480,7 +480,7 @@ extension SessionEntry {
     var isStopped: Bool {
         switch state {
         case .stopped: true
-        case .creating, .live, .failed: false
+        case .creating, .live, .failed, .deleting, .deleteFailed: false
         }
     }
 

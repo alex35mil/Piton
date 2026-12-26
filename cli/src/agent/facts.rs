@@ -56,8 +56,8 @@ pub enum FactOwner {
     },
 }
 
-/// A chat's scope as `facts` names it: the stored scope, with a parent's kind from the relations, which the stored
-/// scope leaves out (its key must not change with what the relations learn).
+/// A chat's scope as `facts` names it: the stored scope, with a parent's kind, which the stored scope leaves out (its
+/// key must not change with what the relations learn).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FactScope {
@@ -68,7 +68,7 @@ pub enum FactScope {
     Parent {
         source: PathBuf,
         item: crate::relations::TrackerItem,
-        /// An Epic or a parent Task; none before the relations record it.
+        /// An Epic or a parent Task: the relations' kind, else the one its chat was started with; none when neither says.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<crate::relations::ParentKind>,
     },

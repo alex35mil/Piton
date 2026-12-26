@@ -109,6 +109,30 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     #expect(await fake.transports[1].count("projects.list") == 1, "sent once more on the new connection")
 }
 
+/// A worker's deletion whose answer is lost is asked for again: the host joins it to the one it accepted (#526).
+@Test @MainActor func aWorkerDeletionLostWithItsConnectionIsSentAgain() async throws {
+    let fake = daemon { type, _ in
+        .ok(.object(type == "worker.delete" ? ["state": .string("deleting")] : [:]))
+    }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected }
+    let none = JSON.object(["state": .string("listed"), "first": .array([]), "total": .integer(0)])
+    let check = try JSON.object([
+        "worker": .object(["name": .string("fix"), "path": .string("/p/app.workers/fix")]),
+        "sessions": .array([]), "leftovers": .object(["changes": none, "commits": none]), "children": .array([]),
+        "seen": .object([:]),
+    ]).decode(WorkerDeleteCheck.self)
+    let first = try #require(fake.last)
+    await first.setAnswer { _, _ in .none }
+    let deletion = Task { try await store.deleteWorker(check, deleteSessions: false) }
+    try await until { await first.count("worker.delete") == 1 }
+    await first.reset()
+    #expect(try await deletion.value == .accepted)
+    #expect(await fake.transports[1].count("worker.delete") == 1)
+}
+
 @Test @MainActor func aChangeLostWithItsConnectionFailsUnconfirmed() async throws {
     let fake = daemon { type, _ in type == "session.rename" ? .none : .ok(.object([:])) }
     let store = store(fake)

@@ -50,11 +50,11 @@ load when they read the area's files.
 | `mise run cli:test` | Every CLI test group this environment can run (below) |
 | `mise run cli:test:unit` | Rust unit tests and the e2e suites that need no daemon socket |
 | `mise run cli:test:sockets` | The e2e suites against the debug daemon over its socket (pi in host mode) |
-| `mise run cli:test:host` | The e2e suites that run pi in the real sandbox (host only) |
+| `mise run cli:test:host` | The e2e suites that run pi in the real sandbox, on a signed copy of the build (host only) |
 | `mise run cli:lint` | Formatting (pinned nightly rustfmt), then clippy with warnings as errors |
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
-| `mise run dev [--seed <seed>]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
+| `mise run dev [--seed <seed>] [--onboarding]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
 | `mise run relay:dev`, `relay:local` | A notification relay on this Mac: Piton Dev's, or an installed Piton's, each with its own key from fnox (host only; `relay/README.md`) |
 | `mise run relay:install`, `relay:status`, `relay:uninstall` | The local relay as a launchd agent, running from login on (host only; ends no session) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
@@ -118,6 +118,14 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   without a question, whatever an agent wrote into the suites or the task. When a change needs it (the sandbox,
   launching, workers, chats, the block, rerun, and network questions, or the host suites themselves), the agent asks you to
   approve a host run of `mise run cli:test:host` before shipping.
+- **The host tests run a copy of the build,** `cli/target/signed/<random>/piton` (`scripts/signed-copy.sh`), made and signed
+  when the run starts and removed when it ends; the suites take it from `PITON_TEST_BINARY`. Any `cargo build` in the
+  checkout, a sandboxed one included, puts an unsigned binary back at `cli/target/debug/piton`; the copy stays as it is.
+- **A firewall that asks (Little Snitch) needs one rule for the host tests:** allow the program signed as
+  `com.alex35mil.piton.daemon.dev` by your team to connect to `example.com` and `www.iana.org` (`network.mjs`). Make it
+  match the signature (Little Snitch: the Code ID), not the path, which is new in every run. Without an Apple Development
+  certificate the copy is unsigned, and the firewall may ask in each run. The sandbox probe
+  (`sh cli/tests/probe/protected.sh`) runs a signed copy too, and connects to `github.com` and `example.com`.
 - The pi test tasks print only failures and totals (`pi/tests/reporter.ts`): each failed test with its suite path,
   location, and error, the output of each file that failed, then the `ℹ` counts. `PITON_TEST_REPORTER=spec mise run
   pi:test:unit` prints every test, as Node's default reporter does.
@@ -160,6 +168,12 @@ daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits 
   daemons' state folders.
 - **It never starts by itself:** the daemon is a plain process, not a login item. It runs until `mise run dev:stop`, a
   logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad.
+- **The Mac's role:** Piton Dev opens as its daemon's host. `--onboarding` opens it as on a Mac never set up. Settings ›
+  Connection changes the role until it quits. As a client it needs another Mac's Piton (port 7357, set under Host
+  Address): a daemon refuses connections from its own Mac, so with this Mac's address it only keeps reconnecting, which
+  is enough to try the switch and back. The host setup it checks and fixes is the dev instance's, never this Mac's.
+  Its Command line step always has something left, as the instance's link isn't on your `PATH`: ignore its advice to add
+  it, and expect Switch Anyway where Piton would switch at once.
 - **A changed icon still looks old?** `killall Dock Finder` makes both read it again.
 - Logs: `~/.local/state/piton-dev/logs/` (`daemon/`, `macos/`), readable from a sandbox started by the dev daemon and
   by your own.

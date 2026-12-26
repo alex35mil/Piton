@@ -195,7 +195,8 @@ enum DevAction {
 
 #[derive(Subcommands)]
 enum SetupAction {
-    /// Report every step: ok, missing (with its fix), or failed. Exits 0 when every step is ok, 3 otherwise.
+    /// Report every step: ok, off (not used on this host, which is fine), missing (with its fix), or failed. Exits 0 when
+    /// every step is ok or off, 3 otherwise.
     Check {
         /// The `piton` the CLI link points to (default: this binary; the Mac app passes the bundled one).
         #[usage(long)]
@@ -425,7 +426,7 @@ enum WorkerAction {
         /// Default: current directory.
         path: Option<PathBuf>,
     },
-    /// Stop the worker's sessions and delete it, then fast-forward the source when it's clean on its default branch.
+    /// Stop the worker's sessions and delete it. The source isn't changed.
     Delete {
         path: PathBuf,
         /// Delete despite uncommitted changes or unpushed commits.
@@ -435,22 +436,7 @@ enum WorkerAction {
         /// name them).
         #[usage(long)]
         with_children: bool,
-        /// What happens to the source when its update changes protected files (default: refuse, so you can decide).
-        #[usage(arg_group)]
-        source_update: Option<SourceUpdateFlag>,
     },
-}
-
-/// The answer to a source update that changes protected files: one of the two, or neither.
-#[derive(usage_rs::ArgGroup)]
-#[usage(name = "source-update")]
-enum SourceUpdateFlag {
-    /// Approve the source's protected files at this commit: Piton writes them, the rest runs in the sandbox.
-    #[usage(long = "approve-protected-files", value_name = "SHA")]
-    ApproveProtectedFiles(String),
-    /// Leave the source as it is.
-    #[usage(long = "skip-source-update")]
-    SkipSourceUpdate,
 }
 
 #[derive(Subcommands)]
@@ -729,10 +715,10 @@ async fn setup(action: SetupAction, json: bool, config: &crate::config::DaemonCo
                 true => println!("{}", serde_json::to_string(&report).unwrap_or_default()),
                 false => print!("{report}"),
             }
-            let all_ok = report
-                .steps
-                .iter()
-                .all(|step| matches!(step.status, crate::setup::Status::Ok { .. }));
+            let all_ok = report.steps.iter().all(|step| match step.status {
+                crate::setup::Status::Ok { .. } | crate::setup::Status::Off { .. } => true,
+                crate::setup::Status::Missing { .. } | crate::setup::Status::Failed { .. } => false,
+            });
             if all_ok { ExitCode::SUCCESS } else { ExitCode::from(3) }
         }
         SetupAction::Apply { step, .. } => match crate::setup::apply(&host, &step) {

@@ -411,7 +411,7 @@ private let decoder = JSONDecoder()
         report.steps[3].status
             == .missing(problems: ["tailscale isn't running"], fix: .manual(instructions: ["Start Tailscale"])))
     #expect(report.steps[4].status == .failed(message: "disk full"))
-    #expect(!report.isComplete)
+    #expect(!report.left.isEmpty)
 }
 
 /// The look before the host has ever sent a theme is the daemon's built-in theme, token for token.
@@ -479,6 +479,12 @@ private let decoder = JSONDecoder()
     #expect(width.location == .devices(sections: [:], section: nil))
     #expect(LayoutPreferences.columnMaxWidth(in: state) == LayoutPreferences.defaultColumnMaxWidth)
     #expect(LayoutPreferences.sessionCards(in: state) == LayoutPreferences.defaultSessionCards)
+    #expect(LayoutPreferences.diffLayout(in: state) == LayoutPreferences.defaultDiffLayout)
+    guard case .choice(let layouts)? = state.setting(.client, LayoutPreferences.diffLayoutKey)?.valueType else {
+        Issue.record("a choice of layouts")
+        return
+    }
+    #expect(layouts.map(\.name) == DiffLayoutPreference.allCases.map(\.rawValue), "every one the app knows")
     // Client settings are per device section: every section the file sets, and the one in effect here.
     #expect(
         state.setting(.client, ThemeFont.text.key)?.location
@@ -558,7 +564,7 @@ private let decoder = JSONDecoder()
     #expect(connection.caption("Tailscale") == "config.host.toml › [integrations.tailscale]")
     #expect(port.valueType == .integer(min: 1, max: 65535, step: 1, unit: nil))
     #expect(SettingScope.host.fileName(.local) == "config.host.local.toml")
-    #expect(state.keepAwake && state.notifications && state.badge == 3 && state.awake && state.sessions == 2)
+    #expect(state.keepAwake && state.pushNotifications && state.badge == 3 && state.awake && state.sessions == 2)
     #expect(
         state.logging
             == HostLogging(policy: .debug(expiration: .until(unixMS: 1234)), default: .info))
@@ -745,6 +751,14 @@ private let decoder = JSONDecoder()
     #expect(chatOnly[0].rows.map(\.id) == ["session:5", "group:github:me/app#10"])
     #expect(chatOnly[1].rows.isEmpty)
     #expect(chatOnly[1].chat?.chat == 3)
+    // An Epic's chat with a session lists its project though nothing else does; one never started doesn't.
+    let startedChat = ChatEntry(
+        chat: 7, scope: epicChat.scope, name: "Rollout", parentKind: .epic,
+        session: try session(9, "/p/app", nil, live("working")))
+    let started = Store.group([], groups: [epic], chats: [startedChat])
+    #expect(started.map(\.name) == ["app"])
+    #expect(started[0].rows.map(\.id) == ["group:github:me/app#10"])
+    #expect(Store.group([], groups: [epic], chats: [epicChat]).isEmpty)
 
     let later = Store.group([
         try session(1, "/p/app", nil, live("needs_input")),
@@ -917,6 +931,23 @@ private let decoder = JSONDecoder()
     #expect(rows([older, newer, early, second], group: [6, 4], createdAt: 200, chats: []) == placed)
 }
 
+/// What the host leaves to a Mac app to show: its text, and what a tap acts on, as a push carries it.
+@Test func decodesALocalNotification() throws {
+    guard case .notification(let local) = try decoder.decode(Incoming.self, from: fixture("notification.json")) else {
+        Issue.record("not a notification")
+        return
+    }
+    #expect(local.title == "Fix login" && local.subtitle == "app · #12")
+    #expect(local.body.contains("wasn't deleted"))
+    guard case .show(let shown) = try local.payload.decode(PushPayload.self) else {
+        Issue.record("nothing to act on")
+        return
+    }
+    #expect(shown.session == 7 && shown.chat == 3 && shown.at == 5)
+    #expect(shown.action == .open && shown.action.category == "open")
+    #expect(NotificationReply(shown, .tapped, host: shown.host) == .open(.chat(3, session: 7)))
+}
+
 @Test func decodesSessionsAndReplies() throws {
     guard case .sessions(let list) = try decoder.decode(Incoming.self, from: fixture("sessions.json")) else {
         Issue.record("not a session list")
@@ -924,8 +955,15 @@ private let decoder = JSONDecoder()
     }
     let sessions = list.sessions
     // Every state: live (with a composer draft), one waiting for its new worker for a tracker item, creating, a failed
-    // new worker with its protected files, a stopped one in a worker, and a failed resume.
-    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12])
+    // new worker with its protected files, a stopped one in a worker, a failed resume, and two whose worker's deletion
+    // goes on or failed.
+    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12, 14, 15])
+    #expect(sessions[6].state == .deleting && sessions[6].waitReason == nil)
+    guard case .deleteFailed(let why) = sessions[7].state else {
+        Issue.record("a failed deletion: \(sessions[7].state)")
+        return
+    }
+    #expect(why.contains("Permission denied") && sessions[7].waitReason == .failed)
     let live = sessions[0]
     #expect(live.live?.status == .working)
     #expect(live.live?.piFile == "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl")
@@ -1025,15 +1063,38 @@ private let decoder = JSONDecoder()
                 updatedAt: 3),
             .chat(chat: 4, name: "Endless chats", parent: .epic, updatedAt: 2),
         ])
-    let check = try decoder.decode(WorkerDeleteCheck.self, from: fixture("worker-delete-check.json"))
+    guard case .ready(let check) = try decoder.decode(WorkerDeleteReply.self, from: fixture("worker-delete-check.json"))
+    else {
+        Issue.record("no check")
+        return
+    }
+    let bare = { (state: String) in
+        try JSON.object(["state": .string(state)]).decode(WorkerDeleteReply.self)
+    }
+    #expect(try bare("deleting") == .deleting)
+    #expect(try bare("gone") == .gone)
     #expect(check.worker.name == "fix-login")
-    #expect(check.sessions.map(\.fate) == [.stops, .archived, .removed])
-    #expect(check.chat == WorkerDeleteCheck.Chat(chat: 4, name: "Fix login"), "the parent's chat moves to History")
-    #expect(check.leftovers.first == "Uncommitted changes:")
+    #expect(check.sessions.map(\.now) == [.working, .stopped, .stopped])
+    #expect(check.sessions.map(\.fate) == [.archived, .archived, .removed])
+    #expect(check.chat?.name == "Fix login", "the parent's chat moves to History")
+    #expect(check.chat?.now == .idle)
+    #expect(check.leftovers.review?.number == 12)
+    guard case .listed(let files, total: 5) = check.leftovers.changes else {
+        Issue.record("\(check.leftovers.changes)")
+        return
+    }
+    #expect(files.map(\.path) == ["src/login.rs", "docs/sign-in.md"])
+    #expect(files.map(\.change) == [.changed, .renamed(from: "docs/login.md")])
+    #expect(check.leftovers.commits == .unreadable(message: "bad object HEAD"))
     #expect(check.seen["sessions"] == .array([.integer(7), .integer(11), .integer(15)]))
     #expect(check.children.map(\.reference) == ["#13"], "a parent's children's workers go with it")
     #expect(check.children.first?.unfinished == true)
-    #expect(check.children.first?.leftovers.first == "Unpushed commits:")
+    #expect(check.children.first?.sessions.first?.now == .needsInput)
+    guard case .listed(let commits, total: 1) = check.children.first?.leftovers.commits else {
+        Issue.record("no commits")
+        return
+    }
+    #expect(commits.map(\.hash) == ["abc1234"])
     let workers = try #require(
         try JSONDecoder().decode(JSON.self, from: fixture("project-workers.json"))["workers"]?.decode(
             [ProjectWorker].self))

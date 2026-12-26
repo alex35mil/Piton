@@ -96,9 +96,6 @@ pub enum ControlRequest {
         /// Delete a parent's worker with its children's workers (refused with their names without it).
         #[serde(default)]
         with_children: bool,
-        /// How the source is fast-forwarded afterwards when the update changes protected files.
-        #[serde(default)]
-        update: crate::project::update::DeleteUpdate,
     },
     /// A workspace's trust state (`piton trust status`).
     TrustStatus {
@@ -153,8 +150,6 @@ pub enum ControlResponse {
     WorkerDeleted {
         /// Sessions that were running in the worker and got stopped.
         stopped: usize,
-        /// Set when the source couldn't be fast-forwarded afterwards.
-        warning: Option<String>,
     },
     /// A worker operation was refused for a reason the caller can act on.
     WorkerRefused {

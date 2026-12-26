@@ -65,12 +65,7 @@ private struct QuestionReason: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: theme.space.s) {
-            switch asker {
-            case .agent: SectionLabel("Agent's reason", color: theme.secondary)
-            case .piton, .extension: SectionLabel("Why", color: theme.secondary)
-            }
-            PitonDivider(weight: .separator)
+        PitonDialogBlock(caption) {
             Text(reason)
                 .font(typography.content(.callout))
                 .foregroundStyle(theme.text)
@@ -78,11 +73,14 @@ private struct QuestionReason: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, theme.space.m)
-        .padding(.vertical, theme.space.s)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .pitonShape(.s, fill: Role.quiet.tint(theme), border: .clear)
         .accessibilityElement(children: .combine)
+    }
+
+    private var caption: String {
+        switch asker {
+        case .agent: "Agent's reason"
+        case .piton, .extension: "Why"
+        }
     }
 }
 

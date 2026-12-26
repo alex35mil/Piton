@@ -40,6 +40,10 @@ Each area's code structure (where a new module, file, or type goes, and how it's
 - Clients hold no logic. Branches, names, and every other decision live in the piton core (`cli/`); the apps, the
   Neovim plugin, and the pi package's tools send intent and show results. Design for the native apps first; the
   Neovim plugin adapts to the core afterwards.
+- The Inspector is internal: the full-window view that features such as the explorer (files and diffs) and Mermaid
+  diagrams are built on. Its name never reaches the user: not in configuration keys, settings, action names, labels,
+  tooltips, or `docs/daemon.md`. Name what the user sees there by its feature (Explorer, a diagram). Code and
+  `docs/design.md` may say Inspector.
 - Piton is a product: design for every user's setup. This machine's configuration, Git settings, and checkout state
   are one example, never the basis for a design decision. Use them only to reproduce or verify behavior.
 - Run project tasks through mise from the repository root: `mise run <task>` (`pi:test`, `pi:typecheck`,

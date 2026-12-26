@@ -45,19 +45,19 @@ struct WindowMenu: Identifiable {
     var alignment: Alignment = .leading
     let content: AnyView
     /// The keys it takes before the window's, when it has its own (a dialog stepping between pages).
-    let keys: (any MenuKeys)?
+    let keys: (any OverlayKeys)?
 
     /// `id`: a menu's own, to show new content in a menu already open (a recorder's bubble as keys come); else new.
     init(
         id: UUID = UUID(), anchor: CGRect, side: AnchorSide = .above, alignment: Alignment = .leading, content: AnyView,
-        keys: (any MenuKeys)? = nil
+        keys: (any OverlayKeys)? = nil
     ) {
         self.init(id: id, anchor: anchor, placement: .side(side), alignment: alignment, content: content, keys: keys)
     }
 
     init(
         id: UUID = UUID(), anchor: CGRect, placement: Placement, alignment: Alignment = .leading, content: AnyView,
-        keys: (any MenuKeys)? = nil
+        keys: (any OverlayKeys)? = nil
     ) {
         self.id = id
         self.anchor = anchor
@@ -311,12 +311,10 @@ private struct WindowMenuLayer: View {
     let menu: WindowMenu
     /// The window's frame, in the same space as the anchor.
     let window: CGRect
-    let close: () -> Void
     @State private var size: CGSize = .zero
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
             menu.content
                 .environment(\.windowMenuRoom, room)
                 .environment(\.windowMenuAnchorX, menu.anchor.midX - window.minX - origin.x)
@@ -384,9 +382,13 @@ extension View {
     func windowMenu(_ menu: WindowMenu?, close: @escaping () -> Void) -> some View {
         overlay {
             if let menu {
-                GeometryReader { window in
-                    WindowMenuLayer(
-                        menu: menu, window: window.frame(in: .global), close: close)
+                ZStack {
+                    // The whole window, the safe area too: the Mac's top row sits in the title bar's, and a click there
+                    // (on the control that opened the menu, say) closes it as one anywhere else does.
+                    Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture(perform: close)
+                    GeometryReader { window in
+                        WindowMenuLayer(menu: menu, window: window.frame(in: .global))
+                    }
                 }
                 .modalDismissal(isPresented: true, id: menu.id, close: close)
                 .id(menu.id)

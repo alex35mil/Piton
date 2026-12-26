@@ -241,7 +241,7 @@ extension Connection {
             switch entry?.state {
             case .live?: return key
             case .failed(_, _, _, let message)?: throw Connection.RequestError.refused(message)
-            case .creating?, .stopped?, nil: try await Task.sleep(for: .milliseconds(50))
+            case .creating?, .stopped?, .deleting?, .deleteFailed?, nil: try await Task.sleep(for: .milliseconds(50))
             }
         }
         throw Connection.RequestError.badReply("session \(key) didn't go live")

@@ -13,6 +13,17 @@ private let diagram = MarkdownDiagram(source: "graph TD\n A --> B")
     #expect(!inspector.belongs(to: nil))
 }
 
+/// A file goes to its diff and back, whatever the diff's layout is. It stays the same Inspector.
+@Test func aFileInspectorTogglesItsDiff() throws {
+    let text = SessionInspector(
+        session: 7, subject: .file(InspectedFile(path: "src/a.rs", scope: .staged, page: .text)))
+    #expect(text.file?.request == .text(path: "src/a.rs"))
+    let diff = try #require(text.toggled())
+    #expect(diff.file?.request == .diff(path: "src/a.rs", .staged))
+    #expect(diff.toggled() == text)
+    #expect(diff.id == text.id && text.copyText == nil)
+}
+
 /// A diagram's toggle goes to its other page and back, and stays the same Inspector; its copy is the source on either.
 @Test func aDiagramInspectorTogglesItsPage() throws {
     let drawing = SessionInspector(session: 7, subject: .diagram(diagram, .drawing))
@@ -30,10 +41,10 @@ private let diagram = MarkdownDiagram(source: "graph TD\n A --> B")
         FileDiff.self,
         from: Data(
             """
-            {"path": "/w/a", "diff": {"kind": "files", "lines": [
-                {"kind": "gap", "lines": 3}, {"kind": "same", "old": 4, "new": 4, "runs": [{"text": "a"}]},
-                {"kind": "removed", "old": 5, "runs": [{"text": "b"}]},
-                {"kind": "added", "new": 5, "runs": [{"text": "c"}, {"text": "d"}]}]}}
+            {"path": "/w/a", "diff": {"kind": "files", "blocks": [
+                {"kind": "gap", "lines": 3}, {"kind": "same", "old": 4, "new": 4, "lines": 1},
+                {"kind": "changed", "old": 5, "removed": 1, "new": 5, "added": 1}],
+                "old": {"code": {"text": "b\\n"}}, "new": {"code": {"text": "a\\ncd\\n"}}}}
             """.utf8))
     let inspector = SessionInspector(session: 7, subject: .changes([change]))
     #expect(inspector.toggled() == nil)

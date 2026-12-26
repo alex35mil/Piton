@@ -15,8 +15,9 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     actions.focused = .prompt
     #expect(actions.path == KeymapContext.prompt.path)
     actions.inspect(diagram)
-    #expect(actions.path == KeymapContext.inspector.path, "the box's context gives way")
-    #expect(actions.press(KeyChord(.escape)) == .run(.closeInspector))
+    #expect(actions.path == KeymapContext.diagram.path, "the box's context gives way")
+    #expect(!actions.canRun(.closeFile) && !actions.canRun(.copyFile), "a file's")
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeDiagram))
     #expect(actions.inspector == nil)
     #expect(actions.path == KeymapContext.prompt.path, "focus's context again")
     actions.inspect(diagram)
@@ -33,9 +34,9 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     let actions = handler()
     actions.select(7)
     actions.inspect(diagram)
-    #expect(actions.press(KeyChord(.tab)) == .run(.toggleInspectorView))
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleDiagramView))
     #expect(actions.inspector?.subject == .diagram(MarkdownDiagram(source: "graph TD\n A --> B"), .source))
-    #expect(actions.press(KeyChord(.tab)) == .run(.toggleInspectorView))
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleDiagramView))
     #expect(actions.inspector?.subject == diagram)
     // A local pasteboard: the test never replaces what the user copied.
     var copied: [String] = []
@@ -258,6 +259,171 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(actions.pressInPicker(KeyChord(.return)))
     #expect(actions.choosingSessionAction == nil)
     #expect(actions.dialog != nil, "Rename asks for the title")
+}
+
+/// The explorer of session 7, open in `actions` as the panel puts it in the window's modals.
+@MainActor
+private func openExplorer(in actions: ActionHandler) async -> ExplorerPanelModel {
+    let file = ChangedFile(path: "src/a.rs", status: .modified)
+    let explorer = Explorer(
+        mode: .files,
+        source: Explorer.Source(
+            files: { CheckoutFiles(root: "/w", files: ["src/a.rs", "b.rs"]) },
+            changes: { CheckoutChanges(root: "/w", unstaged: [], staged: [file]) }))
+    await explorer.load()
+    actions.show(explorer, of: 7)
+    let model = actions.explorerShown!
+    actions.modals.push(model.modal) { [weak actions] in actions?.closeExplorer() }
+    return model
+}
+
+/// Over an open file the explorer comes back on that file, in either mode; Esc returns to it, and another file takes its
+/// place, a diff in the layout last used.
+@MainActor
+@Test func theExplorerGoesToAnotherFileOverTheInspector() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    model.explorer.show(.changes)
+    await model.explorer.load()
+    model.activate(model.explorer.selected!)
+    #expect(actions.press(KeyChord(.tab, [.shift])) != .run(.toggleDiffLayout), "the panel is still over it")
+    actions.modals.remove(model.modal)
+    #expect(actions.press(KeyChord(.tab, [.shift])) == .run(.toggleDiffLayout))
+    let diff = actions.inspector
+    #expect(diff?.file?.page == .diff && actions.diffLayout == .sideBySide)
+    actions.explore(.files)
+    #expect(actions.explorerShown === model && actions.inspector == diff)
+    #expect(model.explorer.selected?.target == .file(path: "src/a.rs"), "the open file")
+    actions.closeExplorer()
+    #expect(actions.explorerShown == nil && actions.inspector == diff, "back to the file")
+
+    actions.inspectedText = "old"
+    actions.explore(.files)
+    model.explorer.move(by: 1)
+    model.activate(model.explorer.selected!)
+    #expect(actions.inspector?.file == InspectedFile(path: "b.rs", scope: .uncommitted, page: .text))
+    #expect(actions.explorerShown == nil)
+    #expect(actions.inspectedText == nil, "the last file's")
+    actions.inspector = diff
+    actions.explore(.changes)
+    model.activate(model.explorer.selected!)
+    #expect(actions.inspector == diff && actions.diffLayout == .sideBySide, "still side by side")
+    // The file and its diff, without going through the layouts; the file has no layout to switch.
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleFileView))
+    #expect(actions.inspector?.file?.page == .text && !actions.canRun(.toggleDiffLayout))
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleFileView))
+    #expect(actions.inspector == diff && actions.diffLayout == .sideBySide)
+}
+
+/// + (⇧ or not) and - show more and fewer lines around a diff's changes, each diff by itself, once it's read; the file's
+/// text has none.
+@MainActor
+@Test func plusAndMinusChangeADiffsContext() throws {
+    let actions = handler()
+    actions.select(7)
+    let file = InspectedFile(path: "a.rs", scope: .unstaged, page: .diff)
+    actions.inspect(.file(file))
+    #expect(actions.path == KeymapContext.explorer.path)
+    #expect(!actions.canRun(.showMoreContext), "not read yet")
+    let side = { (count: Int) in
+        CodeDiff.Side(code: HighlightedCode(lines: Array(repeating: [CodeRun(text: "a")], count: count)))
+    }
+    actions.inspectedDiff = try #require(
+        CodeDiff(
+            blocks: [.same(old: 1, new: 1, lines: 12), .changed(old: 13, removed: 1, new: 13, added: 0)],
+            old: side(1), new: side(12)))
+    #expect(!actions.canRun(.showLessContext), "as it opened")
+    #expect(actions.press(KeyChord(.equal, [.shift])) == .run(.showMoreContext))
+    #expect(actions.press(KeyChord(.equal)) == .run(.showMoreContext))
+    #expect(actions.diffFoldings[file.request]?.context == 13 && !actions.canRun(.showMoreContext), "all of it")
+    #expect(actions.press(KeyChord(.minus)) == .run(.showLessContext))
+    #expect(actions.diffFoldings[file.request]?.context == 8)
+    actions.inspector = actions.inspector?.toggled()
+    #expect(!actions.canRun(.showMoreContext) && !actions.canRun(.showLessContext), "its text")
+    actions.inspector = nil
+    #expect(actions.diffFoldings.isEmpty, "the next one opens as usual")
+}
+
+/// Unset, a diff opens side by side where that fits; switching it holds whatever the window's width becomes. A phone's is
+/// inline.
+@MainActor
+@Test func aDiffsLayoutFollowsTheWindowUntilSwitched() {
+    let actions = handler()
+    #expect(actions.diffLayout == .inline)
+    actions.sidesFit = true
+    #expect(actions.diffLayout == .sideBySide)
+    actions.diffLayout = .inline
+    #expect(actions.diffLayout == .inline)
+    actions.diffLayout = .sideBySide
+    actions.sidesFit = false
+    #expect(actions.diffLayout == .sideBySide)
+
+    let phone = ActionHandler(
+        store: Store(
+            endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .iphone,
+            unsent: .memory))
+    phone.sidesFit = true
+    #expect(phone.diffLayout == .inline)
+}
+
+/// The explorer takes its keys while it's on top; ↩ opens a file in the Inspector and closes it: out of the Inspector is
+/// back to the session.
+@MainActor
+@Test func theExplorerOpensFilesInTheInspectorAndIsGone() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    #expect(actions.activeOverlayKeys === model)
+    #expect(!model.press(KeyChord(.escape)), "the modal stack's")
+    #expect(model.press(KeyChord(.return)))
+    let whole = InspectedFile(path: "b.rs", scope: .uncommitted, page: .text)
+    #expect(actions.inspector?.file == whole)
+    #expect(actions.explorerShown == nil)
+    actions.modals.remove(model.modal)
+    #expect(actions.activeOverlayKeys == nil)
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleFileView))
+    #expect(actions.inspector?.file?.request == .diff(path: "b.rs", .uncommitted))
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeFile))
+    #expect(actions.inspector == nil && actions.explorer == nil)
+
+    let next = await openExplorer(in: actions)
+    #expect(next.press(KeyChord(.tab)))
+    await next.explorer.load()
+    #expect(next.press(KeyChord(.return)))
+    actions.modals.remove(next.modal)
+    #expect(actions.inspector?.file == InspectedFile(path: "src/a.rs", scope: .staged, page: .diff))
+}
+
+/// Esc clears a search before it closes the explorer, and ← and → are the field's while there's one. Brought over an open
+/// file, the explorer is on that file, not on the last search.
+@MainActor
+@Test func aSearchTakesTheExplorersKeys() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    model.explorer.query = "src"
+    await model.explorer.searching?.value
+    #expect(!model.press(KeyChord(.left)) && !model.press(KeyChord(.right)))
+    #expect(model.press(KeyChord(.escape)) && model.explorer.query.isEmpty)
+    #expect(!model.press(KeyChord(.escape)), "now the modal's")
+    model.explorer.query = "a.rs"
+    await model.explorer.searching?.value
+    #expect(model.press(KeyChord(.return)))
+    #expect(actions.inspector?.file?.path == "src/a.rs")
+    actions.explore(.files)
+    #expect(model.explorer.query.isEmpty && model.explorer.selected?.target == .file(path: "src/a.rs"))
+}
+
+/// Another session closes the explorer and the Inspector opened from it.
+@MainActor
+@Test func anotherSessionClosesTheExplorer() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    model.activate(model.explorer.selected!)
+    actions.select(8)
+    #expect(actions.inspector == nil && actions.explorerShown == nil && actions.explorer == nil)
 }
 
 /// Showing another session closes the Inspector; showing the same one keeps it.

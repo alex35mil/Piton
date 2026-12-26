@@ -310,6 +310,8 @@ impl Daemon {
             })?;
         Ok(workers
             .into_iter()
+            // No new session goes where one is being deleted.
+            .filter(|entry| !self.deleting(&entry.worker.path))
             .filter_map(|entry| {
                 let worker = entry.worker;
                 let name = worker.path.file_name()?.to_string_lossy().into_owned();

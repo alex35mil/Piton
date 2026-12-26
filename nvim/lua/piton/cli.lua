@@ -37,16 +37,10 @@
 --- The checkout a protected-files update changes.
 ---@alias PitonUpdateTarget
 ---| { kind: "new_worker", source: string, worker: string } A new agent, which gets the remote's files.
----| { kind: "source", checkout: string } The source, fast-forwarded after an agent is deleted.
-
---- The answer to a `protected_files_update` refusal.
----@alias PitonProtectedUpdate
----| { kind: "ask" }
----| { kind: "approve", target: string } Write the protected files at this commit.
----| { kind: "skip" } Deletion only: leave the source as it is.
+---| { kind: "source", checkout: string } The source, brought up to date after shipping.
 
 ---@alias PitonDeleteResult
----| { kind: "deleted", stopped: integer, warning: string? }
+---| { kind: "deleted", stopped: integer }
 ---| { kind: "refused", refusal: PitonWorkerRefusal }
 
 ---@alias PitonInfoResult
@@ -162,20 +156,6 @@ local function unexpected(response, command)
     util.refuse("Unexpected response to `piton worker " .. command .. "`: " .. vim.inspect(response))
 end
 
---- The CLI arguments for an answer to `protected_files_update`.
----@param update PitonProtectedUpdate
----@return string[]
-local function update_args(update)
-    if update.kind == "ask" then
-        return {}
-    elseif update.kind == "approve" then
-        return { "--approve-protected-files", update.target }
-    elseif update.kind == "skip" then
-        return { "--skip-source-update" }
-    end
-    error("unknown source update: " .. vim.inspect(update))
-end
-
 --- The worker containing `path` (the worker itself or a folder inside it),
 --- as piton decides it from the checkout's Git config and folder layout. Read
 --- by the CLI itself, so it works without the daemon. Refuses only when piton
@@ -218,15 +198,13 @@ end
 
 --- Stop the worker's sessions and delete it. Every refusal comes before
 --- anything changes: `has_children` (a parent's worker, whose children's
---- workers go with it) unless `with_children`, `leftovers` (uncommitted
---- changes or unpushed commits) unless `force`, and `protected_files_update`
---- unless `update` answers it.
+--- workers go with it) unless `with_children`, and `leftovers` (uncommitted
+--- changes or unpushed commits) unless `force`.
 ---@param path string
 ---@param force boolean
----@param update? PitonProtectedUpdate
 ---@param with_children? boolean
 ---@return PitonDeleteResult
-function M.delete(path, force, update, with_children)
+function M.delete(path, force, with_children)
     local args = { "delete", path }
     if force then
         table.insert(args, "--force")
@@ -234,13 +212,11 @@ function M.delete(path, force, update, with_children)
     if with_children then
         table.insert(args, "--with-children")
     end
-    vim.list_extend(args, update_args(update or { kind = "ask" }))
     local response = run(args)
     if response.type == "worker_deleted" then
         return {
             kind = "deleted",
             stopped = type(response.stopped) == "number" and response.stopped or 0,
-            warning = type(response.warning) == "string" and response.warning or nil,
         }
     elseif response.type == "worker_refused" then
         return { kind = "refused", refusal = refusal(response.refusal) }

@@ -1,6 +1,7 @@
 //! The session task's queue handlers: it takes each message pi would have queued (the queue extension's `add`), hands
 //! pi one message at each boundary (`next`): the user's, else the batch of other agents' messages that goes there
-//! (`crate::messages`); applies clients' changes to queued messages, and keeps attached
+//! (`crate::messages`), or leaves the request waiting while a steer is edited, which holds the agent at that turn's
+//! end; applies clients' changes to queued messages, and keeps attached
 //! clients' view of the queue (pi's `queue_update` records) the daemon's. The queue itself is `session/queue.rs`.
 
 use super::*;
@@ -9,7 +10,7 @@ use crate::{
     messages::Moment,
     session::{
         MessagesHook,
-        queue::{Boundary, BoxContent, Ended, Handover, Lane, QueueError, QueuedImage, Sent},
+        queue::{Boundary, BoxContent, Ended, Handover, Lane, Next, QueueError, QueuedImage, Sent},
     },
 };
 
@@ -19,30 +20,60 @@ pub(super) const MESSAGES_COMMAND: &str = "/piton-messages";
 
 impl SessionTask {
     /// The queue extension's request.
-    pub(super) fn queue_request(&mut self, op: QueueOp) -> QueueResponse {
+    pub(super) fn queue_request(&mut self, op: QueueOp, reply: oneshot::Sender<QueueResponse>) {
         match op {
             QueueOp::Add { lane, text, images } => {
                 let images = self.queued_images(&images);
                 self.view.add_queued(lane, text, images);
                 self.queue_changed();
-                QueueResponse::Added
+                let _ = reply.send(QueueResponse::Added);
             }
             QueueOp::Next { boundary, ended } => {
+                // pi is past the turn's end it waited at.
+                self.release_turn_end();
                 // A command pi took during the run has had its chance to be added (`Arrivals::boundary`).
                 self.view.arrivals_mut().boundary(boundary);
-                let handover = self.view.queue_mut().next(boundary, ended);
+                self.answer_boundary(boundary, ended, reply);
+            }
+            QueueOp::Stopped => {
+                self.view.queue_mut().abort();
+                self.release_turn_end();
                 self.queue_changed();
-                let handover = match handover {
-                    Some(h) => Some(WireHandover::User {
-                        deliver_as: h.lane.pi_name(),
-                        text: h.content.text,
-                        images: h.content.images,
-                    }),
-                    None => self.agent_messages(boundary, ended),
-                };
-                QueueResponse::Next { handover }
+                let _ = reply.send(QueueResponse::Stopped);
             }
         }
+    }
+
+    /// Answers pi's `boundary` with the message for it, or keeps the request while a steer is edited: pi waits for the
+    /// answer, so its next turn doesn't start (`edit_ended` asks again).
+    fn answer_boundary(&mut self, boundary: Boundary, ended: Ended, reply: oneshot::Sender<QueueResponse>) {
+        let handover = match self.view.queue_mut().next(boundary, ended) {
+            Next::WaitForEdit => {
+                self.waiting_turn_end = Some(reply);
+                self.queue_changed();
+                return;
+            }
+            Next::HandOver(h) => Some(WireHandover::User {
+                deliver_as: h.lane.pi_name(),
+                text: h.content.text,
+                images: h.content.images,
+            }),
+            Next::Nothing => self.agent_messages(boundary, ended),
+        };
+        self.queue_changed();
+        let _ = reply.send(QueueResponse::Next { handover });
+    }
+
+    /// Ends pi's wait at a turn's end, when it waits, with nothing to deliver.
+    fn release_turn_end(&mut self) {
+        if let Some(reply) = self.waiting_turn_end.take() {
+            let _ = reply.send(QueueResponse::Next { handover: None });
+        }
+    }
+
+    /// Whether pi waits at a turn's end for a steer to be edited.
+    pub(super) fn paused_for_edit(&self) -> bool {
+        self.waiting_turn_end.as_ref().is_some_and(|reply| !reply.is_closed())
     }
 
     /// The batch of other agents' messages to hand pi at `boundary`, when they go there and some wait.
@@ -104,7 +135,7 @@ impl SessionTask {
             QueueCommand::CancelEdit => {
                 let previous = self.view.queue_mut().cancel_edit();
                 if previous.is_ok() {
-                    self.hand_over_if_idle(working);
+                    self.edit_ended(working);
                 }
                 previous.map(QueueOutcome::Content)
             }
@@ -132,19 +163,27 @@ impl SessionTask {
             }
             Sent::Edited { previous } => previous,
         };
-        self.hand_over_if_idle(self.replay.working());
+        self.edit_ended(self.replay.working());
         self.queue_changed();
         Some(json!({"disposition": "edited", "restore": {"text": previous.text, "images": previous.images}}))
     }
 
-    /// An edit ended: while the agent works, the message goes at its next boundary. While it's idle, no boundary is
-    /// coming, so what's next goes now, as it would have when the run ended (unless an abort kept it).
-    fn hand_over_if_idle(&mut self, working: bool) {
+    /// An edit ended. When pi waits for it at a turn's end, what's next goes there and the run goes on; a request whose
+    /// connection closed takes nothing, so no message is lost with it. Otherwise, while the agent works, the message goes at
+    /// its next boundary; while it's idle, no boundary is coming, so what's next goes now, as it would have when the run
+    /// ended (unless an abort kept it).
+    fn edit_ended(&mut self, working: bool) {
+        if let Some(reply) = self.waiting_turn_end.take().filter(|reply| !reply.is_closed()) {
+            // Only a turn that ended normally waits (`MessageQueue::next`).
+            self.answer_boundary(Boundary::TurnEnd, Ended::Normally, reply);
+            return;
+        }
         if working {
             return;
         }
-        if let Some(handover) = self.view.queue_mut().next(Boundary::Settled, Ended::Normally) {
-            self.start_with(handover);
+        match self.view.queue_mut().next(Boundary::Settled, Ended::Normally) {
+            Next::HandOver(handover) => self.start_with(handover),
+            Next::WaitForEdit | Next::Nothing => {}
         }
     }
 

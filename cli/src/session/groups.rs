@@ -1,6 +1,7 @@
 //! The session list's groups: an Epic's or parent Task's sessions under that parent, headed by the parent's chat when
 //! it has one. The daemon decides them from the work relations (`State::parents`) and the chats, and sends them with
-//! the list; the apps draw what it sends.
+//! the list; the apps draw what it sends. A parent whose chat was started before its agent recorded it is one from its
+//! chat alone ([`with_started`]), so its group is there from the start and stays when its worker or launch fails.
 //!
 //! Groups are a tree that mirrors the work: an Epic's group holds its Tasks' sessions, and a parent Task under it is a
 //! group of its own nested in the Epic's. Subtasks are leaves, so the tree is at most two levels deep, but the model
@@ -25,7 +26,7 @@ use serde::Serialize;
 use super::{SessionEntry, SessionKey};
 use crate::{
     chat::ChatId,
-    relations::{ParentKind, ParentRecord, TrackerItemId},
+    relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId},
 };
 
 /// The parents' chats, by source checkout and the parent's item.
@@ -68,6 +69,28 @@ pub struct GroupParent {
     pub reference: Option<String>,
     pub title: String,
     pub kind: ParentKind,
+}
+
+/// A project's parents: those the relations record, then each of `started` (its parents' chats' items, with their kinds)
+/// they don't record yet, with no children: only a record says which those are.
+pub fn with_started<'a>(
+    mut recorded: Vec<ParentRecord>,
+    started: impl Iterator<Item = (&'a TrackerItem, ParentKind)>,
+) -> Vec<ParentRecord> {
+    for (item, kind) in started {
+        if recorded.iter().any(|parent| parent.item == item.id) {
+            continue;
+        }
+        recorded.push(ParentRecord {
+            item: item.id.clone(),
+            reference: item.reference.clone(),
+            title: item.title.clone(),
+            kind,
+            children: Vec::new(),
+            status: None,
+        });
+    }
+    recorded
 }
 
 /// The top-level groups of `sessions`, from each project's parents (`parents` by source checkout) and their chats.
@@ -217,12 +240,9 @@ fn oldest_nested(children: &[GroupChild]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        relations::TrackerItem,
-        session::{
-            Lifecycle, Placement, Record, StartedBy,
-            lifecycle::{Run, Step},
-        },
+    use crate::session::{
+        Lifecycle, Placement, Record, StartedBy,
+        lifecycle::{Run, Step},
     };
 
     fn session(key: SessionKey, project: &str, item: Option<&str>) -> SessionEntry {
@@ -381,6 +401,41 @@ mod tests {
         assert_eq!(groups[1].chat, Some(9), "a chat alone makes the group");
         assert!(groups[1].children.is_empty());
         assert_eq!(groups[1].created_at, 60);
+    }
+
+    /// An Epic started before the relations record it has its group from its chat, and the same one, in the same place,
+    /// once they do: then with its Tasks.
+    #[test]
+    fn a_started_parent_has_its_group_before_its_record() {
+        let item = TrackerItem {
+            id: "github:me/app#10".parse().unwrap(),
+            reference: Some("#10".into()),
+            title: "parent github:me/app#10".into(),
+            url: None,
+        };
+        let chats = ParentChats::from([(("/p/app".into(), item.id.clone()), head(7, 50))]);
+        let sessions = [
+            session(1, "/p/app", Some("github:me/app#10")),
+            session(2, "/p/app", Some("github:me/app#11")),
+        ];
+        let listed = |recorded| {
+            let parents = with_started(recorded, [(&item, ParentKind::Epic)].into_iter());
+            let mut groups = groups(&sessions, &app(parents), &chats);
+            assert_eq!(groups.len(), 1);
+            groups.remove(0)
+        };
+        let started = listed(Vec::new());
+        assert_eq!((started.chat, started.created_at), (Some(7), 50));
+        assert_eq!(started.parent.kind, ParentKind::Epic);
+        assert_eq!(started.children, [GroupChild::Session { session: 1 }]);
+        let recorded = listed(vec![parent(
+            "github:me/app#10",
+            ParentKind::Epic,
+            &["github:me/app#11"],
+        )]);
+        assert_eq!(recorded.parent, started.parent);
+        assert_eq!((recorded.chat, recorded.created_at), (Some(7), 50));
+        assert_eq!(keys(&recorded), [1, 2]);
     }
 
     /// A group's creation time is its chat's, whatever sessions its children start or lose; without a chat it's the

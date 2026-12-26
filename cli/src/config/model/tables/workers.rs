@@ -45,7 +45,7 @@ impl CloneTable {
 #[serde(deny_unknown_fields)]
 pub struct WorkerPermissions {
     /// Updating protected files the sandbox can't write, whoever started it: a new worker's that differ from the
-    /// source's, and the source's update after a worker is deleted.
+    /// source's, and the source's update after shipping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_protected_files: Option<PermissionMode>,
 }

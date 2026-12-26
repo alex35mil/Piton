@@ -5,7 +5,7 @@
 //!
 //! A session works only on its own project: its source checkout and that source's workers. Only the wait for the
 //! user's first answer is tied to the agent's connection; once approved, the delete (and the follow-up questions it
-//! needs: leftovers, a protected-files update) runs as its own task to the end, so a session that deletes the worker it
+//! needs: children's workers, leftovers) runs as its own task to the end, so a session that deletes the worker it
 //! runs in, which stops its own pi, still gets the worker deleted.
 
 use std::path::{Path, PathBuf};
@@ -20,14 +20,11 @@ use super::{
 use crate::{
     config::{PermissionMode, SessionPermission},
     daemon::{Daemon, Deleted, WorkerEntry},
-    project::{
-        WorkerInfo, WorkerRefusal,
-        update::{Blocked, DeleteUpdate, UpdateTarget},
-    },
+    project::{WorkerInfo, WorkerRefusal},
     session::{
         SessionCmd, SessionKey,
         question::{
-            self, Asker, Choosable, Class, Detail, Field, Input, Note, Offered, Picked, Question, Subject,
+            self, Asker, Class, Detail, Note, Offered, Question, Subject,
             answer::{Checked, Kind, Unfit},
         },
     },
@@ -60,20 +57,6 @@ pub enum Approval {
     Denied(Option<String>),
 }
 
-/// The answer to a source update that changes protected files after a delete.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeleteUpdateAnswer {
-    Approve,
-    /// Delete, and leave the source as it is.
-    Skip,
-    Deny(Option<String>),
-}
-
-/// The choice of what the source's update does, and its options.
-const SOURCE: &str = "source";
-const UPDATE: &str = "update";
-const LEAVE: &str = "leave";
-
 /// A question the session asks for a worker operation, with where its answer goes. Dropping it unanswered closes its
 /// reply: the operation doesn't happen.
 #[derive(Debug)]
@@ -87,11 +70,6 @@ pub enum Asked {
         /// Where "always" saves.
         files: ScopeFiles,
         reply: oneshot::Sender<WorkerAnswer>,
-    },
-    /// Deleting fast-forwards the worker's base branch checked out in the source, which changes protected files.
-    DeleteUpdate {
-        blocked: Blocked,
-        reply: oneshot::Sender<DeleteUpdateAnswer>,
     },
     /// The worker has uncommitted changes or unpushed commits.
     Leftovers {
@@ -141,45 +119,6 @@ impl Asked {
                     ],
                 )
             },
-            Asked::DeleteUpdate { blocked, .. } => {
-                let what = match &blocked.into {
-                    UpdateTarget::NewWorker { source, worker } => format!(
-                        "The new worker {} gets {} ({}), whose protected files differ from {}.",
-                        worker.display(),
-                        blocked.upstream,
-                        blocked.target,
-                        source.display()
-                    ),
-                    UpdateTarget::Source { checkout } => format!(
-                        "Updating {} to {} ({}) changes protected files.",
-                        checkout.display(),
-                        blocked.upstream,
-                        blocked.target
-                    ),
-                };
-                let mut update = Choosable::new(UPDATE, "Write these files and update it");
-                update.reveals.notes = vec![Note::plain(
-                    "The sandbox can't write them, so Piton writes exactly these files from that commit; the rest of \
-                     the update, Git hooks included, runs in the sandbox.",
-                )];
-                Question {
-                    details: vec![Detail::approved("Protected files", blocked.files.clone())],
-                    fields: vec![Field {
-                        id: SOURCE.into(),
-                        label: "The project's checkout".into(),
-                        input: Input::Choice(question::Choice {
-                            options: vec![update, Choosable::new(LEAVE, "Leave it as it is")],
-                            chosen: Some(Picked::Option(UPDATE.into())),
-                            own: false,
-                        }),
-                    }],
-                    ..ask(
-                        "Update the project's checkout as the worker is deleted?",
-                        what,
-                        vec![once("Delete the worker", false), deny("Keep the worker")],
-                    )
-                }
-            }
             Asked::Leftovers { path, lines, .. } => Question {
                 notes: vec![Note::loss("It has work that isn't pushed.")],
                 details: vec![Detail::approved("What would be lost", lines.clone())],
@@ -209,7 +148,6 @@ impl Asked {
         match self {
             Asked::Delete { reply, .. } => reply.is_closed(),
             Asked::Leftovers { reply, .. } | Asked::Children { reply, .. } => reply.is_closed(),
-            Asked::DeleteUpdate { reply, .. } => reply.is_closed(),
         }
     }
 
@@ -217,7 +155,7 @@ impl Asked {
     pub fn covered_by_session(&self) -> bool {
         match self {
             Asked::Delete { .. } => true,
-            Asked::DeleteUpdate { .. } | Asked::Leftovers { .. } | Asked::Children { .. } => false,
+            Asked::Leftovers { .. } | Asked::Children { .. } => false,
         }
     }
 
@@ -227,7 +165,7 @@ impl Asked {
             Asked::Delete { reply, .. } => {
                 let _ = reply.send(WorkerAnswer::Session(ForSession));
             }
-            Asked::DeleteUpdate { .. } | Asked::Leftovers { .. } | Asked::Children { .. } => {}
+            Asked::Leftovers { .. } | Asked::Children { .. } => {}
         }
     }
 
@@ -257,13 +195,6 @@ impl Asked {
                     };
                     Err(Box::new((asked, unfit)))
                 }
-            },
-            Asked::DeleteUpdate { blocked, reply } => match read_update_answer(answer) {
-                Ok(answer) => {
-                    let _ = reply.send(answer);
-                    Ok(Answered::Done)
-                }
-                Err(unfit) => Err(Box::new((Asked::DeleteUpdate { blocked, reply }, unfit))),
             },
             Asked::Leftovers { path, lines, reply } => match read_approval(answer) {
                 Ok(answer) => {
@@ -309,17 +240,6 @@ fn read_approval(answer: &Checked) -> Result<Approval, Unfit> {
     })
 }
 
-fn read_update_answer(answer: &Checked) -> Result<DeleteUpdateAnswer, Unfit> {
-    match read_approval(answer)? {
-        Approval::Approved => match answer.option(SOURCE)? {
-            UPDATE => Ok(DeleteUpdateAnswer::Approve),
-            LEAVE => Ok(DeleteUpdateAnswer::Skip),
-            _ => Err(Unfit::NotAValue(SOURCE.into())),
-        },
-        Approval::Denied(reason) => Ok(DeleteUpdateAnswer::Deny(reason)),
-    }
-}
-
 /// What the user's answer did for the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
@@ -337,7 +257,6 @@ pub enum WorkerResponse {
     },
     WorkerDeleted {
         stopped: usize,
-        warning: Option<String>,
     },
     /// The operation was refused for a reason the agent can tell the user (`WorkerRefusal`).
     WorkerRefused {
@@ -377,6 +296,10 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
             Ok(workers) => WorkerResponse::Workers { workers },
             Err(refusal) => WorkerResponse::WorkerRefused { refusal },
         },
+        // Deleted already: nothing to ask or do.
+        WorkerRequest::Delete { path } if crate::project::gone_worker_source(&path).as_ref() == Some(&source) => {
+            WorkerResponse::WorkerDeleted { stopped: 0 }
+        }
         WorkerRequest::Delete { path } => {
             let worker = match tokio::task::spawn_blocking({
                 let daemon = daemon.clone();
@@ -507,28 +430,25 @@ async fn ask<T>(
     answer.await.map_err(|_| not_done(super::answer::UNANSWERED))
 }
 
-/// Deletes the worker, asking about a parent's children's workers, leftovers ("Delete anyway", once), and a
-/// protected-files update.
+/// Deletes the worker, asking about a parent's children's workers and leftovers ("Delete anyway", once).
 async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: PathBuf, path: PathBuf) -> WorkerResponse {
     let mut force = false;
     let mut with_children = false;
-    let mut update = DeleteUpdate::Ask;
     loop {
         match daemon
             .delete_worker(
                 path.clone(),
                 crate::daemon::DeleteConsent::Leftovers { force, with_children },
-                update.clone(),
             )
             .await
         {
-            Ok(Deleted { stopped, warning }) => {
+            Ok(Deleted { stopped }) => {
                 crate::log!(
                     "session {session}: deleted worker {} (in {})",
                     path.display(),
                     source.display()
                 );
-                return WorkerResponse::WorkerDeleted { stopped, warning };
+                return WorkerResponse::WorkerDeleted { stopped };
             }
             Err(WorkerRefusal::HasChildren { path: at, children }) if !with_children => {
                 let (reply, answer) = oneshot::channel();
@@ -556,18 +476,6 @@ async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: Pat
                 match ask(&daemon, session, Asked::Leftovers { path: at, lines, reply }, answer).await {
                     Ok(Approval::Approved) => force = true,
                     Ok(Approval::Denied(reason)) => {
-                        return not_done(denied("the user kept the worker", reason.as_deref()));
-                    }
-                    Err(response) => return response,
-                }
-            }
-            Err(WorkerRefusal::ProtectedFilesUpdate(blocked)) if matches!(update, DeleteUpdate::Ask) => {
-                let target = blocked.target.clone();
-                let (reply, answer) = oneshot::channel();
-                match ask(&daemon, session, Asked::DeleteUpdate { blocked, reply }, answer).await {
-                    Ok(DeleteUpdateAnswer::Approve) => update = DeleteUpdate::Approve { target },
-                    Ok(DeleteUpdateAnswer::Skip) => update = DeleteUpdate::Skip,
-                    Ok(DeleteUpdateAnswer::Deny(reason)) => {
                         return not_done(denied("the user kept the worker", reason.as_deref()));
                     }
                     Err(response) => return response,
@@ -645,7 +553,7 @@ mod tests {
         );
     }
 
-    /// Leftovers offer "Delete anyway" or keep; a delete's update offers skipping it.
+    /// Leftovers offer "Delete anyway" or keep.
     #[test]
     fn follow_ups_offer_their_own_answers() {
         let (reply, mut rx) = oneshot::channel();
@@ -663,59 +571,14 @@ mod tests {
         let checked = check(&asked, json!({"answer": "once"}));
         asked.answer(&checked).unwrap();
         assert_eq!(rx.try_recv().unwrap(), Approval::Approved);
-
-        let blocked = Blocked {
-            into: UpdateTarget::Source {
-                checkout: "/p/r".into(),
-            },
-            upstream: "origin/main".into(),
-            target: crate::project::update::Sha::try_from("a".repeat(40)).unwrap(),
-            files: vec![".piton/config.toml".into()],
-        };
-        for (answer, expected) in [
-            (
-                json!({"answer": "once", "fields": {"source": {"option": "update"}}}),
-                DeleteUpdateAnswer::Approve,
-            ),
-            (
-                json!({"answer": "once", "fields": {"source": {"option": "leave"}}}),
-                DeleteUpdateAnswer::Skip,
-            ),
-            (json!({"answer": "deny"}), DeleteUpdateAnswer::Deny(None)),
-        ] {
-            let (reply, mut rx) = oneshot::channel();
-            let blocked = blocked.clone();
-            let asked = Asked::DeleteUpdate { blocked, reply };
-            assert_eq!(asked.question().details[0].lines, [".piton/config.toml"]);
-            assert_eq!(
-                question::rpc::every_option(&asked.question()),
-                [Kind::Once, Kind::Deny],
-                "in pi.nvim too"
-            );
-            let checked = check(&asked, answer);
-            asked.answer(&checked).unwrap();
-            assert_eq!(rx.try_recv().unwrap(), expected);
-        }
     }
 
-    /// What a yes writes, loses, or deletes is listed whole in pi.nvim, however long; its dialogs can't unfold.
+    /// What a yes loses or deletes is listed whole in pi.nvim, however long; its dialogs can't unfold.
     #[test]
     fn what_a_yes_approves_is_never_cut() {
         let lines: Vec<String> = (0..14).map(|n| format!("item-{n}")).collect();
-        let blocked = Blocked {
-            into: UpdateTarget::Source {
-                checkout: "/p/r".into(),
-            },
-            upstream: "origin/main".into(),
-            target: crate::project::update::Sha::try_from("a".repeat(40)).unwrap(),
-            files: lines.clone(),
-        };
         let path = || PathBuf::from("/p/r.workers/x");
         for asked in [
-            Asked::DeleteUpdate {
-                blocked,
-                reply: oneshot::channel().0,
-            },
             Asked::Leftovers {
                 path: path(),
                 lines: lines.clone(),

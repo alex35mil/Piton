@@ -160,7 +160,7 @@ export type ChatScope =
 /** An Epic or a parent Task (`relations::ParentKind`). */
 export type ParentKind = "epic" | "task"
 
-/** A chat's scope as the facts name it: a parent's with its kind, absent before the relations record it. */
+/** A chat's scope as the facts name it: a parent's with its kind, absent when nothing has said it. */
 export type FactScope =
     | { kind: "app" }
     | { kind: "project"; source: string }
@@ -650,7 +650,7 @@ export type WorkerOutcome<T> =
 
 type WorkerLine =
     | { type: "workers"; workers: WorkerEntry[] }
-    | { type: "worker_deleted"; stopped: number; warning: string | null }
+    | { type: "worker_deleted"; stopped: number }
     | { type: "worker_refused"; refusal: WorkerRefusal }
     | { type: "not_done"; reason: string }
     | { type: "ended" }
@@ -703,11 +703,50 @@ export function deleteWorker(
     session: SessionChannel,
     worker: string,
     signal?: AbortSignal,
-): Promise<WorkerOutcome<{ stopped: number; warning: string | null }>> {
+): Promise<WorkerOutcome<{ stopped: number }>> {
     return workerRequest(
         session,
         { type: "worker_delete", path: path.resolve(worker) },
-        (line) => (line.type === "worker_deleted" ? { stopped: line.stopped, warning: line.warning } : undefined),
+        (line) => (line.type === "worker_deleted" ? { stopped: line.stopped } : undefined),
+        signal,
+    )
+}
+
+/** What bringing a branch in the session's source checkout up to date came to (`SourceUpdated` in the daemon). */
+export type SourceUpdate =
+    | { kind: "current" }
+    | { kind: "updated"; target: string }
+    /** The remote no longer has it. */
+    | { kind: "gone" }
+    /** Left as it is: the user's work or their answer keeps it there. */
+    | { kind: "left"; reason: string }
+    /** Neither the default branch nor a base the workflow records name. */
+    | { kind: "not_tracked" }
+    | { kind: "failed"; reason: string }
+
+type SourceUpdateLine =
+    | { type: "source_update"; outcome: Exclude<SourceUpdate, { kind: "failed" }> }
+    | { type: "source_not_updated"; reason: string }
+    | { type: "ended" }
+
+/**
+ * Asks the daemon to bring `branch` up to date in this session's source checkout, after a pull request into it
+ * shipped. An update that changes protected files asks the user in this session.
+ */
+export function updateSource(session: SessionChannel, branch: string, signal?: AbortSignal): Promise<SourceUpdate> {
+    return send<SourceUpdateLine, SourceUpdate>(
+        session,
+        { type: "source_update", branch },
+        (line) => {
+            switch (line.type) {
+                case "source_update":
+                    return { done: line.outcome }
+                case "source_not_updated":
+                    return { done: { kind: "failed", reason: line.reason } }
+                case "ended":
+                    return { done: { kind: "failed", reason: "the session ended before the daemon answered" } }
+            }
+        },
         signal,
     )
 }
@@ -808,6 +847,32 @@ export function requestStartPermission(
         session,
         { type: "session_start_permission", reason },
         (line) => (line.type === "start_allowed" ? true : undefined),
+        signal,
+    )
+}
+
+// An agent retries the failed start of a session it started or manages (`cli/src/agent/failed_starts.rs`).
+
+/** Why the daemon didn't retry it: its `kind`, and what it carries. */
+export type RetryRefusal = { kind: string } & Record<string, unknown>
+
+export type RetryOutcome = { kind: "retried" } | { kind: "refused"; refusal: RetryRefusal; message: string }
+
+type RetryLine = { type: "session_retried" } | { type: "retry_refused"; refusal: RetryRefusal; message: string }
+
+/** Retries the start of session `failed`, in place. */
+export function retrySession(session: SessionChannel, failed: number, signal?: AbortSignal): Promise<RetryOutcome> {
+    return send<RetryLine, RetryOutcome>(
+        session,
+        { type: "session_retry", session: failed },
+        (line) => {
+            switch (line.type) {
+                case "session_retried":
+                    return { done: { kind: "retried" } }
+                case "retry_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
         signal,
     )
 }
@@ -1241,7 +1306,11 @@ export interface AgentMessageBatch {
     }>
 }
 
-type QueueLine = { type: "added" } | { type: "next"; handover: QueueHandover | null } | { type: "ended" }
+type QueueLine =
+    | { type: "added" }
+    | { type: "next"; handover: QueueHandover | null }
+    | { type: "stopped" }
+    | { type: "ended" }
 
 /** Hands the daemon a message pi would have queued: the daemon holds it until its boundary. */
 export function queueAdd(session: SessionChannel, lane: QueueLane, text: string, images: PiImage[]): Promise<void> {
@@ -1250,14 +1319,18 @@ export function queueAdd(session: SessionChannel, lane: QueueLane, text: string,
             case "added":
                 return { done: undefined }
             case "next":
-                throw new Error("piton's daemon answered an add with a hand-off")
+            case "stopped":
+                throw new Error(`piton's daemon answered an add with ${line.type}`)
             case "ended":
                 throw new Error("the session ended")
         }
     })
 }
 
-/** Asks the daemon for the message to hand pi at `boundary`, after a turn or run that `ended` so. */
+/**
+ * Asks the daemon for the message to hand pi at `boundary`, after a turn or run that `ended` so. At a turn's end the
+ * answer comes only once no queued steer is being edited, however long that takes; `queueStopped` ends the wait.
+ */
 export function queueNext(
     session: SessionChannel,
     boundary: QueueBoundary,
@@ -1271,12 +1344,27 @@ export function queueNext(
                 case "next":
                     return { done: line.handover ?? undefined }
                 case "added":
-                    throw new Error("piton's daemon answered a boundary with an add")
+                case "stopped":
+                    throw new Error(`piton's daemon answered a boundary with ${line.type}`)
                 case "ended":
                     return { done: undefined }
             }
         },
     )
+}
+
+/** Tells the daemon the run was aborted while a boundary waits: it answers that `queueNext` at once, with nothing. */
+export function queueStopped(session: SessionChannel): Promise<void> {
+    return send<QueueLine, void>(session, { type: "queue", op: { kind: "stopped" } }, (line) => {
+        switch (line.type) {
+            case "stopped":
+            case "ended":
+                return { done: undefined }
+            case "added":
+            case "next":
+                throw new Error(`piton's daemon answered a stop with ${line.type}`)
+        }
+    })
 }
 
 // Messages between agents (`cli/src/agent/messages.rs`): a session's agent writes to its parent or a child, or answers

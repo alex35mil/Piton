@@ -5,7 +5,7 @@ import SwiftUI
 /// with the session list's bell, then the rest. Within both, what needs the user comes first (needing input, then
 /// drafts), then working, then idle, then the chats that aren't running, the latest activity first within each. A row is
 /// its title (a draft's first line, a chat's name) over its project and, when it's for one, its tracker item's reference
-/// (`app · #12`), with its kind tag and status on the right; a search matches each of its words in the title, the
+/// (`app · #12`), with its kind tag, status, and bell on the right; a search matches each of its words in the title, the
 /// project, the checkout, or the reference (`FuzzyMatch`). ↩ shows the session or chat, or opens the draft. The list is
 /// taken as the picker opens, so rows don't move under the user while they choose.
 struct SessionPicker: View {
@@ -18,7 +18,7 @@ struct SessionPicker: View {
     }
 
     var body: some View {
-        PickerOverlay(model: model) { handler.switchingSession = false }
+        PickerOverlay(model: model, limit: .shared) { handler.switchingSession = false }
     }
 
     @MainActor
@@ -38,7 +38,7 @@ struct SessionPicker: View {
             let status: [PickerAccessory] = chat.live.map { [.badge($0.status.label, tone($0.status))] } ?? []
             return PickerItem(
                 id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference),
-                accessories: unread(chat.unread) + [.badge(kind(chat), .quiet)] + status,
+                accessories: [.badge(kind(chat), .quiet)] + status + unread(chat.unread),
                 keywords: [project, reference].compactMap { $0 },
                 actions: [
                     PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
@@ -50,9 +50,9 @@ struct SessionPicker: View {
             let reference = session.item?.reference
             return PickerItem(
                 id: row.id, title: session.displayTitle, subtitle: subtitle(project ?? "", reference),
-                accessories: unread(session.unread) + [
+                accessories: [
                     .badge(kind(session), .quiet), .badge(live.status.label, tone(live.status)),
-                ],
+                ] + unread(session.unread),
                 keywords: [project, session.checkout.label, reference].compactMap { $0 },
                 actions: [
                     PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
@@ -76,7 +76,7 @@ struct SessionPicker: View {
         }
     }
 
-    /// An unread row's bell, before its tags.
+    /// An unread row's bell, after its tags: they vary in width, so only at the end do the bells line up.
     private static func unread(_ unread: Bool) -> [PickerAccessory] {
         unread ? [.unread] : []
     }

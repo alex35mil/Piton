@@ -39,16 +39,30 @@ extension RowBuilder {
                         .label(style.line(reason, font: style.caption, color: style.dim), truncates: true),
                     ]))
         } else if let run = tail.run {
-            var items: [LineItem] = [
-                .spinner(side: style.typography.points(.label)),
-                .label(style.line("\(run.verb)…", font: style.caption, color: style.secondary), truncates: true),
-            ]
-            if case .thinking? = run.doing {
-                items.append(.label(style.line("· thinking", font: style.caption, color: style.dim)))
-            }
-            parts.append(.line("run", items))
+            parts.append(.line("run", runItems(run)))
         }
         return .stack(parts, spacing: style.spacing)
+    }
+
+    /// The active run: its verb beside a spinner, or, while the agent waits for a steer's edit, that it's paused and why.
+    private func runItems(_ run: ActiveRun) -> [LineItem] {
+        let working: [LineItem] = [
+            .spinner(side: style.typography.points(.label)),
+            .label(style.line("\(run.verb)…", font: style.caption, color: style.secondary), truncates: true),
+        ]
+        switch run.doing {
+        case .pausedForEdit:
+            return [
+                .symbol("pause.circle", size: style.typography.points(.label), color: style.queuedPaused),
+                .label(
+                    style.line("Paused while a queued steer is edited", font: style.caption, color: style.queuedPaused),
+                    truncates: true),
+            ]
+        case .thinking:
+            return working + [.label(style.line("· thinking", font: style.caption, color: style.dim))]
+        case .writing, .tool, nil:
+            return working
+        }
     }
 
     /// A pending message's menu entries, each closing the window's menu as it runs. Worked out as the menu opens, not as

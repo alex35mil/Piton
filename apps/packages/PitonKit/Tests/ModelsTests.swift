@@ -38,13 +38,25 @@ import UniformTypeIdentifiers
     #expect(none.defaults.model == nil && none.defaults.thinking == .medium)
 }
 
-/// The creation screen's status for every step: starting the agent and sending it the prompt read as one.
-@Test func everyStepHasItsStatus() {
+/// The creation screen's status for every step: starting the agent and sending it the prompt read as one, and a worker
+/// whose remote is tried again says so.
+@Test func everyStepHasItsStatus() throws {
+    func status(_ fields: [String: JSON]) throws -> String {
+        let state = try JSON.object(["state": .string("creating"), "run": .string("first")].merging(fields) { $1 })
+            .decode(SessionState.self)
+        guard case .creating(.first, let step) = state else { return "not creating" }
+        return step.status
+    }
+    let steps = try SessionStep.allCases.map { try status(["step": .string($0.rawValue)]) }
     #expect(
-        SessionStep.allCases.map(\.status) == [
+        steps == [
             "Generating title\u{2026}", "Preparing the worker\u{2026}", "Starting the agent\u{2026}",
             "Starting the agent\u{2026}",
         ])
+    let retry = JSON.object(["host": .string("github.com"), "attempt": .number(2), "attempts": .number(3)])
+    #expect(
+        try status(["step": .string("worker"), "retrying": retry])
+            == "github.com isn't responding, trying again (2 of 3)\u{2026}")
 }
 
 /// What a session launches with: the choice over pi's defaults, the level within what the model supports, as pi clamps

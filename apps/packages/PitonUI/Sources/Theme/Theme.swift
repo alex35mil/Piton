@@ -96,7 +96,7 @@ struct Theme: Equatable {
         switch state {
         case .live(let live): status(live.status)
         case .creating: accent.fg
-        case .failed: danger.fg
+        case .failed, .deleting, .deleteFailed: danger.fg
         case .stopped: dim
         }
     }
@@ -325,17 +325,21 @@ extension SessionState {
         case .creating(.resume, _): "Resuming"
         case .failed: "Failed"
         case .stopped: "Stopped"
+        case .deleting: "Deleting"
+        case .deleteFailed: "Delete failed"
         }
     }
 }
 
 extension SessionState {
-    /// Which screen a session that isn't live shows: a first run's (its prompt box), a resume's, or a stopped one's.
+    /// Which screen a session that isn't live shows: a first run's (its prompt box), a resume's, a stopped one's, or its
+    /// worker's deletion's.
     var screen: String {
         switch self {
         case .creating(.first, _), .failed(.first, _, _, _): "first"
         case .creating(.resume, _), .failed(.resume, _, _, _): "resume"
         case .stopped: "stopped"
+        case .deleting, .deleteFailed: "deletion"
         case .live: "live"
         }
     }

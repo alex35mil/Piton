@@ -466,6 +466,14 @@ final class TextState<Source: TextSource> {
                 origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top))
         }
 
+        /// Its selection goes when it loses the focus, as on the Mac: UIKit only hides it, and showed it again the next
+        /// time the view took the focus.
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned { selectedRange = NSRange(location: selectedRange.location, length: 0) }
+            return resigned
+        }
+
         override func copy(_ sender: Any?) {
             UIPasteboard.general.string = CopiedText.plain(textStorage, in: selectedRange)
         }

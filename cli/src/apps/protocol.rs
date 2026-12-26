@@ -193,10 +193,13 @@ pub enum ViewRequest {
     /// Deletes a session for good (its record and pi's file), or a pi session file of a project that no record has.
     #[serde(rename = "session.delete")]
     SessionDelete(ResumeTarget),
-    /// What deleting a worker would do: its sessions and the work it would lose, for the confirmation.
+    /// What deleting a worker would do (`daemon::DeleteCheckReply`): `ready` with its sessions and the work it would
+    /// lose, for the confirmation; `deleting` when it's being deleted already; `gone`.
     #[serde(rename = "worker.delete_check")]
     WorkerDeleteCheck { path: PathBuf },
-    /// Deletes a worker the user confirmed: `seen` is the check's, refused with `changed` when the worker differs.
+    /// Deletes a worker the user confirmed: `seen` is the check's, refused with `changed` when the worker differs. Replies
+    /// `deleting` once it's accepted (the session list shows how it goes on; sent again, it joins the same deletion), or
+    /// `gone` when there's no such worker any more.
     #[serde(rename = "worker.delete")]
     WorkerDelete {
         path: PathBuf,
@@ -204,10 +207,10 @@ pub enum ViewRequest {
         /// Delete the worker's sessions too, with their pi files; otherwise their conversations are archived.
         #[serde(default)]
         delete_sessions: bool,
-        /// The user's answer to the source checkout's protected-files update, as for `piton worker rm`.
-        #[serde(default)]
-        update: crate::project::update::DeleteUpdate,
     },
+    /// Keeps a worker whose deletion failed: its sessions are as they were, stopped. `{}`.
+    #[serde(rename = "worker.keep")]
+    WorkerKeep { path: PathBuf },
     /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.
     #[serde(rename = "tracker.issues")]
@@ -271,7 +274,31 @@ pub enum ViewRequest {
     /// An `edit` or `write` call's diff, highlighted (`session::file_change::FileDiff`), by its call id.
     #[serde(rename = "session.tool_diff")]
     SessionToolDiff { session: u64, call_id: String },
-    /// `code` highlighted as `language` (a Markdown fence's name, say): `{language?, lines}`, plain when there is no
+    /// The files of the session's checkout (`project::files::Files`).
+    #[serde(rename = "session.files")]
+    SessionFiles { session: u64 },
+    /// One of its files, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
+    /// `preview`: only its first lines.
+    #[serde(rename = "session.file")]
+    SessionFile {
+        session: u64,
+        path: String,
+        #[serde(default)]
+        preview: bool,
+    },
+    /// The checkout's unstaged and staged changes (`project::changes::Changes`).
+    #[serde(rename = "session.changes")]
+    SessionChanges { session: u64 },
+    /// One file's diff, highlighted: its unstaged changes, its staged ones, or both.
+    #[serde(rename = "session.change_diff")]
+    SessionChangeDiff {
+        session: u64,
+        path: String,
+        scope: crate::project::changes::Scope,
+        #[serde(default)]
+        preview: bool,
+    },
+    /// `code` highlighted as `language` (a Markdown fence's name, say): `{language?, text, runs?}`, plain when there is no
     /// language or no grammar for it. `language` in the reply is the one it resolved to.
     #[serde(rename = "code.highlight")]
     CodeHighlight {
@@ -555,9 +582,9 @@ pub struct DaemonState {
     pub host_id: String,
     /// Keep-awake is enabled (`daemon.keep_awake` in the host file): the Mac is held awake while sessions are live.
     pub keep_awake: bool,
-    /// The user turned notifications on (`notifications.enabled` in the host file): each device asks for permission.
-    pub notifications: bool,
-    /// The number on the app's icon: the unread sessions (`SessionEntry::unread`), none while notifications are off.
+    /// The user turned push on (`notifications.push.enabled` in the host file): each device registers for it.
+    pub push_notifications: bool,
+    /// The number on the app's icon: the unread sessions (`SessionEntry::unread`); on a phone, none while push is off.
     pub badge: usize,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,
@@ -684,6 +711,25 @@ mod tests {
         let request = parse(serde_json::json!({"id": 4, "type": "session.tool_diff", "session": 4, "call_id": "c1"}));
         assert!(
             matches!(&request, ViewRequest::SessionToolDiff { session: 4, call_id } if call_id == "c1"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 5, "type": "session.file", "session": 4, "path": "a"}));
+        assert!(
+            matches!(request, ViewRequest::SessionFile { preview: false, .. }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({
+            "id": 6, "type": "session.change_diff", "session": 4, "path": "a", "scope": "staged", "preview": true
+        }));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::SessionChangeDiff {
+                    scope: crate::project::changes::Scope::Staged,
+                    preview: true,
+                    ..
+                }
+            ),
             "{request:?}"
         );
     }

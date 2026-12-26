@@ -771,7 +771,10 @@ describe("ship_incoming_pr with a configured Project", () => {
             const completion = finish.next[0].arguments.completion as Record<string, unknown>
             assert.equal(completion.kind, "project")
             assert.deepEqual((completion.itemEvidence as { response: unknown }).response, item("Done").response)
-            assert.equal(finish.next[1].tool, "inspect_session_analysis")
+            assert.deepEqual(
+                finish.next.slice(1).map((call) => call.tool),
+                ["update_source_branch", "inspect_session_analysis"],
+            )
         } finally {
             f.close()
         }

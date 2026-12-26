@@ -308,7 +308,7 @@ end)
 test("a parent's worker asks once about its children's, then deletes them with it", function()
     local agent = { path = directory("parent worker"), label = "Epic" }
     local asked = {}
-    replace(cli, "delete", function(path, _, _, with_children)
+    replace(cli, "delete", function(path, _, with_children)
         asked[#asked + 1] = with_children or false
         if with_children then return { kind = "deleted", stopped = 0 } end
         return { kind = "refused", refusal = { kind = "has_children", path = path, children = { "#13 oauth" } } }
@@ -347,47 +347,28 @@ local function answers(list)
     return asked
 end
 
-test("a protected source update asks before deleting, and the tab closes only after", function()
-    local agent = { path = directory("protected worker"), label = "Protected" }
+test("a deletion the user turns down keeps the agent and its tab", function()
+    local agent = { path = directory("kept worker"), label = "Kept" }
     vim.cmd("tabnew")
     vim.cmd("tcd " .. vim.fn.fnameescape(agent.path))
     local tabs_before = #vim.api.nvim_list_tabpages()
     local calls = {}
-    replace(cli, "delete", function(path, force, update)
-        calls[#calls + 1] = { force, update and update.kind or "ask", update and update.target }
-        if not update then return { kind = "refused", refusal = PROTECTED } end
-        return { kind = "deleted", stopped = 0 }
+    replace(cli, "delete", function(path, force)
+        calls[#calls + 1] = force
+        if force then return { kind = "deleted", stopped = 0 } end
+        return { kind = "refused", refusal = { kind = "leftovers", path = path, lines = { "dirty" } } }
     end)
-
-    -- No to both: kept, the tab with it.
-    local asked = answers({ false, false })
+    local asked = answers({ false })
     close.delete(agent)
-    equal({ { false, "ask" } }, calls)
-    assert(asked[1]:find(".piton/config.toml", 1, true) and asked[1]:find("apply these changes", 1, true))
-    assert(not asked[1]:find("outside the sandbox", 1, true))
-    assert(asked[2]:find("without updating", 1, true))
+    equal({ false }, calls)
+    assert(asked[1]:find("dirty", 1, true))
     equal(tabs_before, #vim.api.nvim_list_tabpages())
 
-    -- Skip the update.
     calls = {}
-    answers({ false, true })
+    answers({ true })
     close.delete(agent)
-    equal({ { false, "ask" }, { false, "skip" } }, calls)
+    equal({ false, true }, calls)
     equal(tabs_before - 1, #vim.api.nvim_list_tabpages())
-
-    -- Apply the changes, after leftovers were forced.
-    calls = {}
-    replace(cli, "delete", function(path, force, update)
-        calls[#calls + 1] = { force, update and update.kind or "ask", update and update.target }
-        if not force then
-            return { kind = "refused", refusal = { kind = "leftovers", path = path, lines = { "dirty" } } }
-        end
-        if not update then return { kind = "refused", refusal = PROTECTED } end
-        return { kind = "deleted", stopped = 0 }
-    end)
-    answers({ true, true })
-    close.delete(agent)
-    equal({ { false, "ask" }, { true, "ask" }, { true, "approve", PROTECTED.target } }, calls)
 end)
 
 test("cli passes the answers and describes the new refusals", function()
@@ -396,11 +377,11 @@ test("cli passes the answers and describes the new refusals", function()
         commands[#commands + 1] = table.concat(cmd, " ")
         return { code = 0, stdout = vim.json.encode({ type = "worker_deleted", stopped = 0 }) }
     end)
-    cli.delete("/w", true, { kind = "approve", target = PROTECTED.target })
-    cli.delete("/w", false, { kind = "skip" })
+    cli.delete("/w", true)
+    cli.delete("/w", false, true)
     equal({
-        "piton worker delete /w --force --approve-protected-files " .. PROTECTED.target .. " --json",
-        "piton worker delete /w --skip-source-update --json",
+        "piton worker delete /w --force --json",
+        "piton worker delete /w --with-children --json",
     }, commands)
     assert(cli.describe(PROTECTED):find("Updating /p/repo to origin/main", 1, true))
     assert(cli.describe(NEW_WORKER):find("differ from /p/repo", 1, true))

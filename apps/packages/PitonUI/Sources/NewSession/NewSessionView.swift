@@ -52,7 +52,7 @@ struct NewSessionView: View {
                     item: prompt.session.item
                 )
                 if busy {
-                    Text(SessionStep.title.status)
+                    Text(RunningStep.title.status)
                         .font(typography.content())
                         .foregroundStyle(theme.secondary)
                     PitonProgressBar(active: true).frame(maxWidth: 280)

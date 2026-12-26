@@ -7,10 +7,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { liveSession, newSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const fakeTailscale = join(root, "tests/fixtures/fake-tailscale.sh");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

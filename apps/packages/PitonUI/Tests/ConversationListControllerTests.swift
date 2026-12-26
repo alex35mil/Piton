@@ -99,6 +99,40 @@ struct ConversationListControllerTests {
         #expect(!list.position.offersBottom)
     }
 
+    /// Rows that arrive and go are told to the list as such, so the rows that stay keep their views (and a selection in
+    /// one); the end holds.
+    @Test func rowsThatArriveLeaveTheOthersTheirViews() throws {
+        let all = try rows()
+        let view = StackedList()
+        let list = shown(view, rows: Array(all.dropLast(3)) + [all[all.count - 1]])
+        let drawn = view.draws.count
+        list.update(rows: all)
+        #expect(
+            view.draws.dropFirst(drawn) == [
+                .update(removed: [], inserted: [all.count - 3, all.count - 2], changed: [])
+            ])
+        #expect(list.rows == all)
+        #expect(view.visible.maxY == view.contentHeight + 120)
+        list.update(rows: Array(all[1...]))
+        #expect(view.draws.last == .update(removed: [0], inserted: [], changed: []))
+    }
+
+    /// What changed between two lists of rows: contents, rows that arrived and went, or an order that says neither.
+    @Test func rowChangesAreFoundByID() throws {
+        let rows = Array(try rows().prefix(4))
+        let connected = ConversationRow.tail(TailContent(connected: true))
+        let away = ConversationRow.tail(TailContent(connected: false))
+        #expect(RowChanges(from: rows, to: rows) == .content([]))
+        #expect(RowChanges(from: rows + [connected], to: rows + [away]) == .content([4]))
+        #expect(
+            RowChanges(from: rows + [connected], to: Array(rows[1...]) + [away])
+                == .rows(removed: [0], inserted: [], changed: [3]))
+        #expect(
+            RowChanges(from: Array(rows[0...2]), to: Array(rows[1...3]))
+                == .rows(removed: [0], inserted: [2], changed: []))
+        #expect(RowChanges(from: rows, to: rows.reversed()) == .everything)
+    }
+
     /// A list at its end, whose steps glide (or jump, with Reduce Motion on).
     private func shown(_ view: StackedList, rows: [ConversationRow], reducesMotion: Bool = false)
         -> ConversationListController
@@ -275,8 +309,22 @@ private final class StackedList: ConversationListView {
 
     func isDrawn(_ row: Int) -> Bool { rows(in: visible).contains(row) }
     func heightsChanged(_ rows: IndexSet) {}
-    func reload() {}
-    func reload(_ rows: IndexSet) {}
+    /// The rows it was asked to draw, in order.
+    private(set) var draws: [Draw] = []
+
+    enum Draw: Equatable {
+        case all
+        case rows(IndexSet)
+        case update(removed: IndexSet, inserted: IndexSet, changed: IndexSet)
+    }
+
+    func reload() { draws.append(.all) }
+    func reload(_ rows: IndexSet) { draws.append(.rows(rows)) }
+
+    func update(removed: IndexSet, inserted: IndexSet, changed: IndexSet, take: () -> Void) {
+        draws.append(.update(removed: removed, inserted: inserted, changed: changed))
+        take()
+    }
     func settle() {}
     func scroll(to y: CGFloat) { offset = pixel.map { (y / $0).rounded() * $0 } ?? y }
     func inset(bottom: CGFloat) { self.bottom = bottom }

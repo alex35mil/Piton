@@ -26,8 +26,11 @@ pub enum QueueOp {
         #[serde(default)]
         images: Vec<Value>,
     },
-    /// pi reached `boundary` after a turn or run that `ended` so: the message to hand it, if any.
+    /// pi reached `boundary` after a turn or run that `ended` so: the message to hand it, if any. A turn's end gets its
+    /// answer only once no steer is being edited, however long that takes.
     Next { boundary: Boundary, ended: Ended },
+    /// The run was aborted while a `next` waits: that one is answered at once, with nothing.
+    Stopped,
 }
 
 /// What a `queue` request answers.
@@ -38,6 +41,8 @@ pub enum QueueResponse {
     Added,
     /// The message to hand pi now, or none.
     Next { handover: Option<Handover> },
+    /// The queue is kept as after any abort, and nothing waits any more.
+    Stopped,
     /// The session ended.
     Ended,
 }

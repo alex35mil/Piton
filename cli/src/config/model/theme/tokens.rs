@@ -1535,7 +1535,7 @@ pub static TOKENS: &[Token] = &[
         "Overlay Background",
         Color,
         "\"{color.surface.overlay}\"",
-        "The command palette's and a picker's background.",
+        "The background of what opens over the window: the command palette, a picker, a dialog, the connection's chip.",
     ),
     token(
         "overlay.border.color",
@@ -1543,8 +1543,8 @@ pub static TOKENS: &[Token] = &[
         "Overlay Border",
         Color,
         "\"{overlay.background}\"",
-        "The command palette's and a picker's outline: its own fill by default, so it shows none; set a color to draw \
-         one.",
+        "The outline of what opens over the window (the command palette, a picker, a dialog, the connection's chip): \
+         its own fill by default, so it shows none; set a color to draw one.",
     ),
     token(
         "menu.background",
@@ -1605,13 +1605,29 @@ pub static TOKENS: &[Token] = &[
         "A picker's list is at least this many rows tall, so a short list doesn't jump as it narrows.",
     ).by(COUNT),
     token(
+        "picker.rows.max",
+        TokenGroup::OverlaysAndMenus,
+        "Picker Maximum Rows",
+        Number,
+        "10",
+        "The command palette's list grows up to this many rows, within the height any picker may take; past it, it scrolls.",
+    ).by(COUNT),
+    token(
         "picker.height",
         TokenGroup::OverlaysAndMenus,
         "Picker Height",
         Number,
         "0.9",
-        "A picker grows with its rows up to this share of the window's height, its offset from the top included; past it, its list scrolls.",
+        "A picker grows with its rows up to this share of the window's height, or Picker Maximum Height when that's less, its offset from the top included; past it, its list scrolls.",
     ).by(WINDOW_SHARE),
+    token(
+        "picker.max.height",
+        TokenGroup::OverlaysAndMenus,
+        "Picker Maximum Height",
+        Length,
+        "900",
+        "The tallest a picker gets in a tall window, its offset from the top included.",
+    ).by(WIDE),
     token(
         "menu.rows.max",
         TokenGroup::OverlaysAndMenus,

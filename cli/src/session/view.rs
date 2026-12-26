@@ -415,7 +415,11 @@ pub struct ActiveRun {
 pub enum RunActivity {
     Thinking,
     Writing,
-    Tool { name: String },
+    Tool {
+        name: String,
+    },
+    /// Nothing: a turn ended while a queued steer is edited, and the agent waits for the edit (`queue.rs`).
+    PausedForEdit,
 }
 
 /// Whose conversation a view shows.
@@ -559,6 +563,8 @@ pub struct StateInput {
     pub status: SessionStatus,
     /// A run or a compaction is active: what the queue's Send Now is refused for, so what `sendable` says.
     pub working: bool,
+    /// The agent waits at a turn's end for a queued steer to be edited.
+    pub paused_for_edit: bool,
     pub workspace: PathBuf,
     pub runtime: SessionRuntime,
     pub session_id: Option<String>,
@@ -1056,7 +1062,10 @@ impl View {
             arriving: self.arrivals.ids(),
             run: self.run.active_verb().map(|verb| ActiveRun {
                 verb: verb.to_string(),
-                doing: self.run_activity(),
+                doing: match input.paused_for_edit {
+                    true => Some(RunActivity::PausedForEdit),
+                    false => self.run_activity(),
+                },
             }),
             compaction: self.compactions.running().cloned(),
         };
@@ -2641,6 +2650,7 @@ mod tests {
         view.publish_state(StateInput {
             status: SessionStatus::Working,
             working: true,
+            paused_for_edit: false,
             workspace: "/w".into(),
             runtime: SessionRuntime::Host,
             session_id: None,
@@ -2669,9 +2679,11 @@ mod tests {
 
     /// The hand-off at `boundary`, as the extension's `next` asks for it.
     fn hand_off(view: &mut View, boundary: super::super::queue::Boundary) -> Option<String> {
-        view.queue_mut()
-            .next(boundary, super::super::queue::Ended::Normally)
-            .map(|h| h.content.text)
+        use super::super::queue::{Ended, Next};
+        match view.queue_mut().next(boundary, Ended::Normally) {
+            Next::HandOver(h) => Some(h.content.text),
+            Next::WaitForEdit | Next::Nothing => None,
+        }
     }
 
     fn kinds(view: &View) -> Vec<(String, Value)> {
@@ -2873,7 +2885,7 @@ mod tests {
         view.add_queued(Lane::FollowUp, "later".into(), Vec::new());
         let state = state_now(&mut view).unwrap();
         assert!(state.arriving.is_empty());
-        assert_eq!(state.queue.messages[0].message_id.as_deref(), Some("m2"));
+        assert_eq!(state.queue.messages[0].message_ids, ["m2"]);
 
         let message = json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"hi"}],"timestamp":1}});
         view.begin_reset();
@@ -3351,6 +3363,7 @@ mod tests {
             .publish_state(StateInput {
                 status: SessionStatus::Idle,
                 working: false,
+                paused_for_edit: false,
                 workspace: "/w".into(),
                 runtime: SessionRuntime::Host,
                 session_id: None,
@@ -3770,6 +3783,7 @@ mod tests {
         let state = |status, question| StateInput {
             status,
             working: false,
+            paused_for_edit: false,
             workspace: "/Users/me/Projects/app".into(),
             runtime: SessionRuntime::Sandbox,
             session_id: Some("01a1-session".into()),
@@ -4014,6 +4028,19 @@ mod tests {
                 None,
                 None,
             );
+            // Two whose worker's deletion goes on, or failed (the daemon says so over their own state).
+            let in_deletion = |key, name: &str, state| {
+                let record = record(key, worker(name, Lifecycle::Stopped { file: file() }));
+                SessionEntry::of(&record, None, None, None).map(|entry| SessionEntry { state, ..entry })
+            };
+            let deleting = in_deletion(14, "going", crate::session::ListedState::Deleting);
+            let delete_failed = in_deletion(
+                15,
+                "kept",
+                crate::session::ListedState::DeleteFailed {
+                    message: "can't move /Users/me/Projects/app.workers/kept aside: Permission denied".into(),
+                },
+            );
             // The project chat's session: live in the source, its owner the chat; listed only in the chat's entry.
             let mut chatting = record(13, source(Lifecycle::Live { file: file() }));
             chatting.owner = crate::session::Owner::Chat { chat: 2 };
@@ -4021,10 +4048,19 @@ mod tests {
             chatting.message_at = Some(1_793_350_000_000);
             let chat_session = SessionEntry::of(&chatting, None, Some(info.clone()), None);
             (
-                [live, draft, creating, failed, stopped, failed_resume]
-                    .into_iter()
-                    .map(Option::unwrap)
-                    .collect::<Vec<_>>(),
+                [
+                    live,
+                    draft,
+                    creating,
+                    failed,
+                    stopped,
+                    failed_resume,
+                    deleting,
+                    delete_failed,
+                ]
+                .into_iter()
+                .map(Option::unwrap)
+                .collect::<Vec<_>>(),
                 chat_session,
             )
         };
@@ -4541,7 +4577,7 @@ mod tests {
             ),
             (
                 "worker-delete-check.json",
-                json!(crate::daemon::DeleteCheck {
+                json!(crate::daemon::DeleteCheckReply::Ready(Box::new(crate::daemon::DeleteCheck {
                     worker: crate::daemon::DeleteCheckWorker {
                         name: "fix-login".into(),
                         path: "/Users/me/Projects/app.workers/fix-login".into(),
@@ -4551,24 +4587,53 @@ mod tests {
                         crate::daemon::DeleteCheckSession {
                             key: 7,
                             title: Some("Fix login".into()),
-                            fate: crate::daemon::SessionFate::Stops,
+                            now: crate::daemon::SessionNow::Working,
+                            fate: crate::daemon::SessionFate::Archived,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 11,
                             title: None,
+                            now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Archived,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 15,
                             title: None,
+                            now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Removed,
                         },
                     ],
                     chat: Some(crate::daemon::DeleteCheckChat {
                         chat: 4,
                         name: "Fix login".into(),
+                        now: crate::daemon::SessionNow::Idle,
+                        session: None,
                     }),
-                    leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
+                    leftovers: crate::project::Leftovers {
+                        review: Some(crate::project::UnpublishedReview {
+                            number: 12,
+                            work: "rebase",
+                        }),
+                        changes: crate::project::Found::Listed {
+                            first: vec![
+                                crate::project::ChangedFile {
+                                    path: "src/login.rs".into(),
+                                    change: crate::project::FileChange::Changed,
+                                },
+                                crate::project::ChangedFile {
+                                    path: "docs/sign-in.md".into(),
+                                    change: crate::project::FileChange::Renamed {
+                                        from: "docs/login.md".into(),
+                                    },
+                                },
+                            ],
+                            total: 5,
+                        },
+                        commits: crate::project::Found::Unreadable {
+                            message: "bad object HEAD".into(),
+                        },
+                        fingerprint: String::new(),
+                    },
                     children: vec![crate::daemon::DeleteCheckChild {
                         worker: crate::daemon::DeleteCheckWorker {
                             name: "oauth".into(),
@@ -4580,21 +4645,42 @@ mod tests {
                         sessions: vec![crate::daemon::DeleteCheckSession {
                             key: 21,
                             title: Some("OAuth".into()),
+                            now: crate::daemon::SessionNow::NeedsInput,
                             fate: crate::daemon::SessionFate::Archived,
                         }],
                         chat: None,
-                        leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
+                        leftovers: crate::project::Leftovers {
+                            review: None,
+                            changes: crate::project::Found::Listed {
+                                first: Vec::new(),
+                                total: 0,
+                            },
+                            commits: crate::project::Found::Listed {
+                                first: vec![crate::project::UnpushedCommit {
+                                    hash: "abc1234".into(),
+                                    subject: "Add OAuth".into(),
+                                }],
+                                total: 1,
+                            },
+                            fingerprint: String::new(),
+                        },
                     }],
                     seen: crate::daemon::DeleteSeen {
-                        sessions: vec![7, 11, 15],
-                        leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
+                        contents: crate::daemon::SeenContents {
+                            sessions: vec![7, 11, 15],
+                            busy: vec![7],
+                            leftovers: "0123456789abcdef".into(),
+                        },
                         children: vec![crate::daemon::SeenWorker {
                             path: "/Users/me/Projects/app.workers/oauth".into(),
-                            sessions: vec![21],
-                            leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
+                            contents: crate::daemon::SeenContents {
+                                sessions: vec![21],
+                                busy: vec![21],
+                                leftovers: "fedcba9876543210".into(),
+                            },
                         }],
                     },
-                })
+                })))
                 .to_string(),
             ),
             (
@@ -4609,13 +4695,31 @@ mod tests {
                 .to_string(),
             ),
             (
+                "notification.json",
+                json!({"type": "notification", "notification": crate::notifications::LocalNotification::from(
+                    crate::notifications::Notification {
+                        host: "0123456789abcdef0123456789abcdef".into(),
+                        session: 7,
+                        chat: Some(3),
+                        at: 5,
+                        title: "Fix login".into(),
+                        subtitle: "app · #12".into(),
+                        message: crate::notifications::Message {
+                            body: "Worker wasn't deleted: no".into(),
+                            action: crate::notifications::Action::Open,
+                        },
+                    }
+                )})
+                .to_string(),
+            ),
+            (
                 "daemon.json",
                 json!({"type": "daemon", "state": crate::apps::DaemonState {
                     // Fixed: the real one changes with every commit.
                     version: "0.1.0 (abc1234)".into(),
                     host_id: "0123456789abcdef0123456789abcdef".into(),
                     keep_awake: true,
-                    notifications: true,
+                    push_notifications: true,
                     badge: 3,
                     awake: true,
                     sessions: 2,
@@ -5030,6 +5134,35 @@ mod tests {
             ),
             // One question of each shape: pi's dialogs, a change, and a form with every field.
             ("questions.json", questions_fixture()),
+            (
+                // Code as it travels: every meaning in order, a run of each; and a diff with marks.
+                "code.json",
+                json!({
+                    "meanings": crate::code::Meaning::ALL.map(crate::code::Meaning::name),
+                    "code": crate::code::Highlighted {
+                        lines: vec![
+                            crate::code::Meaning::ALL
+                                .iter()
+                                .map(|meaning| crate::code::Run {
+                                    text: meaning.name().to_string(),
+                                    meaning: Some(*meaning),
+                                })
+                                .collect(),
+                            Vec::new(),
+                            vec![crate::code::Run {
+                                text: "plain é👋".to_string(),
+                                meaning: None,
+                            }],
+                        ],
+                    },
+                    "diff": crate::code::diff(
+                        &crate::code::Highlighted::plain("a\nb\nc\nlet x = 1;\nd\n"),
+                        &crate::code::Highlighted::plain("a\nb\nc\nlet x = 2;\nlet y = 3;\nd\n"),
+                        1,
+                    ),
+                })
+                .to_string(),
+            ),
             (
                 "replies.jsonl",
                 [

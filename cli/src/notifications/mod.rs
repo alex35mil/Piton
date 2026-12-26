@@ -29,22 +29,23 @@ const REASON_MAX: usize = 300;
 /// Room for the line that says how many more files there are.
 const MORE_MAX: usize = 24;
 
-/// Whether the user's devices are told anything, and through which relay (`[notifications]` in the host file).
+/// Whether the user's devices are told by push, and through which relay (`[notifications.push]` in the host file). While
+/// they aren't, the open Mac apps show notifications themselves ([`LocalNotification`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Delivery {
-    /// The user hasn't turned notifications on.
+pub enum PushDelivery {
+    /// The user hasn't turned push on.
     Off,
     /// Turned on, with no relay to send to yet.
     NoRelay,
     Relay(String),
 }
 
-impl Delivery {
-    /// Whether the user turned notifications on, for the apps to show and to ask iOS for permission.
+impl PushDelivery {
+    /// Whether the user turned push on, for the apps to show and to register for it.
     pub fn turned_on(&self) -> bool {
         match self {
-            Delivery::Off => false,
-            Delivery::NoRelay | Delivery::Relay(_) => true,
+            PushDelivery::Off => false,
+            PushDelivery::NoRelay | PushDelivery::Relay(_) => true,
         }
     }
 }
@@ -56,8 +57,12 @@ pub enum Trigger {
     Asked(Asked),
     /// A run settled with nothing queued to start the next.
     Settled(RunEnd),
+    /// The session couldn't start, and it's the user's to handle (`session::failed_start`).
+    StartFailed { why: String },
     /// pi exited by itself.
     Exited,
+    /// The deletion of the worker it runs in failed.
+    DeleteFailed { message: String },
     /// A process one of its commands started wouldn't end: the warning the session shows.
     ProcessLeft { text: String },
 }
@@ -223,8 +228,16 @@ impl Trigger {
                 },
             }),
             Trigger::Settled(end) => end.message(),
+            Trigger::StartFailed { why } => Some(Message {
+                body: cut(&format!("Couldn't start: {why}"), BODY_MAX),
+                action: Action::Open,
+            }),
             Trigger::Exited => Some(Message {
                 body: "pi exited".into(),
+                action: Action::Open,
+            }),
+            Trigger::DeleteFailed { message } => Some(Message {
+                body: cut(&format!("Worker wasn't deleted: {message}"), BODY_MAX),
                 action: Action::Open,
             }),
             Trigger::ProcessLeft { text } => Some(Message {
@@ -288,6 +301,47 @@ pub struct Notification {
     pub subtitle: String,
     #[serde(flatten)]
     pub message: Message,
+}
+
+/// A notification a Mac app shows itself: nothing of it leaves the connection. Its text apart from what a tap or a reply
+/// acts on, as a push has them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalNotification {
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+    pub payload: LocalPayload,
+}
+
+/// What the app acts on, in the shape of a push's own data (`relay/src/apns.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalPayload {
+    Show {
+        host: String,
+        session: SessionKey,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat: Option<crate::chat::ChatId>,
+        at: u64,
+        action: Action,
+    },
+}
+
+impl From<Notification> for LocalNotification {
+    fn from(n: Notification) -> Self {
+        Self {
+            title: n.title,
+            subtitle: n.subtitle,
+            body: n.message.body,
+            payload: LocalPayload::Show {
+                host: n.host,
+                session: n.session,
+                chat: n.chat,
+                at: n.at,
+                action: n.message.action,
+            },
+        }
+    }
 }
 
 /// What a request says: what for, its headline, and its context, or without one the reply.
@@ -467,6 +521,14 @@ mod tests {
         assert_eq!(
             (failed.body.as_str(), failed.action),
             ("Failed: overloaded", Action::Reply)
+        );
+        let start = Trigger::StartFailed {
+            why: "can't fetch origin".into(),
+        };
+        let start = start.message().unwrap();
+        assert_eq!(
+            (start.body.as_str(), start.action),
+            ("Couldn't start: can't fetch origin", Action::Open)
         );
         let exited = Trigger::Exited.message().unwrap();
         assert_eq!((exited.body.as_str(), exited.action), ("pi exited", Action::Open));
