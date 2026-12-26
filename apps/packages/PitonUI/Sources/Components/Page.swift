@@ -150,13 +150,11 @@ struct PitonPage<Content: View, Accessory: View>: View {
         } label: {
             Image(systemName: "chevron.left")
                 .font(.system(size: theme.typography.points(.settings(.text)), weight: .semibold))
-                .foregroundStyle(theme.secondary)
                 // The title's height, and room to hit.
                 .padding(.trailing, theme.space.xs)
                 .frame(minHeight: theme.typography.points(.settings(.title)) * 1.25)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PitonButton(.bare, role: .quiet))
         .accessibilityLabel("Back")
     }
 

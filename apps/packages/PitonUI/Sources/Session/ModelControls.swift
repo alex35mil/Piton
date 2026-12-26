@@ -131,7 +131,7 @@ struct ModelControls: View {
             triggerLabel
         }
         switch source {
-        case .draft, .firstRun, .chat, .live: button.buttonStyle(PromptControl())
+        case .draft, .firstRun, .chat, .live: button.buttonStyle(PitonButton(prompt: .label))
         // A long name gives way before the level after it.
         case .settings: button.buttonStyle(SelectField(open: isShown)).truncationMode(.middle)
         }

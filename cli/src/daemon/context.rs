@@ -939,14 +939,14 @@ impl ContextWatch {
     }
 }
 
-/// Whether a changed path is one a session's facts follow: Git's `HEAD`, `index`, refs, and `packed-refs`. Lock files
-/// (Git's `index.lock`, a ref's `.lock`) never count.
+/// Whether a changed path is one a session's facts follow: Git's `HEAD`, `MERGE_HEAD` (a merge began or ended), `index`,
+/// refs, and `packed-refs`. Lock files (Git's `index.lock`, a ref's `.lock`) never count.
 fn relevant(path: &std::path::Path) -> bool {
     if path.extension().is_some_and(|ext| ext == "lock") {
         return false;
     }
     match path.file_name().and_then(|name| name.to_str()) {
-        Some("HEAD" | "index" | "packed-refs") => true,
+        Some("HEAD" | "MERGE_HEAD" | "index" | "packed-refs") => true,
         Some(_) | None => path.to_string_lossy().contains("/refs/"),
     }
 }
@@ -1530,6 +1530,7 @@ mod tests {
             "{records}/reviews/final-001/agent.jsonl"
         ))));
         assert!(relevant(Path::new("/p/.git/HEAD")));
+        assert!(relevant(Path::new("/p/.git/MERGE_HEAD")));
         assert!(relevant(Path::new("/p/.git/index")));
         assert!(relevant(Path::new("/p/.git/refs/heads/main")));
         assert!(relevant(Path::new("/p/.git/packed-refs")));

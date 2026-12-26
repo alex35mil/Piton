@@ -81,12 +81,17 @@ struct PitonStepper: View {
     }
 
     private func button(_ title: String, _ symbol: String, _ direction: SettingAmount.Direction) -> some View {
-        Button("\(title) \(label)", systemImage: symbol) {
+        Button {
             commit()
             ask(amount.stepped(shown, direction))
             draft = SettingAmount.digits(shown)
+        } label: {
+            Label("\(title) \(label)", systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .font(.system(size: side.glyph, weight: .medium))
+                .frame(width: side.width, height: side.height)
         }
-        .buttonStyle(StepButton(width: side.width, height: side.height, glyph: side.glyph))
+        .buttonStyle(PitonButton(.bare, role: .quiet))
         .disabled(amount.stepped(shown, direction) == shown)
     }
 
@@ -147,7 +152,7 @@ struct PitonStepper: View {
         .frame(minWidth: theme.typography.points(size) * 4.5, maxWidth: width, maxHeight: side.height)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
-        // The buttons fade themselves (`StepButton`); the field fades with them.
+        // The buttons fade themselves (`PitonButton`); the field fades with them.
         .opacity(isEnabled ? 1 : theme.control.disabled)
     }
 
@@ -182,34 +187,5 @@ extension SettingTrailing where Control == PitonStepper {
         let number = Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0) })
         return .wide(
             PitonStepper(label, value: number, amount: amount), value: .text(amount.text(number.wrappedValue)))
-    }
-}
-
-/// A step button: its symbol alone, dimmed under a press and while disabled.
-private struct StepButton: ButtonStyle {
-    let width: CGFloat
-    let height: CGFloat
-    let glyph: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        Drawn(configuration: configuration, style: self)
-    }
-
-    private struct Drawn: View {
-        let configuration: Configuration
-        let style: StepButton
-        @Environment(\.theme) private var theme
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .labelStyle(.iconOnly)
-                .font(.system(size: style.glyph, weight: .medium))
-                .foregroundStyle(theme.secondary)
-                .frame(width: style.width, height: style.height)
-                .contentShape(Rectangle())
-                .opacity(
-                    isEnabled ? (configuration.isPressed ? theme.control.pressed : 1) : theme.control.disabled)
-        }
     }
 }

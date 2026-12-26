@@ -19,7 +19,7 @@ struct GatesControl: View {
         Button(action: open) {
             SelectTriggerLabel(label: .text(Self.label(gates, compact: width == .compact)), icon: .system(Self.symbol))
         }
-        .buttonStyle(PromptControl())
+        .buttonStyle(PitonButton(prompt: .label))
         // Only while the dialog is closed: open, it would cover the dialog, which says it all.
         .pitonTooltip(isShown ? nil : Self.summary(gates), tap: .containerClicks)
         .accessibilityLabel("Gates")

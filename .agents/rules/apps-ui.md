@@ -8,7 +8,9 @@ paths:
 Every screen, control, and surface the apps draw is built from Piton's own components and theme
 (`apps/packages/PitonUI/Sources/Components/`, the theme's tokens), never assembled from SwiftUI's default chrome.
 
-- **Use the components.** Buttons are `PitonButton` styles, fields `PitonTextField`/`PitonSearchField`, lists
+- **Use the components.** Buttons are `PitonButton` styles (`.bare` for a symbol its place sizes, `prompt:` in a prompt
+  box's row; a missing look is a new case there, colored in `ButtonColors`, never `.buttonStyle(.plain)` with a look of
+  its own: plain is for a row, a card, or another component that is clickable), fields `PitonTextField`/`PitonSearchField`, lists
   `PitonRow`, menus `PitonMenuList` (a right-click's on the Mac through `pitonContextMenu`), folds `PitonDisclosure`,
   tooltips `pitonTooltip`, selects (dropdowns) `PitonSelect`, steppers `PitonStepper`, a number or a word `PitonNumberOrWord`, toggles, segmented controls (`PitonSegmented`; `PitonNestedSegmented`, whose chosen option holds a switch of its own),
   large side-by-side choices that each need explaining (`PitonChoiceCards`),
