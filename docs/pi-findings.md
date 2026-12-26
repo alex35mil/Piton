@@ -130,6 +130,12 @@ queued message's images are on pi's agent queue, and an extension's queued custo
   boundary, and a follow-up handed over at `agent_end` continues the same run (one `agent_settled`). The `input`
   handler must leave `source: "extension"` alone, or it takes its own hand-off. An `input` handler that waits lets the
   run pass its boundaries meanwhile (a follow-up then starts a second run), so taking input answers at once.
+- **A `turn_end` handler may wait for minutes** (`hold-turn`, pi 1.11.0, 2026-12-26): one that waited 300 s kept
+  `isStreaming` true and pi answering commands, and the steer it then handed over was delivered at that boundary, in
+  the same run. What ends the run ends the wait only through the handler: `abort`, a closed stdin, and SIGTERM each abort
+  `ctx.signal` at once, but pi answers the `abort`, or exits, only when the handler returns (3 to 8 ms when it ends on
+  the signal; as long as it waits when it ignores it). After an abort, pi ends the run with an empty `aborted` reply. So a
+  handler that waits must end on the signal.
 - pi drains its own queue by its `steeringMode`/`followUpMode` (`one-at-a-time` by default), which only
   `set_steering_mode`/`set_follow_up_mode` change, and those save to pi's settings. Handing over one message per
   boundary works whatever the mode.

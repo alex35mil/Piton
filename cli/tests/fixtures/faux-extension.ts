@@ -194,6 +194,31 @@ export default async function (pi: ExtensionAPI) {
         });
     }
 
+    // Each run's first turn held at its end, then a steer handed over, as the queue extension does while a queued steer is
+    // edited; `PITON_FAUX_HOLD_ENDS_ON_ABORT` ends the wait when the run is aborted (docs/pi-findings.md, "Editing the
+    // queue").
+    const hold = Number(process.env.PITON_FAUX_HOLD_TURN_MS ?? 0);
+    if (hold > 0) {
+        let held = false;
+        pi.on("agent_start", () => {
+            held = false;
+        });
+        pi.on("turn_end", async (_event, ctx) => {
+            if (held) return;
+            held = true;
+            ctx.ui.notify("held");
+            await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, hold);
+                if (!process.env.PITON_FAUX_HOLD_ENDS_ON_ABORT) return;
+                ctx.signal?.addEventListener("abort", () => {
+                    clearTimeout(timer);
+                    resolve();
+                });
+            });
+            if (!ctx.signal?.aborted) pi.sendUserMessage("edited steer", { deliverAs: "steer" });
+        });
+    }
+
     // A custom message sent as a steer when each run's first turn ends, as the queue extension hands over other agents'
     // messages between turns, with what the handler can tell of the run (docs/pi-findings.md, "Custom messages").
     if (process.env.PITON_FAUX_CUSTOM_STEER) {

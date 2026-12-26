@@ -4,8 +4,12 @@
 //! The pi package's `queue` extension takes every queued message before pi queues it and sends it here; at each of pi's
 //! boundaries (a turn ended, the run would stop, the run settled) it asks for the one message to hand pi, and pi
 //! delivers that message at the same boundary. So a message is in exactly one place: here until it's handed over, pi's
-//! after. Steers waiting at a boundary go together, merged into one message; follow-ups go one at a time. One message
-//! per hand-off means pi's own queue modes never apply and nothing handed over stays in pi's queue.
+//! after. Waiting steers merge into one message as they're queued ([`MessageQueue::merge_steers`]); follow-ups stay
+//! separate and go one at a time. One message per hand-off means pi's own queue modes never apply and nothing handed over
+//! stays in pi's queue.
+//!
+//! A steer open in the prompt box when a turn ends holds the agent there: the boundary waits ([`Next::WaitForEdit`]) until
+//! the edit is done, so the next turn never starts without it.
 //!
 //! Each message's lifecycle is one state ([`Held`]): waiting, kept after an abort, open in the prompt box, or handed to
 //! pi until pi delivers it. Every change goes through [`MessageQueue`]'s operations, which return typed errors
@@ -176,9 +180,9 @@ impl Held {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedMessage {
     pub id: MessageId,
-    /// The client's id of the send it came from (`session.send`'s `message_id`), when the view saw that send land here
-    /// (`super::arrivals`).
-    pub message_id: Option<String>,
+    /// The clients' ids of the sends it holds (`session.send`'s `message_id`), in order: those the view saw land here
+    /// (`super::arrivals`). Several once steers merged.
+    pub message_ids: Vec<String>,
     pub lane: Lane,
     pub text: String,
     pub images: Vec<QueuedImage>,
@@ -186,6 +190,35 @@ pub struct QueuedMessage {
 }
 
 impl QueuedMessage {
+    /// A skill or prompt template, which pi expands only at a message's start: it's always sent alone.
+    fn command(&self) -> bool {
+        self.text.starts_with('/')
+    }
+
+    /// Whether the steer after this one joins it: both wait for the same boundary, and neither is a command.
+    fn takes(&self, next: &QueuedMessage) -> bool {
+        let together = match (&self.held, &next.held) {
+            (Held::Waiting, Held::Waiting) | (Held::Paused, Held::Paused) => true,
+            (Held::Waiting, Held::Paused | Held::Editing { .. } | Held::Handed)
+            | (Held::Paused, Held::Waiting | Held::Editing { .. } | Held::Handed)
+            | (
+                Held::Editing { .. } | Held::Handed,
+                Held::Waiting | Held::Paused | Held::Editing { .. } | Held::Handed,
+            ) => false,
+        };
+        together && !self.command() && !next.command()
+    }
+
+    /// Joins `next` to this one: texts by a blank line (an image alone adds none), images and sends in order.
+    fn merge(&mut self, next: QueuedMessage) {
+        if !self.text.is_empty() && !next.text.is_empty() {
+            self.text.push_str("\n\n");
+        }
+        self.text.push_str(&next.text);
+        self.images.extend(next.images);
+        self.message_ids.extend(next.message_ids);
+    }
+
     fn content(&self) -> BoxContent {
         BoxContent {
             text: self.text.clone(),
@@ -244,11 +277,21 @@ pub enum Ended {
     Length,
 }
 
-/// The one message handed to pi at a boundary: steers merged, or one follow-up.
+/// The one message handed to pi at a boundary: a steer (several, merged as they were queued) or a follow-up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Handover {
     pub lane: Lane,
     pub content: BoxContent,
+}
+
+/// What the queue has for a boundary.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    HandOver(Handover),
+    /// A steer is open in the prompt box: the agent waits here until the edit is done, then the boundary is asked again.
+    WaitForEdit,
+    /// The user has nothing for it.
+    Nothing,
 }
 
 /// What a sent prompt box does: an edit's message is saved in its place; a new one goes to pi.
@@ -259,6 +302,15 @@ pub enum Sent {
     Edited { previous: BoxContent },
     /// No message was being edited: the caller sends the box as a new message.
     New,
+}
+
+/// What becomes of a steer open in the prompt box once the edit is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SteerEdit {
+    /// It goes at the next boundary: a turn's end waits for it.
+    Goes,
+    /// An abort kept it: it stays until the user sends something, so nothing waits for it.
+    Kept,
 }
 
 /// The session's queue.
@@ -272,20 +324,40 @@ pub struct MessageQueue {
 impl MessageQueue {
     /// A message pi would have queued: `images` are its images, each with the id the view serves it under, and
     /// `message_id` the client's send it came from, when the view knows it. A new message is a send: it resumes what an
-    /// abort kept.
-    pub fn add(&mut self, lane: Lane, text: String, images: Vec<QueuedImage>, message_id: Option<String>) -> MessageId {
+    /// abort kept. A steer joins the one already waiting.
+    pub fn add(&mut self, lane: Lane, text: String, images: Vec<QueuedImage>, message_id: Option<String>) {
         self.resume();
         self.next_id += 1;
-        let id = self.next_id;
         self.messages.push(QueuedMessage {
-            id,
-            message_id,
+            id: self.next_id,
+            message_ids: message_id.into_iter().collect(),
             lane,
             text,
             images,
             held: Held::Waiting,
         });
-        id
+        self.merge_steers();
+    }
+
+    /// Joins each steer to the steer before it when they'd go together ([`QueuedMessage::takes`]), so a queued steer is
+    /// always the message pi will get. Every operation that can make two steers neighbors ends with it. The merged message
+    /// keeps the first one's id and place.
+    fn merge_steers(&mut self) {
+        let mut previous: Option<usize> = None;
+        let mut at = 0;
+        while at < self.messages.len() {
+            match (self.messages[at].lane, previous) {
+                (Lane::FollowUp, _) => at += 1,
+                (Lane::Steer, Some(before)) if self.messages[before].takes(&self.messages[at]) => {
+                    let next = self.messages.remove(at);
+                    self.messages[before].merge(next);
+                }
+                (Lane::Steer, Some(_) | None) => {
+                    previous = Some(at);
+                    at += 1;
+                }
+            }
+        }
     }
 
     pub fn messages(&self) -> &[QueuedMessage] {
@@ -328,19 +400,28 @@ impl MessageQueue {
         }
     }
 
+    /// The run was aborted: every waiting message is kept, paused, until the user sends something.
+    pub fn abort(&mut self) {
+        for at in 0..self.messages.len() {
+            let _ = self.apply(at, HeldEvent::Abort);
+        }
+    }
+
     pub fn remove(&mut self, id: MessageId) -> Result<(), QueueError> {
         let at = self.changeable(id)?;
         self.messages.remove(at);
+        self.merge_steers();
         Ok(())
     }
 
-    /// Moves a message to the other lane, at that lane's end.
+    /// Moves a message to the other lane, at that lane's end; a new steer joins the one waiting there.
     pub fn switch(&mut self, id: MessageId) -> Result<Lane, QueueError> {
         let at = self.changeable(id)?;
         let mut message = self.messages.remove(at);
         message.lane = message.lane.other();
         let lane = message.lane;
         self.messages.push(message);
+        self.merge_steers();
         Ok(lane)
     }
 
@@ -362,17 +443,19 @@ impl MessageQueue {
             .map(|m| m.id)
     }
 
-    /// Cancels the edit: the message stays as it was, in its place, and the box gets back what it had. While the agent is
-    /// idle, the caller hands over what's next (`next` at `Settled`): the message goes when it would have.
+    /// Cancels the edit: the message stays as it was, in its place, and the box gets back what it had. The caller hands
+    /// over what's next: at the boundary that waited for the edit, or, while the agent is idle, at `Settled`.
     pub fn cancel_edit(&mut self) -> Result<BoxContent, QueueError> {
         let id = self.editing().ok_or(QueueError::NotEditing)?;
         let at = self.position(id)?;
-        Ok(self.apply(at, HeldEvent::EndEdit)?.unwrap_or_default())
+        let previous = self.apply(at, HeldEvent::EndEdit)?.unwrap_or_default();
+        self.merge_steers();
+        Ok(previous)
     }
 
     /// The prompt box was sent with `content`. When it held a queued message, that message is saved as edited, in its
-    /// place and lane (`switch` changes the lane); edited to nothing, it's removed. Saving isn't a send: what an abort
-    /// kept stays kept. Otherwise it's a new message, which resumes what an abort kept. `image_id` numbers images new
+    /// place and lane (`switch` changes the lane); edited to nothing, it's removed. Steers that waited for the edit join
+    /// it. Saving isn't a send: what an abort kept stays kept. Otherwise it's a new message, which resumes what an abort kept. `image_id` numbers images new
     /// in the edit.
     pub fn send(&mut self, content: BoxContent, image_id: impl FnMut() -> ImageId) -> Sent {
         let Some(at) = self.editing().and_then(|id| self.position(id).ok()) else {
@@ -388,12 +471,14 @@ impl MessageQueue {
         };
         if content.text.trim().is_empty() && content.images.is_empty() {
             self.messages.remove(at);
+            self.merge_steers();
             return Sent::Edited { previous };
         }
         let message = &mut self.messages[at];
         // Its images as sent: the ones it kept keep their ids; new ones get theirs now.
         message.images = images_of(&content.images, &message.images, image_id);
         message.text = content.text;
+        self.merge_steers();
         Sent::Edited { previous }
     }
 
@@ -408,6 +493,7 @@ impl MessageQueue {
         self.apply(at, HeldEvent::SendNow)?;
         self.resume();
         let message = self.messages.remove(at);
+        self.merge_steers();
         Ok(Handover {
             lane: message.lane,
             content: message.content(),
@@ -416,40 +502,38 @@ impl MessageQueue {
 
     /// pi reached `boundary` after a turn or run that `ended` so: the one message to hand it, if any.
     ///
-    /// Steers waiting at a boundary go together, merged (texts joined by a blank line, images in order); a steer whose
-    /// text starts with `/` (a skill or prompt template, which pi expands only at a message's start) goes alone, and the
-    /// steers after it wait for the next boundary. When the run would stop, the steers, else the first follow-up. After
-    /// an error pi may retry or a cut-off reply, nothing until the run settles: pi's own recovery comes first. After an
-    /// abort, nothing: the waiting messages are kept, paused, until the user sends them.
-    pub fn next(&mut self, boundary: Boundary, ended: Ended) -> Option<Handover> {
+    /// The first steer goes (the ones queued together are merged already; one after a `/` command waits for the next
+    /// boundary). While a steer is being edited, a turn's end waits for it, with every other steer: handing one over would
+    /// start the next turn without the edit. When the run would stop, the steer, else the first follow-up. After an error
+    /// pi may retry or a cut-off reply, nothing until the run settles: pi's own recovery comes first. After an abort,
+    /// nothing: the waiting messages are kept, paused, until the user sends them.
+    pub fn next(&mut self, boundary: Boundary, ended: Ended) -> Next {
         if boundary == Boundary::Settled {
             // A hand-off pi never delivered (an abort right after it): it's pi's now, and it runs with pi's next run.
             self.messages.retain(|m| m.held != Held::Handed);
         }
         match (ended, boundary) {
             (Ended::Aborted, _) => {
-                for at in 0..self.messages.len() {
-                    let _ = self.apply(at, HeldEvent::Abort);
-                }
-                return None;
+                self.abort();
+                return Next::Nothing;
             }
-            (Ended::Error | Ended::Length, Boundary::TurnEnd | Boundary::AgentEnd) => return None,
+            (Ended::Error | Ended::Length, Boundary::TurnEnd | Boundary::AgentEnd) => return Next::Nothing,
             (Ended::Normally, _) | (Ended::Error | Ended::Length, Boundary::Settled) => {}
         }
         if self.messages.iter().any(|m| m.held == Held::Handed) {
             // pi hasn't delivered the last one yet.
-            return None;
+            return Next::Nothing;
         }
-        if let Some(handover) = self.take_steers() {
-            return Some(handover);
-        }
-        if self.editing_in(Lane::Steer) {
-            // Steers go before follow-ups: a steer being edited holds them too.
-            return None;
-        }
-        match boundary {
-            Boundary::TurnEnd => None,
-            Boundary::AgentEnd | Boundary::Settled => self.take_follow_up(),
+        let handover = match (self.steer_edit(), boundary) {
+            (Some(SteerEdit::Goes), Boundary::TurnEnd) => return Next::WaitForEdit,
+            (Some(SteerEdit::Kept) | None, Boundary::TurnEnd) => self.take_steer(),
+            // No turn follows by itself, so nothing waits. Steers go before follow-ups: a steer being edited holds them.
+            (Some(SteerEdit::Goes | SteerEdit::Kept), Boundary::AgentEnd | Boundary::Settled) => self.take_steer(),
+            (None, Boundary::AgentEnd | Boundary::Settled) => self.take_steer().or_else(|| self.take_follow_up()),
+        };
+        match handover {
+            Some(handover) => Next::HandOver(handover),
+            None => Next::Nothing,
         }
     }
 
@@ -477,69 +561,39 @@ impl MessageQueue {
         free.then_some(moment)
     }
 
-    /// Whether a message of `lane` is open in the prompt box: it and what's after it in its lane are held.
-    fn editing_in(&self, lane: Lane) -> bool {
-        self.messages
-            .iter()
-            .any(|m| m.lane == lane && matches!(m.held, Held::Editing { .. }))
+    /// The steer open in the prompt box, when one is, by what happens to it once the edit is done.
+    fn steer_edit(&self) -> Option<SteerEdit> {
+        self.messages.iter().find_map(|m| match (m.lane, &m.held) {
+            (Lane::Steer, Held::Editing { paused: false, .. }) => Some(SteerEdit::Goes),
+            (Lane::Steer, Held::Editing { paused: true, .. }) => Some(SteerEdit::Kept),
+            (Lane::Steer, Held::Waiting | Held::Paused | Held::Handed)
+            | (Lane::FollowUp, Held::Waiting | Held::Paused | Held::Editing { .. } | Held::Handed) => None,
+        })
     }
 
-    /// The waiting steers before the first one open in the prompt box, merged.
-    fn take_steers(&mut self) -> Option<Handover> {
-        let mut taken: Vec<usize> = Vec::new();
-        for (at, message) in self.messages.iter().enumerate() {
-            if message.lane != Lane::Steer {
-                continue;
-            }
-            match message.held {
-                Held::Waiting => {}
-                // Nothing overtakes the one being edited.
-                Held::Editing { .. } => break,
-                Held::Paused | Held::Handed => continue,
-            }
-            let command = message.text.starts_with('/');
-            if command && !taken.is_empty() {
-                break;
-            }
-            taken.push(at);
-            if command {
-                break;
-            }
-        }
-        if taken.is_empty() {
-            return None;
-        }
-        let mut texts = Vec::new();
-        let mut images = Vec::new();
-        for &at in &taken {
-            self.apply(at, HeldEvent::HandOver).ok()?;
-            let message = &self.messages[at];
-            if !message.text.is_empty() {
-                texts.push(message.text.clone());
-            }
-            images.extend(message.images.iter().map(QueuedImage::for_pi));
-        }
-        Some(Handover {
-            lane: Lane::Steer,
-            content: BoxContent {
-                text: texts.join("\n\n"),
-                images,
-            },
-        })
+    /// The first waiting steer, unless one before it is open in the prompt box.
+    fn take_steer(&mut self) -> Option<Handover> {
+        self.take_first(Lane::Steer)
     }
 
     /// The first waiting follow-up, unless one before it is open in the prompt box.
     fn take_follow_up(&mut self) -> Option<Handover> {
+        self.take_first(Lane::FollowUp)
+    }
+
+    /// The first message of `lane` that isn't kept after an abort, handed over when it's waiting: nothing overtakes the
+    /// one being edited.
+    fn take_first(&mut self, lane: Lane) -> Option<Handover> {
         let at = self
             .messages
             .iter()
-            .position(|m| m.lane == Lane::FollowUp && matches!(m.held, Held::Waiting | Held::Editing { .. }))?;
+            .position(|m| m.lane == lane && matches!(m.held, Held::Waiting | Held::Editing { .. }))?;
         if self.messages[at].held != Held::Waiting {
             return None;
         }
         self.apply(at, HeldEvent::HandOver).ok()?;
         Some(Handover {
-            lane: Lane::FollowUp,
+            lane,
             content: self.messages[at].content(),
         })
     }
@@ -549,20 +603,11 @@ impl MessageQueue {
     /// a `/` command's is expanded, so any message matches it. A prompt that starts its own run (sent while idle) isn't
     /// the hand-off and leaves it waiting.
     pub fn delivered(&mut self, text: &str) -> Option<Lane> {
-        let handed: Vec<&QueuedMessage> = self.messages.iter().filter(|m| m.held == Held::Handed).collect();
-        let first = handed.first()?;
-        let merged = handed
-            .iter()
-            .map(|m| m.text.as_str())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !matches_sent(&merged, text) {
+        let at = self.messages.iter().position(|m| m.held == Held::Handed)?;
+        if !matches_sent(&self.messages[at].text, text) {
             return None;
         }
-        let lane = first.lane;
-        self.messages.retain(|m| m.held != Held::Handed);
-        Some(lane)
+        Some(self.messages.remove(at).lane)
     }
 
     /// An attached client's `clear_queue` (pi.nvim's): every message Piton holds leaves the queue, by lane, as pi's
@@ -592,7 +637,7 @@ impl MessageQueue {
                 .iter()
                 .map(|m| QueueEntry {
                     id: m.id,
-                    message_id: m.message_id.clone(),
+                    message_ids: m.message_ids.clone(),
                     lane: m.lane,
                     text: m.text.clone(),
                     images: m
@@ -668,9 +713,9 @@ pub struct QueueState {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueEntry {
     pub id: MessageId,
-    /// The client's id of the send it came from (`QueuedMessage::message_id`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message_id: Option<String>,
+    /// The clients' ids of the sends it holds (`QueuedMessage::message_ids`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub message_ids: Vec<String>,
     pub lane: Lane,
     pub text: String,
     pub images: Vec<QueueImage>,
@@ -720,8 +765,19 @@ mod tests {
             .collect()
     }
 
-    fn text(handover: Option<Handover>) -> Option<String> {
-        handover.map(|h| h.content.text)
+    fn handed(next: Next) -> Option<Handover> {
+        match next {
+            Next::HandOver(handover) => Some(handover),
+            Next::WaitForEdit | Next::Nothing => None,
+        }
+    }
+
+    fn text(next: Next) -> Option<String> {
+        handed(next).map(|h| h.content.text)
+    }
+
+    fn id_of(q: &MessageQueue, text: &str) -> MessageId {
+        q.messages().iter().find(|m| m.text == text).unwrap().id
     }
 
     fn content(text: &str) -> BoxContent {
@@ -732,18 +788,18 @@ mod tests {
     }
 
     #[test]
-    fn steers_go_together_at_a_turn_and_follow_ups_one_at_a_time() {
+    fn a_steer_goes_at_a_turn_and_follow_ups_one_at_a_time() {
         let mut q = queue(&[
             (Lane::Steer, "a"),
             (Lane::FollowUp, "f1"),
             (Lane::Steer, "b"),
             (Lane::FollowUp, "f2"),
         ]);
-        let steers = q.next(Boundary::TurnEnd, Ended::Normally).unwrap();
+        let steers = handed(q.next(Boundary::TurnEnd, Ended::Normally)).unwrap();
         assert_eq!((steers.lane, steers.content.text.as_str()), (Lane::Steer, "a\n\nb"));
         assert_eq!(
             q.next(Boundary::TurnEnd, Ended::Normally),
-            None,
+            Next::Nothing,
             "one hand-off at a time"
         );
         assert_eq!(
@@ -754,10 +810,10 @@ mod tests {
         assert_eq!(q.delivered("a\n\nb"), Some(Lane::Steer));
         assert_eq!(
             q.next(Boundary::TurnEnd, Ended::Normally),
-            None,
+            Next::Nothing,
             "follow-ups wait for the run's end"
         );
-        let first = q.next(Boundary::AgentEnd, Ended::Normally).unwrap();
+        let first = handed(q.next(Boundary::AgentEnd, Ended::Normally)).unwrap();
         assert_eq!((first.lane, first.content.text.as_str()), (Lane::FollowUp, "f1"));
         assert_eq!(
             q.delivered("f1\n\n[image resized]"),
@@ -797,9 +853,9 @@ mod tests {
         };
         q.add(Lane::Steer, "a".into(), vec![image(1)], None);
         q.add(Lane::Steer, String::new(), vec![image(2)], None);
-        let handed = q.next(Boundary::TurnEnd, Ended::Normally).unwrap();
-        assert_eq!(handed.content.text, "a", "an image-only steer adds no text");
-        let data: Vec<&str> = handed
+        let handover = handed(q.next(Boundary::TurnEnd, Ended::Normally)).unwrap();
+        assert_eq!(handover.content.text, "a", "an image-only steer adds no text");
+        let data: Vec<&str> = handover
             .content
             .images
             .iter()
@@ -813,8 +869,8 @@ mod tests {
     fn recovery_comes_before_the_queue() {
         let mut q = queue(&[(Lane::Steer, "s"), (Lane::FollowUp, "f")]);
         for ended in [Ended::Error, Ended::Length] {
-            assert_eq!(q.next(Boundary::TurnEnd, ended), None);
-            assert_eq!(q.next(Boundary::AgentEnd, ended), None);
+            assert_eq!(q.next(Boundary::TurnEnd, ended), Next::Nothing);
+            assert_eq!(q.next(Boundary::AgentEnd, ended), Next::Nothing);
         }
         assert_eq!(text(q.next(Boundary::Settled, Ended::Error)).as_deref(), Some("s"));
     }
@@ -891,10 +947,10 @@ mod tests {
     #[test]
     fn an_abort_keeps_everything_until_the_user_sends_it() {
         let mut q = queue(&[(Lane::Steer, "s"), (Lane::FollowUp, "f")]);
-        assert_eq!(q.next(Boundary::TurnEnd, Ended::Aborted), None);
+        assert_eq!(q.next(Boundary::TurnEnd, Ended::Aborted), Next::Nothing);
         assert_eq!(
             q.next(Boundary::Settled, Ended::Normally),
-            None,
+            Next::Nothing,
             "nothing goes by itself"
         );
         assert_eq!(
@@ -958,17 +1014,24 @@ mod tests {
 
     #[test]
     fn an_edit_holds_its_lane_and_gives_back_the_box() {
-        let mut q = queue(&[(Lane::Steer, "one"), (Lane::Steer, "two"), (Lane::Steer, "three")]);
+        let mut q = queue(&[
+            (Lane::FollowUp, "one"),
+            (Lane::FollowUp, "two"),
+            (Lane::FollowUp, "three"),
+        ]);
         let [one, two] = [0, 1].map(|i| q.messages()[i].id);
         assert_eq!(q.edit(two, content("typing")).unwrap().text, "two");
         assert_eq!(q.edit(one, content("")), Err(QueueError::OtherEditing { editing: two }));
         assert_eq!(q.remove(two), Err(QueueError::BeingEdited { message: two }));
         // What's before it goes; it and what's after it wait.
-        assert_eq!(text(q.next(Boundary::TurnEnd, Ended::Normally)).as_deref(), Some("one"));
+        assert_eq!(
+            text(q.next(Boundary::AgentEnd, Ended::Normally)).as_deref(),
+            Some("one")
+        );
         q.delivered("one");
         assert_eq!(
-            q.next(Boundary::TurnEnd, Ended::Normally),
-            None,
+            q.next(Boundary::AgentEnd, Ended::Normally),
+            Next::Nothing,
             "three never overtakes two"
         );
         assert_eq!(q.remove(one), Err(QueueError::AlreadySent { message: one }));
@@ -982,24 +1045,26 @@ mod tests {
         assert_eq!(
             listed(&q),
             [
-                (Lane::Steer, "two!".into(), EntryState::Waiting),
-                (Lane::Steer, "three".into(), EntryState::Waiting)
+                (Lane::FollowUp, "two!".into(), EntryState::Waiting),
+                (Lane::FollowUp, "three".into(), EntryState::Waiting)
             ]
         );
         assert_eq!(q.send(content("new"), || 1), Sent::New, "nothing open: a new message");
-        assert_eq!(
-            text(q.next(Boundary::TurnEnd, Ended::Normally)).as_deref(),
-            Some("two!\n\nthree")
-        );
-        q.delivered("two!\n\nthree");
+        for expected in ["two!", "three"] {
+            assert_eq!(
+                text(q.next(Boundary::AgentEnd, Ended::Normally)).as_deref(),
+                Some(expected)
+            );
+            q.delivered(expected);
+        }
         // Edited to nothing: removed.
-        let four = q.add(Lane::FollowUp, "four".into(), Vec::new(), None);
-        q.edit(four, content("")).unwrap();
+        q.add(Lane::FollowUp, "four".into(), Vec::new(), None);
+        q.edit(id_of(&q, "four"), content("")).unwrap();
         q.send(content("  "), || 1);
         assert!(q.messages().is_empty());
         // Cancelled: unchanged, in place.
-        let five = q.add(Lane::FollowUp, "five".into(), Vec::new(), None);
-        q.edit(five, content("")).unwrap();
+        q.add(Lane::FollowUp, "five".into(), Vec::new(), None);
+        q.edit(id_of(&q, "five"), content("")).unwrap();
         assert_eq!(q.cancel_edit(), Ok(content("")));
         assert_eq!(q.cancel_edit(), Err(QueueError::NotEditing));
         assert_eq!(listed(&q), [(Lane::FollowUp, "five".into(), EntryState::Waiting)]);
@@ -1017,7 +1082,7 @@ mod tests {
         q.edit(s, content("")).unwrap();
         assert_eq!(
             q.next(Boundary::AgentEnd, Ended::Normally),
-            None,
+            Next::Nothing,
             "steers go before follow-ups"
         );
         q.cancel_edit().unwrap();
@@ -1026,14 +1091,147 @@ mod tests {
         q.delivered("s");
         assert_eq!(
             q.next(Boundary::AgentEnd, Ended::Normally),
-            None,
+            Next::Nothing,
             "f2 never overtakes f1"
         );
     }
 
     #[test]
+    fn a_turn_s_end_waits_for_a_steer_being_edited() {
+        let mut q = queue(&[(Lane::Steer, "first"), (Lane::Steer, "/skill:x"), (Lane::Steer, "last")]);
+        q.edit(id_of(&q, "last"), content("")).unwrap();
+        assert_eq!(
+            q.next(Boundary::TurnEnd, Ended::Normally),
+            Next::WaitForEdit,
+            "the steers before it wait too: one would start a turn"
+        );
+        for ended in [Ended::Error, Ended::Length] {
+            assert_eq!(q.next(Boundary::TurnEnd, ended), Next::Nothing, "pi's recovery first");
+        }
+        q.send(content("last!"), || 1);
+        for (expected, delivered) in [("first", "first"), ("/skill:x", "the skill"), ("last!", "last!")] {
+            assert_eq!(
+                text(q.next(Boundary::TurnEnd, Ended::Normally)).as_deref(),
+                Some(expected)
+            );
+            q.delivered(delivered);
+        }
+
+        // Cancelled: the original goes. Saved empty: nothing does.
+        let mut q = queue(&[(Lane::Steer, "s")]);
+        q.edit(id_of(&q, "s"), content("")).unwrap();
+        q.cancel_edit().unwrap();
+        assert_eq!(text(q.next(Boundary::TurnEnd, Ended::Normally)).as_deref(), Some("s"));
+        let mut q = queue(&[(Lane::Steer, "s")]);
+        q.edit(id_of(&q, "s"), content("")).unwrap();
+        q.send(content(""), || 1);
+        assert_eq!(q.next(Boundary::TurnEnd, Ended::Normally), Next::Nothing);
+    }
+
+    #[test]
+    fn nothing_waits_for_a_follow_up_s_edit_or_a_steer_an_abort_kept() {
+        let mut q = queue(&[(Lane::FollowUp, "f")]);
+        q.edit(id_of(&q, "f"), content("")).unwrap();
+        assert_eq!(q.next(Boundary::TurnEnd, Ended::Normally), Next::Nothing);
+
+        let mut q = queue(&[(Lane::Steer, "s")]);
+        q.edit(id_of(&q, "s"), content("")).unwrap();
+        q.abort();
+        assert_eq!(
+            q.next(Boundary::TurnEnd, Ended::Normally),
+            Next::Nothing,
+            "the edit's end sends nothing"
+        );
+        q.cancel_edit().unwrap();
+        assert_eq!(listed(&q), [(Lane::Steer, "s".into(), EntryState::Paused)]);
+    }
+
+    #[test]
+    fn a_new_steer_joins_the_one_waiting() {
+        let mut q = MessageQueue::default();
+        q.add(Lane::Steer, "a".into(), Vec::new(), Some("m1".into()));
+        let first = q.messages()[0].id;
+        q.add(Lane::FollowUp, "f".into(), Vec::new(), Some("m2".into()));
+        q.add(Lane::Steer, "b".into(), Vec::new(), Some("m3".into()));
+        q.add(Lane::FollowUp, "g".into(), Vec::new(), None);
+        let shown: Vec<_> = q
+            .state(true)
+            .messages
+            .into_iter()
+            .map(|m| (m.id, m.text, m.message_ids))
+            .collect();
+        assert_eq!(
+            shown[0],
+            (first, "a\n\nb".into(), vec!["m1".to_string(), "m3".to_string()])
+        );
+        assert_eq!(
+            (shown.len(), &shown[1].1[..], &shown[2].1[..]),
+            (3, "f", "g"),
+            "follow-ups stay separate"
+        );
+        // One message: opened, switched, and removed whole.
+        assert_eq!(q.edit(first, content("")).unwrap().text, "a\n\nb");
+        q.cancel_edit().unwrap();
+        assert_eq!(q.switch(first), Ok(Lane::FollowUp));
+        assert_eq!(
+            listed(&q).last(),
+            Some(&(Lane::FollowUp, "a\n\nb".into(), EntryState::Waiting))
+        );
+        q.remove(first).unwrap();
+        assert_eq!(q.messages().len(), 2);
+    }
+
+    #[test]
+    fn a_steer_waits_separately_from_one_edited_or_handed_over() {
+        let texts = |q: &MessageQueue| q.messages().iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+        for save in [true, false] {
+            let mut q = queue(&[(Lane::Steer, "a")]);
+            q.edit(id_of(&q, "a"), content("")).unwrap();
+            q.add(Lane::Steer, "b".into(), Vec::new(), None);
+            assert_eq!(texts(&q), ["a", "b"]);
+            let merged = match save {
+                true => {
+                    q.send(content("a!"), || 1);
+                    "a!\n\nb"
+                }
+                false => {
+                    q.cancel_edit().unwrap();
+                    "a\n\nb"
+                }
+            };
+            assert_eq!(texts(&q), [merged]);
+        }
+        let mut q = queue(&[(Lane::Steer, "a")]);
+        q.next(Boundary::TurnEnd, Ended::Normally);
+        q.add(Lane::Steer, "b".into(), Vec::new(), None);
+        assert_eq!(texts(&q), ["a", "b"]);
+        assert_eq!(q.delivered("a"), Some(Lane::Steer));
+        assert_eq!(text(q.next(Boundary::TurnEnd, Ended::Normally)).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_command_between_steers_keeps_them_apart_until_it_goes() {
+        let texts = |q: &MessageQueue| q.messages().iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+        let steers = [(Lane::Steer, "a"), (Lane::Steer, "/x"), (Lane::Steer, "b")];
+        let mut q = queue(&steers);
+        assert_eq!(texts(&q), ["a", "/x", "b"]);
+        q.remove(id_of(&q, "/x")).unwrap();
+        assert_eq!(texts(&q), ["a\n\nb"]);
+        // Edited so it isn't a command any more.
+        let mut q = queue(&steers);
+        q.edit(id_of(&q, "/x"), content("")).unwrap();
+        q.send(content("x"), || 1);
+        assert_eq!(texts(&q), ["a\n\nx\n\nb"]);
+        // Kept after an abort, they merge the same way, and stay kept.
+        let mut q = queue(&steers);
+        q.abort();
+        q.remove(id_of(&q, "/x")).unwrap();
+        assert_eq!(listed(&q), [(Lane::Steer, "a\n\nb".into(), EntryState::Paused)]);
+    }
+
+    #[test]
     fn an_edit_after_an_abort_stays_kept_until_a_send() {
-        let mut q = queue(&[(Lane::Steer, "s"), (Lane::Steer, "t")]);
+        let mut q = queue(&[(Lane::Steer, "s"), (Lane::FollowUp, "t")]);
         q.next(Boundary::Settled, Ended::Aborted);
         let s = q.messages()[0].id;
         // Cancelled or saved, an edit isn't a send: kept.
@@ -1043,7 +1241,7 @@ mod tests {
         q.edit(s, content("")).unwrap();
         q.send(content("s!"), || 1);
         assert_eq!(listed(&q)[0], (Lane::Steer, "s!".into(), EntryState::Paused));
-        assert_eq!(q.next(Boundary::Settled, Ended::Normally), None);
+        assert_eq!(q.next(Boundary::Settled, Ended::Normally), Next::Nothing);
         // Aborted while it's open: kept once the edit ends.
         let mut q = queue(&[(Lane::FollowUp, "f")]);
         let f = q.messages()[0].id;
@@ -1061,8 +1259,8 @@ mod tests {
             mime_type: "image/png".into(),
             data: "old".into(),
         };
-        let id = q.add(Lane::Steer, "a".into(), vec![image.clone()], None);
-        q.edit(id, content("")).unwrap();
+        q.add(Lane::Steer, "a".into(), vec![image.clone()], None);
+        q.edit(id_of(&q, "a"), content("")).unwrap();
         let blocks = vec![
             image.for_pi(),
             json!({"type": "image", "data": "new", "mimeType": "image/png"}),

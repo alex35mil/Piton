@@ -9,6 +9,7 @@ import {
     type QueueLane,
     queueAdd,
     queueNext,
+    queueStopped,
     type SessionChannel,
 } from "../__lib/agent.js"
 
@@ -22,7 +23,8 @@ export const MESSAGES_COMMAND = "piton-messages"
 // edit, remove, or switch it until it's delivered. This extension is the hand-off: it takes each message pi would have
 // queued and gives it to the daemon, and at each of pi's boundaries it asks the daemon for the one message to deliver
 // there and gives it to pi, which delivers it at that same boundary (pi awaits these handlers before it reads its own
-// queue). The daemon may hand other agents' messages instead, as one custom message. Outside a session the daemon
+// queue). While a queued steer is being edited, the daemon answers a turn's end only once the edit is done, so the agent
+// waits there. The daemon may hand other agents' messages instead, as one custom message. Outside a session the daemon
 // launched, it does nothing and pi queues as it always does.
 export default function queue(pi: ExtensionAPI): void {
     const session = channel()
@@ -65,7 +67,8 @@ export class Handoff {
         private readonly api: {
             add: typeof queueAdd
             next: typeof queueNext
-        } = { add: queueAdd, next: queueNext },
+            stopped: typeof queueStopped
+        } = { add: queueAdd, next: queueNext, stopped: queueStopped },
     ) {}
 
     /** A message pi would have queued in `lane`: the daemon holds it. */
@@ -106,7 +109,7 @@ export class Handoff {
         await this.adding
         let handover: QueueHandover | undefined
         try {
-            handover = await this.api.next(this.session, boundary, ctx.signal?.aborted ? "aborted" : ended)
+            handover = await this.next(boundary, ended, ctx.signal)
         } catch {
             return
         }
@@ -134,6 +137,29 @@ export class Handoff {
                 )
                 return
         }
+    }
+
+    /**
+     * The daemon's answer for `boundary`, which can take as long as the user edits a steer. pi answers an abort, and
+     * exits, only once this handler returns, and aborts the run's signal for both: the daemon is told, and ends the
+     * wait. The answer still counts then, since a message handed over just before the abort is pi's already. A daemon
+     * that can't be told isn't waited for.
+     */
+    private async next(
+        boundary: QueueBoundary,
+        ended: QueueEnded,
+        signal: AbortSignal | undefined,
+    ): Promise<QueueHandover | undefined> {
+        if (!signal) return this.api.next(this.session, boundary, ended)
+        if (signal.aborted) return this.api.next(this.session, boundary, "aborted")
+        return new Promise((resolve, reject) => {
+            const stopped = () => void this.api.stopped(this.session).catch(reject)
+            signal.addEventListener("abort", stopped, { once: true })
+            void this.api
+                .next(this.session, boundary, ended)
+                .then(resolve, reject)
+                .finally(() => signal.removeEventListener("abort", stopped))
+        })
     }
 }
 

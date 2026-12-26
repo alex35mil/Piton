@@ -417,7 +417,11 @@ pub struct ActiveRun {
 pub enum RunActivity {
     Thinking,
     Writing,
-    Tool { name: String },
+    Tool {
+        name: String,
+    },
+    /// Nothing: a turn ended while a queued steer is edited, and the agent waits for the edit (`queue.rs`).
+    PausedForEdit,
 }
 
 /// Whose conversation a view shows.
@@ -561,6 +565,8 @@ pub struct StateInput {
     pub status: SessionStatus,
     /// A run or a compaction is active: what the queue's Send Now is refused for, so what `sendable` says.
     pub working: bool,
+    /// The agent waits at a turn's end for a queued steer to be edited.
+    pub paused_for_edit: bool,
     pub workspace: PathBuf,
     pub runtime: SessionRuntime,
     pub session_id: Option<String>,
@@ -1060,7 +1066,10 @@ impl View {
             arriving: self.arrivals.ids(),
             run: self.run.active_verb().map(|verb| ActiveRun {
                 verb: verb.to_string(),
-                doing: self.run_activity(),
+                doing: match input.paused_for_edit {
+                    true => Some(RunActivity::PausedForEdit),
+                    false => self.run_activity(),
+                },
             }),
             compaction: self.compactions.running().cloned(),
         };
@@ -2645,6 +2654,7 @@ mod tests {
         view.publish_state(StateInput {
             status: SessionStatus::Working,
             working: true,
+            paused_for_edit: false,
             workspace: "/w".into(),
             runtime: SessionRuntime::Host,
             session_id: None,
@@ -2674,9 +2684,11 @@ mod tests {
 
     /// The hand-off at `boundary`, as the extension's `next` asks for it.
     fn hand_off(view: &mut View, boundary: super::super::queue::Boundary) -> Option<String> {
-        view.queue_mut()
-            .next(boundary, super::super::queue::Ended::Normally)
-            .map(|h| h.content.text)
+        use super::super::queue::{Ended, Next};
+        match view.queue_mut().next(boundary, Ended::Normally) {
+            Next::HandOver(h) => Some(h.content.text),
+            Next::WaitForEdit | Next::Nothing => None,
+        }
     }
 
     fn kinds(view: &View) -> Vec<(String, Value)> {
@@ -2878,7 +2890,7 @@ mod tests {
         view.add_queued(Lane::FollowUp, "later".into(), Vec::new());
         let state = state_now(&mut view).unwrap();
         assert!(state.arriving.is_empty());
-        assert_eq!(state.queue.messages[0].message_id.as_deref(), Some("m2"));
+        assert_eq!(state.queue.messages[0].message_ids, ["m2"]);
 
         let message = json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"hi"}],"timestamp":1}});
         view.begin_reset();
@@ -3356,6 +3368,7 @@ mod tests {
             .publish_state(StateInput {
                 status: SessionStatus::Idle,
                 working: false,
+                paused_for_edit: false,
                 workspace: "/w".into(),
                 runtime: SessionRuntime::Host,
                 session_id: None,
@@ -3776,6 +3789,7 @@ mod tests {
         let state = |status, dialogs, questions| StateInput {
             status,
             working: false,
+            paused_for_edit: false,
             workspace: "/Users/me/Projects/app".into(),
             runtime: SessionRuntime::Sandbox,
             session_id: Some("01a1-session".into()),

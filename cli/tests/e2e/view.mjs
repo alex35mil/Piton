@@ -2087,14 +2087,15 @@ const tests = {
             for (const [id, text, mode] of [["q1", "first steer", "steer"], ["q2", "second steer", "steer"], ["q3", "a follow-up", "follow_up"], ["q4", "dropped", "follow_up"], ["q5", "switched", "follow_up"]]) {
                 await c.req("session.send", { session: key, message_id: id, text, mode });
             }
-            await c.wait(() => queue().length === 5);
-            assert.deepEqual(queue().map((m) => [m.lane, m.text, m.state]), [
-                ["steer", "first steer", "waiting"],
-                ["steer", "second steer", "waiting"],
-                ["follow_up", "a follow-up", "waiting"],
-                ["follow_up", "dropped", "waiting"],
-                ["follow_up", "switched", "waiting"],
+            // The steers are one message, as they'll be sent, which both sends landed as.
+            await c.wait(() => queue().some((m) => m.text === "switched"));
+            assert.deepEqual(queue().map((m) => [m.lane, m.text, m.state, m.message_ids]), [
+                ["steer", "first steer\n\nsecond steer", "waiting", ["q1", "q2"]],
+                ["follow_up", "a follow-up", "waiting", ["q3"]],
+                ["follow_up", "dropped", "waiting", ["q4"]],
+                ["follow_up", "switched", "waiting", ["q5"]],
             ]);
+            await c.wait(() => (c.model(key).state?.arriving ?? []).length === 0);
             const id = (t) => queue().find((m) => m.text === t).id;
             // Removed and switched; a message that's gone is refused with its code.
             const dropped = id("dropped");
@@ -2102,36 +2103,37 @@ const tests = {
             const again = await c.req("queue.remove", { session: key, message: dropped });
             assert.equal(again.refused.code, "already_sent", JSON.stringify(again));
             await c.req("queue.switch", { session: key, message: id("switched") });
+            const steers = "first steer\n\nsecond steer\n\nswitched";
+            await c.wait(() => queue().some((m) => m.text === steers));
             // Opened in the prompt box, which had text: the box shows it, and it's held there.
             await c.req("draft.save", { draft: "box-1", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
-            const opened = await c.req("queue.edit", { session: key, message: id("second steer"), draft: "box-1" });
-            assert.equal(opened.draft.text, "second steer");
-            await c.wait(() => queue().find((m) => m.text === "second steer")?.state === "editing");
-            const busy = await c.req("queue.remove", { session: key, message: id("second steer") });
+            const opened = await c.req("queue.edit", { session: key, message: id(steers), draft: "box-1" });
+            assert.equal(opened.draft.text, steers);
+            await c.wait(() => queue().find((m) => m.text === steers)?.state === "editing");
+            const busy = await c.req("queue.remove", { session: key, message: id(steers) });
             assert.equal(busy.refused.code, "being_edited");
 
-            // The tool ends: the steers before the one being edited go; it and what's after it (the switched one) wait,
-            // and the follow-ups wait behind the steers, so the run ends with them all queued.
-            await c.wait(() => users().some(([t]) => t === "first steer"), 20000);
-            await c.wait(() => c.model(key).state?.status === "idle", 20000);
-            assert.deepEqual(users().at(-1), ["first steer", "steer"]);
+            // The tool ends: the agent waits there, and the state says so.
+            await c.wait(() => c.model(key).state?.run?.doing?.type === "paused_for_edit", 20000);
+            await sleep(500);
+            assert.equal(c.model(key).state.status, "working");
+            assert.ok(!users().some(([, delivery]) => delivery), "nothing delivered");
             assert.deepEqual(queue().map((m) => [m.lane, m.text, m.state]), [
-                ["steer", "second steer", "editing"],
+                ["steer", steers, "editing"],
                 ["follow_up", "a follow-up", "waiting"],
-                ["steer", "switched", "waiting"],
             ]);
 
-            // Saved from the box (⌥↩ too keeps its lane): in its place. The agent is idle, so what's next goes at once:
-            // the steers, merged, then the follow-up when that run would stop.
+            // Saved from the box (⌥↩ too keeps its lane): it goes at that boundary, then the follow-up when the same run
+            // would stop.
             // Without the box's key, as a box sends a text-only message: the box gets its text back under its own key.
-            const sent = await c.req("session.send", { session: key, message_id: "q-edit", text: "second, edited", mode: "follow_up" });
+            const sent = await c.req("session.send", { session: key, message_id: "q-edit", text: "steers, edited", mode: "follow_up" });
             assert.equal(sent.disposition, "edited", JSON.stringify(sent));
             assert.equal(sent.draft?.text, "half-written", "the box gets back what it had");
             assert.equal(sent.draft?.key, "box-1");
             await c.wait(() => queue().length === 0 && users().some(([t]) => t === "a follow-up") && c.model(key).state?.status === "idle", 30000);
             assert.deepEqual(users().slice(-3), [
-                ["first steer", "steer"],
-                ["second, edited\n\nswitched", "steer"],
+                ["tool", null],
+                ["steers, edited", "steer"],
                 ["a follow-up", "follow_up"],
             ]);
 
@@ -2192,6 +2194,93 @@ const tests = {
         },
     },
 
+    "the queue: the agent waits at a turn's end while a steer is edited, until it's cancelled, emptied, or stopped": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            await c.req("sessions.subscribe");
+            const key = await settled(c, ctx.ws);
+            const state = () => c.model(key).state;
+            const queue = () => state()?.queue?.messages ?? [];
+            const text = (i) => (typeof i.content === "string" ? i.content : i.content.find((b) => b.type === "text")?.text);
+            const items = (type) => c.model(key).items.filter((i) => i.type === type);
+            const lastUser = () => text(items("user").at(-1));
+            const paused = () => state()?.run?.doing?.type === "paused_for_edit";
+            const idle = () => c.wait(() => state()?.status === "idle", 20000);
+            let sends = 0;
+            const send = (text, mode) => c.req("session.send", { session: key, message_id: `w-${++sends}`, text, mode });
+            // A run whose tool is running, with `message` queued and open in the prompt box.
+            const editing = async (message, mode = "steer") => {
+                const before = items("tool").length;
+                await send("tool");
+                await c.wait(() => items("tool").length > before && items("tool").at(-1).status === "running", 20000);
+                await send(message, mode);
+                await c.wait(() => queue().length === 1);
+                await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-w" });
+            };
+            const cancel = () => c.req("queue.cancel_edit", { session: key, draft: "box-w" });
+
+            // Cancelled: the original goes at that boundary, joined by a steer that came meanwhile (from an attached
+            // client, as pi.nvim: the box's own send would save the edit).
+            await editing("original");
+            await c.wait(paused, 20000);
+            const attached = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "ignore", "ignore"] });
+            attached.stdin.write(`${JSON.stringify({ type: "prompt", id: "a-1", message: "meanwhile", streamingBehavior: "steer" })}\n`);
+            await c.wait(() => queue().length === 2, 20000);
+            assert.deepEqual(queue().map((m) => [m.text, m.state]), [["original", "editing"], ["meanwhile", "waiting"]]);
+            assert.ok(paused());
+            await cancel();
+            await c.wait(() => lastUser() === "original\n\nmeanwhile", 20000);
+            await idle();
+            attached.stdin.end();
+
+            // Saved empty: removed, and the run goes on.
+            await editing("unwanted");
+            await c.wait(paused, 20000);
+            await send("");
+            await idle();
+            assert.equal(lastUser(), "tool");
+            assert.equal(queue().length, 0);
+            assert.match(text(items("assistant").at(-1)), /^tool finished/);
+
+            // An edit that ends before the turn does pauses nothing, and neither does a follow-up's.
+            const from = c.lines.length;
+            await editing("early");
+            await cancel();
+            await c.wait(() => lastUser() === "early", 20000);
+            await idle();
+            await editing("later", "follow_up");
+            await idle();
+            assert.equal(queue()[0].state, "editing");
+            await cancel();
+            await c.wait(() => lastUser() === "later", 20000);
+            await idle();
+            assert.ok(!c.lines.slice(from).some((m) => m.change?.state?.run?.doing?.type === "paused_for_edit"));
+
+            // Stopped during the pause: at once, and the steer is kept.
+            await editing("kept");
+            await c.wait(paused, 20000);
+            const stopping = Date.now();
+            await c.req("session.abort", { session: key });
+            await idle();
+            assert.ok(Date.now() - stopping < 5000, `${Date.now() - stopping} ms`);
+            await cancel();
+            await c.wait(() => queue()[0]?.state === "paused");
+            await sleep(300);
+            assert.equal(queue()[0].text, "kept");
+            assert.equal(lastUser(), "tool", "not delivered");
+            await c.req("queue.remove", { session: key, message: queue()[0].id });
+
+            // Restarted during the pause: pi exits by itself, well before it would be terminated (15 s).
+            await editing("lost");
+            await c.wait(paused, 20000);
+            const restarting = Date.now();
+            assert.deepEqual(await c.req("session.restart", { session: key, interrupt: true }), { state: "restarted" });
+            assert.ok(Date.now() - restarting < 10000, `${Date.now() - restarting} ms`);
+            c.close();
+        },
+    },
+
     "a send is tagged with its message_id where it lands: its user item, or its queue entry": {
         setup: { queue: true },
         async run(ctx) {
@@ -2217,7 +2306,7 @@ const tests = {
 
             // During the run: queued, and its queue entry carries its id; nothing is left arriving.
             await c.req("session.send", { session: key, message_id: "t-queued", text: "later", mode: "follow_up" });
-            await c.wait(() => state()?.queue?.messages?.some((m) => m.message_id === "t-queued"));
+            await c.wait(() => state()?.queue?.messages?.some((m) => m.message_ids?.includes("t-queued")));
             await c.wait(() => (state()?.arriving ?? []).length === 0);
             // Delivered from the queue: the hand-off's item isn't the send's (the queue entry was).
             await c.wait(() => state()?.status === "idle" && (state()?.queue?.messages ?? []).length === 0, 30000);
@@ -2228,7 +2317,7 @@ const tests = {
             const b = c.req("session.send", { session: key, message_id: "t-b", text: "second" });
             await Promise.all([a, b]);
             await c.wait(() => tagged("t-a"), 20000);
-            await c.wait(() => tagged("t-b") || state()?.queue?.messages?.some((m) => m.message_id === "t-b"), 20000);
+            await c.wait(() => tagged("t-b") || state()?.queue?.messages?.some((m) => m.message_ids?.includes("t-b")), 20000);
             await c.wait(() => state()?.status === "idle" && (state()?.arriving ?? []).length === 0, 30000);
             c.close();
         },

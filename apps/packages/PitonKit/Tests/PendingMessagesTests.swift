@@ -20,14 +20,14 @@ private func user(_ id: ItemID, sentAs: String?) throws -> Item {
     return try JSON.object(fields).decode(Item.self)
 }
 
-/// A view state with `arriving` and the queue's messages, each `(id, message_id)`.
-private func state(arriving: [String] = [], queued: [(QueuedMessageID, String?)] = []) throws -> ViewState {
+/// A view state with `arriving` and the queue's messages, each `(id, message_ids)`.
+private func state(arriving: [String] = [], queued: [(QueuedMessageID, [String])] = []) throws -> ViewState {
     let messages: [JSON] = queued.map { id, sentAs in
         var fields: [String: JSON] = [
             "id": .integer(Int64(id)), "lane": .string("follow_up"), "text": .string("q"), "images": .array([]),
             "state": .string("waiting"), "sendable": .bool(false),
         ]
-        if let sentAs { fields["message_id"] = .string(sentAs) }
+        if !sentAs.isEmpty { fields["message_ids"] = .array(sentAs.map(JSON.string)) }
         return .object(fields)
     }
     var fields: [String: JSON] = [
@@ -61,8 +61,16 @@ private func model(
 
 @Test func aMessageQueuedWhileTheAgentWorksLandsAsItsQueueEntry() throws {
     let landing = LandingMessage(message: message("m1"), at: ResumePoint(view: view, seq: 5))
-    #expect(landing.landed(in: model(seq: 3, state: try state(queued: [(1, "m1")]))), "tagged, even before the point")
-    #expect(!landing.landed(in: model(seq: 6, state: try state(arriving: ["m1"], queued: [(1, nil)]))))
+    #expect(landing.landed(in: model(seq: 3, state: try state(queued: [(1, ["m1"])]))), "tagged, even before the point")
+    #expect(!landing.landed(in: model(seq: 6, state: try state(arriving: ["m1"], queued: [(1, [])]))))
+}
+
+@Test func everySendOfAMergedSteerLandsAsItsEntry() throws {
+    let merged = model(seq: 3, state: try state(queued: [(1, ["m1", "m2"])]))
+    for id in ["m1", "m2"] {
+        #expect(LandingMessage(message: message(id), at: ResumePoint(view: view, seq: 5)).landed(in: merged))
+    }
+    #expect(!merged.shows(sent: "m3"))
 }
 
 @Test func aMessageThatNeverShowsLeavesAtItsPoint() throws {
@@ -89,7 +97,7 @@ private func model(
 /// store has it at.
 @Test func aShownMessageIsntPendingBeforeItsReply() throws {
     #expect(model(seq: 3, items: [try user(1, sentAs: "m1")], state: try state()).shows(sent: "m1"))
-    #expect(model(seq: 3, state: try state(queued: [(1, "m1")])).shows(sent: "m1"))
+    #expect(model(seq: 3, state: try state(queued: [(1, ["m1"])])).shows(sent: "m1"))
     #expect(!model(seq: 3, items: [try user(1, sentAs: nil)], state: try state(arriving: ["m1"])).shows(sent: "m1"))
 }
 
