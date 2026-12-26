@@ -125,7 +125,8 @@ struct DeleteWorkerDialog: View {
                 ForEach(check.children) { child in
                     PitonDialogRow(
                         title: .name(child.title), note: child.unfinished ? "not done" : "done",
-                        role: child.unfinished ? .warning : .quiet, details: child.details(deleting: flow.deleteSessions))
+                        role: child.unfinished ? .warning : .quiet,
+                        details: child.details(deleting: flow.deleteSessions))
                 }
             }
         }
@@ -300,7 +301,8 @@ extension WorkerDeleteCheck.Child {
 
     /// What happens to its sessions and its chat.
     func details(deleting: Bool) -> [PitonDialogRow.Detail] {
-        let ends = sessions.map { ($0.name, $0.becomes(deleting: deleting)) } + (chat.map { [("Its chat", $0.becomes)] } ?? [])
+        let ends =
+            sessions.map { ($0.name, $0.becomes(deleting: deleting)) } + (chat.map { [("Its chat", $0.becomes)] } ?? [])
         return ends.map { name, becomes in .init(text: "\(name): \(becomes.text)", role: becomes.role) }
     }
 }

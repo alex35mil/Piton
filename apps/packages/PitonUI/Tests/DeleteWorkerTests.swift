@@ -4,7 +4,8 @@ import Testing
 
 @testable import PitonUI
 
-private let nothing = #"{"changes":{"state":"listed","first":[],"total":0},"commits":{"state":"listed","first":[],"total":0}}"#
+private let nothing =
+    #"{"changes":{"state":"listed","first":[],"total":0},"commits":{"state":"listed","first":[],"total":0}}"#
 
 private func session(_ key: Int, now: String = "idle", fate: String = "archived") -> String {
     #"{"key":\#(key),"title":"S\#(key)","now":"\#(now)","fate":"\#(fate)"}"#
@@ -51,7 +52,8 @@ struct DeleteWorkerTests {
         #expect(try becomes("stopped", "archived", false) == Becomes(text: "stopped → archived", role: .quiet))
         #expect(try becomes("working", "archived", false) == Becomes(text: "working → archived", role: .warning))
         #expect(
-            try becomes("needs_input", "archived", false) == Becomes(text: "waiting for you → archived", role: .warning))
+            try becomes("needs_input", "archived", false) == Becomes(text: "waiting for you → archived", role: .warning)
+        )
         #expect(try becomes("idle", "archived", true) == Becomes(text: "idle → deleted", role: .danger))
         #expect(try becomes("stopped", "removed", true) == Becomes(text: "empty → removed", role: .quiet))
         #expect(try becomes("starting", "removed", false) == Becomes(text: "starting → removed", role: .warning))
@@ -102,7 +104,8 @@ struct DeleteWorkerFlowTests {
 
         func flow() -> DeleteWorkerFlow {
             DeleteWorkerFlow(
-                fetch: { try self.checks.removeFirst().get() }, send: { _, _ in try self.deletions.removeFirst().get() },
+                fetch: { try self.checks.removeFirst().get() },
+                send: { _, _ in try self.deletions.removeFirst().get() },
                 close: { self.closed += 1 }, report: { title, message in self.reports.append("\(title): \(message)") })
         }
     }
