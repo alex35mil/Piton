@@ -6,7 +6,10 @@ import { type Static, Type } from "typebox"
 import { compile, parse } from "../../../extensions/__lib/schema.js"
 import { workflowTools } from "../__lib/tools.js"
 
+import { requestApproval } from "../../../extensions/__lib/approval.js"
+import { askForm, PROJECT_SETUP_TOOL } from "../../../extensions/__lib/form.js"
 import { MCP_TOOL_CATALOG_EVENT, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
+import { requestSave } from "../../../extensions/__lib/save.js"
 import {
     PITON_DIR,
     projectConfigPath,
@@ -14,7 +17,7 @@ import {
     resolveSettings,
     settingsErrors,
 } from "../../../extensions/__lib/settings.js"
-import { relations } from "../../../extensions/__lib/agent.js"
+import { channel, relations, type SessionChannel } from "../../../extensions/__lib/agent.js"
 import { PROJECT_LOCAL_ROOT } from "../__lib/domain.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import {
@@ -47,6 +50,8 @@ import {
     PreviewLinearStatusSetupSchema,
     previewLinearStatusSetup,
 } from "./linear-statuses.js"
+import { describeOutcome, runGuidedSetup, type SetupHost, SetupStepSchema } from "./guided/index.js"
+import { setupReload } from "./guided/reload.js"
 import { configureProjectMcp, ProjectMcpConfigurationSchema } from "./mcp.js"
 import { configureProject, ProjectConfigurationSchema } from "./configuration.js"
 import { INCOMING_PR_WORKFLOW_PATH, IncomingPrIntakeSchema, renderIncomingPrIntake } from "./incoming-pr-intake.js"
@@ -58,6 +63,21 @@ import {
     ProjectPermissionConfigurationValidator,
 } from "./permissions.js"
 
+const GuidedSetupSchema = Type.Object(
+    {
+        from: Type.Optional(
+            Type.Enum(SetupStepSchema.enum, {
+                type: "string",
+                description:
+                    "The step to open at, when the user wants to change something of it: tools (where issues and pull requests live), sheet (Project or team, statuses, phase, branch names, fork intake), labels, permissions, policies. Leave it out to go on where setup was left",
+            }),
+        ),
+        private: Type.Optional(
+            Type.Boolean({ description: "Keep all of setup out of Git. Only when the user asks for a private setup" }),
+        ),
+    },
+    { additionalProperties: false },
+)
 const EmptySchema = Type.Object({}, { additionalProperties: false })
 const EmptyValidator = compile(EmptySchema)
 
@@ -75,9 +95,42 @@ export default function (pi: ExtensionAPI): void {
     pi.registerCommand("project-setup", {
         description: "Interactively configure project workflows for this repository",
         handler: async (args, ctx) => {
-            pi.sendUserMessage(
-                projectSetupKickoffPrompt(args.trim(), await inspectProjectSetup(ctx.cwd, ctx.isProjectTrusted())),
+            switch (channel().kind) {
+                case "session":
+                    pi.sendUserMessage(guidedSetupPrompt(args.trim()))
+                    return
+                case "noSession":
+                    pi.sendUserMessage(
+                        projectSetupKickoffPrompt(
+                            args.trim(),
+                            await inspectProjectSetup(ctx.cwd, ctx.isProjectTrusted()),
+                        ),
+                    )
+            }
+        },
+    })
+
+    const reloadAfterRun = setupReload(
+        pi,
+        guidedSetupPrompt("The new server is registered and the session reloaded: go on."),
+    )
+
+    tools.registerTool({
+        name: PROJECT_SETUP_TOOL,
+        label: PROJECT_SETUP_TOOL,
+        description:
+            "Set up or change this project's workflows with the user: asks every question in prefilled forms, previews and asks before changing GitHub or Linear, and saves the files with one approval. Waits as long as the user takes. Goes on where setup was left. Returns what was done, or what to explain or fix.",
+        parameters: GuidedSetupSchema,
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+            const session = channel()
+            if (session.kind === "noSession")
+                throw new Error("Guided setup needs a Piton session. Here, set the project up in the conversation.")
+            const outcome = await runGuidedSetup(
+                sessionHost(session, ctx, () => mcpCatalog, signal),
+                params,
             )
+            if (outcome.state === "reloading") reloadAfterRun()
+            return { content: [{ type: "text" as const, text: describeOutcome(outcome) }], details: outcome }
         },
     })
 
@@ -324,6 +377,36 @@ export default function (pi: ExtensionAPI): void {
             },
         })
     }
+}
+
+/** Guided setup's way out of this process: piton's daemon asks and saves. */
+function sessionHost(
+    session: SessionChannel,
+    ctx: { cwd: string; isProjectTrusted(): boolean },
+    catalog: () => McpToolCatalog,
+    signal: AbortSignal | undefined,
+): SetupHost {
+    return {
+        cwd: ctx.cwd,
+        trusted: ctx.isProjectTrusted(),
+        env: process.env,
+        signal,
+        inspect: () => inspectProjectSetup(ctx.cwd, ctx.isProjectTrusted()),
+        catalog,
+        form: (form) => askForm(session, "run", form, signal),
+        approve: (request) => requestApproval(session, request, signal),
+        save: (request) => requestSave(session, request, signal),
+    }
+}
+
+/** What starts guided setup: the forms ask everything, so the agent gets no snapshot. */
+function guidedSetupPrompt(request: string): string {
+    return [
+        "Project workflow setup:",
+        ...(request ? ["", request] : []),
+        "",
+        `Use the project-setup skill: it runs ${PROJECT_SETUP_TOOL}, which asks the user everything in forms.`,
+    ].join("\n")
 }
 
 const PROJECT_SETUP_FILES = [

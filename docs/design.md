@@ -3717,6 +3717,14 @@ client shows, so a client decides nothing.
   own unless told not to. Its description says when to use it: `ask` when a few concrete answers settle it now,
   `request_user` when the agent stops and the user has to look at something, plain text when it's a conversation.
 
+**Project setup** (`pi/workflows/extensions/project-setup/guided/`) is a series of these forms, two approvals, and a save,
+run by code in one tool call (`run_project_setup`); the agent gets only the outcome. Each form is built from what was
+inspected, with every value set, so sending it as it opens accepts it. The approval of what's created at the tracker lists
+every action of the Project or status plan and the label plan, and covers exactly their hashes: applying plans again and
+refuses another plan. A new MCP server is saved first; pi then reloads its extensions (`ctx.reload()`, from a command the
+extension sends itself once the run has settled), and setup goes on in a new run. The answers are kept in
+`.piton/.local/project-setup.json`, which approves nothing. Permission rules never ask about the tool, as for `ask`.
+
 **The floor** (`launch/sandbox/grant.rs`, `Liftability`): what no approval lifts from a sandbox, each with its reason.
 Liftability is one typed classification of each deny, read both by the widened sandbox (`all` keeps exactly the floor)
 and by block reports; the daemon checks it again before granting anything.

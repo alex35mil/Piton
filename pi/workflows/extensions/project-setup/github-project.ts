@@ -389,7 +389,7 @@ type ProvisioningAction =
             }
       ))
 
-interface GitHubProjectPlan {
+export interface GitHubProjectPlan {
     state: "ready" | "blocked"
     specification: GitHubProjectSpecification
     project?: ProjectSummary
@@ -502,6 +502,13 @@ class GitHubClient {
             ownerType: owner.type === "Organization" ? "org" : "user",
             headBranchDeletion: headBranchDeletion(result.delete_branch_on_merge),
         }
+    }
+
+    /** An account as a Project's owner: its real login, and whether it's a person or an organization. */
+    async getOwner(login: string): Promise<Static<typeof ProjectOwnerSchema>> {
+        const result = record(await this.rest("GET", `/users/${encodeURIComponent(login)}`), "account")
+        if (result.type !== "Organization" && result.type !== "User") throw new Error("unsupported Project owner type")
+        return { login: text(result.login, "account login"), type: result.type === "Organization" ? "org" : "user" }
     }
 
     async listOwnerProjects(
@@ -2173,7 +2180,11 @@ function compatibleIssueField(
     return options.every((option) => names.has(option.name))
 }
 
-function trackerConfigFor(specification: GitHubProjectSpecification, projectNumber: number): Record<string, unknown> {
+/** The tracker to save for a Project set up as `specification` says, checked by piton. */
+export function trackerConfigFor(
+    specification: GitHubProjectSpecification,
+    projectNumber: number,
+): Record<string, unknown> {
     const config = {
         provider: "github",
         mcpServer: specification.mcpServer,

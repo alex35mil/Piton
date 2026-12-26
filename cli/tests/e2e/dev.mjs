@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
 import { requireHost, testEnv } from "./config.mjs";
-import { asksAsSeeded, seeded } from "./questions.mjs";
+import { answerAll, asksAsSeeded, seeded } from "./questions.mjs";
 import { viewClient } from "./worker-fixture.mjs";
 
 const piton = join(resolve(import.meta.dirname, "../.."), "target/debug/piton");
@@ -132,6 +132,22 @@ const tests = {
             });
         }
         assert.deepEqual(missing, []);
+        c.close();
+    },
+
+    // Project setup in a real sandbox: it keeps its answers and their Git exclusion itself, and the daemon saves the files.
+    async "the project-setup seed's setup is done from a sandboxed session"(ctx) {
+        const up = dev(ctx, "up", "--seed", "project-setup");
+        assert.equal(up.code, 0, up.err);
+        const c = viewClient(ctx.socket);
+        const sessions = await listed(c, (all) => all.some((s) => s.title === "New on GitHub" && s.state === "live"));
+        const { key, workspace } = sessions.find((s) => s.title === "New on GitHub");
+        await c.req("session.watch", { session: key });
+        await c.wait((m) => m.session === key && JSON.stringify(m).includes("Where do you keep work"), 60000);
+        const titles = await answerAll(c, key);
+        assert.equal(titles.at(-1), "Save this setup?");
+        for (const file of [".piton/config.toml", ".piton/config.local.toml"]) assert.ok(existsSync(join(workspace, file)), file);
+        assert.ok(!existsSync(join(workspace, ".piton/.local/project-setup.json")), "setup is done");
         c.close();
     },
 };

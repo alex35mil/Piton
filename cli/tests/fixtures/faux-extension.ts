@@ -21,6 +21,8 @@
 //   "again"      what the prompt before it did, once more
 //   "form <json>" call the pi package's `ask` tool with <json> (pi must load its extension)
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
+//   "call faux_setup <json>" walk through project setup's forms with GitHub and Linear in memory (what <json> can say
+//                is at the tool); its answers, approvals, and files are real
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
 //                what the fake fnox set), which of the removed fact variables pi still has, and two relays: sockets
@@ -406,6 +408,86 @@ export default async function (pi: ExtensionAPI) {
                 signal,
             );
             return { content: [{ type: "text", text: JSON.stringify(outcome) }], details: {} };
+        },
+    });
+
+    // Project setup as a session runs it, over the trackers of the pi package's tests: nothing leaves this Mac. They last
+    // as long as the session, so `again` finds what the first run made.
+    let trackers: any;
+    pi.registerTool({
+        name: "faux_setup",
+        label: "Faux setup",
+        description: "Run guided project setup against trackers in memory (test tool).",
+        parameters: {
+            type: "object",
+            properties: {
+                // The connected servers; one that's missing is asked about, and is there after that.
+                servers: { type: "array", items: { type: "string", enum: ["github", "linear"] } },
+                // GitHub's labels to start with: by name, with how many items carry each.
+                labels: { type: "object", additionalProperties: { type: "number" } },
+                // Projects that are there, by title: statuses, priorities, items.
+                projects: { type: "object", additionalProperties: true },
+                // Linear issue statuses that are there besides its defaults: name and type.
+                statuses: { type: "object", additionalProperties: { type: "string" } },
+                // How many views each Project has.
+                views: { type: "number" },
+                // A GitHub that never changes anything: applying fails, once.
+                fails: { type: "boolean" },
+            },
+            required: ["servers"],
+        },
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            const { servers, labels, projects, statuses, views, fails } = params as Record<string, any>;
+            const at = (file: string) => new URL(`../../../pi/${file}`, import.meta.url).pathname;
+            const { channel } = await import(at("extensions/__lib/agent.ts"));
+            const { requestApproval } = await import(at("extensions/__lib/approval.ts"));
+            const { askForm } = await import(at("extensions/__lib/form.ts"));
+            const { requestSave } = await import(at("extensions/__lib/save.ts"));
+            const { inspectProjectSetup } = await import(at("workflows/extensions/project-setup/index.ts"));
+            const { describeOutcome, runGuidedSetup } = await import(at("workflows/extensions/project-setup/guided/index.ts"));
+            const { catalogFor, FakeTrackers } = await import(at("tests/fake-trackers.ts"));
+            if (!trackers) {
+                trackers = new FakeTrackers();
+                for (const [name, usage] of Object.entries(labels ?? {})) trackers.githubLabels.add(name, { usage });
+                for (const [title, project] of Object.entries(projects ?? {})) trackers.addProject(title, project);
+                for (const [name, type] of Object.entries(statuses ?? {}))
+                    trackers.linear.issues.push({ id: `s-${name}`, name, type, color: "#95a2b3", position: 9 });
+                if (views) trackers.github.initialViewCount = views;
+                trackers.githubLabels.failNextWrite = Boolean(fails);
+            }
+            const keys: Record<string, string> = { github: "GITHUB_PERSONAL_ACCESS_TOKEN", linear: "LINEAR_API_KEY" };
+            const session = channel();
+            let connected: { name: string; provider: "github" | "linear"; credentialEnv: string }[] = servers.map(
+                (provider: "github" | "linear") => ({ name: provider, provider, credentialEnv: keys[provider] }),
+            );
+            const host = {
+                cwd: ctx.cwd,
+                trusted: true,
+                env: new Proxy({}, { get: () => "in memory" }),
+                signal,
+                fetch: trackers.fetch,
+                inspect: async () => {
+                    const snapshot = await inspectProjectSetup(ctx.cwd, true);
+                    const candidate = { owner: "acme", repo: "example", remotes: ["origin"] };
+                    return {
+                        ...snapshot,
+                        repositoryIdentity: { githubCandidates: [candidate] },
+                        mcp: { effectiveServers: connected, untrustedServers: [] },
+                    };
+                },
+                catalog: () => catalogFor(connected),
+                form: (form: unknown) => askForm(session, "run", form, signal),
+                approve: (request: unknown) => requestApproval(session, request, signal),
+                save: (request: unknown) => requestSave(session, request, signal),
+            };
+            let outcome = await runGuidedSetup(host);
+            if (outcome.state === "reloading") {
+                // A real session reloads here, which would connect to the real server.
+                const providers = (["github", "linear"] as const).filter((provider) => !servers.includes(provider));
+                connected = [...connected, ...providers.map((provider) => ({ name: provider, provider, credentialEnv: keys[provider] }))];
+                outcome = await runGuidedSetup(host);
+            }
+            return { content: [{ type: "text", text: describeOutcome(outcome) }], details: outcome };
         },
     });
 

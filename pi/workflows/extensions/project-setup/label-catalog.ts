@@ -285,7 +285,8 @@ const where = (catalog: CatalogKey, scope: CatalogScope) =>
     catalog === "repository" ? "repository" : `${scope} ${catalog} labels`
 const sameEntry = (a: ListEntry, b: ListEntry) =>
     a.catalog === b.catalog && a.scope === b.scope && lower(a.name) === lower(b.name)
-const unknownId = (label: TrackerLabel) => `unknown:${label.catalog}:${label.scope}:${label.name}`
+/** The id of the decision about a label the configuration doesn't know. */
+export const unknownId = (label: TrackerLabel) => `unknown:${label.catalog}:${label.scope}:${label.name}`
 const unused = (label: TrackerLabel) => label.usage === 0 && !label.usageTruncated
 const EARLY_DELETE = "an unused label is deleted before configured labels are created"
 

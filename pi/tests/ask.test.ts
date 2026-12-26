@@ -6,7 +6,7 @@ import { describe, it } from "node:test"
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
 import type { SessionChannel } from "../extensions/__lib/agent.ts"
-import { ASK_TOOL, type Form, type FormOutcome, type FormOwner } from "../extensions/__lib/form.ts"
+import { ASK_TOOL, type Form, type FormOutcome, type FormOwner, PROJECT_SETUP_TOOL } from "../extensions/__lib/form.ts"
 import ask, { type AskParameters, registerAskTool } from "../extensions/ask/index.ts"
 import { daemonDecides } from "../extensions/permissions/index.ts"
 
@@ -99,6 +99,7 @@ describe("ask", () => {
 
     it("never asks whether it may ask", () => {
         assert.ok(daemonDecides(ASK_TOOL))
+        assert.ok(daemonDecides(PROJECT_SETUP_TOOL))
     })
 
     it("isn't there outside a session piton's daemon launched", () => {

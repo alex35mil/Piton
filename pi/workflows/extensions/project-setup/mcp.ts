@@ -64,13 +64,12 @@ type Registration = ProjectMcpConfiguration["registrations"][number]
 type SettingsTarget = ProjectMcpConfiguration["target"]
 
 /**
- * Registers provider MCP servers in the source checkout's `.piton/mcp.json` (`project`) or `.piton/mcp.local.json`
- * (`local`). A server already registered anywhere in the configuration chain under the same name (or one differing
+ * Plans the registration of provider MCP servers in the source checkout's `.piton/mcp.json` (`project`) or
+ * `.piton/mcp.local.json` (`local`): the file's whole new content, `null` when it has them already. A server already registered anywhere in the configuration chain under the same name (or one differing
  * only by `-`/`_`) is refused unless it's this exact entry in the target file.
  */
-export async function configureProjectMcp(cwd: string, input: unknown) {
+export function planProjectMcp(cwd: string, input: unknown) {
     const parsed = parse(ProjectMcpConfigurationValidator, input)
-    const root = setupRoot(cwd)
     const resolved = resolveSettings(cwd)
     const targetPath = projectMcpPath(resolved, parsed.target === "local" ? "local" : "shared")
     const target = readMcpSettings(targetPath)
@@ -109,12 +108,18 @@ export async function configureProjectMcp(cwd: string, input: unknown) {
         }
     }
 
-    if (parsed.target === "local") {
-        ensureLocalSettingsExclusion(root, LOCAL_MCP_SETTINGS_FILE)
-    }
+    return { parsed, path: targetPath, content: changed ? `${JSON.stringify(target, null, 4)}\n` : null }
+}
+
+/** Writes the approved registrations, as `planProjectMcp` planned them. */
+export async function configureProjectMcp(cwd: string, input: unknown) {
+    const { parsed, path: targetPath, content } = planProjectMcp(cwd, input)
+    const root = setupRoot(cwd)
+    const changed = content !== null
+    if (parsed.target === "local") ensureLocalSettingsExclusion(root, LOCAL_MCP_SETTINGS_FILE)
     if (changed) {
         // A protected file: under the daemon, the user sees the diff and approves it.
-        await writeProtected(targetPath, `${JSON.stringify(target, null, 4)}\n`)
+        await writeProtected(targetPath, content)
         clearSettingsCache()
     }
     const changedTargets: SettingsTarget[] = changed ? [parsed.target] : []
