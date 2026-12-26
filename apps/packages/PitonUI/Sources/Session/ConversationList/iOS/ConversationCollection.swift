@@ -24,7 +24,7 @@
             view.showsVerticalScrollIndicator = false
             view.showsHorizontalScrollIndicator = false
             view.alwaysBounceVertical = true
-            // The history's own gestures hide the keyboard (`dismissesKeyboard`), not the list's drag.
+            // The history's own gestures hide the keyboard (`releasesFocus`), not the list's drag.
             view.keyboardDismissMode = .none
             view.allowsSelection = false
             // Prefetching asks for rows ahead with no frame to draw them at; the list measures them itself.
@@ -69,6 +69,21 @@
             // selection).
             let paths = rows.map { IndexPath(item: $0, section: 0) }
             UIView.performWithoutAnimation { view.reconfigureItems(at: paths) }
+        }
+
+        /// The rows that stay keep their cells, so a selection in one of them stays while others arrive: `reloadData` gives
+        /// rows other cells, and the one with the focus lost it.
+        func update(removed: IndexSet, inserted: IndexSet, changed: IndexSet, take: () -> Void) {
+            let paths = { (rows: IndexSet) in rows.map { IndexPath(item: $0, section: 0) } }
+            UIView.performWithoutAnimation {
+                view.performBatchUpdates {
+                    take()
+                    layout.heightsChanged(from: 0)
+                    view.deleteItems(at: paths(removed))
+                    view.insertItems(at: paths(inserted))
+                }
+                view.reconfigureItems(at: paths(changed))
+            }
         }
 
         func settle() {

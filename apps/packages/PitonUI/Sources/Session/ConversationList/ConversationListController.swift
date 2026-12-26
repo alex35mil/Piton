@@ -118,25 +118,40 @@ final class ConversationListController: GlidingScroll {
     func update(rows new: [ConversationRow]) {
         guard new != rows else { return }
         let kept = keeping()
-        let sameIDs = new.map(\.id) == rows.map(\.id)
-        let changed = sameIDs ? IndexSet(new.indices.filter { new[$0] != rows[$0] }) : IndexSet()
-        rows = new
-        reindex()
-        layouts?.prune(keeping: Set(index.keys))
-        if sameIDs {
-            guard !changed.isEmpty else { return }
+        switch (RowChanges(from: rows, to: new), framing) {
+        case (.content(let changed), _):
+            take(new)
             let visible = IndexSet(changed.filter(isVisible))
             for row in visible { _ = height(row) }
             noteHeights(changed)
             // The rows on screen draw their new content; the others draw it when they come into view.
             let drawn = IndexSet(visible.filter(view.isDrawn))
             if !drawn.isEmpty { reload(drawn) }
-        } else {
-            measureTail()
-            if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
+        case (.rows(let removed, let inserted, let changed), .framed):
+            own {
+                view.update(removed: removed, inserted: inserted, changed: changed) {
+                    take(new)
+                    measureKept(kept)
+                }
+            }
+        case (.rows, .waiting), (.everything, _):
+            take(new)
+            measureKept(kept)
             reload()
         }
         restore(kept)
+    }
+
+    private func take(_ new: [ConversationRow]) {
+        rows = new
+        reindex()
+        layouts?.prune(keeping: Set(index.keys))
+    }
+
+    /// The rows around what the list keeps, measured before they show.
+    private func measureKept(_ kept: Kept?) {
+        measureTail()
+        if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
     }
 
     /// The theme or its fonts changed: every row is measured again at the new style, keeping the place.
@@ -359,8 +374,7 @@ final class ConversationListController: GlidingScroll {
     private func remeasureForWidth(_ kept: Kept?) {
         guard view.visible.width > 0 else { return }
         measuredWidth = width
-        measureTail()
-        if case .place(let place)? = kept, let row = index[.entry(place.entry)] { measure(around: row) }
+        measureKept(kept)
         reload()
     }
 
@@ -568,6 +582,36 @@ final class ConversationListController: GlidingScroll {
     }
 }
 
+/// How the list's rows changed, by their ids.
+enum RowChanges: Equatable {
+    /// The same rows; these ones' content changed.
+    case content(IndexSet)
+    /// Rows went (by their old places) and arrived (by their new ones); the rest kept their order, some with new content
+    /// (by their new places).
+    case rows(removed: IndexSet, inserted: IndexSet, changed: IndexSet)
+    /// The rows can't be told apart by their ids and order: every one is asked for again.
+    case everything
+
+    init(from old: [ConversationRow], to new: [ConversationRow]) {
+        let before = Dictionary(old.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let after = Set(new.map(\.id))
+        let removed = IndexSet(old.indices.filter { !after.contains(old[$0].id) })
+        let inserted = IndexSet(new.indices.filter { before[new[$0].id] == nil })
+        let stayed = old.indices.filter { !removed.contains($0) }
+        let stay = new.indices.filter { !inserted.contains($0) }
+        guard before.count == old.count, after.count == new.count,
+            stayed.elementsEqual(stay, by: { old[$0].id == new[$1].id })
+        else {
+            self = .everything
+            return
+        }
+        let changed = IndexSet(zip(stayed, stay).filter { old[$0] != new[$1] }.map(\.1))
+        self =
+            removed.isEmpty && inserted.isEmpty
+            ? .content(changed) : .rows(removed: removed, inserted: inserted, changed: changed)
+    }
+}
+
 /// What one row draws: its placed parts, where its content starts across the row, and what its parts act through.
 struct RowDrawing {
     let row: ConversationRow
@@ -605,6 +649,9 @@ protocol ConversationListView: AnyObject {
     func reload()
     /// `rows`' content changed: their views draw it again.
     func reload(_ rows: IndexSet)
+    /// Rows went (`removed`, by their old places) and arrived (`inserted`, by their new ones), and others' content
+    /// changed (`changed`, by their new places). The controller has the old rows until the list calls `take`, once.
+    func update(removed: IndexSet, inserted: IndexSet, changed: IndexSet, take: () -> Void)
     /// The list's geometry takes the heights it was told now, before a place is read from it.
     func settle()
     /// Scrolls to content `y` at once. The user's scroll in progress (a flick's momentum) goes on.
