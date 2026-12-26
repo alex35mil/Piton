@@ -966,7 +966,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   means its work is done: the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
   `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
   archived with the worker's, even with "Delete Sessions Too" (the conversation is the chat's), and
-  `worker.delete_check` names the chat (`chat: {chat, name}`). From History, `chat.restore` lists it again (its next
+  `worker.delete_check` names the chat (`chat: {chat, name, now}`). From History, `chat.restore` lists it again (its next
   message makes a new worker for the item and carries the conversation on there), and `chat.delete` deletes it for
   good: its pi files, memory, archive, its sessions' records, and its rows. A listed chat isn't deleted, nor one
   whose session runs. Using the chat again (`chat.open`, its item's Start, a `chat.send` such as an outbox's) brings
