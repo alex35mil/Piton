@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// The session action picker (⌘K): what can be done to the session or chat it was opened for, each entry of its menu
-/// (`SessionMenu`) a row, in the menu's order and sections; ↩ runs it. It closes before the action runs, so a dialog
+/// (`SessionMenu`) a row, in the menu's order and under its titles; ↩ runs it. It closes before the action runs, so a dialog
 /// opens over the window, not over the picker. The rows are taken as the picker opens.
 struct SessionActionPicker: View {
     let handler: ActionHandler
@@ -21,8 +21,14 @@ struct SessionActionPicker: View {
     @MainActor
     static func page(handler: ActionHandler, target: SessionMenuTarget) -> PickerPage {
         let entries = SessionMenu.entries(for: target, actions: handler)
-        let sections = MenuSection.sections(entries).map { section in
-            PickerSection(section.title, items: section.entries.map { item($0, handler: handler) })
+        // A picker tells its sections apart by title: neighbors without one are one list.
+        let sections = MenuSection.sections(entries).reduce(into: [PickerSection]()) { sections, section in
+            let items = section.entries.map { item($0, handler: handler) }
+            if let last = sections.last, last.title == section.title {
+                sections[sections.count - 1] = PickerSection(last.title, items: last.items + items)
+            } else {
+                sections.append(PickerSection(section.title, items: items))
+            }
         }
         return PickerPage(
             context: .sessionActionPicker, title: title(target, handler.store), placeholder: "Search actions",
@@ -33,7 +39,7 @@ struct SessionActionPicker: View {
     private static func item(_ entry: MenuEntry, handler: ActionHandler) -> PickerItem {
         PickerItem(
             id: entry.id, title: entry.title, systemImage: entry.systemImage,
-            keywords: [entry.section].compactMap { $0 },
+            keywords: [entry.section?.title].compactMap { $0 },
             actions: [
                 PickerAction(.runSessionAction, destructive: entry.role == .danger) { [weak handler] in
                     handler?.choosingSessionAction = nil

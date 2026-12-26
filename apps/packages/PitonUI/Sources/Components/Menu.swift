@@ -12,7 +12,8 @@ struct MenuEntry: Identifiable {
     var systemImage: String?
     var shortcut: KeySequence?
     var role: Role = .quiet
-    var section: String?
+    /// The section it's listed in; nil: a menu without sections.
+    var section: MenuSection.Key?
     /// The current value of a select's menu: a check at the trailing edge, and the menu opens on it.
     var chosen = false
     let run: () -> Void
@@ -22,20 +23,34 @@ struct MenuEntry: Identifiable {
     var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
-/// Neighboring entries of a menu under one title; nil: its untitled ones.
+/// Neighboring entries of a menu in one section, apart from the next by a rule.
 struct MenuSection: Identifiable {
-    let title: String?
+    /// Which section it is: one only apart from its neighbors (named for telling it from them, never shown), or one under
+    /// a title.
+    enum Key: Hashable {
+        case untitled(String)
+        case titled(String)
+
+        var title: String? {
+            switch self {
+            case .untitled: nil
+            case .titled(let title): title
+            }
+        }
+    }
+
+    let id: Key?
     var entries: [MenuEntry]
 
-    var id: String? { title }
+    var title: String? { id?.title }
 
     /// `entries` by section, in their order.
     static func sections(_ entries: [MenuEntry]) -> [MenuSection] {
         entries.reduce(into: []) { sections, entry in
-            if let last = sections.indices.last, sections[last].title == entry.section {
+            if let last = sections.indices.last, sections[last].id == entry.section {
                 sections[last].entries.append(entry)
             } else {
-                sections.append(MenuSection(title: entry.section, entries: [entry]))
+                sections.append(MenuSection(id: entry.section, entries: [entry]))
             }
         }
     }
@@ -110,6 +125,8 @@ struct PitonMenuList: View {
     enum MenuHeight {
         /// The theme's maximum row count.
         case standard
+        /// Every entry, as far as the window has room beside its control: a list of actions hides none behind a scroll.
+        case whole
         /// A select must fit between its trigger and the window edge, even with the keyboard up.
         case select
         /// A picker reserves enough space to see two rows while scrolling.
@@ -168,14 +185,16 @@ struct PitonMenuList: View {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
                                 // A new group: a rule after the one before it, as far from the rows as their highlight is
-                                // from the menu's sides (`row.inset`), then its title.
+                                // from the menu's sides (`row.inset`), then its title when it has one.
                                 if index > 0, shown[index - 1].section != entry.section {
                                     PitonDivider(weight: .separator)
                                         .padding(.vertical, theme.length("row.inset"))
                                         .padding(.horizontal, theme.length("row.inset"))
                                 }
-                                if let section = entry.section, index == 0 || shown[index - 1].section != section {
-                                    SectionLabel(section)
+                                if let title = entry.section?.title,
+                                    index == 0 || shown[index - 1].section != entry.section
+                                {
+                                    SectionLabel(title)
                                         .padding(.horizontal, theme.space.m)
                                         .padding(.bottom, theme.length("row.inset"))
                                 }
@@ -325,6 +344,7 @@ struct PitonMenuList: View {
         let chrome = titleHeight + (searchable ? fieldHeight + theme.borderWidth : 0)
         switch height {
         case .standard: return rows
+        case .whole: return Swift.max(0, windowRoom - chrome)
         case .select: return Swift.min(rows, Swift.max(0, windowRoom - chrome))
         case .picker(let room): return Swift.min(rows, Swift.max(metrics.height(rows: 2) + inset, room - chrome))
         }

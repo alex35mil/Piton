@@ -96,7 +96,7 @@ struct SettingReachMenu: View {
         var entries = reach.options.map { option in
             MenuEntry(
                 id: option.id, title: Self.name(option.source), subtitle: Self.detail(option.source),
-                systemImage: Self.systemImage(option.source), section: "Applies To",
+                systemImage: Self.systemImage(option.source), section: .titled("Applies To"),
                 chosen: option.source == reach.current, run: { choose(option.value, option.target) })
         }
         entries += reach.elsewhere.map { other in
@@ -110,7 +110,7 @@ struct SettingReachMenu: View {
             return MenuEntry(
                 id: "elsewhere.\(other.section.rawValue)", title: title,
                 subtitle: setting.valueType.text(other.value), systemImage: Self.systemImage(.section(other.section)),
-                role: .danger, section: group, run: { choose(.null, other.removal) })
+                role: .danger, section: .titled(group), run: { choose(.null, other.removal) })
         }
         return PitonMenuList(
             entries: entries, title: setting.title, search: .never, width: .fitting(min: 220, max: 340),
@@ -330,7 +330,8 @@ struct EntryReachMenu: View {
             return MenuEntry(
                 id: file.rawValue, title: SettingReachMenu.name(source),
                 subtitle: run == nil && file != placement ? "Already set there" : SettingReachMenu.detail(source),
-                systemImage: SettingReachMenu.systemImage(source), section: "Applies To", chosen: file == placement,
+                systemImage: SettingReachMenu.systemImage(source), section: .titled("Applies To"),
+                chosen: file == placement,
                 run: {
                     actions.menu = nil
                     run?()
