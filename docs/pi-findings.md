@@ -385,6 +385,8 @@ Verified on the host, macOS 27.0.1, with `piton sandbox-exec` (#241's spike):
   within ~5 ms: `Sandbox: <process>(<pid>) deny(1) <operation> <path or service>`. Seen: `file-write-create`,
   `file-write-data`, `file-read-data`, `mach-lookup com.apple.SecurityServer` (the keychain),
   `user-preference-write <domain>` (`defaults write`). `log` refuses to run inside a sandbox.
+- Only the live stream has them: `log show` with the same predicate returned none of five tagged refusals that
+  `log stream` had just reported, right after them and 25 s later (#938, 2026-12-26).
 - A deny with `(with message "<text>")` appends `\n<text>` to its event. nono's own `(deny default)` has none.
 - A profile has one default action, and a later `(deny default (with message "<text>"))` replaces nono's untagged one:
   every refusal no rule decides then carries the message, and allows still win (verified with `/usr/bin/sandbox-exec`

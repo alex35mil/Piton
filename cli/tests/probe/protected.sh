@@ -48,10 +48,11 @@ cleanup_real() {
     rmdir "$agent_dir/TRUST.JSON.LOCK" 2>/dev/null || true
 }
 listener=
+recorder=
 # The listener is waited for after it's killed, so the shell doesn't report its end ("Terminated: 15").
 # The script's exit status is kept: the killed listener's wait (143) would replace it, and under `set -e` end the trap
 # early.
-trap 'code=$?; test -z "$listener" || { kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null || true; }; cleanup_real; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch" "$(dirname "$piton")"; exit $code' EXIT
+trap 'code=$?; test -z "$listener" || { kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null || true; }; test -z "$recorder" || { kill "$recorder" 2>/dev/null; wait "$recorder" 2>/dev/null || true; }; cleanup_real; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch" "$(dirname "$piton")"; exit $code' EXIT
 mkdir "$linked"
 ln -s "$linked" "$src/cache"
 marker="# piton protected-file probe
@@ -329,8 +330,7 @@ for _ in $(seq 50); do test -s "$scratch/gate-policy" && break; sleep 0.1; done
 strict_policy=$(head -n 1 "$scratch/gate-policy")
 # A preset of this machine's own config can grant every local port (pi-claude-code's `localhost:*`): then any local
 # port connects.
-other_local=denied
-printf '%s' "$strict_policy" | rg -q '"kind":"local_any_port"' && other_local=ok
+if "$piton" sandbox why --workspace "$strict" --connect "localhost:$other_port" >/dev/null 2>&1; then other_local=ok; else other_local=denied; fi
 # The same preset opens TCP listening (its relay listens): what strict's listens expect here.
 strict_listen=$(printf '%s' "$strict_policy" | listen_of)
 listeners=""
@@ -436,7 +436,14 @@ fi
 # rule names (a preferences write, a launch, a signal to another process) carries the launch's tag (#357).
 tag="probe$$"
 tagged_policy=$(printf '%s' "$policy" | python3 -I -c "import json,sys; p=json.load(sys.stdin); p['tag']='$tag'; print(json.dumps(p))")
-tagged_start=$(date '+%Y-%m-%d %H:%M:%S')
+# Read live, as the daemon does (daemon/refusals.rs): `log show` doesn't have these records afterwards. The stream's first
+# line says it started.
+records="$scratch/records"
+/usr/bin/log stream --style ndjson \
+    --predicate "senderImagePath ENDSWITH \"/Sandbox\" AND eventMessage CONTAINS \"piton-$tag\"" > "$records" 2>/dev/null &
+recorder=$!
+for _ in $(seq 100); do test -s "$records" && break; sleep 0.1; done
+sleep 1
 # Another process of this user, outside the sandbox: the sandboxed shell sends it SIGTERM (refused; `kill -0` is refused
 # too, but leaves no record).
 sleep 300 & other=$!
@@ -446,11 +453,12 @@ kill "$other" 2>/dev/null || true
 wait "$other" 2>/dev/null || true
 defaults delete "com.piton.probe$$" >/dev/null 2>&1 || true
 sleep 2
-records=$(log show --start "$tagged_start" --style ndjson \
-    --predicate "senderImagePath ENDSWITH \"/Sandbox\" AND eventMessage CONTAINS \"piton-$tag\"" 2>/dev/null)
+kill "$recorder" 2>/dev/null || true
+wait "$recorder" 2>/dev/null || true
+recorder=
 for want in "user-preference-write com.piton.probe$$|a preferences write" "lsopen|open a link" "signal |a signal to another process"; do
     op=${want%%|*}; what=${want#*|}
-    if printf '%s' "$records" | rg -qF "deny(1) $op"; then
+    if rg -qF "deny(1) $op" "$records"; then
         echo "pass  tagged  $what is recorded with the launch's tag" | tee -a "$scratch/out"
     else
         echo "FAIL  untagged $what is recorded with the launch's tag" | tee -a "$scratch/out"
