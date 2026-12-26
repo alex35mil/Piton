@@ -15,7 +15,7 @@ public final class ActionHandler {
         didSet {
             guard selected != oldValue else { return }
             contextShown = false
-            questionFocus = nil
+            questionFocus = questionFocus.filter { $0.modal != nil }
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
         }
     }
@@ -49,8 +49,10 @@ public final class ActionHandler {
     private(set) var inspectorScroll = KeyScroll()
     /// The questions on screen: the window's, and the floating chat's over it.
     private var questions: [QuestionCardModel] = []
-    /// The question the user moved the keys to, by where it is: they stay there as one question follows another.
-    private(set) var questionFocus: QuestionPlace?
+    /// Where the questions have the keys rather than the prompt box: they stay there as one question follows another.
+    private(set) var questionFocus: Set<QuestionPlace> = []
+    /// The prompt boxes on screen, for what's typed while nothing that's typed in has the focus.
+    @ObservationIgnored private var boxes: [PromptTyping] = []
     /// Scrolls the session list for the keys.
     let sidebar = SidebarScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
@@ -106,9 +108,10 @@ public final class ActionHandler {
     /// The question on the screen in front.
     private var questionInFront: QuestionCardModel? { questions.last { isFront($0.place.modal) } }
 
-    /// The question that has the keys: the one in front, once the user moved them there. The prompt box has none then.
+    /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
+    /// has none then.
     var answering: QuestionCardModel? {
-        guard let question = questionInFront, question.place == questionFocus,
+        guard let question = questionInFront, questionFocus.contains(question.place),
             inspector == nil || question.place.modal != nil
         else { return nil }
         return question
@@ -127,12 +130,30 @@ public final class ActionHandler {
     private func canPress(_ key: QuestionKey) -> Bool { menu == nil && answering?.canPress(key) ?? false }
 
     /// Moves the keys to the question at `place`.
-    func answer(at place: QuestionPlace) { questionFocus = place }
+    func answer(at place: QuestionPlace) { if !questionFocus.contains(place) { questionFocus.insert(place) } }
 
-    func returnToPrompt() { if questionFocus != nil { questionFocus = nil } }
+    /// The keys go from the question in front to its prompt box.
+    func returnToPrompt() { if let answering { questionFocus.remove(answering.place) } }
 
     /// Nothing is asked at `place` any more.
-    func noQuestion(at place: QuestionPlace) { if questionFocus == place { questionFocus = nil } }
+    func noQuestion(at place: QuestionPlace) { if questionFocus.contains(place) { questionFocus.remove(place) } }
+
+    func register(box: PromptTyping) {
+        boxes.removeAll { $0 === box }
+        boxes.append(box)
+    }
+
+    func unregister(box: PromptTyping) { boxes.removeAll { $0 === box } }
+
+    /// The prompt box that takes what's typed or pasted now, when what has the focus isn't typed in: where the focus is
+    /// decides (`KeymapContext.typing`), so an area with typing of its own keeps it.
+    var typingBox: PromptTyping? {
+        guard dispatching, menu == nil, pending == nil else { return nil }
+        switch (path.last ?? .app).typing {
+        case .prompt: return boxes.last { $0.enabled && isFront($0.modal) }
+        case .here, .nowhere: return nil
+        }
+    }
 
     /// The chords of a sequence waiting for its next key.
     var pending: [KeyChord]? {
@@ -329,7 +350,7 @@ public final class ActionHandler {
             guard case .newSession = selected else { return false }
             return modals.isEmpty
         // The box on the focus path sends, unless a menu or a modal is open.
-        case .sendOrSteer, .sendOrFollowUp: return screenUncovered && menu == nil
+        case .sendOrSteer, .sendOrFollowUp, .insertNewline: return screenUncovered && menu == nil
         // The box on the focus path is empty, and its session has a queued message to open.
         case .editLastQueued: return screenUncovered && menu == nil && promptBox.editable
         // The box on the focus path holds a queued message.
@@ -350,16 +371,19 @@ public final class ActionHandler {
             }
         // The question in front, while the prompt box has the keys; then the question's own.
         case .answerQuestion: return menu == nil && inspector == nil && questionInFront != nil && answering == nil
-        case .returnToPrompt: return canPress(.toPrompt)
         case .selectNextQuestionRow: return canPress(.move(1))
         case .selectPreviousQuestionRow: return canPress(.move(-1))
-        case .chooseQuestionRow: return canPress(.choose)
-        case .acceptQuestion: return canPress(.accept)
+        case .selectNextQuestionField: return canPress(.field(1))
+        case .selectPreviousQuestionField: return canPress(.field(-1))
+        case .refuseQuestion: return canPress(.refuse)
+        case .chooseQuestionRow: return canPress(.submit)
+        case .toggleQuestionRow: return canPress(.toggle)
+        case .stepIntoQuestionRow: return canPress(.sideways(1))
+        case .stepOutOfQuestionRow: return canPress(.sideways(-1))
         case .goBackInQuestion: return canPress(.back)
         case .scrollQuestionUp: return canPress(.scroll(-1))
         case .scrollQuestionDown: return canPress(.scroll(1))
-        case .nextQuestionOption: return canPress(.option(1))
-        case .previousQuestionOption: return canPress(.option(-1))
+        case .flipQuestionSwitch: return canPress(.flip)
         case .toggleQuestionDetails: return canPress(.details)
         case .chooseQuestionRow1: return canPress(.row(1))
         case .chooseQuestionRow2: return canPress(.row(2))
@@ -430,6 +454,7 @@ public final class ActionHandler {
         case .sendOrSteer: promptRequests.send = PromptRequests.Send(mode: .steer, count: promptRequests.send.count + 1)
         case .sendOrFollowUp:
             promptRequests.send = PromptRequests.Send(mode: .followUp, count: promptRequests.send.count + 1)
+        case .insertNewline: TextEditing.insertNewline()
         case .scrollLineUp: scroll(.lines(-1))
         case .scrollLineDown: scroll(.lines(1))
         case .scrollLinesUp: scroll(.lines(-AppAction.scrollStep))
@@ -438,16 +463,19 @@ public final class ActionHandler {
         case .scrollToFirstResponse: scroll(.firstResponse)
         case .scrollToLastResponse: scroll(.lastResponse)
         case .answerQuestion: if let question = questionInFront { answer(at: question.place) }
-        case .returnToPrompt: answering?.press(.toPrompt)
         case .selectNextQuestionRow: answering?.press(.move(1))
         case .selectPreviousQuestionRow: answering?.press(.move(-1))
-        case .chooseQuestionRow: answering?.press(.choose)
-        case .acceptQuestion: answering?.press(.accept)
+        case .selectNextQuestionField: answering?.press(.field(1))
+        case .selectPreviousQuestionField: answering?.press(.field(-1))
+        case .refuseQuestion: answering?.press(.refuse)
+        case .chooseQuestionRow: answering?.press(.submit)
+        case .toggleQuestionRow: answering?.press(.toggle)
+        case .stepIntoQuestionRow: answering?.press(.sideways(1))
+        case .stepOutOfQuestionRow: answering?.press(.sideways(-1))
         case .goBackInQuestion: answering?.press(.back)
         case .scrollQuestionUp: answering?.press(.scroll(-1))
         case .scrollQuestionDown: answering?.press(.scroll(1))
-        case .nextQuestionOption: answering?.press(.option(1))
-        case .previousQuestionOption: answering?.press(.option(-1))
+        case .flipQuestionSwitch: answering?.press(.flip)
         case .toggleQuestionDetails: answering?.press(.details)
         case .chooseQuestionRow1: answering?.press(.row(1))
         case .chooseQuestionRow2: answering?.press(.row(2))
@@ -748,9 +776,9 @@ public final class ActionHandler {
         chord == KeyChord(.escape) || (answering != nil && !chord.hasCommandModifier)
     }
 
-    /// Esc while a question in the floating chat has the keys: the question's, before it closes the chat.
+    /// Esc in a step of a question in the floating chat: back a step, before it closes the chat.
     func escapeInFloatingQuestion() -> Bool {
-        guard let answering, answering.place.modal != nil else { return false }
+        guard let answering, answering.place.modal != nil, answering.open.step != nil else { return false }
         switch press(KeyChord(.escape)) {
         case .run, .pending, .cancelled, .off: return true
         case .passThrough: return false
@@ -761,6 +789,14 @@ public final class ActionHandler {
     /// still takes the key, so it never falls through to a menu item the keymap gave another meaning.
     func press(_ chord: KeyChord) -> SequenceMatcher.Outcome {
         guard dispatching else { return .passThrough }
+        if pending == nil, let answering, answering.open.isTyping, menu == nil, let (key, action) = textKey(chord) {
+            switch key {
+            case .submit: answering.press(.submit)
+            // Not through `perform`: the action is the prompt box's, which isn't on the question's path.
+            case .newline: if answering.open.takesNewline { TextEditing.insertNewline() }
+            }
+            return .run(action)
+        }
         let outcome = matcher.press(chord, keymap: keymap, path: path)
         if case .run(let action) = outcome {
             // A key that only sometimes means an action (↑ edits a queued message only in an empty box) goes on to the
@@ -769,6 +805,44 @@ public final class ActionHandler {
             perform(action, on: path)
         }
         return outcome
+    }
+
+    /// What ends a line in a text being written.
+    enum TextKey: CaseIterable {
+        case submit, newline
+
+        /// The prompt box's actions that do it.
+        var actions: [AppAction] {
+            switch self {
+            case .submit: [.sendOrSteer, .sendOrFollowUp]
+            case .newline: [.insertNewline]
+            }
+        }
+
+        init?(_ action: AppAction) {
+            guard let key = Self.allCases.first(where: { $0.actions.contains(action) }) else { return nil }
+            self = key
+        }
+    }
+
+    /// What `chord` does in a text being written, in the prompt box or in a question's field: the prompt box's bindings
+    /// decide for both, so rebinding what sends and what breaks the line changes both.
+    func textKey(_ chord: KeyChord) -> (key: TextKey, action: AppAction)? {
+        switch keymap.resolve(KeySequence(chord), on: KeymapContext.prompt.path) {
+        case .action(let action): TextKey(action).map { ($0, action) }
+        case .off, .prefix, .unbound: nil
+        }
+    }
+
+    /// The chords `textKey` takes while a question's text is typed in: iOS registers them.
+    var textChords: [KeyChord] {
+        guard let answering, answering.open.isTyping else { return [] }
+        return keymap.active(on: KeymapContext.prompt.path).compactMap { binding in
+            guard binding.sequence.chords.count == 1, case .action(let action) = binding.binding,
+                TextKey(action) != nil
+            else { return nil }
+            return binding.sequence.first
+        }
     }
 
     func cancelPending() {

@@ -91,6 +91,7 @@
     "prompt.select_images",
     "prompt.send_or_steer",
     "prompt.send_or_follow_up",
+    "prompt.insert_newline",
     "prompt.edit_last_queued",
     "prompt.cancel_edit",
     "conversation.scroll_line_up",
@@ -101,17 +102,20 @@
     "conversation.scroll_to_first_response",
     "conversation.scroll_to_last_response",
     "conversation.answer_question",
-    "question.return_to_prompt",
     "question.select_next_row",
     "question.select_previous_row",
-    "question.choose",
-    "question.accept",
+    "question.select_next_field",
+    "question.select_previous_field",
+    "question.refuse",
     "question.go_back",
+    "question.flip_switch",
+    "question.toggle_details",
     "question.scroll_up",
     "question.scroll_down",
-    "question_rows.next_option",
-    "question_rows.previous_option",
-    "question_rows.toggle_details",
+    "question_rows.choose",
+    "question_rows.toggle",
+    "question_rows.step_in",
+    "question_rows.step_out",
     "question_rows.choose_1",
     "question_rows.choose_2",
     "question_rows.choose_3",
@@ -386,6 +390,10 @@
       "context": "prompt",
       "description": "Sends the prompt box: a follow-up while the agent works."
     },
+    "prompt.insert_newline": {
+      "context": "prompt",
+      "description": "Breaks the line in the prompt box, and in a question's text."
+    },
     "prompt.edit_last_queued": {
       "context": "prompt",
       "description": "In an empty box: opens the queued message closest to it for editing."
@@ -426,10 +434,6 @@
       "context": "conversation",
       "description": "Moves the keys from the prompt box to the question the session asks."
     },
-    "question.return_to_prompt": {
-      "context": "question",
-      "description": "Moves the keys from the question back to the prompt box."
-    },
     "question.select_next_row": {
       "context": "question",
       "description": "Selects the question's next field or answer."
@@ -438,17 +442,29 @@
       "context": "question",
       "description": "Selects the question's previous field or answer."
     },
-    "question.choose": {
+    "question.select_next_field": {
       "context": "question",
-      "description": "Chooses the selected row: gives the answer, or opens or changes the field."
+      "description": "Selects the question's next field or answer, out of a text of several lines too."
     },
-    "question.accept": {
+    "question.select_previous_field": {
       "context": "question",
-      "description": "Sends a filled-in form, or finishes the open step. It never gives an approval's own answer."
+      "description": "Selects the question's previous field or answer, out of a text of several lines too."
+    },
+    "question.refuse": {
+      "context": "question",
+      "description": "Gives the question's answer that says no: Deny, Skip, or Dismiss."
     },
     "question.go_back": {
       "context": "question",
-      "description": "Goes back a step in the question, then to the prompt box."
+      "description": "Goes back a step in the question."
+    },
+    "question.flip_switch": {
+      "context": "question",
+      "description": "Flips the question's switch (Sandbox or Host) from any row."
+    },
+    "question.toggle_details": {
+      "context": "question",
+      "description": "Unfolds the question's lists, or folds them all."
     },
     "question.scroll_up": {
       "context": "question",
@@ -458,53 +474,57 @@
       "context": "question",
       "description": "Scrolls what the question is about down."
     },
-    "question_rows.next_option": {
+    "question_rows.choose": {
       "context": "question_rows",
-      "description": "Changes the question's switch to its next option (Sandbox to Host)."
+      "description": "Sends the question's form, or chooses the selected answer."
     },
-    "question_rows.previous_option": {
+    "question_rows.toggle": {
       "context": "question_rows",
-      "description": "Changes the question's switch to its previous option."
+      "description": "Ticks the selected box, flips the selected switch, or opens the selected row's list."
     },
-    "question_rows.toggle_details": {
+    "question_rows.step_in": {
       "context": "question_rows",
-      "description": "Unfolds the question's lists, or folds them all."
+      "description": "Opens the selected row's list, or moves the selected switch right."
+    },
+    "question_rows.step_out": {
+      "context": "question_rows",
+      "description": "Leaves the open list, or moves the selected switch left."
     },
     "question_rows.choose_1": {
       "context": "question_rows",
-      "description": "Chooses the question's 1st row."
+      "description": "Chooses the question's 1st answer."
     },
     "question_rows.choose_2": {
       "context": "question_rows",
-      "description": "Chooses the question's 2nd row."
+      "description": "Chooses the question's 2nd answer."
     },
     "question_rows.choose_3": {
       "context": "question_rows",
-      "description": "Chooses the question's 3rd row."
+      "description": "Chooses the question's 3rd answer."
     },
     "question_rows.choose_4": {
       "context": "question_rows",
-      "description": "Chooses the question's 4th row."
+      "description": "Chooses the question's 4th answer."
     },
     "question_rows.choose_5": {
       "context": "question_rows",
-      "description": "Chooses the question's 5th row."
+      "description": "Chooses the question's 5th answer."
     },
     "question_rows.choose_6": {
       "context": "question_rows",
-      "description": "Chooses the question's 6th row."
+      "description": "Chooses the question's 6th answer."
     },
     "question_rows.choose_7": {
       "context": "question_rows",
-      "description": "Chooses the question's 7th row."
+      "description": "Chooses the question's 7th answer."
     },
     "question_rows.choose_8": {
       "context": "question_rows",
-      "description": "Chooses the question's 8th row."
+      "description": "Chooses the question's 8th answer."
     },
     "question_rows.choose_9": {
       "context": "question_rows",
-      "description": "Chooses the question's 9th row."
+      "description": "Chooses the question's 9th answer."
     },
     "inspector.close": {
       "context": "inspector",

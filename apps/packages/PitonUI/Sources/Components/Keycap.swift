@@ -30,6 +30,7 @@ struct PitonKeycap: View {
                     ForEach(Array(Self.caps(chord).enumerated()), id: \.offset) { _, cap in
                         // Square: as wide as tall, the symbol centered; a word (Esc, Space, F12) widens it.
                         Text(cap)
+                            .fixedSize()
                             .font(theme.typography.data(.caption))
                             .foregroundStyle(text)
                             .padding(.horizontal, cap.count > 1 ? theme.length("keycap.padding.horizontal") : 0)

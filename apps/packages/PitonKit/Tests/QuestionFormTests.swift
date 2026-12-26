@@ -57,7 +57,7 @@ private func offered(_ kind: QuestionAnswer.Kind, in question: Question) throws 
     #expect(files.map(\.path) == ["/w/.piton/config.local.toml", "/w/.gitignore"])
     #expect(files.map(\.notes.count) == [1, 0])
     let rows = OpenQuestion(save).rows
-    #expect(rows.map(\.label) == ["Save", "Deny…", "Open full diffs"])
+    #expect(rows.map(\.label) == ["Save", "Deny", "Deny with a reason…", "Open full diffs"])
 }
 
 /// A form opens filled in: what its options reveal shows and is part of the answer only while they're chosen.

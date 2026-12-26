@@ -59,6 +59,32 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         }
     }
 
+    /// Where text typed or pasted goes while keyboard focus is in this context, for keys the keymap doesn't bind.
+    public enum Typing: Sendable, Hashable {
+        /// Whatever has the focus there takes it.
+        case here
+        /// The prompt box in front, which takes the focus with it when it hasn't got it: nothing else here is typed in.
+        case prompt
+        /// Nothing takes it.
+        case nowhere
+    }
+
+    public var typing: Typing {
+        switch self {
+        // Nothing in the window has the focus, or something with no context of its own (a widget's text).
+        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingChat: .prompt
+        // A reason, a pattern.
+        case .question: .here
+        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
+            .sessionActionPicker:
+            .here
+        // Its letters and digits are answers.
+        case .questionRows: .nowhere
+        // It covers the prompt box.
+        case .inspector: .nowhere
+        }
+    }
+
     /// The kinds its rows come in, when they differ: a key there can run each kind's own action.
     public var rowKinds: [PickerRowKind] { PickerRowKind.allCases.filter { $0.context == self } }
 
@@ -102,7 +128,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// may go to an action that gives it back when it can't run (↑ to edit a queued message, → to open a folder).
     public func refusal(_ chord: KeyChord, for action: AppAction) -> FieldUse? {
         guard !chord.hasCommandModifier, !chord.key.isFunctionKey, acceptsText,
-            let use = chord.key.fieldUse(shifted: chord.modifiers.contains(.shift))
+            let use = chord.key.fieldUse
         else { return nil }
         switch use {
         case .types: return .types
@@ -136,7 +162,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
 public enum FieldUse: Sendable, Hashable {
     /// Types a character (a letter, a digit, punctuation, Space).
     case types
-    /// Edits the text (⌫, ⌦, ⇧↩'s line break).
+    /// Edits the text (⌫, ⌦).
     case edits
     /// Moves the caret, a picker's selection, its folders, or its tabs (the arrows, Home, End, Page Up and Down).
     case moves
@@ -320,6 +346,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case sendOrSteer = "prompt.send_or_steer"
     /// Sends the prompt box as a follow-up while the agent works (after its run), a message when it's idle.
     case sendOrFollowUp = "prompt.send_or_follow_up"
+    /// A line break in the prompt box. With the two above, what ends a text being written: a question's text fields take
+    /// the same keys (`ActionHandler.textKey`).
+    case insertNewline = "prompt.insert_newline"
     /// In an empty prompt box: opens the queued message closest to the box for editing.
     case editLastQueued = "prompt.edit_last_queued"
     /// While a queued message is open in the prompt box: leaves it as it was, and the box gets back what it had.
@@ -337,25 +366,31 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case scrollToLastResponse = "conversation.scroll_to_last_response"
     /// The keys to the question the session asks, from its prompt box.
     case answerQuestion = "conversation.answer_question"
-    /// The keys back to the prompt box, the question as it is.
-    case returnToPrompt = "question.return_to_prompt"
+    /// The next or previous row; between the lines of a text first.
     case selectNextQuestionRow = "question.select_next_row"
     case selectPreviousQuestionRow = "question.select_previous_row"
-    /// The selected row: gives the answer, opens or changes the field.
-    case chooseQuestionRow = "question.choose"
-    /// Sends a filled-in form, or finishes the open step; never an approval's own answer.
-    case acceptQuestion = "question.accept"
-    /// Back a step, then to the prompt box.
+    /// The next or previous row, out of a text too.
+    case selectNextQuestionField = "question.select_next_field"
+    case selectPreviousQuestionField = "question.select_previous_field"
+    /// The answer that says no: Deny, Skip, Dismiss.
+    case refuseQuestion = "question.refuse"
+    /// Back a step.
     case goBackInQuestion = "question.go_back"
+    /// The question's one switch (Sandbox or Host), from any row.
+    case flipQuestionSwitch = "question.flip_switch"
+    /// Unfolds the question's lists, or folds them.
+    case toggleQuestionDetails = "question.toggle_details"
     /// What the question says, up or down.
     case scrollQuestionUp = "question.scroll_up"
     case scrollQuestionDown = "question.scroll_down"
-    /// The question's switch (Sandbox or Host).
-    case nextQuestionOption = "question_rows.next_option"
-    case previousQuestionOption = "question_rows.previous_option"
-    /// Unfolds the question's lists, or folds them.
-    case toggleQuestionDetails = "question_rows.toggle_details"
-    /// The question's rows by number.
+    /// Sends a form, or chooses the selected answer.
+    case chooseQuestionRow = "question_rows.choose"
+    /// Ticks the selected box, flips its switch, or opens its list.
+    case toggleQuestionRow = "question_rows.toggle"
+    /// Into the selected row's list, and back out of it; a switch's options.
+    case stepIntoQuestionRow = "question_rows.step_in"
+    case stepOutOfQuestionRow = "question_rows.step_out"
+    /// The question's answers by number.
     case chooseQuestionRow1 = "question_rows.choose_1"
     case chooseQuestionRow2 = "question_rows.choose_2"
     case chooseQuestionRow3 = "question_rows.choose_3"
@@ -452,6 +487,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectImages: "Select Images"
         case .sendOrSteer: "Send or Steer"
         case .sendOrFollowUp: "Send or Follow Up"
+        case .insertNewline: "Insert New Line"
         case .editLastQueued: "Edit Last Queued Message"
         case .cancelEdit: "Cancel Editing Queued Message"
         case .scrollLineUp: "Scroll Up One Line"
@@ -462,16 +498,19 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .scrollToFirstResponse: "Scroll to First Response"
         case .scrollToLastResponse: "Scroll to Last Response"
         case .answerQuestion: "Answer Question"
-        case .returnToPrompt: "Return to Prompt"
         case .selectNextQuestionRow: "Select Next Row"
         case .selectPreviousQuestionRow: "Select Previous Row"
-        case .chooseQuestionRow: "Choose Row"
-        case .acceptQuestion: "Send Form"
+        case .selectNextQuestionField: "Select Next Field"
+        case .selectPreviousQuestionField: "Select Previous Field"
+        case .refuseQuestion: "Deny or Skip"
+        case .chooseQuestionRow: "Send or Choose"
+        case .toggleQuestionRow: "Toggle or Open"
+        case .stepIntoQuestionRow: "Open List"
+        case .stepOutOfQuestionRow: "Leave List"
         case .goBackInQuestion: "Go Back"
         case .scrollQuestionUp: "Scroll Question Up"
         case .scrollQuestionDown: "Scroll Question Down"
-        case .nextQuestionOption: "Next Option"
-        case .previousQuestionOption: "Previous Option"
+        case .flipQuestionSwitch: "Flip Switch"
         case .toggleQuestionDetails: "Unfold or Fold Details"
         case .chooseQuestionRow1: "Choose Row 1"
         case .chooseQuestionRow2: "Choose Row 2"
@@ -527,9 +566,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
-            .answerQuestion, .returnToPrompt, .selectNextQuestionRow, .selectPreviousQuestionRow, .chooseQuestionRow,
-            .acceptQuestion, .goBackInQuestion, .scrollQuestionUp, .scrollQuestionDown, .nextQuestionOption,
-            .previousQuestionOption, .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2,
+            .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
+            .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
+            .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
+            .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
             .chooseQuestionRow3,
             .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
             .chooseQuestionRow9, .scrollInspectorUp, .scrollInspectorDown,
@@ -569,9 +609,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .changeThinking,
             .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
-            .answerQuestion, .returnToPrompt, .selectNextQuestionRow, .selectPreviousQuestionRow, .chooseQuestionRow,
-            .acceptQuestion, .goBackInQuestion, .scrollQuestionUp, .scrollQuestionDown, .nextQuestionOption,
-            .previousQuestionOption, .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2,
+            .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
+            .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
+            .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
+            .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
             .chooseQuestionRow3,
             .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
             .chooseQuestionRow9, .scrollInspectorUp, .scrollInspectorDown,
@@ -612,9 +653,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
-            .answerQuestion, .returnToPrompt, .selectNextQuestionRow, .selectPreviousQuestionRow, .chooseQuestionRow,
-            .acceptQuestion, .goBackInQuestion, .scrollQuestionUp, .scrollQuestionDown, .nextQuestionOption,
-            .previousQuestionOption, .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2,
+            .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
+            .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
+            .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
+            .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
             .chooseQuestionRow3,
             .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
             .chooseQuestionRow9, .scrollInspectorUp, .scrollInspectorDown,
@@ -655,7 +697,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openPromptInItemWorker,
             .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
             .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout,
-            .returnToPrompt, .chooseQuestionRow, .acceptQuestion, .nextQuestionOption, .previousQuestionOption,
+            .insertNewline, .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion,
+            .flipQuestionSwitch, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow,
             .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
             .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
             .changeRuntime, .attachImages, .selectImages, .sendOrSteer,

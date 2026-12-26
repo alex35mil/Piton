@@ -40,38 +40,55 @@ extension OpenQuestion {
     fileprivate mutating func choose(_ label: String) throws -> Outcome { choose(try id(label)) }
 }
 
-/// The first answer, then the one that says no, then the rest; nothing highlighted, so ↩ and ⌘↩ alone do nothing.
-@Test func anApprovalOpensWithNothingHighlighted() throws {
+/// An approval is a list: its first answer is selected, and ↩ chooses it.
+@Test func anApprovalOpensOnItsFirstAnswer() throws {
     var open = OpenQuestion(try command())
-    #expect(open.labels == ["Run in", "Allow once", "Deny…", "Allow for this session", "Always allow…"])
-    #expect(open.highlighted == nil)
-    #expect(!open.canAccept)
-    #expect(open.accept() == .stays)
-    #expect(try OpenQuestion(question("Write config.toml?")).highlighted == nil)
-    #expect(try OpenQuestion(question("Delete it?")).highlighted == nil, "a yes or no isn't picked for the user")
+    #expect(open.arrangement == .list)
+    #expect(open.labels.first == "Run in" && open.labels.contains("Deny"))
+    #expect(open.highlightedRow?.label == "Allow once")
+    #expect(open.numbered.first?.label == "Allow once", "a field has no number")
+    #expect(open.submit() == .answer(QuestionAnswer(.once, fields: ["runtime": .picked(.option("sandbox"))])))
+    #expect(try OpenQuestion(question("Write config.toml?")).highlightedRow?.label == "Write")
 }
 
 @Test func theKeysMoveAroundTheRows() throws {
     var open = OpenQuestion(try command())
-    open.move(by: 1)
-    #expect(open.highlightedRow?.label == "Run in")
     open.move(by: -1)
-    #expect(open.highlightedRow?.label == "Always allow…")
-    open.move(by: 1)
     #expect(open.highlightedRow?.label == "Run in")
+    #expect(open.submit() == .stays, "↩ on a field answers nothing")
+    #expect(open.highlightedRow?.label == "Allow once", "it goes on to the first answer")
+    open.move(by: -1)
+    open.move(by: -1)
+    #expect(open.highlightedRow?.id == open.rows.last?.id, "around the end")
 }
 
-/// The switch changes from anywhere, being the only one, and stops at its ends; what it means comes with it.
+/// The switch flips from any row, which stays selected, and moves to either side on its own row.
 @Test func whereACommandRunsIsASwitch() throws {
     var open = OpenQuestion(try command())
-    open.changeSwitch(by: -1)
+    open.flipSwitch()
+    #expect(open.form.picked("runtime") == .option("host"))
+    #expect(open.highlightedRow?.label == "Allow once")
+    open.flipSwitch()
     #expect(open.form.picked("runtime") == .option("sandbox"))
-    open.changeSwitch(by: 1)
-    open.changeSwitch(by: 1)
+    open.move(by: -1)
+    #expect(!open.canGoSideways(-1), "it stops at its ends")
+    #expect(open.goSideways(1) == .stays)
     #expect(open.form.picked("runtime") == .option("host"))
     #expect(open.title.contains("on the host"))
-    #expect(
-        try open.choose("Allow once") == .answer(QuestionAnswer(.once, fields: ["runtime": .picked(.option("host"))])))
+    #expect(open.toggleRow() == .stays)
+    #expect(open.form.picked("runtime") == .option("sandbox"))
+}
+
+/// → opens the list or step a row has, ← leaves it; neither answers anything.
+@Test func theArrowsGoIntoAStepAndBack() throws {
+    var open = OpenQuestion(try command())
+    #expect(!open.canGoSideways(1), "Allow once opens nothing")
+    #expect(!open.canToggle, "Space never answers")
+    open.highlight(try open.id("Always allow…"))
+    #expect(open.goSideways(1) == .stays)
+    #expect(open.step == .always)
+    #expect(open.goSideways(-1) == .stays)
+    #expect(open.step == nil && open.highlightedRow?.label == "Always allow…")
 }
 
 @Test func alwaysAllowIsAStepThatShowsWhatItSaves() throws {
@@ -83,12 +100,11 @@ extension OpenQuestion {
     #expect(saves.entry.contains("[[sandbox.commands]]"))
     let pattern = try #require(open.highlighted)
     open.setText(pattern, "  ")
-    #expect(open.accept() == .stays, "an empty pattern isn't one")
+    #expect(open.submit() == .stays, "an empty pattern isn't one")
     #expect(open.highlighted == pattern)
     open.setText(pattern, "git push *")
-    #expect(open.choose(pattern) == .stays, "↩ goes on to the next row")
-    #expect(!open.isTyping)
-    guard case .answer(let answer) = open.accept() else {
+    #expect(!open.takesNewline, "a pattern is one line")
+    guard case .answer(let answer) = open.submit() else {
         Issue.record("not an answer")
         return
     }
@@ -98,23 +114,25 @@ extension OpenQuestion {
     #expect(open.back() == false, "nothing to go back to")
 }
 
-/// With a reason the agent gets it; without one, the run stops.
-@Test func denyingAsksWhy() throws {
+/// Denying is two answers: at once, which stops the run, or with a reason, which the agent goes on with.
+@Test func denyingIsTwoAnswers() throws {
     var open = OpenQuestion(try command())
-    #expect(try open.choose("Deny…") == .stays)
+    #expect(open.labels.suffix(2) == ["Deny", "Deny with a reason…"])
+    #expect(open.rows.suffix(2).allSatisfy { $0.description != nil }, "each says what the run does")
+    #expect(try open.choose("Deny") == .answer(QuestionAnswer(.deny)))
+    #expect(try open.choose("Deny with a reason…") == .stays)
     #expect(open.title == "Why not?")
-    #expect(open.highlighted == .reason && open.isTyping)
-    #expect(open.choose(.reason) == .answer(QuestionAnswer(.deny)), "↩ with nothing typed")
-    #expect(open.choose(.tellAgent) == .stays, "there's nothing to tell yet")
+    #expect(open.highlighted == .reason && open.isTyping && open.takesNewline)
+    #expect(open.submitRow == .tellAgent)
+    #expect(open.submit() == .stays, "there's nothing to tell yet")
     #expect(open.highlighted == .reason)
     open.setText(.reason, "I'll push it\n")
-    #expect(open.choose(.reason) == .answer(QuestionAnswer(.deny, reason: "I'll push it")))
-    #expect(open.choose(.stopRun) == .answer(QuestionAnswer(.deny)))
+    #expect(open.submit() == .answer(QuestionAnswer(.deny, reason: "I'll push it")))
 }
 
 @Test func aChangeOpensInFull() throws {
     var write = OpenQuestion(try question("Write config.toml?"))
-    #expect(write.labels == ["Write", "Deny…", "Open full diff"])
+    #expect(write.labels.first == "Write" && write.labels.last == "Open full diff")
     #expect(try write.choose("Open full diff") == .showChange)
 }
 
@@ -127,7 +145,8 @@ extension OpenQuestion {
              "waiting": 0, "answers": [{"label": "Allow until the end of this turn", "answer": "until_settled"},
                 {"label": "Not now", "answer": "deny", "reason": false}]}
             """))
-    #expect(notice.highlighted == nil)
+    #expect(notice.highlightedRow?.label == "Allow until the end of this turn")
+    #expect(notice.refusalRow == .answer(.deny))
     #expect(try notice.choose("Not now") == .answer(QuestionAnswer(.deny)))
 }
 
@@ -135,7 +154,7 @@ extension OpenQuestion {
 @Test func oneChoiceIsAnsweredByChoosing() throws {
     var plain = OpenQuestion(try question("Pick one"))
     #expect(plain.labels == ["alpha", "beta", "Dismiss"])
-    #expect(plain.highlighted == nil, "none is recommended")
+    #expect(plain.highlightedRow?.label == "alpha", "none is recommended: the first")
     #expect(try plain.choose("beta") == .answer(QuestionAnswer(.send, fields: ["value": .picked(.option("1"))])))
 
     let asked = try made(
@@ -150,47 +169,87 @@ extension OpenQuestion {
     #expect(open.highlightedRow?.label == "Y")
     #expect(try open.choose("Something else…") == .stays)
     #expect(open.isTyping)
-    #expect(open.accept() == .stays, "nothing typed")
+    #expect(open.submit() == .stays, "nothing typed")
     open.setText(try #require(open.highlighted), " Z ")
-    #expect(open.accept() == .answer(QuestionAnswer(.send, fields: ["f": .picked(.own("Z"))])))
+    #expect(open.submit() == .answer(QuestionAnswer(.send, fields: ["f": .picked(.own("Z"))])))
 }
 
-/// A lone text is sent with ↩; one of several lines breaks the line, and ⌘↩ sends it.
+/// ↩ sends a text, of one line or several; only one of several lines can be broken.
 @Test func aTextIsSent() throws {
-    let text = { (multiline: Bool) in
+    for multiline in [false, true] {
+        var open = OpenQuestion(
+            try made(
+                """
+                {"id": "t", "class": "input", "title": "Notes", "asker": {"kind": "extension"}, "waiting": 0,
+                 "fields": [{"id": "value", "label": "", "kind": "text", "value": "a", "multiline": \(multiline),
+                    "required": false}],
+                 "answers": [{"label": "Send", "answer": "send"}, {"label": "Dismiss", "answer": "dismiss"}]}
+                """))
+        #expect(open.arrangement == .form && open.isTyping)
+        #expect(open.takesNewline == multiline)
+        #expect(open.numbered.isEmpty)
+        open.move(by: 1)
+        #expect(open.isTyping, "the buttons aren't rows to move to")
+        #expect(open.refusalRow == .answer(.dismiss))
+        #expect(open.submit() == .answer(QuestionAnswer(.send, fields: ["value": .text("a")])))
+    }
+}
+
+/// Space ticks a box, and ↩ sends from any of them.
+@Test func boxesAreTickedAndTheFormSent() throws {
+    var open = OpenQuestion(
         try made(
             """
-            {"id": "t", "class": "input", "title": "Notes", "asker": {"kind": "extension"}, "waiting": 0,
-             "fields": [{"id": "value", "label": "", "kind": "text", "value": "a", "multiline": \(multiline),
-                "required": false}],
-             "answers": [{"label": "Send", "answer": "send"}, {"label": "Dismiss", "answer": "dismiss"}]}
-            """)
-    }
-    var line = OpenQuestion(try text(false))
-    #expect(line.isTyping)
-    let sent = QuestionAnswer(.send, fields: ["value": .text("a")])
-    #expect(line.choose(.field("value")) == .answer(sent))
-    var lines = OpenQuestion(try text(true))
-    #expect(lines.choose(.field("value")) == .newline)
-    #expect(lines.accept() == .answer(sent))
+            {"id": "c", "class": "input", "title": "Which?", "asker": {"kind": "agent"}, "waiting": 0,
+             "fields": [{"id": "f", "label": "", "kind": "choices", "chosen": ["x"], "options": [
+                {"id": "x", "label": "X", "recommended": false}, {"id": "y", "label": "Y", "recommended": false}]}],
+             "answers": [{"label": "Send", "answer": "send"}, {"label": "Skip", "answer": "dismiss"}]}
+            """))
+    #expect(open.highlightedRow?.label == "X")
+    open.move(by: 1)
+    #expect(open.toggleRow() == .stays)
+    #expect(open.form.chosen("f") == ["x", "y"])
+    #expect(open.submit() == .answer(QuestionAnswer(.send, fields: ["f": .chosen(["x", "y"])])))
 }
 
-/// A sign-in opens on its page, and what's pasted back is sent.
+/// A sign-in opens on its page: ↩ opens it and goes on to what's pasted back, which ↩ sends.
 @Test func aLinkIsOpenedFirst() throws {
     var open = OpenQuestion(try question("Sign in"))
-    #expect(open.highlighted == .link)
-    #expect(open.labels == ["", "Open page", "Dismiss", "Send", "Copy link"])
-    #expect(open.choose(.link) == .open("https://example.com/start"))
-    #expect(open.choose(.copyLink) == .copy("https://example.com/start"))
+    #expect(open.highlighted == .link && open.submitRow == .link)
+    #expect(open.submit() == .open("https://example.com/start"))
+    #expect(open.isTyping && open.submitRow == .answer(.send))
     open.setText(.field("value"), "http://127.0.0.1/")
     let pasted = QuestionAnswer(.send, fields: ["value": .text("http://127.0.0.1/")])
-    #expect(open.choose(.field("value")) == .answer(pasted))
+    #expect(open.submit() == .answer(pasted))
+    open.move(by: -1)
+    #expect(open.highlighted == .link)
+    #expect(open.submitRow == .link)
+    #expect(open.submit() == .open("https://example.com/start"), "↩ on the page never sends")
+    open.move(by: -1)
+    #expect(open.toggleRow() == .open("https://example.com/start"), "Space opens it too")
+}
+
+/// A page with nothing to bring back from it: ↩ opens it, then says it's done.
+@Test func aPageAloneIsOpenedThenDone() throws {
+    var open = OpenQuestion(
+        try made(
+            """
+            {"id": "l", "class": "input", "title": "Set the default status", "asker": {"kind": "extension"},
+             "waiting": 0, "link": "https://example.com/settings",
+             "answers": [{"label": "Done", "answer": "send"}, {"label": "Skip", "answer": "dismiss"}]}
+            """))
+    #expect(open.highlighted == .link)
+    #expect(open.submit() == .open("https://example.com/settings"))
+    #expect(open.highlighted == .answer(.send), "on to Done")
+    open.move(by: -1)
+    #expect(open.submit() == .open("https://example.com/settings"), "↩ on the page opens it again")
+    #expect(open.submit() == .answer(QuestionAnswer(.send)))
 }
 
 /// A form's rows have their values; choosing one opens its options and comes back to it.
 @Test func aFormIsRowsWithValues() throws {
     var open = OpenQuestion(try question("Use this setup?"))
-    #expect(open.highlighted == .answer(.send), "filled in already")
+    #expect(open.highlightedRow?.id == open.stops.first?.id, "its first field")
     #expect(open.rows.first { $0.label == "Project" }?.control == .value("New: Piton"))
     #expect(open.rows.first { $0.label == "In review" }?.control == .value("Looking"))
     #expect(open.rows.first { $0.label == "Kind of work" }?.control == .check(true))
@@ -201,7 +260,7 @@ extension OpenQuestion {
     #expect(try open.choose("Project") == .stays)
     #expect(open.title == "Project")
     #expect(open.highlightedRow?.label == "New: Piton", "the chosen one")
-    #expect(!open.canAccept)
+    #expect(open.arrangement == .list)
     _ = try open.choose("Roadmap")
     #expect(open.step == nil)
     #expect(open.highlightedRow?.label == "Project")
@@ -210,21 +269,21 @@ extension OpenQuestion {
     _ = try open.choose("Project")
     _ = try open.choose("Something else…")
     open.setText(try #require(open.highlighted), "Mine")
-    _ = open.accept()
+    _ = open.submit()
     #expect(open.step == nil, "back on the form, past the options")
     #expect(open.rows.first { $0.label == "Project" }?.control == .value("Mine"))
 
     _ = try open.choose("In review")
     #expect(open.labels == ["Something else…"])
     #expect(open.back() == true)
-    guard case .answer(let answer) = open.accept() else {
+    guard case .answer(let answer) = open.submit() else {
         Issue.record("not an answer")
         return
     }
     #expect(answer.fields["project"] == .picked(.own("Mine")))
 }
 
-/// What's missing is highlighted instead of being sent.
+/// What's missing is selected instead of being sent, and its options open when it already was.
 @Test func anUnfinishedFormShowsWhatsMissing() throws {
     let setup = try made(
         """
@@ -237,14 +296,15 @@ extension OpenQuestion {
          "answers": [{"label": "Continue", "answer": "send"}, {"label": "Later", "answer": "dismiss"}]}
         """)
     var open = OpenQuestion(setup)
-    #expect(open.highlightedRow?.label == "In review")
+    #expect(open.highlightedRow?.label == "Done")
+    #expect(open.submit() == .stays)
+    #expect(open.step == nil && open.highlightedRow?.label == "In review")
     #expect(open.highlightedRow?.control == .value(nil))
-    open.highlight(.answer(.send))
-    #expect(open.accept() == .stays)
-    #expect(open.highlightedRow?.label == "In review")
-    _ = try open.choose("In review")
-    _ = try open.choose("Review")
-    guard case .answer = open.accept() else {
+    #expect(open.submit() == .stays)
+    #expect(open.labels == ["Review"])
+    #expect(open.submit() == .stays)
+    #expect(open.step == nil)
+    guard case .answer = open.submit() else {
         Issue.record("not an answer")
         return
     }

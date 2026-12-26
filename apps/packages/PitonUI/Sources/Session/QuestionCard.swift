@@ -132,7 +132,7 @@ struct QuestionCard: View {
         return VStack(alignment: .leading, spacing: theme.space.s) {
             if model.open.step == nil { QuestionContent(model: model, diffs: diffs) }
             if !fields.isEmpty {
-                VStack(spacing: 2) { ForEach(fields) { row($0, in: rows) } }
+                VStack(spacing: 2) { ForEach(fields) { row($0) } }
                     // A row's own room reaches past the text's edge, so its label lines up with it.
                     .padding(.horizontal, -theme.space.s)
             }
@@ -151,18 +151,20 @@ struct QuestionCard: View {
         .measured { heights.content = $0 }
     }
 
-    private func row(_ row: OpenQuestion.Row, in rows: [OpenQuestion.Row]) -> some View {
+    private func row(_ row: OpenQuestion.Row) -> some View {
         QuestionRow(
             row: row,
-            number: {
-                switch model.layout {
-                case .keys: rows.firstIndex(of: row).map { $0 + 1 }
-                case .touch: nil
-                }
-            }(),
+            lead: lead(row),
             isHighlighted: model.hasKeys && model.open.highlighted == row.id, model: model
         )
         .id(row.id)
+    }
+
+    private func lead(_ row: OpenQuestion.Row) -> QuestionRow.Lead {
+        switch (model.layout, model.open.arrangement) {
+        case (.touch, .form), (.touch, .list), (.keys, .form): .none
+        case (.keys, .list): model.open.numbered.firstIndex(of: row).map { .number($0 + 1) } ?? .none
+        }
     }
 
     // MARK: Answers
@@ -173,9 +175,10 @@ struct QuestionCard: View {
             if !answers.isEmpty {
                 PitonDivider()
                 Group {
-                    switch model.layout {
-                    case .keys: VStack(spacing: 2) { ForEach(answers) { row($0, in: rows) } }
-                    case .touch:
+                    switch (model.layout, model.open.arrangement) {
+                    case (.keys, .list): VStack(spacing: 2) { ForEach(answers) { row($0) } }
+                    case (.keys, .form): FormAnswers(rows: answers, model: model).padding(theme.space.s)
+                    case (.touch, .list), (.touch, .form):
                         TouchAnswers(rows: answers, isFolded: foldsAnswers, unfold: unfold, model: model)
                     }
                 }
@@ -185,8 +188,7 @@ struct QuestionCard: View {
         .measured { heights.answers = $0 }
     }
 
-    /// The question's own answers past the first two, while the on-screen keyboard takes the room. A step's never are:
-    /// Stop the run is one of two.
+    /// The question's own answers past the first two, while the on-screen keyboard takes the room. A step's never are.
     private var foldsAnswers: Bool {
         #if os(iOS)
             keyboard.isUp && model.open.step == nil && !moreShown
@@ -204,15 +206,26 @@ struct QuestionCard: View {
         PitonFlow(spacing: theme.space.m, lineSpacing: theme.space.xs) {
             if model.hasKeys {
                 let open = model.open
-                hint(.selectNextQuestionRow, "Move")
-                if open.highlighted != nil { hint(.chooseQuestionRow, "Choose") }
-                if open.hasSwitch, !open.isTyping { hint(.nextQuestionOption, "Switch") }
-                if open.hasFolds, !open.isTyping { hint(.toggleQuestionDetails, "Details") }
+                if open.stops.count > 1 { hint(.selectNextQuestionRow, "Move") }
+                switch open.arrangement {
+                case .list: hint(.chooseQuestionRow, "Choose")
+                // Its buttons say their keys.
+                case .form: EmptyView()
+                }
+                if open.highlighted == .link {
+                    // Its row says what ↩ does.
+                    #if os(macOS)
+                        hint(KeyChord(.c, [.command]), "Copy link")
+                    #endif
+                } else if open.canToggle, let row = open.highlighted {
+                    hint(.toggleQuestionRow, open.opens(row) ? "Open" : "Toggle")
+                }
+                if open.takesNewline { hint(.insertNewline, "New line", on: KeymapContext.prompt.path) }
+                if open.hasFolds { hint(.toggleQuestionDetails, "Details") }
                 if model.overflows { hint(.scrollQuestionDown, "Scroll") }
-                if open.canAccept { hint(.acceptQuestion, open.step == nil ? "Send" : "Done") }
-                hint(.goBackInQuestion, open.step == nil ? "Prompt" : "Back")
+                if open.step != nil { hint(.goBackInQuestion, "Back") }
             } else {
-                hint(.answerQuestion, "Answer")
+                hint(.answerQuestion, "Answer", on: KeymapContext.prompt.path)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,10 +235,17 @@ struct QuestionCard: View {
         .accessibilityHidden(true)
     }
 
-    private func hint(_ action: AppAction, _ title: String) -> some View {
+    /// A key that's no binding: the Edit menu's.
+    private func hint(_ chord: KeyChord, _ title: String) -> some View {
         HStack(spacing: theme.space.xs) {
-            PitonActionKeycap(
-                action: action, path: model.hasKeys ? actions.path : KeymapContext.prompt.path)
+            PitonKeycap(chord)
+            Text(title).font(typography.content(.caption)).foregroundStyle(theme.dim)
+        }
+    }
+
+    private func hint(_ action: AppAction, _ title: String, on path: [KeymapContext]? = nil) -> some View {
+        HStack(spacing: theme.space.xs) {
+            PitonActionKeycap(action: action, path: path ?? actions.path)
             Text(title).font(typography.content(.caption)).foregroundStyle(theme.dim)
         }
     }

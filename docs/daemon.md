@@ -375,16 +375,19 @@ defaults:
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), and `answer_question` (⇥: moves
   the keys to the question the session asks).
-- **`question.`:** `return_to_prompt` (⇥), `select_next_row` and `select_previous_row` (↓ and ↑), `choose` (↩), `accept` (⌘↩: sends a
-  filled-in form or finishes a step, never an approval's own answer), `go_back` (Esc: back a step, then to the prompt box), and
-  `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down).
-- **`question_rows.`:** `next_option` and `previous_option` (→ and ←: a switch, such as Sandbox or Host), `toggle_details` (D: unfolds the
-  lists), and `choose_1` to `choose_9` (1 to 9: the row with that number).
+- **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
+  (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
+  `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⌘D: unfolds the lists), and
+  `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down). In a question's text, what sends and what breaks
+  the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`).
+- **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer), `toggle` (Space: ticks a box, flips a switch,
+  opens a list), `step_in` and `step_out` (→ and ←: into a row's list and back, or a switch's options), and `choose_1` to
+  `choose_9` (1 to 9: the answer with that number).
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
-  works), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
+  works), `insert_newline` (⇧↩), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
@@ -1453,9 +1456,9 @@ command in that turn.
 
 One rule for every approval, in the apps and pi.nvim:
 
-- **With a reason,** what was asked doesn't happen, the agent gets the reason, and it goes on. Notes on a file review are
+- **With a reason** (in the apps, **Deny with a reason…**), what was asked doesn't happen, the agent gets the reason, and it goes on. Notes on a file review are
   a reason too.
-- **Without one,** the run stops, as when you abort it. In pi.nvim, leave the reason empty, or dismiss the question.
+- **Without one** (**Deny**), the run stops, as when you abort it. In pi.nvim, leave the reason empty, or dismiss the question.
 - **With no run going on,** a denial only refuses what was asked.
 - **No answer in time isn't a denial:** it doesn't happen, the agent is told that nobody answered, and it goes on. pi.nvim
   closes the question when its time is up.
@@ -1484,9 +1487,9 @@ file. The whole command runs again, so its side effects repeat. The agent's resu
 rerun's output and exit are the agent's result; after a denial, it gets the failed run's.
 
 The apps show every question with one card: where it runs is a switch, **Always allow…** opens a step
-that shows what it saves, and **Deny…** one that asks why: a reason goes to the agent, and without one the run stops
-([Denying](#denying)). ⇥ moves the keys from the prompt box to the card, nothing is highlighted there at first, and Enter
-alone never approves. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
+that shows what it saves, **Deny** stops the run, and **Deny with a reason…** opens a step whose text goes to the agent, which goes on
+([Denying](#denying)). The card takes the keys as it appears, unless you've written something in the prompt box (then ⇥ moves
+them there). Its first answer is selected, and Enter chooses it; it takes no answer in its first 0.4 seconds. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
 question again, so Enter alone never answers; **Switch to: Host** (or **Sandbox**) shows it for the other side; and
 **Always allow in this project…** asks for the pattern next. **Deny** asks why.
 

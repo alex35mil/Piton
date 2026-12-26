@@ -29,18 +29,23 @@ public struct OpenQuestion: Sendable, Hashable {
         case own(Slot)
         /// What "always" saves, and where.
         case always
-        /// Why not: for the agent, or nothing, which stops the run.
+        /// Why not, for the agent, which goes on with it.
         case deny
+    }
+
+    /// How what shows now is laid out, and what ↩ does in it.
+    public enum Arrangement: Sendable, Hashable {
+        /// Fields over buttons: the keys move between the fields, and ↩ sends from any of them.
+        case form
+        /// Rows to choose from, numbered: ↩ chooses the one the keys are on.
+        case list
     }
 
     /// What choosing a row comes to, past this question's own state.
     public enum Outcome: Sendable, Hashable {
         case stays
-        /// The text being typed takes a line break.
-        case newline
         case answer(QuestionAnswer)
         case open(String)
-        case copy(String)
         /// The change's whole diff.
         case showChange
     }
@@ -56,14 +61,15 @@ public struct OpenQuestion: Sendable, Hashable {
             case ownText(Slot)
             case reason
             case answer(QuestionAnswer.Kind)
+            /// The page the question is about.
             case link
-            case copyLink
+            /// Opens the step where the user says why not.
+            case denyWithReason
             case change
             /// What ends a step.
             case useOwn(Slot)
             case save
             case tellAgent
-            case stopRun
         }
 
         public enum Control: Sendable, Hashable {
@@ -77,6 +83,8 @@ public struct OpenQuestion: Sendable, Hashable {
             /// One of a choice's options.
             case option(chosen: Bool, recommended: Bool)
             case text(Question.TextInput)
+            /// A page to open, by its address.
+            case link(String)
         }
 
         /// What an answer is to the others.
@@ -107,13 +115,13 @@ public struct OpenQuestion: Sendable, Hashable {
 
     private struct Opened: Sendable, Hashable {
         let step: Step
-        /// The row it opened from: where the keys go back to.
-        let from: Row.ID
+        /// The row the keys were on: where they go back to.
+        let from: Row.ID?
     }
 
     public private(set) var form: QuestionForm
     private var opened: [Opened] = []
-    /// The row the keys are on; nil: none.
+    /// The row the keys are on; nil only in a form with no fields.
     public private(set) var highlighted: Row.ID?
     /// Why not, as typed so far.
     private var reason = ""
@@ -176,11 +184,8 @@ public struct OpenQuestion: Sendable, Hashable {
                     control: .text(
                         .init(value: "", placeholder: "A reason, for the agent", multiline: false, required: false))),
                 Row(
-                    id: .tellAgent, label: "Tell the agent, and let it go on", control: .action,
+                    id: .tellAgent, label: "Deny and tell the agent", control: .action,
                     place: .answers(.primary(losesWork: false))),
-                Row(
-                    id: .stopRun, label: "Stop the run", description: "No reason given", control: .action,
-                    place: .answers(.other)),
             ]
         }
     }
@@ -207,7 +212,97 @@ public struct OpenQuestion: Sendable, Hashable {
     public var isTyping: Bool {
         switch highlightedRow?.control {
         case .text?: true
-        case .action?, .options?, .value?, .check?, .option?, nil: false
+        case .action?, .options?, .value?, .check?, .option?, .link?, nil: false
+        }
+    }
+
+    /// Whether the text being typed can have several lines. A pattern or a one-line input can't.
+    public var takesNewline: Bool {
+        guard let row = highlightedRow, case .text(let text) = row.control else { return false }
+        switch row.id {
+        case .ownText, .reason: return true
+        case .field, .setting, .option, .own, .answer, .link, .denyWithReason, .change, .useOwn, .save, .tellAgent:
+            return text.multiline
+        }
+    }
+
+    public var arrangement: Arrangement {
+        switch step {
+        case .options?: return .list
+        case .own?, .always?, .deny?: return .form
+        case nil: break
+        }
+        switch question.questionClass {
+        case .approval, .notice: return .list
+        case .input:
+            // A page with nothing to fill in: it and the answers are what there is to choose from.
+            if question.link != nil, question.fields.isEmpty { return .list }
+            return directChoice == nil && (offered(.send) != nil || question.link != nil) ? .form : .list
+        }
+    }
+
+    /// The rows the keys move over: a form's buttons have keys of their own.
+    public var stops: [Row] {
+        switch arrangement {
+        case .form: rows.filter { $0.place == .content }
+        case .list: rows
+        }
+    }
+
+    /// The rows chosen by number: a list's, but for its fields.
+    public var numbered: [Row] {
+        switch arrangement {
+        case .form: []
+        case .list:
+            rows.filter { row in
+                switch row.control {
+                case .action, .option, .link: true
+                case .options, .value, .check, .text: false
+                }
+            }
+        }
+    }
+
+    /// The button ↩ presses in a form: what it does with what's filled in now.
+    public var submitRow: Row.ID? {
+        switch arrangement {
+        case .list: return nil
+        case .form: break
+        }
+        switch step {
+        case .own(let slot)?: return .useOwn(slot)
+        case .always?: return .save
+        case .deny?: return .tellAgent
+        case .options?: return nil
+        case nil: break
+        }
+        // On the page's row ↩ opens the page, every time: it never sends from there.
+        if question.link != nil, offered(.send) == nil || highlighted == .link { return .link }
+        return .answer(.send)
+    }
+
+    /// The answer that says no: Deny, Skip, Not now.
+    public var refusalRow: Row.ID? { questionRows.first { $0.place == .answers(.refusal) }?.id }
+
+    /// Says no at once, from a step too.
+    public mutating func refuse() -> Outcome {
+        guard case .answer(let kind)? = refusalRow else { return .stays }
+        return give(kind)
+    }
+
+    /// Whether choosing the row opens a step.
+    public func opens(_ id: Row.ID) -> Bool {
+        switch id {
+        case .setting, .own, .denyWithReason: return true
+        case .field:
+            if case .value? = row(id)?.control { return true }
+            return false
+        case .answer(let kind):
+            switch offered(kind)?.offer {
+            case .always(let fields)?: return !fields.isEmpty
+            case .once?, .untilSettled?, .session?, .deny?, .yes?, .no?, .send?, .dismiss?, nil: return false
+            }
+        case .option, .ownText, .reason, .link, .change, .useOwn, .save, .tellAgent: return false
         }
     }
 
@@ -220,28 +315,24 @@ public struct OpenQuestion: Sendable, Hashable {
         } else {
             content = fieldRows(form.visible(question.fields))
         }
-        return content + answerRows
+        // The page it's about comes before what's brought back from there.
+        let page = question.link.map { Row(id: .link, label: "Open page", control: .link($0)) }
+        return [page].compactMap(\.self) + content + answerRows
     }
 
-    /// The question's own answers: the first, the one that says no, the rest, then what only looks.
+    /// The question's own answers, then what only looks.
     private var answerRows: [Row] {
-        var answers = question.answers.filter { directChoice == nil || $0.id != .send }.map(answerRow)
-        if question.link != nil {
-            // Opening the page is what it asks first; what's typed comes back from there.
-            answers = answers.map { row in
-                var row = row
-                if case .answers(.primary) = row.place { row.place = .answers(.other) }
-                return row
-            }
-            answers.insert(
-                Row(id: .link, label: "Open page", control: .action, place: .answers(.primary(losesWork: false))),
-                at: 0)
-        }
-        if let refusal = answers.firstIndex(where: { $0.place == .answers(.refusal) }), refusal > 1 {
-            answers.insert(answers.remove(at: refusal), at: 1)
-        }
-        if question.link != nil {
-            answers.append(Row(id: .copyLink, label: "Copy link", control: .action, place: .answers(.other)))
+        var answers = question.answers.filter { directChoice == nil || $0.id != .send }.flatMap { offered in
+            guard case .deny(reason: true) = offered.offer else { return [answerRow(offered)] }
+            // Two answers: what each does to the run is the difference, so each says it.
+            var deny = answerRow(offered)
+            deny.description = "Stops the run"
+            return [
+                deny,
+                Row(
+                    id: .denyWithReason, label: "\(offered.label) with a reason…",
+                    description: "The agent reads it and goes on", control: .action, place: .answers(.other)),
+            ]
         }
         if case .changes(let files)? = question.subject {
             let label = files.count == 1 ? "Open full diff" : "Open full diffs"
@@ -260,10 +351,7 @@ public struct OpenQuestion: Sendable, Hashable {
         case .always(let fields):
             weight = isFirst ? .primary(losesWork: false) : .other
             if !fields.isEmpty { label += "…" }
-        case .deny(let takesReason):
-            weight = .refusal
-            if takesReason { label += "…" }
-        case .no: weight = .refusal
+        case .deny, .no: weight = .refusal
         // A confirm has a no of its own.
         case .dismiss: weight = question.answers.contains { $0.id == .no } ? .other : .refusal
         }
@@ -315,31 +403,22 @@ public struct OpenQuestion: Sendable, Hashable {
 
     // MARK: Moving
 
-    /// Where the keys start on what shows now. None on anything that could approve: ↩ alone never does.
+    /// Where the keys start on what shows now: a form's first field; a list's chosen or recommended option, else its
+    /// first answer.
     private var home: Row.ID? {
-        switch step {
-        case .options(let slot)?:
-            if case .option(let id)? = picked(slot) { return .option(slot, id) }
-            return rows.first?.id
-        case .own?, .always?, .deny?: return rows.first?.id
-        case nil: break
+        if case .options(let slot)? = step, case .option(let id)? = picked(slot) { return .option(slot, id) }
+        if step == nil, let direct = directChoice, let option = direct.choice.options.first(where: \.recommended) {
+            return .option(direct.slot, option.id)
         }
-        switch question.questionClass {
-        case .approval, .notice: return nil
-        case .input: break
+        switch arrangement {
+        case .form: return stops.first?.id
+        case .list: return numbered.first?.id
         }
-        if question.link != nil { return .link }
-        if let direct = directChoice {
-            return direct.choice.options.first(where: \.recommended).map { .option(direct.slot, $0.id) }
-        }
-        guard question.answers.contains(where: { $0.id == .send }) else { return nil }
-        if let only = onlyText { return only }
-        return form.missing(in: question.fields).map(rowID) ?? .answer(.send)
     }
 
     /// The keys' next row (`count` 1) or the one before (-1), around the ends.
     public mutating func move(by count: Int) {
-        let ids = rows.map(\.id)
+        let ids = stops.map(\.id)
         guard !ids.isEmpty else { return }
         guard let now = highlighted.flatMap(ids.firstIndex(of:)) else {
             highlighted = count > 0 ? ids.first : ids.last
@@ -349,7 +428,7 @@ public struct OpenQuestion: Sendable, Hashable {
     }
 
     public mutating func highlight(_ id: Row.ID) {
-        if row(id) != nil { highlighted = id }
+        if stops.contains(where: { $0.id == id }) { highlighted = id }
     }
 
     /// Back a step; false on the question itself.
@@ -359,32 +438,76 @@ public struct OpenQuestion: Sendable, Hashable {
         return true
     }
 
-    private mutating func open(_ step: Step, from: Row.ID) {
-        opened.append(Opened(step: step, from: from))
+    private mutating func open(_ step: Step) {
+        opened.append(Opened(step: step, from: highlighted))
         highlighted = home
     }
 
-    /// The row whose switch → and ← change: the one the keys are on, or the only one there is.
-    private var switchRow: Row? {
-        func isSwitch(_ row: Row) -> Bool {
+    /// The row whose switch a key flips from any row: the only one there is.
+    public var switchRow: Row.ID? {
+        let switches = rows.filter { row in
             switch row.control {
             case .options: true
-            case .action, .value, .check, .option, .text: false
+            case .action, .value, .check, .option, .text, .link: false
             }
         }
-        if let row = highlightedRow, isSwitch(row) { return row }
-        let switches = rows.filter(isSwitch)
-        return switches.count == 1 ? switches.first : nil
+        return switches.count == 1 ? switches.first?.id : nil
     }
 
-    public var hasSwitch: Bool { switchRow != nil }
+    /// Changes the one switch to its next option, around the end; the keys stay on their row.
+    public mutating func flipSwitch() {
+        guard let id = switchRow, case .options(let options, let chosen)? = row(id)?.control else { return }
+        let now = options.firstIndex { $0.id == chosen } ?? 0
+        pick(options[(now + 1) % options.count].id, in: id)
+    }
 
-    /// Changes the switch to the option after (`count` 1) or before (-1) the chosen one, stopping at the ends.
-    public mutating func changeSwitch(by count: Int) {
-        guard let row = switchRow, case .options(let options, let chosen) = row.control,
-            let now = options.firstIndex(where: { $0.id == chosen })
-        else { return }
-        pick(options[min(max(now + count, 0), options.count - 1)].id, in: row.id)
+    /// What → (`count` 1) and ← (-1) do on the row the keys are on.
+    private enum Sideways {
+        case pick(String, Row.ID)
+        case open(Row.ID)
+        case back
+    }
+
+    private func sideways(_ count: Int) -> Sideways? {
+        if let row = highlightedRow, case .options(let options, let chosen) = row.control {
+            guard let now = options.firstIndex(where: { $0.id == chosen }), options.indices.contains(now + count) else {
+                return nil
+            }
+            return .pick(options[now + count].id, row.id)
+        }
+        if count > 0 { return highlighted.flatMap { opens($0) ? .open($0) : nil } }
+        return step == nil ? nil : .back
+    }
+
+    public func canGoSideways(_ count: Int) -> Bool { sideways(count) != nil }
+
+    /// → into the list the row opens, ← back out of it; on a switch, to the option on that side.
+    public mutating func goSideways(_ count: Int) -> Outcome {
+        switch sideways(count) {
+        case .pick(let option, let id)?: pick(option, in: id)
+        case .open(let id)?: return choose(id)
+        case .back?: _ = back()
+        case nil: break
+        }
+        return .stays
+    }
+
+    /// Whether Space does something on the row the keys are on.
+    public var canToggle: Bool {
+        guard let row = highlightedRow else { return false }
+        switch row.control {
+        case .check, .options, .link: return true
+        case .value, .action: return opens(row.id)
+        // A question's own choice is answered by ↩ or a number.
+        case .option: return step != nil
+        case .text: return false
+        }
+    }
+
+    /// What Space does: ticks a box, flips a switch, opens a list, or picks in one. It never answers the question.
+    public mutating func toggleRow() -> Outcome {
+        guard canToggle, let id = highlighted else { return .stays }
+        return choose(id)
     }
 
     /// Whether it has a list to unfold.
@@ -407,7 +530,7 @@ public struct OpenQuestion: Sendable, Hashable {
         case .field(let field): form.text(field)
         case .ownText(let slot): ownTexts[slot] ?? ""
         case .reason: reason
-        case .setting, .option, .own, .answer, .link, .copyLink, .change, .useOwn, .save, .tellAgent, .stopRun: ""
+        case .setting, .option, .own, .answer, .link, .denyWithReason, .change, .useOwn, .save, .tellAgent: ""
         }
     }
 
@@ -416,7 +539,7 @@ public struct OpenQuestion: Sendable, Hashable {
         case .field(let field): form.set(field, .text(text))
         case .ownText(let slot): ownTexts[slot] = text
         case .reason: reason = text
-        case .setting, .option, .own, .answer, .link, .copyLink, .change, .useOwn, .save, .tellAgent, .stopRun: break
+        case .setting, .option, .own, .answer, .link, .denyWithReason, .change, .useOwn, .save, .tellAgent: break
         }
     }
 
@@ -425,64 +548,63 @@ public struct OpenQuestion: Sendable, Hashable {
         if case .field(let field) = id { form.set(field, .picked(.option(option))) }
     }
 
-    /// Chooses a row, as ↩, a click, or a tap does.
+    /// What ↩ does: sends a form from any of its fields, or chooses the list's row the keys are on. On a list's field it
+    /// goes on to the first answer.
+    public mutating func submit() -> Outcome {
+        switch arrangement {
+        case .form:
+            guard let button = submitRow else { return .stays }
+            let before = highlighted
+            let outcome = choose(button)
+            // Still here, on the same field: it's what's missing, so its options open.
+            if outcome == .stays, step == nil, let before, before == highlighted, opens(before) {
+                return choose(before)
+            }
+            return outcome
+        case .list:
+            if let id = highlighted, numbered.contains(where: { $0.id == id }) { return choose(id) }
+            highlighted = numbered.first?.id
+            return .stays
+        }
+    }
+
+    /// Chooses a row, as a click or a tap does.
     public mutating func choose(_ id: Row.ID) -> Outcome {
         guard let row = row(id) else { return .stays }
-        highlighted = id
+        highlight(id)
         switch id {
         case .field(let field):
             switch row.control {
             case .options(let options, let chosen):
                 let now = options.firstIndex { $0.id == chosen } ?? 0
                 pick(options[(now + 1) % options.count].id, in: id)
-            case .value: open(.options(Slot(field)), from: id)
-            case .text(let text):
-                if text.multiline { return .newline }
-                if step == nil, onlyText == id { return give(.send) }
-                move(by: 1)
-            case .action, .check, .option: break
+            case .value: open(.options(Slot(field)))
+            case .text, .action, .check, .option, .link: break
             }
-        case .setting(let slot): open(.options(slot), from: id)
+        case .setting(let slot): open(.options(slot))
         case .option(let slot, let option): return choose(option: option, in: slot, control: row.control)
         case .own(let slot):
             if case .own(let text)? = picked(slot), ownTexts[slot] == nil { ownTexts[slot] = text }
-            open(.own(slot), from: id)
-        case .ownText(let slot), .useOwn(let slot): return useOwn(slot)
-        case .reason: return reason.isBlankText ? deny(reason: "") : deny(reason: reason)
+            open(.own(slot))
+        case .useOwn(let slot): return useOwn(slot)
+        case .ownText, .reason: break
         case .tellAgent:
             guard !reason.isBlankText else {
                 highlighted = .reason
                 return .stays
             }
             return deny(reason: reason)
-        case .stopRun: return deny(reason: "")
+        case .denyWithReason: open(.deny)
         case .answer(let kind): return give(kind)
         case .save: return give(.always)
-        case .link: return question.link.map(Outcome.open) ?? .stays
-        case .copyLink: return question.link.map(Outcome.copy) ?? .stays
+        case .link:
+            guard let link = question.link else { return .stays }
+            // On to what's brought back from there, or to the answer that says it's done.
+            if let next = stops.first(where: { $0.id != .link }) { highlighted = next.id }
+            return .open(link)
         case .change: return .showChange
         }
         return .stays
-    }
-
-    /// What ⌘↩ does: sends a form, or ends a step that says what it does. Never an approval's own answer.
-    public mutating func accept() -> Outcome {
-        switch step {
-        case .always?: return give(.always)
-        case .deny?: return choose(.tellAgent)
-        case .own(let slot)?: return useOwn(slot)
-        case .options?: return .stays
-        case nil: return canAccept ? give(.send) : .stays
-        }
-    }
-
-    public var canAccept: Bool {
-        switch step {
-        case .always?, .deny?, .own?: true
-        case .options?: false
-        case nil:
-            question.questionClass == .input && directChoice == nil && question.answers.contains { $0.id == .send }
-        }
     }
 
     private mutating func choose(option: String, in slot: Slot, control: Row.Control) -> Outcome {
@@ -522,14 +644,11 @@ public struct OpenQuestion: Sendable, Hashable {
         guard let offered = offered(kind) else { return .stays }
         var own: [Question.Field] = []
         switch offered.offer {
-        case .deny(reason: true):
-            open(.deny, from: .answer(kind))
-            return .stays
         case .always(let fields) where step == nil && !fields.isEmpty:
-            open(.always, from: .answer(kind))
+            open(.always)
             return .stays
         case .always(let fields): own = fields
-        case .deny(reason: false), .once, .untilSettled, .session, .yes, .no, .send, .dismiss: break
+        case .deny, .once, .untilSettled, .session, .yes, .no, .send, .dismiss: break
         }
         if let answer = form.answer(offered) { return .answer(answer) }
         if let missing = form.missing(in: question.fields) {
@@ -564,14 +683,6 @@ public struct OpenQuestion: Sendable, Hashable {
             offered(.send) != nil
         else { return nil }
         return (Slot(field.id), choice)
-    }
-
-    /// The one field the question is, when it's a text.
-    private var onlyText: Row.ID? {
-        guard question.fields.count == 1, let field = question.fields.first, case .text = field.input else {
-            return nil
-        }
-        return .field(field.id)
     }
 
     /// The row a missing value is filled in at.

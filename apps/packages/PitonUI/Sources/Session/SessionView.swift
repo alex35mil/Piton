@@ -268,7 +268,9 @@ struct ConversationView: View {
         VStack(spacing: theme.space.s) {
             if let question = model?.state?.question {
                 QuestionCard(
-                    model: QuestionCardModel(question, at: questionPlace, store: store, actions: actions),
+                    model: QuestionCardModel(
+                        question, at: questionPlace, store: store, actions: actions,
+                        boxIsEmpty: { [draft, attachments] in draft.text.isEmpty && attachments.isEmpty }),
                     question: question, room: questionRoom,
                     diffs: { try await store.fileReview(session, question: question.id) }
                 )

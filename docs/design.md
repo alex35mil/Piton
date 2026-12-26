@@ -1787,7 +1787,7 @@ spacing is the theme's (`prompt.padding` inside, `prompt.gap` between images, te
 select opens the same `PitonMenuList` the picker's ⌘K opens, drawn over the whole window above the control
 (`WindowMenu`), on its current value with a check at the row's end. A shortcut opens it at the same control as a
 click or tap. The menu follows the control when it moves, without resetting the selected tab or search. When focus
-comes back to the box (a menu closed), its caret is where it was, not all the text selected. Return (`prompt.send_or_steer`) sends, steering while the agent works; Option+Return (`prompt.send_or_follow_up`) sends, as a follow-up while it works; Shift+Return breaks the line. A queued message open in the box ("The queue") shows an "Editing a queued steer" or "follow-up" bar with Cancel above its text. A box is `enabled` or `disabled`: a disabled box keeps
+comes back to the box (a menu closed), its caret is where it was, not all the text selected. Return (`prompt.send_or_steer`) sends, steering while the agent works; Option+Return (`prompt.send_or_follow_up`) sends, as a follow-up while it works; Shift+Return (`prompt.insert_newline`) breaks the line. A queued message open in the box ("The queue") shows an "Editing a queued steer" or "follow-up" bar with Cancel above its text. A box is `enabled` or `disabled`: a disabled box keeps
 its text, dimmed, and takes no input. On the Mac an enabled box holds keyboard focus whenever no modal is open: it
 takes it as its screen appears (switching to a session, a new session with or without a prefilled prompt) and back
 when the last modal (the palette, a picker, a sheet, a dialog) closes, when a click on the session list's empty
@@ -1796,24 +1796,40 @@ is open or another field (a question's pattern) is being edited; on iOS the keyb
 longer than the box's line limit scrolls with the trackpad and the mouse wheel while the pointer is over it, and a
 scroll over a prompt that fits goes on to the conversation.
 
+**Typing elsewhere goes to the box** (`PromptTyping`, on the Mac). Text selected in the conversation takes the focus, so ⌘C copies it;
+what's typed or pasted next goes to the prompt box in front, the caret with it, where the caret was. Where the focus is
+decides (`KeymapContext.typing`): a context's typing is its own (`here`: a picker's search, a question's reason), the
+box's (`prompt`), or no one's (`nowhere`: a question's rows, the Inspector). A new area that's typed in (a terminal, a browser) says `here`.
+The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The keys that
+arrive before the box has the caret are held and sent again in order, so an input method, a dead key, and pasted images
+work as if they were pressed in the box.
+
 **The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
 the conversation and the prompt box, the same for every kind:
 
-- **What it shows:** how many wait and the time left; the question; the agent's reason, never folded; the subject; notes (before
+- **What it shows:** how many wait and the time left; the question; the agent's reason, a quote set apart and never folded; the subject; notes (before
   a diff, which can be long) and lists, folded unless a yes approves them; then the answers. The title and the answers stay
   in place and the rest scrolls. The card is never taller than the room above the box; when the title and the answers
   alone don't fit there, all of it scrolls. Red is only for losing work.
-- **Its rows** (`OpenQuestion` in PitonKit, over `QuestionForm`): the fields, the first answer, the one that says no, the rest,
-  then what only looks (Open Full Diff, Copy Link). A choice of two or three short options is a switch; any other is a row with its
-  value, whose options open in a step inside the card. A question that's one choice is answered by choosing. Always allow opens a
-  step with what it saves; a denial that takes a reason opens one that asks for it: with a reason the agent goes on, without
-  one the run stops. An answer with something missing highlights that instead of being sent.
-- **With keys** (the Mac, an iPad with a keyboard) the rows are one numbered list, with the keys that work now under it. By touch
-  the first answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
-- **The keys go to it only when the user moves them there** (⇥, or a click in it): the box gives up its focus, as under the
-  Inspector, and gets it back with ⇥, Esc, or the last answer (`ActionHandler.answering`). An approval opens with nothing highlighted, and ⌘↩ never
-  gives its answer, so ↩ and ⌘↩ alone never approve. For its first 0.4 s a question takes no answer, by key or touch: what's
-  pressed as one replaces another was meant for the first.
+- **Two arrangements** (`OpenQuestion` in PitonKit, over `QuestionForm`). A **form** (text, boxes, settings) is fields over buttons: the
+  keys move over the fields only, and ↩ sends from any of them; with something missing it goes there instead, and opens
+  its options when it's already there. A **list** (an approval, a question that's one choice, a choice's options) is rows to choose
+  from, its answers numbered: ↩, a click, or the number chooses one. The first field or answer is selected as it opens, or
+  the chosen or recommended option. So ↩ alone gives an approval's first answer, also one that loses work, which is red.
+- **Fields:** a choice of two or three short options is a switch; any other is a row with its value, whose options open in a step
+  inside the card. Always allow opens a step with what it saves; a denial that takes a reason is two
+  answers, each saying what it does: Deny, which stops the run, and Deny with a reason, whose step's text the agent goes on with.
+  A page to open (a sign-in) is the first row: ↩ or Space opens it, every time, and goes on to the next field; ⌘C copies its address. With no fields the page and the answers are a list.
+- **Keys** (the Mac, an iPad with a keyboard): Space ticks a box, flips a switch, or opens a row's list, and never answers; →
+  goes into a list and ← back out; R flips the one switch from any row; ⌃C gives the answer that says no, from a step or a text too; Esc goes back a step.
+  In a text, what sends and what breaks the line are the prompt box's own bindings (`ActionHandler.textKey`), so
+  rebinding them changes both. The buttons and a line under the answers show the keys that work now. By touch the first
+  answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
+- **It takes the keys as it appears, unless the box holds text or images,** so it never interrupts writing; then ⇥ or a click
+  moves them there. The box gives up its focus, as under the Inspector, and gets it back with a click or the last answer
+  (`ActionHandler.answering`). No key goes back to it: while a question waits there's nothing to send that answering it
+  doesn't come before. For its first 0.4 s a question takes no answer, by key or touch, and a held ↩ never gives one: what's
+  pressed as it appears was meant for what came before.
 - **A question that an approval pushed aside** comes back as the user left it: the store keeps each open one by its session and
   id (`Store.openQuestion`), and starts over when what it asks changed.
 
@@ -2697,14 +2713,15 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   or Follow Up ⌥↩ (`send_or_follow_up`), and Edit Last Queued Message ↑ (`edit_last_queued`), which runs only in an empty box
   with a queued message to open: otherwise ↑ goes on to the box (the caret). Cancel Editing Queued Message Esc
   (`cancel_edit`) runs only while a queued message is open in the box, as its Cancel does: otherwise, or while an input
-  method composes, Esc goes on to the box. These two are the actions whose keys do. Shift+Return breaks the line and
-  isn't an action.
+  method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
+  ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
   ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
-  Answer Question ⇥ there too, only while the session asks something; in `question`, Return to Prompt ⇥, the rows ↑ and ↓,
-  Choose Row ↩, Send Form ⌘↩, Go Back Esc, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page Down); in `question_rows`, the switch ← and →,
-  Unfold or Fold Details D, and the rows by number, 1 to 9.
+  Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
+  Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
+  Down); in `question_rows`, Send or Choose ↩, Toggle or Open Space, Open and Leave List → and ←, and the answers by
+  number, 1 to 9.
   In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O; ↩ in `session_picker`. In `project_picker`, a project's
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
   Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new

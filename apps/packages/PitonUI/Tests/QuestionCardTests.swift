@@ -65,19 +65,32 @@
         }
 
         private func card(
-            _ question: Question, _ actions: ActionHandler, clock: Clock, modal: UUID? = nil
+            _ question: Question, _ actions: ActionHandler, clock: Clock, modal: UUID? = nil, boxIsEmpty: Bool = false
         ) -> QuestionCardModel {
             actions.focused = .prompt
             let model = QuestionCardModel(
                 question, at: QuestionPlace(session: 7, modal: modal), store: actions.store, actions: actions,
-                layout: { .keys }, now: { clock.now })
+                boxIsEmpty: { boxIsEmpty }, layout: { .keys }, now: { clock.now })
             model.appear()
             clock.wait()
             return model
         }
 
-        /// The question takes no keys until \u{21E5}, and gives them back; what's typed until then is the box's.
-        @Test func tabMovesBetweenThePromptAndTheQuestion() throws {
+        /// Over an empty prompt box a question takes the keys as it appears, its first answer selected.
+        @Test func aQuestionTakesTheKeysFromAnEmptyBox() throws {
+            let actions = handler()
+            let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
+            #expect(card.hasKeys)
+            #expect(actions.path == KeymapContext.questionRows.path)
+            #expect(card.open.highlighted == .answer(.once))
+            _ = actions.press(KeyChord(.escape))
+            #expect(card.hasKeys, "Esc only leaves a step")
+            _ = actions.press(KeyChord(.return))
+            #expect(card.isSending)
+        }
+
+        /// While the user writes something, it takes no keys until ⇥; what's typed until then is the box's.
+        @Test func tabMovesFromThePromptToTheQuestion() throws {
             let actions = handler()
             actions.focused = .prompt
             #expect(actions.press(KeyChord(.tab)) == .passThrough, "nothing is asked")
@@ -87,49 +100,83 @@
             #expect(actions.press(KeyChord(.digit2)) == .passThrough)
             #expect(actions.press(KeyChord(.tab)) == .run(.answerQuestion))
             #expect(card.hasKeys)
-            #expect(actions.path == KeymapContext.questionRows.path)
-            #expect(actions.press(KeyChord(.tab)) == .run(.returnToPrompt))
-            #expect(!card.hasKeys)
-            _ = actions.press(KeyChord(.tab))
-            #expect(actions.press(KeyChord(.escape)) == .run(.goBackInQuestion))
-            #expect(!card.hasKeys)
+            #expect(actions.press(KeyChord(.tab)) == .run(.selectNextQuestionField))
+            #expect(card.hasKeys && card.open.highlighted == .answer(.session))
         }
 
-        /// \u{21A9} and \u{2318}\u{21A9} alone never approve; a number or a chosen row does.
-        @Test func returnAloneNeverApproves() throws {
+        /// The keys of a list: R flips the switch from any row, ⌘D unfolds, → and ← go into a step and back, a number
+        /// answers.
+        @Test func theKeysOfAList() throws {
             let actions = handler()
-            let card = card(try Self.command(), actions, clock: Clock())
-            _ = actions.press(KeyChord(.tab))
-            #expect(actions.press(KeyChord(.return)) != .passThrough)
-            #expect(actions.press(KeyChord(.return, [.command])) != .passThrough)
-            #expect(!card.isSending && card.open.step == nil)
-            _ = actions.press(KeyChord(.left))
+            let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
+            _ = actions.press(KeyChord(.r))
             #expect(card.open.form.picked("runtime") == .option("sandbox"))
-            _ = actions.press(KeyChord(.d))
+            #expect(card.open.highlighted == .answer(.once))
+            _ = actions.press(KeyChord(.d, [.command]))
             #expect(card.open.isUnfolded(card.open.form.details[0]))
+            _ = actions.press(KeyChord(.space))
+            #expect(!card.isSending, "Space answers nothing")
             _ = actions.press(KeyChord(.down))
             _ = actions.press(KeyChord(.down))
-            _ = actions.press(KeyChord(.return))
-            #expect(card.isSending, "Allow once")
-            _ = actions.press(KeyChord(.digit3))
+            _ = actions.press(KeyChord(.right))
+            #expect(card.open.step == .always)
+            _ = actions.press(KeyChord(.escape))
+            #expect(card.open.step == nil)
+            _ = actions.press(KeyChord(.digit5))
+            #expect(card.open.step == .deny, "with a reason")
+            _ = actions.press(KeyChord(.escape))
+            _ = actions.press(KeyChord(.digit2))
+            #expect(card.isSending, "Allow for this session")
+            _ = actions.press(KeyChord(.digit5))
             #expect(card.open.step == nil, "one answer at a time")
         }
 
-        /// In a text field the keys that type are the field's; \u{21E5}, \u{21A9}, and Esc stay the question's.
+        /// \u{2303}C says no at once, as it stops a command in a terminal.
+        @Test func controlCDenies() throws {
+            let actions = handler()
+            let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
+            #expect(actions.press(KeyChord(.c, [.control])) == .run(.refuseQuestion))
+            #expect(card.isSending)
+        }
+
+        /// What sends and what breaks the line in a question's text is what does in the prompt box, rebound or not.
+        @Test func aTextTakesThePromptBoxsKeys() throws {
+            let actions = handler()
+            func key(_ chord: KeyChord) -> ActionHandler.TextKey? { actions.textKey(chord)?.key }
+            #expect(key(KeyChord(.return)) == .submit)
+            #expect(key(KeyChord(.return, [.option])) == .submit)
+            #expect(key(KeyChord(.return, [.shift])) == .newline)
+            #expect(key(KeyChord(.return, [.command])) == nil)
+            #expect(actions.textChords.isEmpty, "no question is typed in")
+            let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
+            _ = actions.press(KeyChord(.digit5))
+            #expect(card.open.isTyping)
+            #expect(
+                Set(actions.textChords) == [
+                    KeyChord(.return), KeyChord(.return, [.option]), KeyChord(.return, [.shift]),
+                ])
+            #expect(actions.press(KeyChord(.return, [.shift])) == .run(.insertNewline))
+            #expect(!card.isSending)
+            card.text(.reason).wrappedValue = "Not yet"
+            #expect(actions.press(KeyChord(.return)) == .run(.sendOrSteer))
+            #expect(card.isSending)
+        }
+
+        /// In a text field the keys that type are the field's; Esc stays the question's.
         @Test func typingAReasonKeepsItsLetters() throws {
             let actions = handler()
-            let card = card(try Self.command(), actions, clock: Clock())
-            _ = actions.press(KeyChord(.tab))
-            _ = actions.press(KeyChord(.digit3))
+            let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
+            _ = actions.press(KeyChord(.digit5))
             #expect(card.open.step == .deny && card.field == .reason)
             #expect(actions.path == KeymapContext.question.path)
-            for key in [Key.d, .digit1, .right, .space, .delete] {
+            for key in [Key.d, .r, .digit1, .right, .space, .delete] {
                 #expect(actions.press(KeyChord(key)) == .passThrough, "\(key)")
             }
             card.text(.reason).wrappedValue = "Not yet"
             _ = actions.press(KeyChord(.escape))
-            #expect(card.open.step == nil && card.hasKeys, "back a step first")
-            _ = actions.press(KeyChord(.digit3))
+            #expect(card.open.step == nil && card.hasKeys, "back a step")
+            _ = actions.press(KeyChord(.digit5))
+            #expect(card.open.text(.reason) == "Not yet")
             _ = actions.press(KeyChord(.return))
             #expect(card.isSending)
         }
@@ -142,7 +189,7 @@
             #expect(actions.leavesToComposition(KeyChord(.escape)))
             #expect(!actions.leavesToComposition(KeyChord(.return)))
             _ = actions.press(KeyChord(.tab))
-            _ = actions.press(KeyChord(.digit3))
+            _ = actions.press(KeyChord(.digit5))
             for key in [Key.return, .up, .down, .escape, .tab] {
                 #expect(actions.leavesToComposition(KeyChord(key)), "\(key)")
             }
@@ -157,7 +204,7 @@
             _ = actions.press(KeyChord(.tab))
             let second = QuestionCardModel(
                 try Self.command(id: "b"), at: first.place, store: actions.store, actions: actions,
-                layout: { .keys }, now: { clock.now })
+                boxIsEmpty: { false }, layout: { .keys }, now: { clock.now })
             second.appear()
             first.disappear()
             #expect(second.hasKeys, "the keys stay with the questions")
@@ -173,7 +220,7 @@
             #expect(actions.path == KeymapContext.prompt.path)
         }
 
-        /// In the floating chat, Esc goes back in the question before it closes the chat; the window's question under it
+        /// In the floating chat, Esc leaves a question's step before it closes the chat; the window's question under it
         /// has no keys.
         @Test func theQuestionInFrontHasTheKeys() throws {
             let actions = handler()
@@ -188,8 +235,10 @@
             _ = actions.press(KeyChord(.tab))
             #expect(floating.hasKeys)
             #expect(actions.path.prefix(2) == [.app, .floatingChat])
+            _ = actions.press(KeyChord(.digit5))
+            #expect(floating.open.step == .deny)
             #expect(actions.escapeInFloatingQuestion())
-            #expect(!floating.hasKeys)
+            #expect(floating.open.step == nil && floating.hasKeys)
             #expect(!actions.escapeInFloatingQuestion(), "now it closes the chat")
         }
 
@@ -215,7 +264,7 @@
             let question = try Self.command(long)
             let model = QuestionCardModel(
                 question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
-                layout: { .keys }, now: { clock.now })
+                boxIsEmpty: { false }, layout: { .keys }, now: { clock.now })
             let sized = Sized()
             let window = await FieldTypingTests.KeyWindow.showing(
                 VStack {
@@ -266,7 +315,7 @@
             ]).decode(Question.self)
             let model = QuestionCardModel(
                 question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
-                layout: { .keys })
+                boxIsEmpty: { false }, layout: { .keys })
             let window = await FieldTypingTests.KeyWindow.showing(
                 VStack {
                     QuestionCard(
@@ -298,13 +347,139 @@
     extension FieldTypingTests {
         /// The question's card over a real prompt box: where the caret goes as the keys move between them.
         @MainActor @Suite struct QuestionAndPrompt {
+            /// A text that comes filled in keeps it: the caret goes after it, so the first key adds to it.
+            @Test func aFilledInTextOpensWithTheCaretAtItsEnd() async throws {
+                let actions = handler()
+                let question = try JSON.object([
+                    "id": .string("e"), "class": .string("input"), "title": .string("Any rules?"),
+                    "asker": .object(["kind": .string("extension")]), "waiting": .integer(0),
+                    "fields": .array([
+                        .object([
+                            "id": .string("text"), "label": .string(""), "kind": .string("text"),
+                            "value": .string("- one\n- two"), "multiline": .bool(true), "required": .bool(false),
+                        ])
+                    ]),
+                    "answers": .array([.object(["label": .string("Send"), "answer": .string("send")])]),
+                ]).decode(Question.self)
+                let model = QuestionCardModel(
+                    question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
+                    boxIsEmpty: { true }, layout: { .keys })
+                let window = await KeyWindow.showing(
+                    QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
+                        .environment(actions), size: CGSize(width: 600, height: 500))
+                let editor = try #require(window.firstResponder as? NSTextView)
+                #expect(editor.selectedRange() == NSRange(location: 11, length: 0))
+                editor.insertText("!", replacementRange: editor.selectedRange())
+                await window.settle()
+                #expect(model.open.text(.field("text")) == "- one\n- two!")
+            }
+
+            /// Real key presses, through the window's key monitor: \u{21E7}\u{21A9} breaks the line of a text in a question, and
+            /// \u{2303}C says no from inside it.
+            @Test func keysPressedInAQuestionsText() async throws {
+                let actions = handler()
+                let question = try JSON.object([
+                    "id": .string("k"), "class": .string("input"), "title": .string("Any rules?"),
+                    "asker": .object(["kind": .string("extension")]), "waiting": .integer(0),
+                    "fields": .array([
+                        .object([
+                            "id": .string("text"), "label": .string(""), "kind": .string("text"),
+                            "value": .string("one"), "multiline": .bool(true), "required": .bool(false),
+                        ])
+                    ]),
+                    "answers": .array([
+                        .object(["label": .string("Send"), "answer": .string("send")]),
+                        .object(["label": .string("Dismiss"), "answer": .string("dismiss")]),
+                    ]),
+                ]).decode(Question.self)
+                let model = QuestionCardModel(
+                    question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
+                    boxIsEmpty: { true }, layout: { .keys })
+                let window = await KeyWindow.showing(
+                    QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
+                        .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 500))
+                try await Task.sleep(for: QuestionCardModel.settling)
+                func press(_ text: String, code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws {
+                    NSApplication.shared.sendEvent(
+                        try #require(
+                            NSEvent.keyEvent(
+                                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                windowNumber: window.windowNumber, context: nil, characters: text,
+                                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
+                }
+                try press("\r", code: 36, .shift)
+                await window.settle()
+                #expect(model.open.text(.field("text")) == "one\n")
+                #expect(!model.isSending)
+                // Looked at right away: with no host, the answer fails a moment later.
+                try press("c", code: 8, .control)
+                #expect(model.isSending)
+            }
+
+            /// A sign-in over the prompt box, answered with real ↩ presses: each one on the page's row opens the page.
+            @Test func returnOnThePageOpensIt() async throws {
+                let actions = handler()
+                let draft = PromptDraft(target: .session(7), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
+                // Not a web address, so nothing opens here.
+                let question = try JSON.object([
+                    "id": .string("p"), "class": .string("input"), "title": .string("Sign in"),
+                    "asker": .object(["kind": .string("extension")]), "waiting": .integer(0),
+                    "link": .string("test:page"),
+                    "fields": .array([
+                        .object([
+                            "id": .string("value"), "label": .string(""), "kind": .string("text"),
+                            "value": .string(""), "multiline": .bool(false), "required": .bool(false),
+                        ])
+                    ]),
+                    "answers": .array([
+                        .object(["label": .string("Send"), "answer": .string("send")]),
+                        .object(["label": .string("Dismiss"), "answer": .string("dismiss")]),
+                    ]),
+                ]).decode(Question.self)
+                let model = QuestionCardModel(
+                    question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
+                    boxIsEmpty: { true }, layout: { .keys })
+                let window = await KeyWindow.showing(
+                    VStack {
+                        QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
+                        PromptBox(
+                            store: actions.store, draft: draft,
+                            images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
+                            send: .live(
+                                working: true, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
+                        ) { EmptyView() }
+                    }
+                    .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 700))
+                try await Task.sleep(for: QuestionCardModel.settling)
+                await window.settle()
+                func pressReturn() throws {
+                    NSApplication.shared.sendEvent(
+                        try #require(
+                            NSEvent.keyEvent(
+                                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+                }
+                #expect(model.open.highlighted == .link, "the field doesn't take the caret as the card appears")
+                #expect(model.field == nil)
+                try pressReturn()
+                #expect(!model.isSending)
+                await window.settle()
+                #expect(model.open.highlighted == .field("value"), "on to what's pasted back")
+                model.press(.field(-1))
+                await window.settle()
+                #expect(model.open.highlighted == .link)
+                try pressReturn()
+                #expect(!model.isSending, "opened again, not sent")
+            }
+
             @Test func theCaretFollowsTheKeys() async throws {
                 let actions = handler()
                 let draft = PromptDraft(target: .session(7), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
                 let question = try QuestionCardTests.command()
                 let model = QuestionCardModel(
                     question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
-                    layout: { .keys })
+                    boxIsEmpty: { false }, layout: { .keys })
                 var sent: [String] = []
                 let window = await KeyWindow.showing(
                     VStack {
@@ -328,18 +503,24 @@
                 #expect(actions.press(KeyChord(.tab)) == .run(.answerQuestion))
                 await window.settle()
                 #expect(editing() == nil, "typing reaches nothing")
-                #expect(actions.press(KeyChord(.digit3)) == .run(.chooseQuestionRow3))
+                #expect(actions.press(KeyChord(.digit5)) == .run(.chooseQuestionRow5))
                 await window.settle()
                 try #require(editing()).insertText("not yet", replacementRange: NSRange(location: 0, length: 0))
                 await window.settle()
                 #expect(model.open.text(.reason) == "not yet", "the caret is in the reason")
 
-                #expect(actions.press(KeyChord(.tab)) == .run(.returnToPrompt))
+                #expect(actions.press(KeyChord(.return, [.shift])) == .run(.insertNewline))
+                await window.settle()
+                #expect(!model.isSending, "\u{21E7}\u{21A9} doesn't send")
+                #expect(model.open.text(.reason) == "not yet\n", "it breaks the line")
+
+                // As a click in the box does.
+                actions.returnToPrompt()
                 await window.settle()
                 #expect(editing()?.string == "half", "back in the box, its text kept")
                 _ = actions.press(KeyChord(.tab))
                 await window.settle()
-                #expect(editing()?.string == "not yet", "and the reason's")
+                #expect(editing()?.string.hasPrefix("not yet") == true, "and the reason's")
                 #expect(sent.isEmpty)
             }
         }

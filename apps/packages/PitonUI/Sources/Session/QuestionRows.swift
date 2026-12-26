@@ -1,16 +1,23 @@
 import PitonKit
 import SwiftUI
 
-/// One row of a question: a field, one of a choice's options, or an answer. With keys it has its number, and the row the
-/// keys are on is highlighted; by touch it's as tall as a finger needs.
+/// One row of a question: a field, one of a choice's options, or an answer. In a list with keys the answers have their
+/// number, and the row the keys are on is highlighted; by touch it's as tall as a finger needs.
 struct QuestionRow: View {
     let row: OpenQuestion.Row
-    /// Its number in the list, for the keys that choose by number; nil by touch.
-    let number: Int?
+    /// What stands before it.
+    enum Lead: Hashable {
+        case none
+        /// The number that chooses it.
+        case number(Int)
+    }
+
+    let lead: Lead
     let isHighlighted: Bool
     let model: QuestionCardModel
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(ActionHandler.self) private var actions
     @State private var hover = RowHover.outside
 
     var body: some View {
@@ -25,7 +32,7 @@ struct QuestionRow: View {
             line
                 .padding(.horizontal, theme.space.s)
                 .padding(.vertical, theme.space.xs)
-                .frame(maxWidth: .infinity, minHeight: number == nil ? 44 : 32, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: model.layout == .touch ? 44 : 32, alignment: .leading)
                 .stateLayers(layers, radius: theme.length("row.radius"))
                 .contentShape(Rectangle())
                 #if os(macOS)
@@ -67,6 +74,39 @@ struct QuestionRow: View {
                     options: options.map { ($0.id, $0.label) }
                 )
                 .fixedSize()
+                if model.hasKeys, model.open.switchRow == row.id, !model.open.isTyping {
+                    PitonActionKeycap(action: .flipQuestionSwitch, path: actions.path)
+                }
+            }
+        case .link(let address):
+            HStack(spacing: theme.space.s) {
+                Button {
+                    model.press(row.id)
+                } label: {
+                    HStack(spacing: theme.space.s) {
+                        key
+                        Image(systemName: "arrow.up.right.square").foregroundStyle(theme.accent.fg)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.label)
+                                .font(typography.content(.callout).weight(.semibold))
+                                .foregroundStyle(theme.accent.fg)
+                            // The address too: a button alone wouldn't say where it goes.
+                            Text(address)
+                                .font(typography.data(.footnote))
+                                .foregroundStyle(theme.secondary)
+                                .lineLimit(3)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: theme.space.s)
+                        if model.hasKeys, isHighlighted {
+                            PitonActionKeycap(action: .chooseQuestionRow, path: actions.path)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                PitonCopyButton("Copy link", look: .control) { address }
             }
         case .text(let text):
             VStack(alignment: .leading, spacing: theme.space.xs) {
@@ -90,13 +130,18 @@ struct QuestionRow: View {
     }
 
     @ViewBuilder private var key: some View {
-        if let number {
-            Text(number <= 9 ? "\(number)" : " ")
-                .font(typography.data(.caption))
-                .foregroundStyle(theme.dim)
-                .frame(width: typography.points(.caption))
-                .accessibilityHidden(true)
+        switch lead {
+        case .none: EmptyView()
+        case .number(let number): digit(number <= 9 ? "\(number)" : " ")
         }
+    }
+
+    private func digit(_ text: String) -> some View {
+        Text(text)
+            .font(typography.data(.caption))
+            .foregroundStyle(theme.dim)
+            .frame(width: typography.points(.caption))
+            .accessibilityHidden(true)
     }
 
     /// Whether it's chosen, for what can be.
@@ -106,7 +151,7 @@ struct QuestionRow: View {
             Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? theme.accent.fg : theme.dim)
         case .option(let chosen, _):
             if chosen { Image(systemName: "checkmark").foregroundStyle(theme.accent.fg) }
-        case .action, .options, .value, .text: EmptyView()
+        case .action, .options, .value, .text, .link: EmptyView()
         }
     }
 
@@ -114,7 +159,7 @@ struct QuestionRow: View {
         switch row.control {
         case .check(let on): on
         case .option(let chosen, _): chosen
-        case .action, .options, .value, .text: false
+        case .action, .options, .value, .text, .link: false
         }
     }
 
@@ -137,7 +182,7 @@ struct QuestionRow: View {
     private var description: String? {
         switch row.control {
         case .option(_, recommended: true): ["Recommended", row.description].compactMap(\.self).joined(separator: ": ")
-        case .action, .options, .value, .check, .option, .text: row.description
+        case .action, .options, .value, .check, .option, .text, .link: row.description
         }
     }
 
@@ -148,11 +193,21 @@ struct QuestionRow: View {
                 .font(typography.content(.callout))
                 .foregroundStyle(value == nil ? theme.warning.fg : theme.secondary)
                 .multilineTextAlignment(.trailing)
-            Image(systemName: "chevron.right")
-                .font(.system(size: typography.points(.caption), weight: .semibold))
-                .foregroundStyle(theme.dim)
-        case .action, .options, .check, .option, .text: EmptyView()
+            chevron
+        case .action:
+            if model.hasKeys, model.open.refusalRow == row.id {
+                PitonActionKeycap(action: .refuseQuestion, path: actions.path)
+            }
+            if model.open.opens(row.id) { chevron }
+        case .options, .check, .option, .text, .link: EmptyView()
         }
+    }
+
+    /// It opens a step.
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: typography.points(.caption), weight: .semibold))
+            .foregroundStyle(theme.dim)
     }
 
     private var isPrimary: Bool {
@@ -173,6 +228,50 @@ struct QuestionRow: View {
         case .moving: return .read("row.hover", from: theme)
         case .outside, .resting: return StateLayers()
         }
+    }
+}
+
+/// A form's answers with keys: buttons, each with its key. The one \u{21A9} presses now is filled.
+struct FormAnswers: View {
+    let rows: [OpenQuestion.Row]
+    let model: QuestionCardModel
+    @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        PitonFlow(spacing: theme.space.s, lineSpacing: theme.space.s) {
+            ForEach(rows) { row in
+                Button {
+                    model.press(row.id)
+                } label: {
+                    HStack(spacing: theme.space.s) {
+                        Text(row.label).fixedSize()
+                        // In the button's own color: a keycap doesn't read on a filled one.
+                        if let key = key(row) { Text(key).opacity(0.65).accessibilityHidden(true) }
+                    }
+                }
+                .buttonStyle(PitonButton(submits(row) ? .filled : .outline, role: submits(row) ? .accent : .quiet))
+                .focusable(false)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func submits(_ row: OpenQuestion.Row) -> Bool { model.open.submitRow == row.id }
+
+    private func key(_ row: OpenQuestion.Row) -> String? {
+        guard model.hasKeys else { return nil }
+        let shortcut: (action: AppAction, path: [KeymapContext])? =
+            if submits(row) {
+                // In a text it's what sends the prompt box.
+                model.open.isTyping ? (.sendOrSteer, KeymapContext.prompt.path) : (.chooseQuestionRow, actions.path)
+            } else if model.open.refusalRow == row.id {
+                (.refuseQuestion, actions.path)
+            } else {
+                nil
+            }
+        return shortcut.flatMap { actions.keymap.sequences(for: $0.action, on: $0.path).first }
+            .map { KeyEquivalents.display($0.sequence) }
     }
 }
 
@@ -203,7 +302,7 @@ struct TouchAnswers: View {
                     .buttonStyle(PitonButton(.ghost, role: .quiet))
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
-                ForEach(rest) { QuestionRow(row: $0, number: nil, isHighlighted: false, model: model) }
+                ForEach(rest) { QuestionRow(row: $0, lead: .none, isHighlighted: false, model: model) }
             }
         }
     }

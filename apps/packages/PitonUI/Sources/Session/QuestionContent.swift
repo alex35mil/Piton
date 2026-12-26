@@ -14,33 +14,15 @@ struct QuestionContent: View {
 
     var body: some View {
         if let reason = question.asker.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(who).font(typography.content(.caption)).foregroundStyle(theme.dim)
-                Text(reason)
-                    .font(typography.content())
-                    .foregroundStyle(theme.text)
-                    .lineSpacing(theme.lineSpacing)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
+            QuestionReason(reason, from: question.asker.kind)
         }
         if let subject = question.subject { subjectView(subject) } else { notes }
         ForEach(Array(model.open.form.details.enumerated()), id: \.offset) { _, detail in
             QuestionDetail(detail: detail, isUnfolded: model.open.isUnfolded(detail)) { model.toggle(detail) }
         }
-        // The address too: a button alone wouldn't say where it goes.
-        if let link = question.link { QuestionCode(link) }
     }
 
     private var notes: some View { QuestionNotes(model.open.form.notes) }
-
-    private var who: String {
-        switch question.asker.kind {
-        case .agent: "The agent's reason"
-        case .piton, .extension: "Why"
-        }
-    }
 
     /// What it's about, then its notes: before the diffs, which can be long, and under anything else.
     @ViewBuilder private func subjectView(_ subject: Question.Subject) -> some View {
@@ -67,6 +49,40 @@ struct QuestionContent: View {
             QuestionCode(text)
             notes
         }
+    }
+}
+
+/// Why it's asked, in the asker's own words: a quiet block, set apart from what Piton says around it.
+private struct QuestionReason: View {
+    let reason: String
+    let asker: Question.Asker.Kind
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+
+    init(_ reason: String, from asker: Question.Asker.Kind) {
+        self.reason = reason
+        self.asker = asker
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.s) {
+            switch asker {
+            case .agent: SectionLabel("Agent's reason", color: theme.secondary)
+            case .piton, .extension: SectionLabel("Why", color: theme.secondary)
+            }
+            PitonDivider(weight: .separator)
+            Text(reason)
+                .font(typography.content(.callout))
+                .foregroundStyle(theme.text)
+                .lineSpacing(theme.lineSpacing)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, theme.space.m)
+        .padding(.vertical, theme.space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pitonShape(.s, fill: Role.quiet.tint(theme), border: .clear)
+        .accessibilityElement(children: .combine)
     }
 }
 

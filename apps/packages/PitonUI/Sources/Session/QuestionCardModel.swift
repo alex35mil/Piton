@@ -10,18 +10,25 @@ struct QuestionPlace: Hashable {
 
 /// What a key does in the question that has the keys.
 enum QuestionKey: Hashable {
-    /// To the next row (1) or the one before (-1).
+    /// To the next row (1) or the one before (-1), once the caret has no line to go to.
     case move(Int)
-    /// The switch to its next option (1) or the one before (-1).
-    case option(Int)
-    case choose
-    case accept
+    /// To the next row (1) or the one before (-1).
+    case field(Int)
+    /// Into the row's list (1) or back out of it (-1); a switch's options.
+    case sideways(Int)
+    /// Sends a form, or chooses the row.
+    case submit
+    /// Ticks, flips, or opens the row.
+    case toggle
+    /// The answer that says no.
+    case refuse
+    /// The one switch, from any row.
+    case flip
     case back
-    case toPrompt
     case details
     /// Down (1) or up (-1).
     case scroll(Int)
-    /// The row with this number, from 1.
+    /// The answer with this number, from 1.
     case row(Int)
 }
 
@@ -71,17 +78,21 @@ final class QuestionCardModel {
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
     @ObservationIgnored private var appeared: ContinuousClock.Instant
     @ObservationIgnored private let readLayout: () -> Layout
+    /// Whether the prompt box under it holds nothing: then a question that appears takes the keys.
+    @ObservationIgnored private let boxIsEmpty: () -> Bool
     /// A keyboard may come or go while it shows.
     var layout: Layout { readLayout() }
 
     init(
         _ question: Question, at place: QuestionPlace, store: Store, actions: ActionHandler,
-        layout: @escaping () -> Layout = { .current }, now: @escaping () -> ContinuousClock.Instant = { .now }
+        boxIsEmpty: @escaping () -> Bool, layout: @escaping () -> Layout = { .current },
+        now: @escaping () -> ContinuousClock.Instant = { .now }
     ) {
         self.place = place
         self.store = store
         self.actions = actions
         readLayout = layout
+        self.boxIsEmpty = boxIsEmpty
         self.now = now
         open = store.openQuestion(place.session, question)
         appeared = now()
@@ -89,11 +100,12 @@ final class QuestionCardModel {
 
     var hasKeys: Bool { actions?.answering === self }
 
-    /// The card is on screen.
+    /// The card is on screen. It takes the keys, unless the user is writing something in the prompt box.
     func appear() {
         appeared = now()
         store.keep(place.session, open)
         actions?.register(question: self)
+        if boxIsEmpty(), !TextEditing.isComposing { takeKeys() }
         placeCaret()
     }
 
@@ -129,6 +141,13 @@ final class QuestionCardModel {
     }
 
     func toggle(_ detail: Question.Detail) { open.toggle(detail) }
+
+    /// ⌘C on the page's row, which has nothing else to copy.
+    func copyLink() -> Bool {
+        guard open.highlighted == .link, let link = open.question.link else { return false }
+        Pasteboard.copy(link)
+        return true
+    }
 
     func back() {
         if open.back() { placeCaret() }
@@ -178,10 +197,8 @@ final class QuestionCardModel {
         placeCaret(opened: open.step != step)
         switch outcome {
         case .stays: break
-        case .newline: TextEditing.insertNewline()
         case .answer(let answer): send(answer)
         case .open(let link): Browser.open(link)
-        case .copy(let text): Pasteboard.copy(text)
         case .showChange: showChange()
         }
     }
@@ -226,38 +243,41 @@ final class QuestionCardModel {
         switch key {
         case .move(let count):
             guard let row = open.highlightedRow, open.isTyping else { return true }
-            return TextEditing.caretLeaves(open.text(row.id), down: count > 0)
-        case .option: return open.hasSwitch
+            return open.stops.count > 1 && TextEditing.caretLeaves(open.text(row.id), down: count > 0)
+        case .sideways(let count): return open.canGoSideways(count)
+        case .toggle: return open.canToggle
+        case .refuse: return open.refusalRow != nil
+        case .flip: return open.switchRow != nil
         case .details: return open.hasFolds
         case .scroll: return overflows
-        case .accept: return open.canAccept
-        case .choose: return open.highlighted != nil
-        case .toPrompt, .back: return true
-        case .row(let number): return number <= open.rows.count
+        case .field, .submit, .back: return true
+        case .row(let number): return number <= open.numbered.count
         }
     }
 
     func press(_ key: QuestionKey) {
         switch key {
-        case .toPrompt: actions?.returnToPrompt()
-        case .back: if open.step == nil { actions?.returnToPrompt() } else { back() }
-        case .move(let count):
+        case .move(let count), .field(let count):
             change {
                 $0.move(by: count)
                 return .stays
             }
-        case .choose: if let row = open.highlighted { change { $0.choose(row) } }
-        case .accept: change { $0.accept() }
-        case .option(let count):
+        case .sideways(let count): change { $0.goSideways(count) }
+        case .submit: change { $0.submit() }
+        case .toggle: change { $0.toggleRow() }
+        case .refuse: change { $0.refuse() }
+        case .flip:
             change {
-                $0.changeSwitch(by: count)
+                $0.flipSwitch()
                 return .stays
             }
+        case .back: back()
         case .details: open.toggleDetails()
         case .scroll(let direction): scroll.scroll(direction)
         case .row(let number):
-            guard open.rows.indices.contains(number - 1) else { return }
-            change { $0.choose($0.rows[number - 1].id) }
+            let answers = open.numbered
+            guard answers.indices.contains(number - 1) else { return }
+            change { $0.choose(answers[number - 1].id) }
         }
     }
 }

@@ -59,7 +59,9 @@ struct PitonTextField: View {
                 guard let wanted, wanted != focused else { return }
                 Task {
                     await Task.yield()
-                    if focus?.wrappedValue == wanted { focused = wanted }
+                    guard focus?.wrappedValue == wanted else { return }
+                    focused = wanted
+                    if wanted { await TextEditing.caretToEnd() }
                 }
             }
     }
@@ -72,10 +74,45 @@ enum TextEditing {
     static func insertNewline() {
         #if os(macOS)
             // A field editor ends editing on a plain newline; this is the action Option+Return sends.
-            NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+            editor?.insertNewlineIgnoringFieldEditor(nil)
         #else
             // UIKit's text input takes the newline as typed text from the first responder.
             UIApplication.shared.sendAction(#selector(UIKeyInput.insertText(_:)), to: nil, from: "\n", for: nil)
+        #endif
+    }
+
+    #if os(macOS)
+        /// The text being edited in the key window.
+        private static var editor: NSTextView? {
+            let window = NSApp?.windows.last { $0.isKeyWindow && $0.firstResponder is NSTextView }
+            return (window?.firstResponder as? NSTextView).flatMap { $0.isEditable ? $0 : nil }
+        }
+    #endif
+
+    /// Puts the caret after the text of the field that's taking the focus. On the Mac a field that takes it from code
+    /// selects all its text, and the first key would replace it.
+    static func caretToEnd() async {
+        #if os(macOS)
+            // The field has its editor a moment after it's told to take the focus.
+            for _ in 0..<25 {
+                try? await Task.sleep(for: .milliseconds(4))
+                guard let editor, editor.isFieldEditor else { continue }
+                let end = (editor.string as NSString).length
+                // A caret the user placed meanwhile stays.
+                if editor.selectedRange() == NSRange(location: 0, length: end) {
+                    editor.setSelectedRange(NSRange(location: end, length: 0))
+                }
+                return
+            }
+        #endif
+    }
+
+    /// Whether an input method is composing in the focused field: its text isn't the field's yet.
+    static var isComposing: Bool {
+        #if os(macOS)
+            (NSApp?.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+        #else
+            (UIResponder.current as? UITextInput)?.markedTextRange != nil
         #endif
     }
 

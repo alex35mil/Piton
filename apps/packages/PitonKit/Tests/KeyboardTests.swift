@@ -272,8 +272,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             == .fieldKey(.moves))
     #expect(keymap.check(try seq("down"), for: .openFolder, in: .projectPicker, on: ClientDevice.allCases) == .ok)
     #expect(
-        keymap.check(try seq("shift+return"), for: .sendOrSteer, in: .prompt, on: ClientDevice.allCases)
-            == .fieldKey(.edits))
+        keymap.check(try seq("shift+return"), for: .startSession, in: .conversation, on: ClientDevice.allCases) == .ok)
 }
 
 @Test func precedenceIsDepthThenDeviceThenOrder() throws {
@@ -704,7 +703,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     let prompt: [KeymapContext] = [.app, .conversation, .prompt]
     #expect(keymap.resolve(try seq("return"), on: prompt) == .action(.sendOrSteer))
     #expect(keymap.resolve(try seq("option+return"), on: prompt) == .action(.sendOrFollowUp))
-    #expect(keymap.resolve(try seq("shift+return"), on: prompt) == .unbound, "⇧↩ breaks the line")
+    #expect(keymap.resolve(try seq("shift+return"), on: prompt) == .action(.insertNewline))
     #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
     // ↩ in the box is Send or Steer's: another action there asks.
     guard
