@@ -1907,6 +1907,8 @@ const tests = {
             logging: { policy: { mode: "info" }, default: "info" },
             // The test writes no client file.
             keyboard_shortcuts: [],
+            // Piton's own: the user added none.
+            session_flags: [{ key: "flagged", name: "Flagged", color: "orange" }],
         });
         c.close();
         // The choice is configuration: it's in the host file for the next start.

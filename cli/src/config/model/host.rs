@@ -2,12 +2,15 @@
 //! host's preferences the apps change. `config.host.local.toml` wins per key. The pi package reads `[development]` on
 //! whichever machine pi runs.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
     duration::{ConfigDuration, Timeout},
     tables::{nearer, notifications::NotificationsTable},
 };
+use crate::session::flag::{FlagKey, FlagKind, FlagKinds};
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +30,9 @@ pub struct HostFile {
     /// How the daemon runs pi.
     #[serde(default, skip_serializing_if = "PiTable::is_empty")]
     pub pi: PiTable,
+    /// What you can do with your sessions, the same in every project; how a project's sessions start is `config.toml`'s.
+    #[serde(default, skip_serializing_if = "SessionsTable::is_empty")]
+    pub sessions: SessionsTable,
     /// What a session's view shows that the daemon decides, the same on every device; the rest is the client file's.
     #[serde(default, skip_serializing_if = "WorkspaceTable::is_empty")]
     pub workspace: WorkspaceTable,
@@ -91,6 +97,23 @@ pub struct ApprovalsTable {
     /// How long an approval waits for an answer before the action doesn't happen; `"never"` waits. Default: `"10m"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Timeout>,
+}
+
+/// `[sessions]`: what the user can do with their sessions, whatever the project:
+///
+/// ```toml
+/// [sessions.flags]
+/// on_hold = { name = "On Hold", color = "yellow" }
+/// needs_decision = { name = "Needs Decision", color = "red" }
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionsTable {
+    /// Your own kinds of flags, beside Piton's Flagged, by key (`on_hold`). Sessions and shortcuts
+    /// (`app.flag_session_as.on_hold`) name a flag by its key, so its name and color change without them. A session
+    /// whose flag you delete here is plain Flagged, its note kept. The key `flagged` is Piton's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flags: BTreeMap<FlagKey, FlagKind>,
 }
 
 /// `[workspace]`: what the daemon decides about a session's view. The client file's `[workspace]` has what each device
@@ -335,6 +358,7 @@ is_empty!(
     PiTable,
     StopTable,
     CommandsTable,
+    SessionsTable,
     WorkspaceTable,
     RunsTable,
     VerbsTable,
@@ -381,6 +405,7 @@ impl HostFile {
             return Err("pi.commands.memory_percent is a percentage from 1 to 100".into());
         }
         self.notifications.check()?;
+        FlagKinds::check(&self.sessions.flags)?;
         for (name, integration) in [
             ("mise", &self.integrations.mise),
             ("fnox", &self.integrations.fnox),
@@ -448,6 +473,7 @@ impl HostFile {
         nearer(&mut self.pi.stop.terminate_after, n.pi.stop.terminate_after);
         nearer(&mut self.pi.stop.kill_after, n.pi.stop.kill_after);
         nearer(&mut self.pi.commands.memory_percent, n.pi.commands.memory_percent);
+        self.sessions.flags.extend(n.sessions.flags);
         self.workspace.merge(n.workspace);
         self.integrations.mise.merge(n.integrations.mise);
         self.integrations.fnox.merge(n.integrations.fnox);
@@ -499,6 +525,24 @@ mod tests {
         let empty: HostFile = toml::from_str("[workspace.runs.verbs]\ncustom = [[\"Brewing\", \" \"]]\n").unwrap();
         assert!(empty.check().unwrap_err().contains("workspace.runs.verbs.custom"));
         assert!(toml::from_str::<HostFile>("[workspace.runs.verbs]\ncustom = [[\"one\"]]\n").is_err());
+    }
+
+    #[test]
+    fn flags_merge_by_key_and_are_checked() {
+        let parse = |text: &str| toml::from_str::<HostFile>(&format!("[sessions.flags]\n{text}\n"));
+        let mut file = parse("a = { name = \"A\", color = \"red\" }\nb = { name = \"B\", color = \"red\" }").unwrap();
+        file.merge(parse("b = { name = \"Mine\", color = \"blue\" }").unwrap());
+        let names: Vec<&str> = file.sessions.flags.values().map(|kind| kind.name.as_str()).collect();
+        assert_eq!((names, file.check()), (vec!["A", "Mine"], Ok(())));
+        for (bad, says) in [
+            ("a = { name = \"A\", color = \"pink\" }", "pink"),
+            ("a = { name = \"A\" }", "color"),
+            ("\"On Hold\" = { name = \"A\", color = \"red\" }", "On Hold"),
+        ] {
+            assert!(parse(bad).unwrap_err().to_string().contains(says), "{bad}");
+        }
+        let own = parse("flagged = { name = \"Mine\", color = \"red\" }").unwrap();
+        assert!(own.check().unwrap_err().contains("sessions.flags.flagged"));
     }
 
     #[test]

@@ -429,7 +429,7 @@ enum WorkerAction {
     /// Stop the worker's sessions and delete it. The source isn't changed.
     Delete {
         path: PathBuf,
-        /// Delete despite uncommitted changes or unpushed commits.
+        /// Delete despite uncommitted changes, unpushed commits, or flagged sessions.
         #[usage(long)]
         force: bool,
         /// A parent's worker (an Epic's, a parent Task's): delete its children's workers with it (default: refuse and

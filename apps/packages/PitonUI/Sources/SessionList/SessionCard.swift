@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A session in the session list, as a tile: in its normal form where it runs and its state, its title, then its item,
 /// runtime, and clients, with the draft mark and last activity on the right, and a bell on its corner while it's unread; in its compact form one line
-/// (`[workspace.session_list] cards`). Where it runs is an uppercase label, like its state across from it. A thread is always
+/// (`[workspace.session_list] cards`). A flagged one says what its flag does on a line of its own at the bottom
+/// (`FlagLine`), two lines at most in the normal form and one in the others. Where it runs is an uppercase label, like its state across from it. A thread is always
 /// one line, as the chat's row it sits under: its title, then the draft and host marks, its status dot, and when it
 /// last moved. Selection is the tile's leading accent bar, nothing else.
 struct SessionCard: View {
@@ -27,12 +28,13 @@ struct SessionCard: View {
     }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: theme.space.xs + 2) {
             switch form {
             case .normal: normal
             case .compact: compact
             case .thread: thread
             }
+            if let flag = session.flag { FlagLine(flag: flag, lines: flagLines) }
         }
         .padding(.vertical, padding.vertical)
         .padding(.leading, padding.leading)
@@ -110,6 +112,13 @@ struct SessionCard: View {
             .font(typography.data(.caption))
         }
         .marksKeepLineHeight()
+    }
+
+    private var flagLines: Int {
+        switch form {
+        case .normal: 2
+        case .compact, .thread: 1
+        }
     }
 
     private var padding: (vertical: CGFloat, leading: CGFloat, trailing: CGFloat) {

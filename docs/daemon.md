@@ -72,7 +72,7 @@ An agent in a session can list and delete its own project's workers too, through
 tools (the pi package's `workers` extension). Piton asks you in the session first, unless `[sessions.permissions]
 delete_worker` answers ("Agents start sessions" below); listing never asks. It gets a new worker only by starting a
 session in one. Deleting a worker with uncommitted or unpushed
-work asks again every time, showing that work. A session may delete the worker it runs in; it ends with it.
+work, or with sessions you flagged ("Flags" below), asks again every time, showing them. A session may delete the worker it runs in; it ends with it.
 
 Per-project settings live in `.piton/config.toml` in the source checkout (read only from there, never from a worker):
 `[workers.clone]` says how clones are made, `[workers.permissions]` decides what Piton does for workers without
@@ -205,6 +205,9 @@ kill_after = "3s"         # after SIGTERM, before SIGKILL
 [pi.commands]
 memory_percent = 50       # how much of the Mac's memory one command and everything it starts may use together;
                           # over it, the command is stopped and the agent told
+
+[sessions.flags]          # your own flags beside Flagged ("Flags" below); none until you add some
+on_hold = { name = "On Hold", color = "yellow" }  # red, orange, yellow, green, blue, purple, gray
 
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
@@ -365,7 +368,7 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the session or chat in front closes), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the session or chat in front closes), `flag_session` (⇧⌘L: flags the session or chat in front, or edits its flag), `flag_session_as.<key>` (no key: the same with that flag chosen, `app.flag_session_as.on_hold`), `clear_session_flag` (no key), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
   `edit_chat_memory` (the chat's in front), `open_floating_chat` (⌘J: the chat nearest to what's in the window, floating), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
@@ -672,6 +675,37 @@ told when is in docs/design.md, "Notifications").
 - **When something isn't pushed,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
 - A push notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 
+### Flags
+
+Flag a session or chat to come back to it, with a short note about what it waits for: **Flag…** in its menu, ⌘K, or ⇧⌘L.
+The flag stays until you clear it, whatever happens in the session, and it's the same on all your devices. The agent never sees
+it. To edit or clear it, use the same menu entry or key, or the strip over the prompt box: click it to edit, × to clear.
+
+The flag and its note show on the session's card, over the prompt box while it's open, and in Switch Session (⌘T), which
+lists flagged sessions right after the unread ones, stopped ones too, and searches their notes and flags' names. A long note
+is cut on a card; the tooltip and the open session have all of it.
+
+**Your own flags.** There's one flag to start with, Flagged. Add others in Settings › Sessions › Flags, or in
+`config.host.toml`:
+
+```toml
+[sessions.flags]
+on_hold = { name = "On Hold", color = "yellow" }
+needs_decision = { name = "Needs Decision", color = "red" }
+```
+
+- With more than one, Flag… lets you pick which (↑ and ↓ in the note's field), then type the note.
+- The colors are `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `gray`, as your theme draws them (Settings ›
+  Appearance › Component Colors changes each).
+- `on_hold` is the flag's key: up to 48 lowercase letters, digits, `_`, and `-`. Sessions and shortcuts keep it, so a new name
+  or color shows everywhere at once. Settings makes the key from the name you type. `flagged` is taken by Piton's own.
+- A flag you delete leaves its sessions plain Flagged, with their notes.
+- Each can have a shortcut, in Settings › Keyboard or as `"command+1" = "app.flag_session_as.on_hold"`.
+
+**A flagged session doesn't disappear unnoticed.** Stopped, it stays in the list instead of folding away. Before its worker is
+deleted you're told what you flagged, also when an agent deletes it and `delete_worker = "allow"` would answer; `piton worker
+delete` refuses without `--force`. Archived, it's in the project's History with its flag.
+
 ### Models
 
 The apps and `piton start` use the same new-session defaults. Set them in the global `config.toml`, then
@@ -871,7 +905,7 @@ max_working = 8         # sessions working at once before an agent's start is re
 [sessions.permissions]
 # ask (the default), allow, or deny; the nearest file that sets one wins
 start_session = "ask"    # an agent starting a session you asked for
-delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work asks you even when allowed
+delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work or flagged sessions asks you even when allowed
 ```
 
 On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until

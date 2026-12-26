@@ -510,6 +510,8 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.n, [.shift, .command])), .action(.startSessionInCurrentProject)),
             (KeySequence(KeyChord(.n, [.control, .shift])), .action(.startSessionFromTrackerInCurrentProject)),
             (KeySequence(KeyChord(.r, [.control, .command])), .action(.renameSession)),
+            // Apple Mail's key for flagging a message.
+            (KeySequence(KeyChord(.l, [.shift, .command])), .action(.flagSession)),
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
@@ -746,6 +748,15 @@ public struct Keymap: Sendable, Hashable {
         -> [ActiveBinding]
     {
         active(on: path, kind: kind ?? action.rowKinds.first).filter { $0.binding == .action(action) }
+    }
+
+    /// The kinds of flags the file's bindings name, by key, in name order: one may be gone from the host's.
+    public var boundFlags: [String] {
+        let keys = layers.flatMap(\.0.bindings).compactMap { binding -> String? in
+            guard case .action(.flagSessionAs(let key)) = binding.action else { return nil }
+            return key
+        }
+        return Set(keys).sorted()
     }
 
     /// The first single-chord sequence that runs `action` on `path`: what a menu item shows.

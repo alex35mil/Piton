@@ -24,7 +24,7 @@ enum SessionMenu {
     private enum Group: String {
         /// What to look at beside the conversation: its context, files, and changes.
         case views
-        /// The session or chat itself: its name, memory, and unread mark.
+        /// The session or chat itself: its name, memory, unread mark, and flag.
         case identity
         /// Its pi and its context: clearing, compacting, restarting, stopping, resuming, and deleting.
         case lifecycle
@@ -51,7 +51,9 @@ enum SessionMenu {
                 actions.confirmStop(session)
             }
             return group(.views, context(session, actions) + explorer(session, actions))
-                + group(.identity, [rename] + floating(.session(key), actions) + unread(session, actions))
+                + group(
+                    .identity,
+                    [rename] + floating(.session(key), actions) + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, run(session, actions, stop: stop) + delete(session, actions))
                 + worker(session, actions)
         case .chat(let id):
@@ -65,7 +67,7 @@ enum SessionMenu {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
             }
             return group(.views, context(session, actions) + explorer(session, actions))
-                + group(.identity, own + unread(session, actions))
+                + group(.identity, own + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
                 + worker(session, actions)
         }
@@ -114,6 +116,16 @@ enum SessionMenu {
             MenuEntry(id: "unread", title: "Mark as Unread", systemImage: "bell.badge") {
                 actions.markUnread(session.key)
             }
+        ]
+    }
+
+    /// One entry, whose dialog clears a flag too: the menu has to fit the smallest window whole.
+    private static func flag(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        [
+            MenuEntry(
+                id: "flag", title: session.flag == nil ? "Flag\u{2026}" : "Edit or Clear Flag\u{2026}",
+                systemImage: "flag"
+            ) { actions.flag(session) }
         ]
     }
 

@@ -455,6 +455,13 @@ private let decoder = JSONDecoder()
     #expect(models.valueType == .models && SettingModels(models.value) == .profile(name: "work", choice: work))
     let profiles = try #require(state.setting(.project, "models.profiles"))
     #expect(profiles.valueType == .modelProfiles && SettingEntries(profiles)?.rows.map(\.models) == [work])
+    // The kinds of flags: Piton's first, then the user's; a shortcut names one by its key.
+    #expect(state.sessionFlags.map(\.key) == [SessionFlagKind.flagged, "on_hold"])
+    let flags = try #require(state.setting(.host, "sessions.flags"))
+    #expect(flags.valueType == .flags(colors: FlagColor.allCases.map { SettingChoice($0.rawValue) }), "every color")
+    #expect(SettingEntries(flags)?.rows.map(\.flagName) == ["On Hold"])
+    #expect(try decoder.decode(SettingValueType.self, from: JSONEncoder().encode(flags.valueType)) == flags.valueType)
+    #expect(Keymap(file: state.keyboardShortcuts, device: .ipad).boundFlags == ["on_hold"])
     let port = try #require(state.setting(.host, "integrations.tailscale.port"))
     #expect(port.applies == .restart(pending: true))
     #expect(roots.applies == .live)
@@ -882,6 +889,31 @@ private let decoder = JSONDecoder()
         unreadFirst.map(\.id) == [
             "session:4", "chat:3", "session:3", "session:2", "chat:1", "session:1", "draft:d1", "session:5", "chat:2",
         ])
+
+    // The flagged ones come right after the unread, in the same order; one that isn't running is offered too.
+    let flagged = { (fields: [String: JSON]) in
+        fields.merging([
+            "flag": .object(["kind": .string("flagged"), "name": .string("Flagged"), "color": .string("orange")])
+        ]) { $1 }
+    }
+    let flaggedSecond = Store.switchable(
+        [
+            try session(1, "/p/app", nil, active("needs_input", 90)),
+            try session(2, "/p/app", nil, flagged(["state": .string("stopped")])),
+            try session(3, "/p/app", nil, flagged(active("idle", 20))),
+            try session(4, "/p/app", nil, missed(active("idle", 5))),
+            try session(5, "/p/app", nil, missed(flagged(["state": .string("stopped")]))),
+            try session(6, "/p/app", nil, ["state": .string("stopped")]),
+        ], drafts: [try draft("d1", 7)],
+        chats: [
+            ChatEntry(
+                chat: 3, scope: .project(source: "/p/site"), name: "site's Agent",
+                session: try session(8, "/p/site", nil, flagged(active("working", 1))))
+        ])
+    #expect(
+        flaggedSecond.map(\.id) == [
+            "session:4", "session:5", "chat:3", "session:3", "session:2", "session:1", "draft:d1",
+        ])
 }
 
 /// A project's groups and loose sessions share one order, newest first by creation, and a group's place is its own: its
@@ -983,6 +1015,13 @@ private let decoder = JSONDecoder()
     #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
     #expect(sessions[1].messagesWaiting == 0, "absent: none")
     #expect(live.unread && !sessions[1].unread, "absent: read")
+    let onHold = SessionFlag(
+        kind: "on_hold", name: "On Hold", color: .yellow, note: "waiting for the review, then merge")
+    #expect(live.flag == onHold && sessions[1].flag == nil)
+    #expect(onHold.text == "On Hold: waiting for the review, then merge")
+    // Flagged says no more than its symbol: its note alone, or its name without one.
+    #expect(SessionFlag(kind: "flagged", name: "Flagged", color: .orange, note: "later").text == "later")
+    #expect(SessionFlag(kind: "flagged", name: "Flagged", color: .orange).text == "Flagged")
     #expect(sessions[1].state == .creating(run: .first, step: .title))
     #expect(sessions[1].draft?.text == "/task #12 Fix login ")
     #expect(sessions[1].checkout == .newWorker)
@@ -1064,7 +1103,10 @@ private let decoder = JSONDecoder()
     #expect(
         history.sessions == [
             .session(key: 11, title: "Fix login", checkout: .worker(name: "fix-login"), updatedAt: 5),
-            .archived(key: 14, title: "Old work", worker: "old-work", updatedAt: 4),
+            .archived(
+                key: 14, title: "Old work", worker: "old-work", updatedAt: 4,
+                flag: SessionFlag(
+                    kind: "on_hold", name: "On Hold", color: .yellow, note: "waiting for the review, then merge")),
             .file(
                 file: "/Users/me/.config/pi/agent/sessions/--app--/old.jsonl", title: nil, checkout: .source,
                 updatedAt: 3),
@@ -1240,6 +1282,10 @@ private let decoder = JSONDecoder()
     #expect(Request.sessionRename(3, title: "x").json(id: "r")["title"]?.string == "x")
     let mark = Request.sessionMarkUnread(3).json(id: "u")
     #expect(mark["type"]?.string == "session.mark_unread" && mark["session"]?.uint64 == 3)
+    let flag = Request.sessionFlag(3, kind: "on_hold", note: "later").json(id: "f")
+    #expect(flag["type"]?.string == "session.flag" && flag["kind"]?.string == "on_hold")
+    #expect(flag["note"]?.string == "later" && flag["session"]?.uint64 == 3)
+    #expect(Request.sessionClearFlag(3).json(id: "c")["type"]?.string == "session.clear_flag")
     let restart = Request.sessionRestart(3, interrupt: true).json(id: "s")
     #expect(restart["type"]?.string == "session.restart" && restart["session"]?.uint64 == 3)
     #expect(restart["interrupt"] == .bool(true))

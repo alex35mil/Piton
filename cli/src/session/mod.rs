@@ -12,6 +12,7 @@ mod entries;
 pub mod failed_start;
 pub mod file_change;
 pub mod file_review;
+pub mod flag;
 pub mod gates;
 pub mod groups;
 mod lifecycle;

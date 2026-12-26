@@ -129,8 +129,14 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
         }
         ControlResponse::WorkerRefused { refusal } => {
             eprintln!("piton: {refusal}");
-            if let crate::project::WorkerRefusal::Leftovers { lines, .. } = &refusal {
+            if let crate::project::WorkerRefusal::Leftovers { lines, flagged, .. } = &refusal {
                 for line in lines {
+                    eprintln!("  {line}");
+                }
+                if !flagged.is_empty() {
+                    eprintln!("  Flagged sessions:");
+                }
+                for line in flagged {
                     eprintln!("  {line}");
                 }
             }

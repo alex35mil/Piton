@@ -120,7 +120,7 @@ struct GenericSettingRow: View {
         case .models:
             let control = SettingModelControl(setting, store: store, save: save(_:))
             PitonSettingRow(setting, store: store, trailing: .wide(control, value: .text(control.summary)))
-        case .textList, .choiceList, .map, .modelProfiles, .textPairs, .sessionWidgets:
+        case .textList, .choiceList, .map, .modelProfiles, .textPairs, .sessionWidgets, .flags:
             SettingEditor(store: store, setting: setting)
         // A theme customization has a control of its own elsewhere: its value.
         case .token:

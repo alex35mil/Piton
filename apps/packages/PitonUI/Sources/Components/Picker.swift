@@ -203,6 +203,7 @@ struct PitonPicker: View {
                     self.accessory(accessory)
                 }
             }
+            .subtitleCut(item.subtitleIsProse ? .tail : .middle)
             .tree(model.query.isEmpty ? item.tree : nil) {
                 model.select(item.id)
                 model.run(.toggleFolder)
@@ -222,6 +223,8 @@ struct PitonPicker: View {
             PitonKeycap(sequence)
         case .unread:
             UnreadMark()
+        case .flag(let flag):
+            FlagSymbol(flag: flag).font(theme.typography.content(.footnote))
         }
     }
 

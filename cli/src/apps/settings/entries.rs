@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{CatalogEntry, SetError, ValueType, catalog_entry, catalog_key, models};
+use super::{CatalogEntry, SetError, ValueType, catalog_entry, catalog_key, flags, models};
 use crate::config::{EntryChange, EntryShape, ListChoice, Paths, Scope, Sharing};
 
 /// One entry of one file.
@@ -86,6 +86,7 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
         | ValueType::Map { .. }
         | ValueType::TextPairs { .. }
         | ValueType::Models
+        | ValueType::Flags { .. }
         | ValueType::SessionWidgets { .. }
         | ValueType::Token { .. } => &[],
     };
@@ -195,6 +196,7 @@ fn options(
 pub struct EntryRequest {
     pub scope: Scope,
     pub key: String,
+    /// The map key, or the list item's name; for `Add`, the name the new entry's key is made from.
     pub entry: String,
     /// Where the entry is, or, for a new one, where it goes.
     pub file: Sharing,
@@ -205,8 +207,16 @@ pub struct EntryRequest {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EntryChangeRequest {
-    Set { value: Value },
-    Rename { to: String },
+    Set {
+        value: Value,
+    },
+    /// A new entry whose key the daemon makes: a kind of flag's.
+    Add {
+        value: Value,
+    },
+    Rename {
+        to: String,
+    },
     Remove,
     Move,
 }
@@ -217,9 +227,17 @@ pub struct EntryEdit {
     scope: Scope,
     key: &'static str,
     shape: EntryShape,
-    entry: String,
+    entry: EditedEntry,
     file: Sharing,
     change: EntryChange,
+}
+
+/// The entry a change is about.
+#[derive(Debug)]
+enum EditedEntry {
+    Named(String),
+    /// A new kind of flag, by its name: its key is made when it's written, from the ones the files have then.
+    NewFlag(String),
 }
 
 /// Checks an entry change: the key is a per-entry setting the apps may change, the entry's name and value have its
@@ -241,8 +259,21 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
     if !name_ok(&request.entry) {
         return Err(wrong("an entry name with no surrounding spaces"));
     }
+    let edited = match (&request.change, entry.value_type) {
+        (EntryChangeRequest::Add { .. }, ValueType::Flags { .. }) => EditedEntry::NewFlag(request.entry.clone()),
+        (EntryChangeRequest::Add { .. }, _) => return Err(wrong("a new entry by its own name")),
+        (
+            EntryChangeRequest::Set { .. }
+            | EntryChangeRequest::Rename { .. }
+            | EntryChangeRequest::Remove
+            | EntryChangeRequest::Move,
+            _,
+        ) => EditedEntry::Named(request.entry.clone()),
+    };
     let change = match request.change {
-        EntryChangeRequest::Set { value } => EntryChange::Set(check_value(entry, &request.entry, value)?),
+        EntryChangeRequest::Set { value } | EntryChangeRequest::Add { value } => {
+            EntryChange::Set(check_value(entry, &request.entry, value)?)
+        }
         EntryChangeRequest::Rename { to } => {
             if !name_ok(&to) {
                 return Err(wrong("an entry name with no surrounding spaces"));
@@ -250,6 +281,8 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
             match entry.value_type {
                 // A preset is renamed by choosing another: its options are its own.
                 ValueType::ChoiceList { .. } => return Err(wrong("a new entry rather than a renamed preset")),
+                // Sessions and shortcuts name a flag by its key: its name is in its value.
+                ValueType::Flags { .. } => return Err(wrong("a flag's new name, not a new key")),
                 ValueType::Bool
                 | ValueType::Text
                 | ValueType::CommandLine
@@ -274,7 +307,7 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
         scope: request.scope,
         key: entry.key,
         shape,
-        entry: request.entry,
+        entry: edited,
         file: request.file,
         change,
     })
@@ -285,6 +318,7 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
 fn check_value(entry: &CatalogEntry, name: &str, value: Value) -> Result<Value, SetError> {
     let (ok, expected) = match entry.value_type {
         ValueType::ModelProfiles => return models::written_profile(&value),
+        ValueType::Flags { .. } => return flags::written(&value),
         ValueType::Map { values, .. } => (
             value.as_str().is_some_and(|v| values.iter().any(|c| c.name == v)),
             "one of the listed values",
@@ -329,15 +363,19 @@ fn check_value(entry: &CatalogEntry, name: &str, value: Value) -> Result<Value, 
 
 /// Writes a checked entry change to its file (and, for a move, the other one).
 pub fn write_entry(paths: &Paths, edit: &EntryEdit) -> Result<(), SetError> {
+    let entry = match &edit.entry {
+        EditedEntry::Named(entry) => entry.clone(),
+        EditedEntry::NewFlag(name) => flags::new_key(paths, name),
+    };
     if edit.key == models::PROFILES {
-        models::check_profile(paths, &edit.entry, edit.file, &edit.change)?;
+        models::check_profile(paths, &entry, edit.file, &edit.change)?;
     }
     crate::config::set_global_entry(
         paths,
         edit.scope,
         &catalog_key(edit.key),
         edit.shape,
-        &edit.entry,
+        &entry,
         edit.file,
         &edit.change,
     )?;

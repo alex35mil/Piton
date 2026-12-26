@@ -120,6 +120,10 @@
         {
           "title": "Model Profiles",
           "caption": "config.toml › [models.profiles]"
+        },
+        {
+          "title": "Flags",
+          "caption": "config.host.toml › [sessions.flags]"
         }
       ]
     },
@@ -366,6 +370,10 @@
         {
           "title": "Model Profiles",
           "caption": "config.toml › [models.profiles]"
+        },
+        {
+          "title": "Flags",
+          "caption": "config.host.toml › [sessions.flags]"
         }
       ]
     },
@@ -619,6 +627,10 @@
         {
           "title": "Model Profiles",
           "caption": "config.toml › [models.profiles]"
+        },
+        {
+          "title": "Flags",
+          "caption": "config.host.toml › [sessions.flags]"
         }
       ]
     },

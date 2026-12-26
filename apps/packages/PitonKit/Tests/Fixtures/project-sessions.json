@@ -15,7 +15,13 @@
       "key": 14,
       "title": "Old work",
       "worker": "old-work",
-      "updated_at": 4
+      "updated_at": 4,
+      "flag": {
+        "kind": "on_hold",
+        "name": "On Hold",
+        "color": "yellow",
+        "note": "waiting for the review, then merge"
+      }
     },
     {
       "kind": "file",

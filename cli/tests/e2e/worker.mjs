@@ -546,6 +546,116 @@ await runTests({
         c.close();
     },
 
+    // A flag is the user's: the same on every device until they clear it, following its kind in the host file, and named to
+    // them before the session leaves the list with its worker.
+    async "a flag stays until the user clears it, and no worker goes with a flagged session unasked"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        let c = viewClient(socket);
+        const other = viewClient(socket);
+        const flagOf = async (client, key) => (await client.req("sessions.list")).sessions.find((s) => s.key === key).flag;
+        const kinds = (change, entry = "on_hold") =>
+            c.req("settings.entry", { scope: "host", key: "sessions.flags", entry, file: "shared", change });
+        const made = await cli(ctx, ["worker", "create", "flagged", "--json"]);
+        const worker = made.json.worker.path;
+        const { key } = await piSession(c, ctx.source, { worker: basename(worker) });
+
+        // Added by its name: the daemon makes its key, and offers it after its own.
+        await kinds({ kind: "add", value: { name: "On Hold", color: "yellow" } }, "On Hold");
+        const offered = (await c.req("daemon.state")).state.session_flags;
+        assert.deepEqual(offered, [
+            { key: "flagged", name: "Flagged", color: "orange" },
+            { key: "on_hold", name: "On Hold", color: "yellow" },
+        ]);
+        const note = "waiting for the review, then merge";
+        await c.req("session.flag", { session: key, kind: "on_hold", note: ` ${note}\n` });
+        const flag = { kind: "on_hold", name: "On Hold", color: "yellow", note };
+        assert.deepEqual(await flagOf(other, key), flag, "on another device");
+        assert.match((await c.reqRaw("session.flag", { session: key, kind: "on_hold", note: "x".repeat(501) })).error, /500/);
+        assert.match((await c.reqRaw("session.flag", { session: key + 1000, kind: "flagged" })).error, /no session/);
+
+        // Opened, written to, renamed, and over a restart, it stays; its kind's new name and color show.
+        await c.req("presence", { user: { at: key } });
+        await c.req("session.send", { session: key, text: "hi", message_id: "flagged-1" });
+        await kinds({ kind: "set", value: { name: "Paused", color: "blue" } });
+        c.close();
+        other.close();
+        await ctx.restart();
+        c = viewClient(socket);
+        assert.deepEqual(await flagOf(c, key), { ...flag, name: "Paused", color: "blue" });
+
+        // The apps' confirmation and the CLI name it, beside the work that would be lost.
+        const check = await c.req("worker.delete_check", { path: worker });
+        assert.equal(check.sessions.find((s) => s.key === key).flag.note, note);
+        const only = await cli(ctx, ["worker", "delete", worker, "--json"]);
+        assert.deepEqual([only.code, only.json.refusal.lines], [4, []]);
+        assert.match(only.json.refusal.flagged.join(), /: Paused: waiting for the review, then merge$/);
+        writeFileSync(join(worker, "new-file"), "");
+        const both = (await cli(ctx, ["worker", "delete", worker, "--json"])).json.refusal;
+        assert.ok(both.lines.join().includes("new-file") && both.flagged.length === 1, JSON.stringify(both));
+
+        // An agent that may delete workers still has the user asked; it hears only that they kept it.
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\ndelete_worker = "allow"\n');
+        const agent = await piSession(c, ctx.source);
+        const deleting = agentRequest(agent.relay, agent.token, { type: "worker_delete", path: worker });
+        const question = await c.question();
+        assert.match(JSON.stringify(question), /Paused: waiting for the review, then merge/);
+        await c.answer(agent.key, question, "deny");
+        const kept = JSON.stringify(await deleting);
+        assert.match(kept, /kept the worker/);
+        assert.doesNotMatch(kept, /flag|Paused|review/i);
+        assert.ok(existsSync(worker));
+
+        // Its kind deleted, it's plain Flagged with its note; then the user clears it.
+        await kinds({ kind: "remove" });
+        assert.deepEqual(await flagOf(c, key), { kind: "flagged", name: "Flagged", color: "orange", note });
+        await c.req("session.clear_flag", { session: key });
+        assert.equal(await flagOf(c, key), undefined);
+        c.close();
+    },
+
+    // The user flags a chat, not the session that runs it: its flag is in History with it and on its next session.
+    async "a parent's chat keeps its flag when its worker is deleted and it runs again"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.defaults]\nruntime = "host"\n');
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            directory: join(ctx.source, ".piton/.local/epics/10-e"),
+            owner: { kind: "tracked", item: epic },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        const scope = { kind: "parent", source: ctx.source, item: epic };
+        const { chat } = await c.req("chat.open", { scope });
+        const settled = async (text) => {
+            await c.req("chat.send", { chat, message_id: text, text });
+            for (let i = 0; i < 400; i++) {
+                const { session } = await c.req("chat.open", { scope });
+                assert.notEqual(session?.state, "failed", session?.message);
+                if (session?.state === "live" && session.status === "idle") return session;
+                await sleep(50);
+            }
+            assert.fail(`the chat never settled after ${text}`);
+        };
+        const first = await settled("hello");
+        await c.req("session.flag", { session: first.key, kind: "flagged", note: "after the review" });
+        const check = await c.req("worker.delete_check", { path: first.workspace });
+        assert.equal(check.chat.flag.note, "after the review", "named before it goes");
+        await c.req("worker.delete", { path: first.workspace, seen: check.seen });
+        const retired = async () => (await c.req("project.sessions", { project: ctx.source })).sessions.find((e) => e.chat === chat);
+        for (let i = 0; i < 200 && !(await retired()); i++) await sleep(50);
+        assert.equal((await retired()).flag.note, "after the review");
+        const next = await settled("again");
+        assert.notEqual(next.key, first.key);
+        assert.equal(next.flag?.note, "after the review");
+        c.close();
+    },
+
     // The workflow tools record relations over the channel, from pi's process; each answer is what's stored.
     async "a session records and reads work relations"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
@@ -690,12 +800,19 @@ await runTests({
         assert.deepEqual(await states(), ["stopped", "delete_failed"]);
         assert.equal((await chatSession()).unread, true, "told in the parent's chat");
         assert.ok(existsSync(task.path) && existsSync(parent.path));
+        // Work and flags in both are refused together, so --force answers for nothing that wasn't shown.
+        for (const path of [task.path, parent.path]) writeFileSync(join(path, `left-in-${basename(path)}`), "");
+        await c.req("session.flag", { session: task.key, kind: "flagged", note: "merge it" });
+        const left = (await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"])).json.refusal;
+        const lines = left.lines.join("\n");
+        assert.match(lines, /In worker task:[^]*left-in-task[^]*In worker epic:[^]*left-in-epic/);
+        assert.match(left.flagged.join(), /: Flagged: merge it$/);
         // Deleted again, the Epic's files can't all be removed: the child leaves with its own, the chat stays and says so.
         const stuck = join(parent.path, "apps/.build/stuck");
         mkdirSync(stuck, { recursive: true });
         writeFileSync(join(stuck, "file"), "x");
         chmodSync(stuck, 0o555);
-        const deleted = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"]);
+        const deleted = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--force", "--json"]);
         assert.equal(deleted.code, 0, deleted.err);
         const settled = async (expected) => {
             for (let i = 0; i < 200 && JSON.stringify(await states()) !== JSON.stringify(expected); i++) await sleep(50);

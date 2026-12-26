@@ -180,6 +180,30 @@ const fn syntax_pairs(tokens: [&'static str; 18]) -> [Pair; 54] {
     pairs
 }
 
+/// A flag's symbol (`session::flag::FlagColor`) where sessions show it: a card, the strip over the prompt box, a picker.
+/// The colors have to tell flags apart, so they're checked as the graphics they are, not as text.
+pub const FLAG_PAIRS: &[Pair] = &flag_pairs([
+    "flag.red.color",
+    "flag.orange.color",
+    "flag.yellow.color",
+    "flag.green.color",
+    "flag.blue.color",
+    "flag.purple.color",
+    "flag.gray.color",
+]);
+
+const FLAG_SURFACES: [&str; 3] = ["tile.background", "color.surface.raised", "overlay.background"];
+
+const fn flag_pairs(tokens: [&'static str; 7]) -> [Pair; 21] {
+    let mut pairs = [pair("", "", NON_TEXT, "a session's flag"); 21];
+    let mut i = 0;
+    while i < 21 {
+        pairs[i] = pair(tokens[i / 3], FLAG_SURFACES[i % 3], NON_TEXT, "a session's flag");
+        i += 1;
+    }
+    pairs
+}
+
 /// A pair a palette doesn't keep, with its actual ratio.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shortfall {
@@ -204,6 +228,7 @@ pub fn check(palette: &ResolvedPalette) -> Vec<Shortfall> {
     PAIRS
         .iter()
         .chain(SYNTAX_PAIRS)
+        .chain(FLAG_PAIRS)
         .filter_map(|pair| {
             let background = over(*colors.get(pair.background)?, over_base(base));
             let foreground = over(*colors.get(pair.foreground)?, background);
@@ -319,6 +344,17 @@ mod tests {
             .collect();
         assert_eq!(checked, meanings.iter().map(String::as_str).collect());
         for key in &meanings {
+            assert!(super::super::tokens::token_named(key).is_some(), "{key} has no token");
+        }
+    }
+
+    /// Every color a flag can have has a token, and its contrast is checked.
+    #[test]
+    fn every_flag_color_has_a_checked_token() {
+        let checked: std::collections::BTreeSet<&str> = FLAG_PAIRS.iter().map(|p| p.foreground).collect();
+        let colors = crate::session::flag::FlagColor::CHOICES.map(|color| format!("flag.{}.color", color.name));
+        assert_eq!(checked, colors.iter().map(String::as_str).collect());
+        for key in &colors {
             assert!(super::super::tokens::token_named(key).is_some(), "{key} has no token");
         }
     }

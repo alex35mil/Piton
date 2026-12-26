@@ -663,7 +663,13 @@ impl Daemon {
             OwnSession::Created(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
-                lock(&self.state).set_chat_session(chat.id, entry.key)?;
+                let state = lock(&self.state);
+                state.set_chat_session(chat.id, entry.key)?;
+                // The user flagged the chat, not the session that ran it.
+                if let Some(earlier) = chat.session {
+                    state.move_flag(earlier, entry.key)?;
+                }
+                drop(state);
                 crate::log!("chat {}: session {} created", chat.id, entry.key);
                 // The list carries the chat's session.
                 let _ = self.list_changed.send(());

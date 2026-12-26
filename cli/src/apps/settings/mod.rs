@@ -10,6 +10,7 @@
 mod command_line;
 mod customization;
 mod entries;
+mod flags;
 mod models;
 
 use std::collections::BTreeMap;
@@ -101,6 +102,11 @@ pub enum ValueType {
     Models,
     /// The model profiles: a table of names to model choices. Merged entry by entry.
     ModelProfiles,
+    /// The user's kinds of flags: a table of keys to a name and one of `colors`. Merged entry by entry; a new one is added
+    /// by its name ([`flags`]).
+    Flags {
+        colors: &'static [Choice],
+    },
     /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
     /// and, for one that extends, `extended`.
     SessionWidgets {
@@ -128,7 +134,9 @@ impl ValueType {
     /// How the files combine a value of this type: whole (the nearer file's), or entry by entry, in a map or list.
     pub fn shape(self) -> Option<crate::config::EntryShape> {
         match self {
-            ValueType::Map { .. } | ValueType::ModelProfiles => Some(crate::config::EntryShape::Map),
+            ValueType::Map { .. } | ValueType::ModelProfiles | ValueType::Flags { .. } => {
+                Some(crate::config::EntryShape::Map)
+            }
             ValueType::ChoiceList { .. } | ValueType::TextList { merge: Merge::PerEntry } => {
                 Some(crate::config::EntryShape::List)
             }
@@ -334,7 +342,7 @@ fn caption(entries: &[&CatalogEntry]) -> String {
         .zip(&keys)
         .fold(None::<Vec<String>>, |shared, (entry, key)| {
             let table = match entry.value_type {
-                ValueType::Map { .. } | ValueType::ModelProfiles => key.parts(),
+                ValueType::Map { .. } | ValueType::ModelProfiles | ValueType::Flags { .. } => key.parts(),
                 Bool
                 | Text
                 | ValueType::CommandLine
@@ -962,7 +970,9 @@ pub static CATALOG: &[CatalogEntry] = &[
         PERMISSION_MODE,
         ask,
     )
-    .described("An agent deletes a worker; one with uncommitted or unpushed work asks you even when allowed"),
+    .described(
+        "An agent deletes a worker; one with uncommitted or unpushed work or flagged sessions asks you even when allowed",
+    ),
     project(
         "sessions.max_working",
         at(Sessions, "Permissions"),
@@ -979,6 +989,17 @@ pub static CATALOG: &[CatalogEntry] = &[
         empty_map,
     )
     .described("Named models to choose together, here and in the model menu"),
+    host(
+        flags::FLAGS,
+        at(Sessions, "Flags"),
+        "Flags",
+        ValueType::Flags {
+            colors: &crate::session::flag::FlagColor::CHOICES,
+        },
+        Live,
+        empty_map,
+    )
+    .described("Your own flags beside Flagged; a session whose flag you remove here is plain Flagged"),
     // Chats
     project(
         "chats.assistant.memory.write_mode",
@@ -2115,7 +2136,7 @@ fn check_type(entry: &CatalogEntry, value: &Value) -> Result<Value, SetError> {
             "one of the listed choices",
         ),
         // Changed one entry at a time (`entries::check`); `validate` refuses a whole value first.
-        ValueType::ChoiceList { .. } | ValueType::Map { .. } | ValueType::ModelProfiles => {
+        ValueType::ChoiceList { .. } | ValueType::Map { .. } | ValueType::ModelProfiles | ValueType::Flags { .. } => {
             return Err(SetError::PerEntry { key: entry.key.into() });
         }
         ValueType::Models => return models::written(value),
@@ -2435,6 +2456,7 @@ mod tests {
                 ValueType::ModelProfiles => {
                     json!({ "work": { "model": "p/a", "reviewer": { "kind": "fixed", "model": "p/b", "thinking": "low" } } })
                 }
+                ValueType::Flags { colors } => json!({ "on_hold": { "name": "On Hold", "color": colors[0].name } }),
                 // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
                 Bool => {
                     let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
@@ -3148,6 +3170,63 @@ mod tests {
                 change: entries::EntryChangeRequest::Set { value: value.clone() },
             });
             assert!(matches!(refused, Err(SetError::WrongType { .. })), "{value}");
+        }
+    }
+
+    /// A flag is added by its name, under a key neither file has; renaming it keeps the key, which sessions and shortcuts
+    /// name it by.
+    #[test]
+    fn a_flag_is_added_by_its_name_and_keeps_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        std::fs::create_dir_all(&paths.global).unwrap();
+        let change = |entry: &str, file, change| {
+            validate_entry(EntryRequest {
+                scope: Scope::Host,
+                key: flags::FLAGS.into(),
+                entry: entry.into(),
+                file,
+                change,
+            })
+            .and_then(|edit| write_entry(&paths, &edit))
+        };
+        let flag = |name: &str, color: &str| json!({ "name": name, "color": color });
+        let add = |name: &str, file| {
+            let value = flag(name, "yellow");
+            change(name, file, entries::EntryChangeRequest::Add { value })
+        };
+        add("On Hold", Sharing::Local).unwrap();
+        // The other file has the key: a second one doesn't override it.
+        add("On hold", Sharing::Shared).unwrap();
+        let value = flag("Paused", "blue");
+        change("on_hold", Sharing::Local, entries::EntryChangeRequest::Set { value }).unwrap();
+        let shown = info(
+            &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
+            Scope::Host,
+            flags::FLAGS,
+        )
+        .clone();
+        assert_eq!(
+            shown.value,
+            json!({ "on_hold": flag("Paused", "blue"), "on_hold_2": flag("On hold", "yellow") })
+        );
+        for refused in [
+            add("", Sharing::Shared),
+            add(&"x".repeat(41), Sharing::Shared),
+            change(
+                "on_hold",
+                Sharing::Local,
+                entries::EntryChangeRequest::Set {
+                    value: flag("A", "pink"),
+                },
+            ),
+            change(
+                "on_hold",
+                Sharing::Local,
+                entries::EntryChangeRequest::Rename { to: "paused".into() },
+            ),
+        ] {
+            assert!(matches!(refused, Err(SetError::WrongType { .. })), "{refused:?}");
         }
     }
 

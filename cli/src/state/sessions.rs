@@ -91,7 +91,7 @@ impl State {
         rows.into_iter().map(|row| self.decode(row)).collect()
     }
 
-    /// Forgets a session, its draft, and the items it took up.
+    /// Forgets a session, its draft, its flag, and the items it took up.
     pub fn delete_session(&self, key: SessionKey) -> Result<(), StateError> {
         let conn = self.conn();
         conn.execute("DELETE FROM drafts WHERE session = ?1", params![key as i64])
@@ -102,6 +102,7 @@ impl State {
                 )
             })
             .and_then(|_| conn.execute("DELETE FROM failed_starts WHERE session = ?1", params![key as i64]))
+            .and_then(|_| conn.execute("DELETE FROM session_flags WHERE session = ?1", params![key as i64]))
             .and_then(|_| conn.execute("DELETE FROM sessions WHERE key = ?1", params![key as i64]))
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())

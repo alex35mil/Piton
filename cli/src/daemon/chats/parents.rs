@@ -288,6 +288,7 @@ impl Daemon {
             }
         };
         let parents = self.parents(source);
+        let mut flags = self.shown_flags();
         chats
             .into_iter()
             .filter_map(|chat| match (&chat.scope, chat.place) {
@@ -297,6 +298,7 @@ impl Daemon {
                         name: super::chat_name(&chat.scope),
                         parent: parent_kind(&chat, &parents),
                         updated_at: since,
+                        flag: chat.session.and_then(|key| flags.remove(&key)),
                     })
                 }
                 (ChatScope::Parent { .. }, Place::InHistory { .. } | Place::Listed)

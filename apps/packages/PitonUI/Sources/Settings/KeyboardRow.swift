@@ -10,6 +10,8 @@ import SwiftUI
 /// On a compact page, the row shows the shortcuts as text and opens the action's page, which has the fields and the rest.
 struct KeyboardRow: View {
     let action: AppAction
+    /// The kinds of flags, whose names the actions that flag with one are titled by.
+    let flags: [SessionFlagKind]
     let shortcuts: KeymapShortcuts
     /// The page's recording state, to show the field being recorded.
     let recording: KeyboardSettings.Recording?
@@ -32,7 +34,7 @@ struct KeyboardRow: View {
         case .compact:
             let keys = list.filter { $0.binding != nil }.map { KeyEquivalents.display($0.sequence) }
             PitonSettingRow(
-                action.title, notes: compactNotes(list),
+                action.title(flags), notes: compactNotes(list),
                 trailing: .page(keys.isEmpty ? "None" : keys.joined(separator: ", ")) { AnyView(page(list)) })
         }
     }
@@ -46,7 +48,7 @@ struct KeyboardRow: View {
 
     /// The action's own page: its shortcuts' fields, notes, and conflicts.
     private func page(_ list: [KeymapShortcut]) -> some View {
-        PitonPage(action.title) {
+        PitonPage(action.title(flags)) {
             PitonSection {
                 VStack(alignment: .leading, spacing: theme.space.s) {
                     lines(list)
@@ -69,7 +71,7 @@ struct KeyboardRow: View {
             HStack(alignment: .center, spacing: theme.space.m) {
                 VStack(alignment: .leading, spacing: 2) {
                     // A size under a setting's title: the page is a long list of short names.
-                    Text(action.title)
+                    Text(action.title(flags))
                         .font(theme.typography.content(.settings(.detail)))
                         .foregroundStyle(theme.text)
                     notesView(list)
@@ -145,13 +147,11 @@ struct KeyboardRow: View {
     }
 
     /// Shadowing in plain words, from `action`'s side.
-    static func describe(_ shadow: KeymapShadow, for action: AppAction) -> String {
+    static func describe(_ shadow: KeymapShadow, for action: AppAction, flags: [SessionFlagKind]) -> String {
         let place = shadow.inner.context.title
-        if shadow.inner.action == action {
-            return
-                "Outside \(place), \(KeyEquivalents.display(shadow.outer.sequence)) runs \(shadow.outer.action.title)"
-        }
-        return "In \(place), \(KeyEquivalents.display(shadow.inner.sequence)) runs \(shadow.inner.action.title) instead"
+        let runs = { (at: KeymapPlace) in "\(KeyEquivalents.display(at.sequence)) runs \(at.action.title(flags))" }
+        if shadow.inner.action == action { return "Outside \(place), \(runs(shadow.outer))" }
+        return "In \(place), \(runs(shadow.inner)) instead"
     }
 
     // MARK: Lines
@@ -221,12 +221,12 @@ struct KeyboardRow: View {
             let other = conflict.kept.action == action ? conflict.other : conflict.kept
             let wins = conflict.kept.action == action
             return .conflict(
-                "Also \(other.action.title)'s"
+                "Also \(other.action.title(flags))'s"
                     + (wins ? ": this one wins" : ": that one wins"))
         }
         if let issue = shortcut.issues.first { return .issue(KeyboardSettings.describe(issue)) }
         if let shadow = shortcuts.shadows(of: action, shortcut.sequence, at: shortcut.context).first {
-            return .note(Self.describe(shadow, for: action))
+            return .note(Self.describe(shadow, for: action, flags: flags))
         }
         return .none
     }
@@ -300,12 +300,13 @@ struct KeyboardRow: View {
     private func conflictNote(_ conflict: KeymapConflict, _ list: [KeymapShortcut]) -> some View {
         let keys = KeyEquivalents.display(conflict.kept.sequence)
         let other = conflict.other
+        let title = other.action.title(flags)
         let text: String =
             switch conflict.kind {
-            case .sameContext: "\(keys) is also \(other.action.title)'s here; this one wins"
+            case .sameContext: "\(keys) is also \(title)'s here; this one wins"
             case .prefix:
-                "\(keys) and \(KeyEquivalents.display(other.sequence)) (\(other.action.title)) start the same way; "
-                    + "\(other.action.title)'s isn't bound"
+                "\(keys) and \(KeyEquivalents.display(other.sequence)) (\(title)) start the same way; "
+                    + "\(title)'s isn't bound"
             }
         // Swap when the kept shortcut is a changed default: the other action gets that default.
         let replaced: KeySequence? = list.first {

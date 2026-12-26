@@ -235,8 +235,15 @@ pub enum WorkerRefusal {
     UnknownDefault { checkout: PathBuf },
     #[error("{path} is not a worker")]
     NotAWorker { path: PathBuf },
-    #[error("{path} has uncommitted changes or unpushed commits")]
-    Leftovers { path: PathBuf, lines: Vec<String> },
+    /// The deletion would take something the caller has to know about first: work that's nowhere else (`lines`), and
+    /// sessions the user flagged to come back to (`flagged`). Both at once, so forcing it answers for all of it.
+    #[error("{} {}", path.display(), leftover(lines, flagged))]
+    Leftovers {
+        path: PathBuf,
+        lines: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        flagged: Vec<String>,
+    },
     /// A parent's worker (an Epic's, a parent Task's) whose children have workers: they're deleted with it, so the
     /// caller asks first and sends the deletion again saying so. Each line names one child's worker.
     #[error("{} is a parent's worker: its children's workers are deleted with it", path.display())]
@@ -275,6 +282,15 @@ pub enum WorkerRefusal {
     },
     #[error("{message}")]
     Failed { message: String },
+}
+
+/// What a refused deletion would take, after the worker's path.
+fn leftover(lines: &[String], flagged: &[String]) -> &'static str {
+    match (lines.is_empty(), flagged.is_empty()) {
+        (false, false) => "has uncommitted changes or unpushed commits, and flagged sessions",
+        (true, false) => "has flagged sessions",
+        (_, true) => "has uncommitted changes or unpushed commits",
+    }
 }
 
 /// What a worker's creation is doing, as it reports it.
@@ -857,27 +873,34 @@ fn info_with(path: &Path, recorded: impl Fn(&Path) -> Vec<WorkerRow>) -> Result<
     })
 }
 
-/// Checks that `worker` can be deleted, changing nothing: refuses what isn't a worker, and leftovers unless `force`.
-pub fn check_removable(worker: &WorkerInfo, force: bool) -> Result<()> {
-    if !project::is_worker_layout(&worker.path, &worker.source) || !worker.path.join(".git").is_dir() {
-        return Err(WorkerRefusal::NotAWorker {
+/// Checks that `worker` is one a deletion may remove, changing nothing.
+pub fn check_removable(worker: &WorkerInfo) -> Result<()> {
+    match project::is_worker_layout(&worker.path, &worker.source) && worker.path.join(".git").is_dir() {
+        true => Ok(()),
+        false => Err(WorkerRefusal::NotAWorker {
             path: worker.path.clone(),
-        });
+        }),
     }
-    refuse_leftovers(&worker.path, force)
 }
 
-/// Refuses a deletion that would lose work, unless `force`.
-pub fn refuse_leftovers(path: &Path, force: bool) -> Result<()> {
-    if force {
-        return Ok(());
+/// Refuses the deletion of `asked` when it would take something the caller hasn't agreed to: the work of any of
+/// `workers` (by name; `asked`'s children's too), or the `flagged` sessions. Everything at once, each worker's work under
+/// its name when there are several: what forces the deletion then answers for nothing that wasn't shown.
+pub fn refuse_leftovers(asked: &Path, workers: &[(String, PathBuf)], flagged: Vec<String>) -> Result<()> {
+    let mut lines = Vec::new();
+    for (name, path) in workers {
+        let found = project::worker_leftovers(path);
+        if !found.is_empty() && workers.len() > 1 {
+            lines.push(format!("In worker {name}:"));
+        }
+        lines.extend(found.lines());
     }
-    let leftovers = project::worker_leftovers(path);
-    match leftovers.is_empty() {
+    match lines.is_empty() && flagged.is_empty() {
         true => Ok(()),
         false => Err(WorkerRefusal::Leftovers {
-            path: path.to_path_buf(),
-            lines: leftovers.lines(),
+            path: asked.to_path_buf(),
+            lines,
+            flagged,
         }),
     }
 }
@@ -941,7 +964,10 @@ mod tests {
     /// Plans and carries out a deletion, the way the daemon does.
     fn remove_now(worker: &WorkerInfo, force: bool, mise: Option<&Mise>) -> Result<()> {
         use crate::project::deletion;
-        check_removable(worker, force)?;
+        check_removable(worker)?;
+        if !force {
+            refuse_leftovers(&worker.path, &[("w".into(), worker.path.clone())], Vec::new())?;
+        }
         let aside = deletion::aside_of(&worker.path, 1).unwrap();
         deletion::move_aside(&worker.path, &aside, mise).unwrap();
         deletion::clear(&aside).unwrap();

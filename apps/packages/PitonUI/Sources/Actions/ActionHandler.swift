@@ -414,6 +414,9 @@ public final class ActionHandler {
             return store.link == .connected && shownProject != nil
         case .renameSession: return store.link == .connected && standaloneSessionInFront != nil
         case .markSessionUnread: return store.link == .connected && sessionInFront?.unread == false
+        case .flagSession, .flagSessionAs:
+            return store.link == .connected && dialog == nil && sessionInFront != nil && !store.flagKinds.isEmpty
+        case .clearSessionFlag: return store.link == .connected && sessionInFront?.flag != nil
         case .stopSession: return liveInFront != nil
         case .restartSession: return store.link == .connected && liveInFront != nil
         // pi's compaction would abort a running turn: the host refuses it then.
@@ -538,6 +541,9 @@ public final class ActionHandler {
             activePicker?.model.run(action)
         case .renameSession: if let session = standaloneSessionInFront { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
+        case .flagSession: if let session = sessionInFront { flag(session) }
+        case .flagSessionAs(let kind): if let session = sessionInFront { flag(session, as: kind) }
+        case .clearSessionFlag: if let session = sessionInFront { clearFlag(session.key) }
         case .stopSession: if let front = liveInFront { confirmStop(front.session) }
         case .restartSession: if let front = liveInFront { restart(front.session) }
         case .compactContext: if let front = liveInFront { compact(front.session.key) }
@@ -772,8 +778,14 @@ public final class ActionHandler {
 
     /// The window's dialog showing `content`, closed by its cancel, Esc, ⌘W, or a click outside.
     private func showDialog<Content: View>(_ content: (_ close: @escaping () -> Void) -> Content) {
-        let close: () -> Void = { [weak self] in self?.dialog = nil }
-        dialog = ModalDialog(content(close), cancel: close)
+        // Only this dialog: one that closes itself once the host answered may be gone by then, and another open.
+        var own: UUID?
+        let close: () -> Void = { [weak self] in
+            if self?.dialog?.id == own { self?.dialog = nil }
+        }
+        let shown = ModalDialog(content(close), cancel: close)
+        own = shown.id
+        dialog = shown
     }
 
     /// Asks before stopping a session (the active one, or a list row's): it stops for every client attached to it,
@@ -845,6 +857,27 @@ public final class ActionHandler {
         if selection == session { selected = nil }
         let store = store
         run("Session wasn't marked unread") { try await store.markUnread(session) }
+    }
+
+    /// Asks what a session (a chat's too) is flagged with, or edits its flag; `kind`: the one that's chosen as it opens.
+    /// The flag stays until it's cleared, whatever happens in the session.
+    func flag(_ session: SessionEntry, as kind: String? = nil) {
+        let store = store
+        showDialog { close in
+            FlagSessionDialog(
+                name: store.chat(running: session.key)?.name ?? session.displayTitle, current: session.flag,
+                kinds: store.flagKinds, kind: kind, close: close,
+                save: { kind, note in try await store.flag(session.key, kind: kind, note: note) },
+                clear: { [weak self] in
+                    close()
+                    self?.clearFlag(session.key)
+                })
+        }
+    }
+
+    func clearFlag(_ session: SessionKey) {
+        let store = store
+        run("Flag wasn't cleared") { try await store.clearFlag(session) }
     }
 
     /// Asks before deleting a session for good: its record and pi's conversation file.
@@ -1053,7 +1086,7 @@ public final class ActionHandler {
         let app = store.appChat.map { [SessionScreen.chat($0.chat)] } ?? []
         return app
             + store.projects.flatMap { project in
-                // The project's chat, then its threads the list shows (a stopped one is in History once it's read).
+                // The project's chat, then its threads the list shows (`showsUnderChat`).
                 let chat = project.chatLines(\.showsUnderChat).compactMap(\.listRow)
                 let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionScreen.newSession)
                 }
@@ -1062,11 +1095,11 @@ public final class ActionHandler {
             }
     }
 
-    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too;
-    /// a group with none of its sessions shown is left out.
+    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too, but
+    /// the flagged ones always; a group with none of its sessions shown is left out.
     func shownRows(in project: ProjectGroup) -> [ProjectRow] {
         let unfolded = unfoldedProjects.contains(project.path)
-        let shown = { (session: SessionEntry) in !session.isStopped || unfolded }
+        let shown = { (session: SessionEntry) in !session.folds || unfolded }
         return project.rows.compactMap { row -> ProjectRow? in
             switch row {
             case .session(let session):

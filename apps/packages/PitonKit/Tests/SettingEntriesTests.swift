@@ -67,6 +67,36 @@ private let presets = SettingValueType.choiceList(choices: [
     #expect(model.add("home") == .init(entry: "home", file: .shared, change: .set(ModelChoice.defaults.json)))
 }
 
+/// Flags: one is added by its name, for the host to make its key; renaming or recoloring one writes its value under the
+/// key it has.
+@Test func flagRowsKeepTheirKey() throws {
+    let flag = { (name: String, color: String) in
+        JSON.object(["name": .string(name), "color": .string(color)])
+    }
+    let model = try #require(
+        SettingEntries(
+            setting(
+                .flags(colors: [SettingChoice("red"), SettingChoice("yellow")]),
+                [
+                    SettingEntry(entry: "on_hold", value: flag("On Hold", "yellow"), placement: .local),
+                    SettingEntry(entry: "blocked", value: flag("Stuck", "red"), placement: .shared),
+                ], key: "sessions.flags")))
+    let row = model.rows[0]
+    #expect(row.flagName == "On Hold" && row.flagColor == "yellow")
+    #expect(
+        model.rename(row, to: " Paused ")
+            == .init(entry: "on_hold", file: .local, change: .set(flag("Paused", "yellow"))))
+    #expect(model.rename(row, to: "On Hold") == nil)
+    #expect(
+        model.setColor(row, to: "red") == .init(entry: "on_hold", file: .local, change: .set(flag("On Hold", "red"))))
+    #expect(
+        model.add("Needs Decision", value: "red")
+            == .init(entry: "Needs Decision", file: .shared, change: .add(flag("Needs Decision", "red"))))
+    #expect(model.add("Later")?.change == .add(flag("Later", "red")), "the first color")
+    #expect(model.add("blocked")?.change == .add(flag("blocked", "red")), "another flag's key, since renamed")
+    #expect(model.add("  ") == nil)
+}
+
 /// Presets: Add offers those in neither file; an option is written in the row's own table, and not setting any writes
 /// the plain name.
 @Test func presetRowsSetTheirOptions() throws {

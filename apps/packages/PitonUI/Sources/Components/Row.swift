@@ -45,6 +45,8 @@ struct PitonRow<Trailing: View>: View {
     var highlight: [String.Index]
     var subtitleHighlight: [String.Index]
     var text: RowText = .list
+    /// Where a subtitle too long for the row is cut: a path or an id in its middle; prose (`subtitleCut(_:)`) at its end.
+    private var cut: Text.TruncationMode = .middle
     @ViewBuilder var trailing: () -> Trailing
     /// Where it sits in a tree (`tree(_:toggle:)`); nil for a flat list.
     private var tree: PickerTreePlace?
@@ -78,6 +80,13 @@ struct PitonRow<Trailing: View>: View {
         self.highlight = highlight
         self.subtitleHighlight = subtitleHighlight
         self.trailing = trailing
+    }
+
+    /// The row, its subtitle cut there when it's too long.
+    func subtitleCut(_ cut: Text.TruncationMode) -> Self {
+        var row = self
+        row.cut = cut
+        return row
     }
 
     var body: some View {
@@ -119,7 +128,7 @@ struct PitonRow<Trailing: View>: View {
                         .font(theme.typography.data(text.subtitle))
                         .foregroundStyle(theme.secondary)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .truncationMode(cut)
                 }
                 if let description {
                     Text(description)

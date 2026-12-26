@@ -10,7 +10,13 @@
       "key": 7,
       "title": "Fix login",
       "now": "working",
-      "fate": "archived"
+      "fate": "archived",
+      "flag": {
+        "kind": "on_hold",
+        "name": "On Hold",
+        "color": "yellow",
+        "note": "waiting for the review, then merge"
+      }
     },
     {
       "key": 11,
