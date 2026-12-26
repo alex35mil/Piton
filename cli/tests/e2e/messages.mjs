@@ -13,10 +13,9 @@ import net from "node:net";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
-import { liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const queueExt = join(root, "../pi/extensions/queue/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -11,10 +11,9 @@ import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { configHome, liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { configHome, liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();

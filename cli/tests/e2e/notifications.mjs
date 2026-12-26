@@ -11,10 +11,9 @@ import assert from "node:assert/strict";
 
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
-import { configHome, liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { configHome, liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /// Longer than a settled run waits before it's told, and a push takes.

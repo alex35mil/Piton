@@ -5,13 +5,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { requireHost, testEnv } from "./config.mjs";
+import { piton, requireHost, testEnv } from "./config.mjs";
 import { viewClient } from "./worker-fixture.mjs";
 
-const piton = join(resolve(import.meta.dirname, "../.."), "target/debug/piton");
 requireHost(piton, "dev.mjs", "the dev instance starts sandboxes, and they don't nest");
 
 function setup() {
