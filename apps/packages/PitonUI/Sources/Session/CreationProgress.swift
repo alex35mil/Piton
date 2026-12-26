@@ -24,6 +24,7 @@ struct CreationProgress: View {
                 Text(status(run, step))
                     .font(theme.typography.content())
                     .foregroundStyle(theme.secondary)
+                    .multilineTextAlignment(.center)
                 PitonProgressBar(active: true)
                     .frame(maxWidth: 280)
             case .failed(let run, _, let error, let message):
@@ -44,7 +45,7 @@ struct CreationProgress: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func status(_ run: SessionRun, _ step: SessionStep) -> String {
+    private func status(_ run: SessionRun, _ step: RunningStep) -> String {
         switch run {
         case .first: step.status
         case .resume: "Resuming\u{2026}"

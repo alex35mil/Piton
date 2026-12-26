@@ -427,6 +427,14 @@ says "worker".
   creation is refused naming that (`fetch`). The target is the commit `git ls-remote` reports, never a
   remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host
   with hooks and fsmonitor off.
+  - **A connection that stalls or drops** (`project/remote.rs`): a Git command that talks to the remote and prints
+    nothing for 30 s is ended with everything it started, over SSH and HTTPS alike. The fetch goes through `index-pack`
+    with `--progress`, so it prints as data arrives (in blocks of about 64 KB: from about 2 KB/s up), and one that's
+    still receiving has no time limit. The read (`ls-remote`, then `fetch`) is tried up to three times, 2 s apart, only
+    when the connection failed: Git, ssh, and curl's messages say so. A refused login, a missing branch, a host the
+    sandbox refuses, or anything else fails at once, and only a refused login gets the setup advice.
+  - **Submodules** are fetched by a second `git fetch`, with 5 minutes of silence instead: Git doesn't show their
+    progress. The tracking ref moves only after them, so a retry still sees which ones changed.
   - An update that changes protected files needs the user, since the sandbox can't write them. For a new worker those
     are its `.pi/` and fnox files that differ from the target on disk or in the index, or are untracked: the worker
     would get files the user didn't run in the source, and pi loads them there. For the source they're its `.piton/`,
@@ -697,6 +705,10 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `active`), `launch` (pi in the checkout, named with the title through `--name`, so naming can't half-fail apart from
   the launch; done once pi names its session file, which the state keeps), `prompt` (the draft through the session's
   prompt queue; pi's answer decides it). Then `live`, and the draft is gone.
+- **The worker step's limit** counts only its work on this Mac: waiting for the project's other worker operations and
+  reading the remote don't count (`WorkerPhase`). While the remote is tried again, the list's state carries
+  `retrying {host, attempt, attempts}` next to `step: "worker"`, and the apps say "github.com isn't responding, trying
+  again (2 of 3)". It's never saved.
 - **Failing:** a step that fails or times out (worker 5 min, launch 60 s, prompt 30 s; the title has its own 30 s)
   leaves the session `failed` at that step with a typed error (`title`, `worker` with the worker refusal, `trust_needed`,
   `launch`, `prompt`, `timed_out`, `interrupted`, `file_in_use`) and the message, keeping a first run's prompt (its
