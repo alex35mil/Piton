@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The worker deletion's confirmation, in the window's dialog, from the host's check: its message says what goes and what
 /// happens to the session asking and a parent's chat; under it, only what else is at stake, the worst first: work that
-/// would be lost, a parent's children's workers, other sessions. It closes once the host accepts the deletion, which goes
+/// would be lost, a parent's children's workers, other sessions. Then its button reads Delete Anyway instead of Delete, so
+/// an unusual deletion stands out where the user clicks. It closes once the host accepts the deletion, which goes
 /// on there and shows in the session list; also when the worker is being deleted already, or gone. Deleting with a stale
 /// check is refused by the host, and the dialog checks again.
 struct DeleteWorkerDialog: View {
@@ -24,9 +25,10 @@ struct DeleteWorkerDialog: View {
             title: "Delete this worker?",
             message: check?.message(asking: current, deletingSessions: deleteSessions),
             actions: [
-                DialogAction(title: "Delete Worker", role: .danger, primary: true, disabled: check == nil || busy) {
-                    Task { await delete() }
-                }
+                DialogAction(
+                    title: check?.affectsMore(than: current) == true ? "Delete Anyway" : "Delete", role: .danger,
+                    primary: true, disabled: check == nil || busy
+                ) { Task { await delete() } }
             ],
             content: content,
             cancel: done
@@ -173,6 +175,12 @@ struct DeleteWorkerDialog: View {
 }
 
 extension WorkerDeleteCheck {
+    /// Whether the deletion touches anything besides the session `asking`: other sessions, unsaved work, or children's
+    /// workers.
+    func affectsMore(than asking: SessionKey?) -> Bool {
+        !leftovers.isEmpty || sessions.contains { $0.key != asking } || !children.isEmpty
+    }
+
     /// What goes, and what happens to the session `asking` and to a parent's chat: `deletingSessions` with the worker, or
     /// kept in History.
     func message(asking: SessionKey?, deletingSessions: Bool) -> String {

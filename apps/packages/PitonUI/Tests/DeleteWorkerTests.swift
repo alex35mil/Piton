@@ -6,11 +6,13 @@ import Testing
 
 /// What the worker deletion's confirmation says.
 struct DeleteWorkerTests {
-    private func check(fate: String, chat: String? = nil) throws -> WorkerDeleteCheck {
+    private func check(
+        fate: String, chat: String? = nil, leftovers: String = "[]", children: String = "[]"
+    ) throws -> WorkerDeleteCheck {
         let chat = chat.map { #""chat":{"chat":3,"name":"\#($0)"},"# } ?? ""
         let json = """
             {"worker":{"name":"fix-login","path":"/Users/me/app.workers/fix-login","label":"Fix login"},\(chat)
-             "sessions":[{"key":7,"title":"Fix login","fate":"\(fate)"}],"leftovers":[],"children":[],"seen":{}}
+             "sessions":[{"key":7,"title":"Fix login","fate":"\(fate)"}],"leftovers":\(leftovers),"children":\(children),"seen":{}}
             """
         return try JSONDecoder().decode(WorkerDeleteCheck.self, from: Data(json.utf8))
     }
@@ -37,6 +39,15 @@ struct DeleteWorkerTests {
                 check.message(asking: nil, deletingSessions: deleting)
                     .hasSuffix("The chat “Login rework” moves to the project's History, where you can restore it."))
         }
+    }
+
+    /// What turns the button from Delete to Delete Anyway.
+    @Test func anUnusualDeletionStandsOut() throws {
+        #expect(try !check(fate: "stops").affectsMore(than: 7), "only the session asking")
+        #expect(try check(fate: "stops").affectsMore(than: 8), "another session")
+        #expect(try check(fate: "stops", leftovers: #"["Uncommitted changes:"]"#).affectsMore(than: 7))
+        let child = #"[{"worker":{"name":"a","path":"/a"},"unfinished":false,"sessions":[],"leftovers":[]}]"#
+        #expect(try check(fate: "stops", children: child).affectsMore(than: 7))
     }
 
     @Test func otherSessionsSayWhatHappensToThem() {
