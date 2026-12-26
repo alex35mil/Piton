@@ -311,12 +311,10 @@ private struct WindowMenuLayer: View {
     let menu: WindowMenu
     /// The window's frame, in the same space as the anchor.
     let window: CGRect
-    let close: () -> Void
     @State private var size: CGSize = .zero
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
             menu.content
                 .environment(\.windowMenuRoom, room)
                 .environment(\.windowMenuAnchorX, menu.anchor.midX - window.minX - origin.x)
@@ -384,9 +382,13 @@ extension View {
     func windowMenu(_ menu: WindowMenu?, close: @escaping () -> Void) -> some View {
         overlay {
             if let menu {
-                GeometryReader { window in
-                    WindowMenuLayer(
-                        menu: menu, window: window.frame(in: .global), close: close)
+                ZStack {
+                    // The whole window, the safe area too: the Mac's top row sits in the title bar's, and a click there
+                    // (on the control that opened the menu, say) closes it as one anywhere else does.
+                    Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture(perform: close)
+                    GeometryReader { window in
+                        WindowMenuLayer(menu: menu, window: window.frame(in: .global))
+                    }
                 }
                 .modalDismissal(isPresented: true, id: menu.id, close: close)
                 .id(menu.id)
