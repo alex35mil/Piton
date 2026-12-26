@@ -49,10 +49,10 @@ It works before configuration exists or while it's invalid, and touches no files
 
 ## Kept answers
 
-`run_project_setup` keeps the user's answers in `.piton/.local/project-setup.json` after each step, so setup goes on where it was left, and removes the file once everything is saved.
+`run_project_setup` keeps the user's answers in `.git/piton/project-setup.json` after each step, so setup goes on where it was left, and removes the file once everything is saved.
 
 - They approve nothing: each run previews and asks again before anything changes.
-- Git ignores the file from the first answer on: setup adds `/.piton/.local` to `.git/info/exclude` when no rule covers it yet.
+- `.piton/` appears only with the first saved file.
 - Never edit it. To change an answer, run setup with `from`.
 
 ## Project configuration

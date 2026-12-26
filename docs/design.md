@@ -3740,7 +3740,8 @@ inspected, with every value set, so sending it as it opens accepts it. The appro
 every action of the Project or status plan and the label plan, and covers exactly their hashes: applying plans again and
 refuses another plan. A new MCP server is saved first; pi then reloads its extensions (`ctx.reload()`, from a command the
 extension sends itself once the run has settled), and setup goes on in a new run. The answers are kept in
-`.piton/.local/project-setup.json`, which approves nothing. Permission rules never ask about the tool, as for `ask`.
+`.git/piton/project-setup.json`, which approves nothing. They aren't in `.piton/`, which a sandboxed session can't create, and which
+says that the project is set up. Permission rules never ask about the tool, as for `ask`.
 
 **The floor** (`launch/sandbox/grant.rs`, `Liftability`): what no approval lifts from a sandbox, each with its reason.
 Liftability is one typed classification of each deny, read both by the widened sandbox (`all` keeps exactly the floor)

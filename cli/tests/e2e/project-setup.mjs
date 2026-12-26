@@ -17,7 +17,7 @@ const TOOLS = "Where do you keep work for this project?";
 const through = (key, given) => answerAll(run.c, key, given);
 
 /// Whether setup got to its end: it forgets the answers it kept.
-const done = (source) => !existsSync(join(source, ".piton/.local/project-setup.json"));
+const done = (source) => !existsSync(join(source, ".git/piton/project-setup.json"));
 
 const project = (name) => run.seed.projects.find((p) => p.name === name);
 const opens = (question) => question?.title === TOOLS;
@@ -98,7 +98,7 @@ await suite.check("after the reload, setup goes on by itself", async () => {
     const key = await start("setup-adopt");
     await run.answer(key, run.question(key), "dismiss");
     for (let i = 0; i < 200 && run.status(key) !== "idle"; i++) await sleep(50);
-    const kept = join(run.folder(project("setup-adopt")), ".piton/.local/project-setup.json");
+    const kept = join(run.folder(project("setup-adopt")), ".git/piton/project-setup.json");
     mkdirSync(dirname(kept), { recursive: true });
     writeFileSync(kept, JSON.stringify({ step: "sheet", private: false, reloading: true }));
     await run.send(key, "/piton-setup-reload");

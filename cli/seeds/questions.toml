@@ -14,8 +14,12 @@ name = "questions"
 ".gitignore" = "target/\nnode_modules/\n"
 ".piton/config.local.toml" = """
 [tools.permissions]
-allow = ["start_session", "bash(touch *)"]
+allow = ["start_session", "bash(touch *)", "bash(echo *)"]
 ask = ["bash(ssh *)"]
+
+# All of them start at once: none may wait for a place.
+[sessions]
+max_working = 50
 """
 
 # Approvals
@@ -142,7 +146,20 @@ live = """calls [
 
 [[projects]]
 name = "strict-network"
-files = { "README.md" = "# Strict network\n", ".piton/config.toml" = "", ".piton/config.local.toml" = "[sandbox]\nprofile = \"strict\"\n\n[tools.permissions]\nallow = [\"bash(curl *)\"]\n" }
+[projects.files]
+"README.md" = "# Strict network\n"
+".piton/config.toml" = ""
+# pi asks pi.dev for its model list as it starts: allowed, or that question can come before the session's own.
+".piton/config.local.toml" = """
+[sandbox]
+profile = "strict"
+
+[sandbox.network.connections]
+"pi.dev" = "allow"
+
+[tools.permissions]
+allow = ["bash(curl *)"]
+"""
 
 [[projects.sessions]]
 title = "Connection"

@@ -1,6 +1,7 @@
 /**
  * The answers guided setup keeps, so leaving loses nothing: the step it's at, what was answered, and what was already
- * created at the tracker. One file per source checkout, `.piton/.local/project-setup.json`, removed once setup is done.
+ * created at the tracker. One file per source checkout, `piton/project-setup.json` in its Git directory, removed once setup
+ * is done. Not in `.piton/`: that folder says the project is set up, and a sandboxed session can't create it.
  * It approves nothing: whatever it says is previewed and asked about again before anything changes.
  */
 
@@ -11,12 +12,10 @@ import { type Static, Type } from "typebox"
 
 import * as Git from "../../../../extensions/__lib/git.js"
 import { compile } from "../../../../extensions/__lib/schema.js"
-import { BranchFormatSchema, LifecycleStateSchema, PROJECT_LOCAL_ROOT } from "../../__lib/domain.js"
-import { PROJECT_LOCAL_IGNORE } from "../../__lib/project-config.js"
+import { BranchFormatSchema, LifecycleStateSchema } from "../../__lib/domain.js"
 import { TrackerConfigSchema } from "../../integrations/config.js"
 import { GitHubLabelGroupSchema, LinearLabelGroupSchema } from "../../integrations/labels/labels.js"
 import { GitHubProjectSpecificationSchema } from "../github-project.js"
-import { excludeFromGit } from "../local-settings.js"
 import { PreviewLinearStatusSetupSchema } from "../linear-statuses.js"
 
 const object = <T extends Parameters<typeof Type.Object>[0]>(properties: T) =>
@@ -126,7 +125,8 @@ export type Progress = Static<typeof ProgressSchema>
 /** The lifecycle keys, in order. */
 export const STATUS_KEYS = LifecycleStateSchema.enum as readonly (keyof LinearSheet["statuses"]["issues"])[]
 
-const progressFile = (root: string) => path.join(root, PROJECT_LOCAL_ROOT, "project-setup.json")
+const progressFile = (root: string) =>
+    path.resolve(root, Git.run(root, ["rev-parse", "--git-path", "piton/project-setup.json"]))
 
 /** What an earlier run kept; nothing when there's none, or it isn't one this version reads. */
 export function readProgress(root: string): Progress | undefined {
@@ -138,11 +138,9 @@ export function readProgress(root: string): Progress | undefined {
     }
 }
 
-/** Keeps the answers, out of Git from the first one on: a new repository has no ignore rule for them yet. */
+/** Keeps the answers. */
 export function keepProgress(root: string, progress: Progress): void {
     const file = progressFile(root)
-    if (!Git.succeeds(root, ["check-ignore", "--quiet", "--no-index", "--", path.relative(root, file)]))
-        excludeFromGit(root, PROJECT_LOCAL_IGNORE)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `${JSON.stringify(progress, null, 4)}\n`)
 }

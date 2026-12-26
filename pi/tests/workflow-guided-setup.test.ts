@@ -14,7 +14,7 @@ import { runGuidedSetup, type SetupOutcome } from "../workflows/extensions/proje
 import { RELOAD_COMMAND, setupReload } from "../workflows/extensions/project-setup/guided/reload.ts"
 import { SetupProject } from "./setup-host-fixture.ts"
 
-const KEPT = ".piton/.local/project-setup.json"
+const KEPT = ".git/piton/project-setup.json"
 
 const subject = (project: SetupProject) => {
     const request = project.approvals.at(-1)!
@@ -127,6 +127,17 @@ describe("guided setup on GitHub", () => {
         done(await runGuidedSetup(project.host()))
         assert.equal(project.asked[0], "Which labels should Piton use?")
         assert.equal(project.trackers.github.projects[0].title, "Roadmap")
+    })
+
+    it("creates nothing in the project before a save", async () => {
+        const project = new SetupProject({ servers: [], files: { "a.txt": "a" } })
+        project.replies = {
+            "Where do you keep": { "tools.tracker": "none", "tools.forge": "none" },
+            "How should branches": "leave",
+        }
+        assert.deepEqual(await runGuidedSetup(project.host()), { state: "left", step: "sheet" })
+        assert.ok(project.read(KEPT))
+        assert.equal(project.read(".piton"), undefined, "a sandbox can't create it")
     })
 
     it("keeps a private setup out of Git altogether", async () => {

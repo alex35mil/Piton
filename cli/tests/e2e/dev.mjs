@@ -135,7 +135,7 @@ const tests = {
         c.close();
     },
 
-    // Project setup in a real sandbox: it keeps its answers and their Git exclusion itself, and the daemon saves the files.
+    // Project setup in a real sandbox: it keeps its answers itself, and the daemon saves the files.
     async "the project-setup seed's setup is done from a sandboxed session"(ctx) {
         const up = dev(ctx, "up", "--seed", "project-setup");
         assert.equal(up.code, 0, up.err);
@@ -147,7 +147,7 @@ const tests = {
         const titles = await answerAll(c, key);
         assert.equal(titles.at(-1), "Save this setup?");
         for (const file of [".piton/config.toml", ".piton/config.local.toml"]) assert.ok(existsSync(join(workspace, file)), file);
-        assert.ok(!existsSync(join(workspace, ".piton/.local/project-setup.json")), "setup is done");
+        assert.ok(!existsSync(join(workspace, ".git/piton/project-setup.json")), "setup is done");
         c.close();
     },
 };

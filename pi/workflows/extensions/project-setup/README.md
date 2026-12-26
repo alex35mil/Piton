@@ -4,7 +4,7 @@
 
 - `guided/index.ts`: the steps in order, what moves between them, and the outcome the agent gets.
 - `guided/asking.ts`: the host (forms, approvals, saves, keys, connected servers) the flow runs over, and reading a form's answer. The session's host is in `index.ts` here; the tests and the `project-setup` dev seed have doubles.
-- `guided/progress.ts`: the kept answers, `.piton/.local/project-setup.json`, and their schema.
+- `guided/progress.ts`: the kept answers, `piton/project-setup.json` in the Git directory, and their schema.
 - `guided/tools.ts` (where work lives, connecting a server), `guided/github.ts` and `guided/linear.ts` (each tracker's sheet), `guided/branches.ts` (the branch names every sheet has), `guided/labels.ts`.
 - `guided/provision.ts`: the approval of the tracker's changes in plain words, bound to the plans' hashes, applying them, and the step only GitHub's page can do. A new kind of action has to be put into words here to compile.
 - `guided/files.ts`: permissions, policies, and every file's content for the one save.
