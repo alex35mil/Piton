@@ -107,13 +107,17 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     }
 }
 
-/// Esc closes the Inspector in its context, and only there; a kind inside it can take Esc in its own block.
-@Test func escClosesTheInspector() throws {
+/// Each kind the Inspector shows has its own form of the actions they share, in its own context and with the same keys;
+/// neither runs in the conversation.
+@Test func eachKindOfInspectorHasItsActions() throws {
     let keymap = Keymap(file: [], device: .mac)
-    #expect(keymap.resolve(try seq("escape"), on: KeymapContext.inspector.path) == .action(.closeInspector))
-    #expect(keymap.resolve(try seq("escape"), on: conversation) != .action(.closeInspector))
-    #expect(KeymapContext.inspector.path == [.app, .inspector])
-    #expect(AppAction.closeInspector.context == .inspector)
+    for actions in [SessionInspector.Actions.diagram, .file] {
+        #expect(actions.context.path == [.app, actions.context])
+        #expect([actions.close, actions.toggle, actions.copy].allSatisfy { $0.context == actions.context })
+        #expect(keymap.resolve(try seq("escape"), on: actions.context.path) == .action(actions.close))
+        #expect(keymap.resolve(try seq("tab"), on: actions.context.path) == .action(actions.toggle))
+        #expect(keymap.resolve(try seq("escape"), on: conversation) != .action(actions.close))
+    }
     // ⌘W is the window menu's on the Mac: a binding may take it over, but the window closes the Inspector before the
     // keymap.
     #expect(ClientDevice.mac.owner(of: try chord("command+w")) == .standard("Close"))
@@ -159,11 +163,11 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 }
 
 /// Every default runs in its context, isn't the system's or a plain key where text is typed, and clashes with nothing,
-/// on every device; only Open Gates' ⇧⌘G takes a standard command's key over (Find Previous, which Piton doesn't
-/// have). Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
+/// on every device; only Open Gates' ⇧⌘G and Files' ⌘E take a standard command's key over (Find Previous and Use
+/// Selection for Find: Piton has no Find). Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
 /// no key unless the user binds one.
 @Test func theDefaultsAreValid() throws {
-    let takenOver: Set<KeySequence> = [try seq("shift+command+g")]
+    let takenOver: Set<KeySequence> = [try seq("shift+command+g"), try seq("command+e")]
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
         for path in KeymapContext.allCases.map(\.path) {
@@ -183,7 +187,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             if case .action(let action) = binding.action { return action }
             return nil
         })
-    // Copy Inspected's default is ⌘C, the Edit menu's: the window answers it while the Inspector is open, not a binding. A picker
+    // Copy Diagram Source's and Copy File's default is ⌘C, the Edit menu's: the window answers it, not a binding. A picker
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
@@ -191,7 +195,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         bound
             == Set(AppAction.allCases).subtracting([
-                .refreshCredentials, .clearContext, .editChatMemory, .copyInspected, .toggleFavorite,
+                .refreshCredentials, .clearContext, .editChatMemory, .copyDiagram, .copyFile, .toggleFavorite,
                 .openWorkstreamChat, .markSessionUnread, .restartSession, .compactContext,
                 .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
@@ -260,7 +264,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 /// gives them back.
 @Test func plainKeysInTextContexts() throws {
     let keymap = Keymap(file: [], device: .mac)
-    // ⇥ in the window: the Inspector's ⇥ is inside it, shadowing, not a conflict.
+    // ⇥ in the window: an open file's ⇥ is inside it, shadowing, not a conflict.
     #expect(keymap.check(try seq("tab"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
     #expect(
         keymap.check(try seq("tab"), for: .openPromptInNewWorker, in: .projectPicker, on: ClientDevice.allCases) == .ok)
@@ -488,24 +492,25 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 /// A recording asks about another action on the same key in the same context, or on a sequence one starts there, on
 /// every device the scope covers; either in a context outside or inside it is shadowing, recorded without asking.
 @Test func aRecordingIsCheckedForTheDevicesItCovers() throws {
-    let keymap = Keymap(file: [wire(device: "mac", [("command+k", .action("app.open_command_palette"))])], device: .mac)
+    let keymap = Keymap(
+        file: [wire(device: "mac", [("shift+command+k", .action("app.open_command_palette"))])], device: .mac)
     func others(_ check: BindingCheck) -> [AppAction] {
         switch check {
         case .conflicts(let places, _): places.map(\.action)
         case .ok, .outsideContext, .systemKey, .fieldKey: []
         }
     }
-    // ⌘K in the window: every picker's ⌘K is inside it, shadowing; the Mac's block has it in the window itself.
-    #expect(keymap.check(try seq("command+k"), for: .startSession, in: .app, on: [.ipad]) == .ok)
+    // ⇧⌘K in the window: every picker's ⇧⌘K is inside it, shadowing; the Mac's block has it in the window itself.
+    #expect(keymap.check(try seq("shift+command+k"), for: .startSession, in: .app, on: [.ipad]) == .ok)
     #expect(
-        others(keymap.check(try seq("command+k"), for: .startSession, in: .app, on: [.mac]))
+        others(keymap.check(try seq("shift+command+k"), for: .startSession, in: .app, on: [.mac]))
             == [.openCommandPalette])
     #expect(
         others(keymap.check(try seq("command+p"), for: .startSession, in: .app, on: ClientDevice.allCases))
             == [.openCommandPalette])
-    // ⌘E is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
+    // ⌘F is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
     // the Mac (a key that reaches the recorder is free); ⌘Space and ⌃↓ are still the system's on iPhone and iPad.
-    #expect(keymap.check(try seq("command+e"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
+    #expect(keymap.check(try seq("command+f"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
     #expect(
         keymap.check(try seq("command+space"), for: .startSession, in: .app, on: [.mac]) == .ok)
     #expect(keymap.check(try seq("control+down"), for: .startSession, in: .app, on: [.mac]) == .ok)
@@ -591,7 +596,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .stopSession,
             .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
-            .openCommandPalette, .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp,
+            .openFiles, .openChanges, .openCommandPalette, .switchSession, .showSessionActions, .selectNextSession,
+            .selectPreviousSession,
+            .scrollSidebarUp,
             .scrollSidebarDown,
         ])
     #expect(

@@ -9,7 +9,7 @@ use std::{path::Path, sync::Arc};
 
 use super::{Caller, Daemon, chats::chat_name};
 use crate::{
-    chat::ChatScope,
+    chat::{ChatScope, Place},
     messages::{
         self, Address, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
         DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage, ParentFound, Recipient,
@@ -31,12 +31,11 @@ pub struct Sent {
     pub held: bool,
 }
 
-/// The daemon's mailbox state that lives until it restarts: the loop limit's counts, the failures last sent, and the
-/// child sessions working now (a pi that exits during a run failed).
+/// The daemon's mailbox state that lives until it restarts: the loop limit's counts, and the child sessions working now
+/// (a pi that exits during a run failed).
 #[derive(Debug, Default)]
 pub struct Mailbox {
     pairs: messages::Pairs,
-    last_sent: messages::events::LastSent,
     working: std::collections::HashSet<SessionKey>,
 }
 
@@ -401,7 +400,7 @@ impl Daemon {
     }
 
     /// Who receives what session `key` gets: its chat for a chat's session, else the session.
-    fn recipient_of(&self, key: SessionKey) -> Option<Recipient> {
+    pub(super) fn recipient_of(&self, key: SessionKey) -> Option<Recipient> {
         match self.records.get(key)?.owner {
             Owner::Chat { chat } => Some(Recipient::Chat { chat }),
             Owner::Standalone => Some(Recipient::Session { session: key }),
@@ -646,31 +645,21 @@ impl Daemon {
         }
     }
 
-    /// Session `key` (a child) had `event`: its parent hears it, once per change.
-    pub(super) fn child_event(self: &Arc<Self>, key: SessionKey, event: ChildEvent) {
-        let Some(record) = self.records.get(key) else { return };
-        match record.owner {
-            // A chat's own session reports through its chat's item, never its session.
-            Owner::Chat { .. } => return,
-            Owner::Standalone => {}
-        }
-        if !lock(&self.mailbox).last_sent.is_new(key, &event) {
-            return;
-        }
-        self.notify_parent(key, event);
-    }
-
     /// Session `key`'s pi ended and the session stopped (`exited`: by itself, not asked to): a child whose pi exited
     /// while it worked failed; any other end is nothing its parent acts on.
     pub(super) fn child_stopped(self: &Arc<Self>, key: SessionKey, exited: bool) {
         let was_working = lock(&self.mailbox).working.remove(&key);
-        if exited && was_working {
-            self.child_event(
-                key,
-                ChildEvent::Failed {
-                    error: "pi exited".into(),
-                },
-            );
+        if !(exited && was_working) {
+            return;
+        }
+        match self.records.get(key).map(|r| r.owner) {
+            Some(Owner::Standalone) => {}
+            // A chat that ran reports through its item, never its session.
+            Some(Owner::Chat { .. }) | None => return,
+        }
+        if let Some(chat) = self.managing_chat(key) {
+            let error = "pi exited".into();
+            self.notify_agent(key, Recipient::Chat { chat }, ChildEvent::Failed { error });
         }
     }
 
@@ -687,50 +676,79 @@ impl Daemon {
             .filter(|r| r.project == source && !archived(r))
             .filter(|r| current.get(&r.key).or(r.item.as_ref()).is_some_and(|i| &i.id == item))
             .max_by_key(|r| (r.updated_at, r.key));
-        if let Some(record) = session {
-            self.notify_parent(record.key, event);
+        if let Some(key) = session.map(|record| record.key)
+            && let Some(chat) = self.managing_chat(key)
+        {
+            self.notify_agent(key, Recipient::Chat { chat }, event);
         }
     }
 
-    /// The daemon tells session `key`'s parent about `event`, when the parent is an Epic's or a parent Task's chat (a
-    /// manager) and hears it: what it acts on, or what it subscribed to. It's from the child and wakes the parent, as the
-    /// child's own message would. A project's chat gets no notices: it hears from a child only when the user has the
-    /// child write to it. A session with no parent tells no one.
-    fn notify_parent(self: &Arc<Self>, key: SessionKey, event: ChildEvent) {
-        let Ok(parent) = self.parent_of(key) else { return };
-        let Recipient::Chat { chat } = parent else { return };
+    /// Whether `recipient` can still take messages: not deleted, nor in History or archived with its worker.
+    pub(super) fn takes_messages(&self, recipient: Recipient) -> bool {
+        let listed = match recipient {
+            Recipient::Session { .. } => true,
+            Recipient::Chat { chat } => self.chat(chat).is_ok_and(|c| match c.place {
+                Place::Listed => true,
+                Place::InHistory { .. } => false,
+            }),
+        };
+        listed
+            && self
+                .recipient_session(recipient)
+                .and_then(|key| self.records.get(key))
+                .is_some_and(|record| !archived(&record))
+    }
+
+    /// The Epic's or parent Task's chat that manages session `key`: its parent, which hears its events. None for a
+    /// session with no parent.
+    pub(super) fn managing_chat(&self, key: SessionKey) -> Option<crate::chat::ChatId> {
+        let chat = match self.parent_of(key) {
+            Ok(Recipient::Chat { chat }) => chat,
+            Ok(Recipient::Session { .. }) | Err(_) => return None,
+        };
         match self.chat(chat).map(|c| c.scope) {
-            Ok(ChatScope::Parent { .. }) => {}
-            Ok(ChatScope::App | ChatScope::Project { .. }) => return,
+            Ok(ChatScope::Parent { .. }) => Some(chat),
+            Ok(ChatScope::App | ChatScope::Project { .. }) => None,
             Err(e) => {
                 crate::log!("chat {chat}: can't tell what it is for a notice: {e}");
-                return;
+                None
             }
         }
-        let subscriptions = lock(&self.state).chat_subscriptions(chat).unwrap_or_else(|e| {
-            crate::log!("chat {chat}: can't read its subscriptions: {e}");
-            Default::default()
-        });
+    }
+
+    /// The daemon tells `agent` about session `key`'s `event`, when it hears it: what it acts on, or what a chat subscribed
+    /// to. It's from the session and wakes the agent, as the session's own message would. The agent is the chat that
+    /// manages the session, which hears all its events, or the one that started it, told only of a failed start: any
+    /// other word it gets when the user has the session write to it. Whether the notice is kept for it.
+    pub(super) fn notify_agent(self: &Arc<Self>, key: SessionKey, agent: Recipient, event: ChildEvent) -> bool {
+        let subscriptions = match agent {
+            Recipient::Chat { chat } => lock(&self.state).chat_subscriptions(chat).unwrap_or_else(|e| {
+                crate::log!("chat {chat}: can't read its subscriptions: {e}");
+                Default::default()
+            }),
+            Recipient::Session { .. } => Subscriptions::default(),
+        };
         if !event.sent(&subscriptions) {
-            crate::debug!("session {key}: {event:?} isn't news for {parent:?}");
-            return;
+            crate::debug!("session {key}: {event:?} isn't news for {agent:?}");
+            return false;
         }
-        let Ok(child) = self.party(key) else { return };
+        let Ok(child) = self.party(key) else { return false };
         let message = NewMessage {
-            recipient: parent,
+            recipient: agent,
             sender: Sender::Daemon { about: key },
             from: child.name,
             text: event.text(),
             kind: MessageKind::Notice { event },
         };
         match lock(&self.state).put_message(&message, Delivery::Waiting, session::now_ms()) {
-            Ok(id) => crate::log!("message {id}: notice about session {key} to {parent:?}"),
+            Ok(id) => crate::log!("message {id}: notice about session {key} to {agent:?}"),
             Err(e) => {
-                crate::log!("session {key}: can't keep the notice for its parent: {e}");
-                return;
+                crate::log!("session {key}: can't keep the notice for {agent:?}: {e}");
+                return false;
             }
         }
-        self.messages_changed(parent);
+        self.messages_changed(agent);
+        true
     }
 
     /// The child events chat session `key`'s chat subscribes to, after adding `add` and removing `remove`.
@@ -756,14 +774,12 @@ impl Daemon {
         Ok(subscriptions)
     }
 
-    /// A session's status changed: one working again has its next failure as news, and a pi that exits while it works
-    /// failed. A child waiting for the user tells no parent: no parent can answer it, and the user sees the question in
-    /// the child.
+    /// A session's status changed: a pi that exits while it works failed. A child waiting for the user tells no parent: no
+    /// parent can answer it, and the user sees the question in the child.
     pub(super) fn messages_status(self: &Arc<Self>, key: SessionKey, status: SessionStatus) {
         let mut mailbox = lock(&self.mailbox);
         match status {
             SessionStatus::Working => {
-                mailbox.last_sent.session_moved(key);
                 mailbox.working.insert(key);
             }
             SessionStatus::NeedsInput | SessionStatus::Idle | SessionStatus::Stopping => {

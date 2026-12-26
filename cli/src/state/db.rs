@@ -127,7 +127,17 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 21: the same sessions, kept whether or not a device was told: the ones where something happened the user hasn't
     // seen, with when the newest did (Unix ms).
     "ALTER TABLE open_notifications RENAME TO unread_sessions;",
-    // 22: the worker deletions that aren't over (`state/worker_deletions.rs`), each by where its clone is moved (JSON
+    // 22: the processes a session's command started that wouldn't end (`state/processes.rs`), each by its pid and when it
+    // started (Unix microseconds), with the command's text (NULL: the session's pi started it).
+    "CREATE TABLE surviving_processes (pid INTEGER NOT NULL, started INTEGER NOT NULL, session INTEGER NOT NULL, \
+     name TEXT NOT NULL, command TEXT, PRIMARY KEY (pid, started));",
+    // 23: what a parent's item was found to be when its chat was started or opened (JSON `relations::ParentKind`): how
+    // the list shows a parent the relations don't record yet; NULL for the other chats, and until one is.
+    "ALTER TABLE chats ADD COLUMN parent_kind TEXT;",
+    // 24: the sessions whose start failed and that don't run yet (`state/failed_starts.rs`), each with what's kept about
+    // it (JSON `session::failed_start::FailedStart`): when the user is told, that they were, or that it was retried.
+    "CREATE TABLE failed_starts (session INTEGER PRIMARY KEY, start TEXT NOT NULL);",
+    // 25: the worker deletions that aren't over (`state/worker_deletions.rs`), each by where its clone is moved (JSON
     // `project::deletion::WorkerDeletion`).
     "CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);",
 ];
@@ -659,6 +669,31 @@ mod tests {
         let chat = state.chat(1).unwrap().unwrap();
         assert_eq!(chat.models, crate::chat::models::ChatModels::Default);
         assert!(chat.gates.is_some_and(|g| g.plan));
+    }
+
+    /// A database at version 22 with an Epic's chat: the chat reads, with no kind until it's started or opened again.
+    #[test]
+    fn migrates_version_22_chats_to_their_parent_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..22] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO chats (id, scope_key, scope, session, created_at) VALUES (1, 'parent:/p:github:o/r#10', \
+             '{\"kind\":\"parent\",\"source\":\"/p\",\"item\":{\"id\":\"github:o/r#10\",\"title\":\"Epic 10\"}}', 7, 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let chat = state.chat(1).unwrap().unwrap();
+        assert_eq!((chat.session, chat.parent_kind), (Some(7), None));
     }
 
     /// A database at version 5, with sessions and drafts, gets the relations' tables, empty, and keeps its rows.

@@ -3,7 +3,12 @@
 // (`pitonArgs`). Sessions get it from the daemon (`facts`).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+
+/// The `piton` every suite runs: this checkout's debug build, or the copy of it that `cli:test:host` made for its run
+/// (scripts/signed-copy.sh). Never the environment's `PITON_BIN`: the daemon sets that in every session, and it names the
+/// installed piton.
+export const piton = process.env.PITON_TEST_BINARY ?? resolve(import.meta.dirname, "../../target/debug/piton");
 
 /// A TOML value: strings, numbers, booleans, and arrays as JSON writes them; objects as inline tables.
 const toml = (value) =>

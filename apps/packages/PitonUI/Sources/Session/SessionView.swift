@@ -8,7 +8,7 @@ import SwiftUI
 public struct SessionView: View {
     /// What the session shows of itself over its screen.
     enum Chrome {
-        /// Its title and its menu (`SessionMenuItems`).
+        /// Its title and its menu (`SessionMenu`).
         case session
         /// Nothing: the screen around it has its own (a chat's).
         case none
@@ -17,7 +17,6 @@ public struct SessionView: View {
     let store: Store
     let session: SessionKey
     var chrome: Chrome = .session
-    @Environment(ActionHandler.self) private var actions
     @Environment(\.imageLibraries) private var images
 
     public init(store: Store, session: SessionKey) {
@@ -35,7 +34,7 @@ public struct SessionView: View {
 
     public var body: some View {
         switch chrome {
-        case .session: content.sessionChrome(store: store, entry: entry, actions: actions)
+        case .session: content.sessionChrome(session, entry: entry)
         case .none: content
         }
     }
@@ -59,15 +58,12 @@ extension View {
     /// A standalone session's title and every action on it in one menu: on the Mac the detail's heading, on the
     /// conversation column; on iOS the navigation bar.
     @ViewBuilder
-    fileprivate func sessionChrome(store: Store, entry: SessionEntry?, actions: ActionHandler) -> some View {
+    fileprivate func sessionChrome(_ session: SessionKey, entry: SessionEntry?) -> some View {
         #if os(macOS)
             self.sessionHeading(
-                id: "session:\(entry?.key ?? 0)",
+                .session(session),
                 project: entry.map { SessionHeading.projectName($0.project) },
-                title: entry?.displayTitle ?? "Session"
-            ) {
-                if let entry { HeadingMenu { SessionMenuItems(store: store, session: entry) } }
-            }
+                title: entry?.displayTitle ?? "Session")
         #else
             // In the bar: a large title stays over the conversation's top and never collapses, since the conversation's
             // scroll view isn't the one the navigation bar tracks.
@@ -75,37 +71,19 @@ extension View {
                 // Its project under the title, as the Mac's heading has it over: on the phone the title alone doesn't say
                 // where you are.
                 .navigationSubtitle(entry.map { SessionHeading.projectName($0.project) } ?? "")
-                .sessionToolbar(store: store, entry: entry, actions: actions)
-        #endif
-    }
-
-    #if os(iOS)
-        /// iOS's session menu in the navigation bar.
-        fileprivate func sessionToolbar(store: Store, entry: SessionEntry?, actions: ActionHandler) -> some View {
-            self
                 .toolbar {
-                    // Everything that can be done to the session, in one menu.
                     ToolbarItem(placement: .primaryAction) {
-                        if let entry {
+                        if entry != nil {
                             Menu {
-                                // Here, not in `SessionMenuItems`: the list's rows show those too, for a session that
-                                // may not be on screen. Only beside a conversation: a centered screen has no panel. The
-                                // Mac's panel is always shown.
-                                if entry.live != nil {
-                                    Button("Context", systemImage: "sidebar.right") {
-                                        withAnimation(.easeOut(duration: 0.2)) { actions.contextShown = true }
-                                    }
-                                    Divider()
-                                }
-                                SessionMenuItems(store: store, session: entry)
+                                SessionMenuItems(target: .session(session))
                             } label: {
                                 Label("Session", systemImage: "ellipsis.circle")
                             }
                         }
                     }
                 }
-        }
-    #endif
+        #endif
+    }
 }
 
 /// A live session: the conversation, pending dialogs, and the prompt box.
@@ -188,8 +166,8 @@ struct ConversationView: View {
             }
         }
         // On iOS, a tap on the history, or a drag from it that reaches the box, hides the on-screen keyboard (not with a
-        // hardware keyboard).
-        .dismissesKeyboard(below: boxTop)
+        // hardware keyboard), and a tap outside a message's selected text ends the selection.
+        .releasesFocus(below: boxTop)
         // Until the snapshot comes, the spinner (or why the watch failed) in the column; while older history loads, a
         // spinner over the list's top.
         .overlay { snapshotWait }

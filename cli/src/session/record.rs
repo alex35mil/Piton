@@ -9,7 +9,7 @@ use super::{
     SessionKey,
     lifecycle::{Lifecycle, PendingWorkerStatus, Placement, Run, Step, StepError, WorkerPlacement},
 };
-use crate::{launch::SessionRuntime, relations::TrackerItem};
+use crate::{launch::SessionRuntime, project::remote::RemoteRetry, relations::TrackerItem};
 
 /// Who a session is for: the user's own (listed, attachable), or a chat's (internal: reached only through its chat).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,7 +123,8 @@ pub enum ListedCheckout {
 pub enum ListedState {
     Creating {
         run: ListedRun,
-        step: Step,
+        #[serde(flatten)]
+        step: RunningStep,
     },
     Live {
         #[serde(flatten)]
@@ -141,9 +142,33 @@ pub enum ListedState {
     /// Its worker is being deleted, and it with it.
     Deleting,
     /// Its worker's deletion failed: the worker is as it was, and the session stopped.
-    DeleteFailed {
-        message: String,
+    DeleteFailed { message: String },
+}
+
+/// The step a creating session runs, with what it says about itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum RunningStep {
+    Title,
+    Worker {
+        /// The connection to the remote failed, and it's being tried again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retrying: Option<RemoteRetry>,
     },
+    Launch,
+    Prompt,
+}
+
+impl From<Step> for RunningStep {
+    fn from(step: Step) -> Self {
+        match step {
+            Step::Title => RunningStep::Title,
+            // The daemon's to know: `daemon/route.rs` fills it.
+            Step::Worker => RunningStep::Worker { retrying: None },
+            Step::Launch => RunningStep::Launch,
+            Step::Prompt => RunningStep::Prompt,
+        }
+    }
 }
 
 /// Which run a creating or failed session is in, as the apps show it.
@@ -256,7 +281,7 @@ impl SessionEntry {
         let lifecycle_state = |lifecycle: &Lifecycle| match (lifecycle, live.clone()) {
             (Lifecycle::Creating { run, step }, _) => ListedState::Creating {
                 run: run.into(),
-                step: *step,
+                step: (*step).into(),
             },
             (Lifecycle::Live { .. }, Some(live)) => ListedState::Live { live: live.state() },
             // The pi ended and its hook hasn't moved the record yet: show what it comes to.
@@ -278,7 +303,7 @@ impl SessionEntry {
                 match status {
                     PendingWorkerStatus::Creating { step } => ListedState::Creating {
                         run: ListedRun::First,
-                        step: *step,
+                        step: (*step).into(),
                     },
                     PendingWorkerStatus::Failed { step, error } => failed(ListedRun::First, *step, error),
                 },
@@ -442,8 +467,31 @@ mod tests {
             pending.state,
             ListedState::Creating {
                 run: ListedRun::First,
-                step: Step::Title
+                step: RunningStep::Title
             }
+        );
+        let retrying = |retrying| {
+            serde_json::to_value(ListedState::Creating {
+                run: ListedRun::First,
+                step: RunningStep::Worker { retrying },
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            retrying(None),
+            serde_json::json!({"state": "creating", "run": "first", "step": "worker"})
+        );
+        let retry = RemoteRetry {
+            host: "github.com".into(),
+            attempt: 2,
+            attempts: 3,
+        };
+        assert_eq!(
+            retrying(Some(retry)),
+            serde_json::json!({
+                "state": "creating", "run": "first", "step": "worker",
+                "retrying": {"host": "github.com", "attempt": 2, "attempts": 3},
+            })
         );
         assert_eq!(pending.draft, Some(draft));
     }

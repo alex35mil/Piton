@@ -9,6 +9,7 @@ mod compaction;
 pub mod context;
 mod draft;
 mod entries;
+pub mod failed_start;
 pub mod file_change;
 pub mod file_review;
 pub mod gates;
@@ -62,8 +63,8 @@ pub use self::{
     },
     live::{LiveInfo, LiveState, SessionStatus},
     record::{
-        CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, SessionEntry, SessionKind, checkout_of,
-        now_ms,
+        CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, RunningStep, SessionEntry, SessionKind,
+        checkout_of, now_ms,
     },
     started_by::{StartedBy, Starter},
     task::spawn,
@@ -272,6 +273,15 @@ impl Internal {
     }
 }
 
+/// What a session shows about processes its commands started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessNews {
+    /// Some were stopped: what happened, for the user.
+    Stopped { text: String },
+    /// All of the session's that wouldn't end: each is warned about until it's gone.
+    Survivors { survivors: Vec<crate::processes::Survivor> },
+}
+
 pub enum SessionCmd {
     Attach {
         client: ClientId,
@@ -302,6 +312,8 @@ pub enum SessionCmd {
     ContextFacts(Box<context::Facts>),
     /// pi's extension reported its MCP servers' states: the conversation warns about broken ones.
     McpServers(Vec<mcp_servers::McpServer>),
+    /// What became of processes the session's commands started.
+    Processes(ProcessNews),
     /// Why the run ends needing the user, or that it doesn't after all.
     UserRequest(Option<user_request::UserRequest>),
     /// pi closed its pending dialog with this title without an answer.
@@ -468,7 +480,7 @@ pub enum LiftsOut {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {
     /// A client stopped it: `piton stop`, the apps, a worker's deletion.
     Requested,
@@ -479,7 +491,7 @@ pub enum StopReason {
 }
 
 /// How a session's pi ended, as the session task tells the daemon.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PiEnd {
     /// It was stopped, for this reason (the first stop's).
     Stopped(StopReason),
@@ -534,6 +546,8 @@ pub struct Shared {
     pub id: Option<String>,
     pub file: Option<String>,
     pub status: SessionStatus,
+    /// Why pi is being stopped, or was.
+    pub stopping: Option<StopReason>,
     /// The ids of the dialogs that wait for the user.
     pub dialogs: Vec<String>,
     /// Unix milliseconds of `status`'s last change, or the launch.
@@ -748,6 +762,8 @@ pub struct LaunchSpec {
     pub settles: bool,
     /// How its view numbers its items: from 1, or from a chat session's place in its chain.
     pub numbering: Numbering,
+    /// Where the session's pi, and what it starts, is followed.
+    pub processes: Arc<crate::processes::Registry>,
 }
 
 /// How a session's view numbers its items.

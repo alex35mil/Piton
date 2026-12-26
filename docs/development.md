@@ -50,7 +50,7 @@ load when they read the area's files.
 | `mise run cli:test` | Every CLI test group this environment can run (below) |
 | `mise run cli:test:unit` | Rust unit tests and the e2e suites that need no daemon socket |
 | `mise run cli:test:sockets` | The e2e suites against the debug daemon over its socket (pi in host mode) |
-| `mise run cli:test:host` | The e2e suites that run pi in the real sandbox (host only) |
+| `mise run cli:test:host` | The e2e suites that run pi in the real sandbox, on a signed copy of the build (host only) |
 | `mise run cli:lint` | Formatting (pinned nightly rustfmt), then clippy with warnings as errors |
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
@@ -86,7 +86,15 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
 
 - A group task whose need isn't met fails at once with one line: what it needs, why it isn't met here, and where to run
   it. For a socket group, that's the exact command in a sandbox with the entry below, or on the host; for
-  `cli:test:host`, the host. It never skips silently or hangs.
+  `cli:test:host`, the host. It never skips silently.
+- **No test run hangs forever** (#813). Every group runs its tests through `scripts/bounded.mjs`, which ends the run after
+  a time limit, or once it prints nothing for 5 minutes. It then prints the tests that had started and not finished, the
+  processes still running, the last output, and, outside a sandbox, a file with where the deepest process is stuck
+  (`sample`); it ends everything the run started and exits 124. It reads the lines each runner prints when a test starts
+  and shows only failures and summaries. A new kind of runner needs its lines in `LINES` there; a new e2e suite prints
+  `run  <name>` before each test.
+- For some of the Swift tests, `mise run apps:test:unit --filter <pattern>` (and `apps:test:e2e --filter <pattern>`), never
+  a bare `swift test`: it has no limit, and shows nothing of a hung run when its output is piped.
 - The aggregates (`test`, `cli:test`, `apps:test`, `pi:test`) run every group whose need is met, skip the rest, and
   end with a summary: the groups that failed, and each skipped group with its command. Skipping alone isn't a failure.
 - In a sandboxed worker, Unix-socket connections are refused unless a grant opens them, so only the groups that need
@@ -110,10 +118,19 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   without a question, whatever an agent wrote into the suites or the task. When a change needs it (the sandbox,
   launching, workers, chats, the block, rerun, and network questions, or the host suites themselves), the agent asks you to
   approve a host run of `mise run cli:test:host` before shipping.
+- **The host tests run a copy of the build,** `cli/target/signed/<random>/piton` (`scripts/signed-copy.sh`), made and signed
+  when the run starts and removed when it ends; the suites take it from `PITON_TEST_BINARY`. Any `cargo build` in the
+  checkout, a sandboxed one included, puts an unsigned binary back at `cli/target/debug/piton`; the copy stays as it is.
+- **A firewall that asks (Little Snitch) needs one rule for the host tests:** allow the program signed as
+  `com.alex35mil.piton.daemon.dev` by your team to connect to `example.com` and `www.iana.org` (`network.mjs`). Make it
+  match the signature (Little Snitch: the Code ID), not the path, which is new in every run. Without an Apple Development
+  certificate the copy is unsigned, and the firewall may ask in each run. The sandbox probe
+  (`sh cli/tests/probe/protected.sh`) runs a signed copy too, and connects to `github.com` and `example.com`.
 - The pi test tasks print only failures and totals (`pi/tests/reporter.ts`): each failed test with its suite path,
   location, and error, the output of each file that failed, then the `ℹ` counts. `PITON_TEST_REPORTER=spec mise run
   pi:test:unit` prints every test, as Node's default reporter does.
-- The pi test tasks fail a test that runs over 180 s. A test that needs a socket goes in `pi/tests/sockets/` and
+- The pi test tasks fail a test that runs over 180 s, and `--test-force-exit` ends the run after it: without that, a hung
+  test that holds a timer or a server open keeps the run going after its limit. A test that needs a socket goes in `pi/tests/sockets/` and
   imports `../host-runtime.ts` first; `settings.test.ts` checks both folders.
 - **No `piton` call can wait forever on a daemon.** A test's fake daemon usually lives in the test's own process, and
   the pi package calls `piton` synchronously, so a call that asks the daemon (`facts`) blocks the only thread that
@@ -512,6 +529,11 @@ use the attempt stages, error codes, event timestamps, and collector freshness a
   asks the kernel; each such task depends on `cli:build`), never the installed `piton`, which may predate the code.
   Inside one, the Swift tasks turn off SwiftPM's and the compiler's own sandboxes (`--disable-sandbox`,
   `OTHER_SWIFT_FLAGS=-disable-sandbox`), since macOS doesn't nest sandboxes, and host-only tasks refuse.
+- `mise.toml` sets `IBToolNeverDeque`, so each Xcode build compiles its assets in its own process. By default `actool`
+  hands them to `ibtoold`, which outlives a build and serves every build of the user. One started in a sandbox can't write
+  another build's folder, which fails there with "You don't have permission to save the file
+  'GeneratedAssetSymbols.swift'". An `xcodebuild` run without mise's environment can still leave or meet one: it exits
+  by itself after a few idle minutes.
 - `[sandbox]` in `.piton/config.toml` turns on the `swift`, `rust`, and `node` presets: SwiftPM's and clang's caches,
   Xcode's DerivedData, cargo's registry and locks, and npm's cache and logs (for `pi/`). Everything else this project
   needs (Xcode's preferences, Piton's logs) is readable by default; the daemon's sockets and database stay closed. It's

@@ -5,19 +5,22 @@
 
 mod diff;
 mod highlight;
+mod packed;
 
 use std::path::Path;
 
 use serde::Serialize;
 
+#[cfg(test)]
+pub use self::diff::Block;
 pub use self::{
-    diff::{CONTEXT_LINES, DiffLine, diff},
+    diff::{CONTEXT_LINES, Diff, Mark, diff},
     highlight::{MAX_INPUT, highlight},
 };
 
-/// What a run of code is. One fixed set across every language: each grammar's captures map onto it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// What a run of code is. One fixed set across every language: each grammar's captures map onto it. Their order is the
+/// wire's (`packed.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Meaning {
     Keyword,
     Type,
@@ -70,7 +73,7 @@ impl Meaning {
         Meaning::Link,
     ];
 
-    /// Its name on the wire (serde's) and in its theme token (`color.syntax.<name>`).
+    /// Its name in its theme token (`color.syntax.<name>`).
     pub fn name(self) -> &'static str {
         match self {
             Meaning::Keyword => "keyword",
@@ -208,17 +211,16 @@ impl Language {
 }
 
 /// A run of one line's text with one meaning; `None` is plain text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub meaning: Option<Meaning>,
 }
 
 /// Code as lines of runs. Lines split on `\n` (a `\r` before it stays in the line's text); text that ends with `\n` has
 /// no empty last line, and empty text has no lines. Every line stands alone: a comment or string spanning lines is a
-/// run on each.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+/// run on each. It travels packed (`packed.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Highlighted {
     pub lines: Vec<Vec<Run>>,
 }
@@ -246,6 +248,11 @@ impl Highlighted {
             .map(|runs| runs.iter().map(|r| r.text.as_str()).collect())
             .unwrap_or_default()
     }
+}
+
+/// `text` with LF line endings only.
+pub fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// `code`'s lines, as [`Highlighted`] counts them.

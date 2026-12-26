@@ -18,20 +18,22 @@ use super::Daemon;
 use crate::{
     launch::{LaunchError, SessionRuntime},
     project::{
-        WorkerRefusal,
+        WorkerPhase, WorkerRefusal,
         deletion::{DeletionState, WorkerSessions},
         name::Naming,
+        remote::RemoteRetry,
         update::{ProtectedFilesAnswer, Sha},
     },
     relations::TrackerItem,
     session::{
         self, CheckoutOf, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next,
         PendingWorkerStatus, Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step,
-        StepError, ViewCommand, WorkerPlacement, lock,
+        StepError, StopReason, ViewCommand, WorkerPlacement, lock,
     },
 };
 
-/// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter.
+/// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter. The worker step's counts only
+/// its work on this Mac: reading the remote has limits of its own (`project::remote`).
 const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -46,6 +48,8 @@ const SHUTDOWN_WINDOW: Duration = Duration::from_secs(10);
 pub struct Records {
     records: std::sync::Mutex<BTreeMap<SessionKey, Record>>,
     locks: std::sync::Mutex<BTreeMap<SessionKey, Arc<tokio::sync::Mutex<()>>>>,
+    /// The sessions whose worker step tries its remote again. Never saved: a restart ends the step.
+    retrying: std::sync::Mutex<BTreeMap<SessionKey, RemoteRetry>>,
 }
 
 /// A session to create, whoever asks: from a saved new-session draft (the apps' submit), or from a target and the first
@@ -334,7 +338,7 @@ pub enum JoinError {
 type Result<T> = std::result::Result<T, RouteError>;
 
 impl Records {
-    fn lock_of(&self, key: SessionKey) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn lock_of(&self, key: SessionKey) -> Arc<tokio::sync::Mutex<()>> {
         lock(&self.locks).entry(key).or_default().clone()
     }
 
@@ -381,8 +385,10 @@ impl Records {
 impl Daemon {
     /// Reads the saved sessions at start: a live one (its pi ended with the daemon) is resuming, a step that was running
     /// was interrupted, and a worker session whose worker is gone is archived. The first new key is above every saved
-    /// one. `resume_restored` then starts the resumes.
-    pub(super) fn load_sessions(&self) -> std::result::Result<(), crate::state::StateError> {
+    /// one. `resume_restored` then starts the resumes, and `failed_starts_at_start` reports the interrupted ones, which
+    /// it returns.
+    pub(super) fn load_sessions(&self) -> std::result::Result<Vec<SessionKey>, crate::state::StateError> {
+        let mut interrupted = Vec::new();
         let state = lock(&self.state);
         let mut records = lock(&self.records.records);
         for record in state.sessions()? {
@@ -404,6 +410,9 @@ impl Daemon {
                     records.insert(key, record);
                 }
                 Some(placement) => {
+                    if placement.failure().is_some() {
+                        interrupted.push(key);
+                    }
                     let changed = Record { placement, ..record };
                     state.put_session(&changed)?;
                     records.insert(key, changed);
@@ -426,7 +435,7 @@ impl Daemon {
             self.next_key.fetch_max(max + 1, std::sync::atomic::Ordering::Relaxed);
         }
         crate::log!("sessions: {} saved", records.len());
-        Ok(())
+        Ok(interrupted)
     }
 
     /// Starts pi again for every session that was live when the daemon stopped, on its own file, as a resume: a
@@ -628,8 +637,20 @@ impl Daemon {
                     }
                     Some(DeletionState::Clearing) | None => {}
                 }
-                if let session::ListedState::Live { live } = &mut entry.state {
-                    live.status = waiting.listed_status(live.status);
+                match &mut entry.state {
+                    session::ListedState::Live { live } => live.status = waiting.listed_status(live.status),
+                    session::ListedState::Creating {
+                        step: session::RunningStep::Worker { retrying },
+                        ..
+                    } => *retrying = lock(&self.records.retrying).get(&r.key).cloned(),
+                    session::ListedState::Creating {
+                        step: session::RunningStep::Title | session::RunningStep::Launch | session::RunningStep::Prompt,
+                        ..
+                    }
+                    | session::ListedState::Failed { .. }
+                    | session::ListedState::Stopped
+                    | session::ListedState::Deleting
+                    | session::ListedState::DeleteFailed { .. } => {}
                 }
                 Some(entry)
             })
@@ -637,7 +658,8 @@ impl Daemon {
     }
 
     /// The session list's groups: each Epic's or parent Task's sessions under its chat, from each project's work
-    /// relations (`session::groups`). A project counts when it has a session for an item or a parent's chat.
+    /// relations and its parents' chats (`session::groups`). A project counts when it has a session for an item or a
+    /// parent's chat.
     pub fn session_groups(
         &self,
         sessions: &[SessionEntry],
@@ -653,7 +675,14 @@ impl Daemon {
         let parents: BTreeMap<PathBuf, Vec<crate::relations::ParentRecord>> = projects
             .into_iter()
             .map(|project| {
-                let parents = self.parents(&project);
+                let started = chats.iter().filter_map(|entry| match (&entry.scope, entry.parent) {
+                    (crate::chat::ChatScope::Parent { source, item }, Some(kind)) if *source == project => {
+                        Some((item, kind))
+                    }
+                    (crate::chat::ChatScope::Parent { .. }, Some(_) | None)
+                    | (crate::chat::ChatScope::App | crate::chat::ChatScope::Project { .. }, _) => None,
+                });
+                let parents = session::groups::with_started(self.parents(&project), started);
                 (project, parents)
             })
             .collect();
@@ -707,8 +736,12 @@ impl Daemon {
         if let Some(item) = &new.item {
             match self.item_start(&new.project, item).await? {
                 super::chats::ItemStart::Session => {}
-                super::chats::ItemStart::ParentChat => {
-                    let chat = self.send_to_parent(&new.project, item.clone(), &new.prompt).await?;
+                super::chats::ItemStart::ParentChat { kind } => {
+                    let parent = super::chats::ParentItem {
+                        item: item.clone(),
+                        kind,
+                    };
+                    let chat = self.send_to_parent(&new.project, parent, &new.prompt).await?;
                     return Ok(Created::Chat(chat));
                 }
             }
@@ -734,19 +767,26 @@ impl Daemon {
     async fn send_to_parent(
         self: &Arc<Self>,
         project: &Path,
-        item: TrackerItem,
+        parent: super::chats::ParentItem,
         prompt: &FirstPrompt,
     ) -> Result<crate::chat::ChatId> {
         match prompt {
             FirstPrompt::Given(draft) => {
-                self.start_in_parent_chat(project, item, draft.text.clone(), None, None, session::StartedBy::User)
-                    .await
+                self.start_in_parent_chat(
+                    project,
+                    parent,
+                    draft.text.clone(),
+                    None,
+                    None,
+                    session::StartedBy::User,
+                )
+                .await
             }
             FirstPrompt::Saved(draft) => {
                 let chat = self
                     .start_in_parent_chat(
                         project,
-                        item,
+                        parent,
                         draft.text.clone(),
                         Some(draft.key.clone()),
                         None,
@@ -956,12 +996,23 @@ impl Daemon {
         }
     }
 
-    /// Retries a failed run from its failed step.
+    /// The user retries a failed run from its failed step.
     pub async fn retry_session(self: &Arc<Self>, key: SessionKey, answers: RetryAnswers) -> Result<()> {
         self.enter_session_worker(key)?;
         let held = self.records.lock_of(key).lock_owned().await;
+        self.retry_held(key, answers, held)
+    }
+
+    /// Retries a failed run from its failed step, under the session's lock, `held` until its steps end.
+    pub(super) fn retry_held(
+        self: &Arc<Self>,
+        key: SessionKey,
+        answers: RetryAnswers,
+        held: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<()> {
         let live = self.session(key).is_some();
         self.transition(key, Event::Retry { live })?;
+        self.failed_start_retried(key);
         crate::log!("session {key}: retried");
         self.spawn_steps(key, answers.approve, held);
         Ok(())
@@ -1116,10 +1167,7 @@ impl Daemon {
         handle: &SessionHandle,
         choice: &crate::pi::models::ModelChoice,
     ) -> std::result::Result<(), StepError> {
-        let main = self
-            .resolve_main(record, choice)
-            .await
-            .map_err(|e| StepError::Launch { message: e.to_string() })?;
+        let main = self.resolve_main(record, choice).await.map_err(StepError::from)?;
         if let Some(model) = main.model {
             Self::first_command(handle, ViewCommand::SetModel(model)).await?;
         }
@@ -1357,7 +1405,10 @@ impl Daemon {
     pub async fn discard_session(&self, key: SessionKey) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
         match self.transition(key, Event::Discard)? {
-            Some(_) => crate::log!("session {key}: kept on its file"),
+            Some(_) => {
+                self.failed_start_over(key);
+                crate::log!("session {key}: kept on its file")
+            }
             None => crate::log!("session {key}: discarded"),
         }
         Ok(())
@@ -1579,6 +1630,8 @@ impl Daemon {
             (PiEnd::Stopped(StopReason::DaemonShutdown), _) => return,
             (_, Some(Lifecycle::Failed { .. } | Lifecycle::Stopped { .. }) | None) => return,
             (PiEnd::Stopped(StopReason::Restart), Some(Lifecycle::Live { .. })) => AfterEnd::Resume,
+            // It ended with the daemon: interrupted, as the next start finds it.
+            (PiEnd::Exited, Some(Lifecycle::Creating { .. })) if exits.shutting_down() => return,
             // A run in progress fails at its launch, whatever ended it.
             (
                 PiEnd::Stopped(StopReason::Requested | StopReason::Restart) | PiEnd::Exited,
@@ -1600,7 +1653,7 @@ impl Daemon {
             PiEnd::Stopped(_) => exits.forget(key),
         }
         let event = match after {
-            AfterEnd::Stop => Event::PiEnded,
+            AfterEnd::Stop => Event::PiEnded(end),
             AfterEnd::Resume => Event::PiRestarting,
         };
         if let Err(e) = self.transition(key, event) {
@@ -1621,7 +1674,9 @@ impl Daemon {
                 if exited {
                     self.notify_exit(key, SHUTDOWN_WINDOW);
                 }
-                self.child_stopped(key, exited)
+                self.child_stopped(key, exited);
+                // A run in progress failed with its pi.
+                self.start_failed(key);
             }
             AfterEnd::Resume => {
                 crate::log!("session {key}: resuming after its restart");
@@ -1663,6 +1718,17 @@ impl Daemon {
         }
     }
 
+    /// The run's step failed with `error`: the session is failed at it, and whoever handles that hears it. While the
+    /// daemon shuts down it stays as it is instead: the next start finds it interrupted.
+    fn step_failed(self: &Arc<Self>, key: SessionKey, error: StepError) -> Result<()> {
+        if self.shutting_down() {
+            return Ok(());
+        }
+        self.transition(key, Event::StepFailed(error))?;
+        self.start_failed(key);
+        Ok(())
+    }
+
     /// Runs the session's steps from its current one until it's live or a step fails.
     async fn run_steps(self: &Arc<Self>, key: SessionKey, mut approve: Option<Sha>) -> Result<()> {
         // A failed first prompt can leave pi alive. A retry reuses that pi, so launch arguments
@@ -1680,8 +1746,7 @@ impl Daemon {
                     after_secs: PROMPT_TIMEOUT.as_secs(),
                 }))
             {
-                self.transition(key, Event::StepFailed(error))?;
-                return Ok(());
+                return self.step_failed(key, error);
             }
         }
         loop {
@@ -1709,7 +1774,7 @@ impl Daemon {
                 }
                 Err(error) => {
                     crate::log!("session {key}: {} step failed: {error}", step.name());
-                    Event::StepFailed(error)
+                    return self.step_failed(key, error);
                 }
             };
             match self.transition(key, event)? {
@@ -1722,18 +1787,13 @@ impl Daemon {
                                 if first_run && let Some(draft) = self.drafts.of_session(key) {
                                     self.drop_draft(&draft.key)?;
                                 }
+                                self.failed_start_over(key);
                                 crate::log!("session {key}: live");
                                 // Messages that waited for it (it may have resumed to take them).
                                 self.messages_live(key);
                             }
-                            // A child that failed tells its parent, with why.
-                            Some(Lifecycle::Failed { error, .. }) => self.child_event(
-                                key,
-                                crate::messages::events::ChildEvent::Failed {
-                                    error: error.to_string(),
-                                },
-                            ),
-                            Some(Lifecycle::Creating { .. } | Lifecycle::Stopped { .. }) | None => {}
+                            Some(Lifecycle::Creating { .. } | Lifecycle::Failed { .. } | Lifecycle::Stopped { .. })
+                            | None => {}
                         }
                         return Ok(());
                     }
@@ -1757,9 +1817,18 @@ impl Daemon {
             // Renamed while it waited (a failed title fixed by hand): nothing to make.
             Step::Title if record.title.is_some() => Ok(Done::Step),
             Step::Title => self.title_step(record).await.map(|()| Done::Step),
-            Step::Worker => tokio::time::timeout(WORKER_TIMEOUT, self.worker_step(record, approve))
-                .await
-                .unwrap_or(Err(timed(WORKER_TIMEOUT))),
+            Step::Worker => {
+                let (phase, phases) = tokio::sync::watch::channel(WorkerPhase::Waiting);
+                let done = within_local_time(
+                    WORKER_TIMEOUT,
+                    self.worker_step(record, approve, phase),
+                    phases,
+                    |phase| self.show_retry(record.key, phase),
+                )
+                .await;
+                self.set_retry(record.key, None);
+                done.unwrap_or(Err(timed(WORKER_TIMEOUT)))
+            }
             Step::Launch => tokio::time::timeout(LAUNCH_TIMEOUT, self.launch_step(record))
                 .await
                 .unwrap_or(Err(timed(LAUNCH_TIMEOUT))),
@@ -1767,6 +1836,29 @@ impl Daemon {
                 .await
                 .unwrap_or(Err(timed(PROMPT_TIMEOUT)))
                 .map(|()| Done::Step),
+        }
+    }
+
+    /// Shows a worker's creation trying its remote again, for as long as it does.
+    fn show_retry(&self, key: SessionKey, phase: &WorkerPhase) {
+        self.set_retry(
+            key,
+            match phase {
+                WorkerPhase::Waiting | WorkerPhase::Local => None,
+                WorkerPhase::Remote { retry } => retry.clone(),
+            },
+        );
+    }
+
+    fn set_retry(&self, key: SessionKey, retry: Option<RemoteRetry>) {
+        let mut retrying = lock(&self.records.retrying);
+        let before = match retry.clone() {
+            Some(retry) => retrying.insert(key, retry),
+            None => retrying.remove(&key),
+        };
+        drop(retrying);
+        if before != retry {
+            let _ = self.list_changed.send(());
         }
     }
 
@@ -1784,7 +1876,7 @@ impl Daemon {
                     record.placement.choice().and_then(|c| c.titles.as_deref()),
                 )
                 .await
-                .map_err(|e| StepError::Title { message: e.to_string() })?,
+                .map_err(StepError::from)?,
         };
         // A title given meanwhile (a rename) wins.
         self.update(record.key, |current| {
@@ -1795,11 +1887,16 @@ impl Daemon {
             unset
         })
         .map(drop)
-        .map_err(|e| StepError::Title { message: e.to_string() })
+        .map_err(|e| StepError::title(e.to_string()))
     }
 
-    /// A new worker, named from the tracker item or the title.
-    async fn worker_step(&self, record: &Record, approve: Option<Sha>) -> std::result::Result<Done, StepError> {
+    /// A new worker, named from the tracker item or the title. `phase` gets what its creation is doing.
+    async fn worker_step(
+        &self,
+        record: &Record,
+        approve: Option<Sha>,
+        phase: tokio::sync::watch::Sender<WorkerPhase>,
+    ) -> std::result::Result<Done, StepError> {
         let failed = |message: String| StepError::Worker {
             refusal: WorkerRefusal::Failed { message },
         };
@@ -1835,7 +1932,7 @@ impl Daemon {
             },
         };
         let worker = self
-            .create_worker(request)
+            .create_worker(request, phase)
             .await
             .map_err(|refusal| StepError::Worker { refusal })?;
         let name = worker
@@ -1850,21 +1947,15 @@ impl Daemon {
     /// pi names its session file.
     async fn launch_step(self: &Arc<Self>, record: &Record) -> std::result::Result<Done, StepError> {
         let Some(Lifecycle::Creating { run, .. }) = record.placement.lifecycle() else {
-            return Err(StepError::Launch {
-                message: "the session isn't launching".into(),
-            });
+            return Err(StepError::launch("the session isn't launching"));
         };
         let workspace = match record.workspace() {
             Some(workspace) if workspace.is_dir() => workspace,
             Some(_) | None => return Ok(Done::CheckoutGone),
         };
-        // Its deletion may have been accepted since the run began.
+        // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed.
         match self.session_deletion(record) {
-            Some(DeletionState::Deleting) => {
-                return Err(StepError::Launch {
-                    message: "its worker is being deleted".into(),
-                });
-            }
+            Some(DeletionState::Deleting) => return Err(StepError::Stopped),
             Some(DeletionState::Failed { .. } | DeletionState::Clearing) | None => {}
         }
         let handle = match self.session(record.key) {
@@ -1882,8 +1973,7 @@ impl Daemon {
                     .await
                 {
                     Ok(handle) => handle,
-                    Err(LaunchError::TrustNeeded(needed)) => return Err(StepError::TrustNeeded { needed: *needed }),
-                    Err(e) => return Err(StepError::Launch { message: e.to_string() }),
+                    Err(e) => return Err(e.into()),
                 }
             }
         };
@@ -1894,14 +1984,11 @@ impl Daemon {
                 return Ok(Done::Launched { file: file.into() });
             }
             if handle.tx.is_closed() {
-                return Err(StepError::Launch {
-                    message: "pi ended before it named its session file".into(),
-                });
+                let ended = StepError::launch("pi ended before it named its session file");
+                return Err(Self::unless_stopped(&handle, ended));
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(StepError::Launch {
-                    message: "pi didn't name its session file".into(),
-                });
+                return Err(StepError::launch("pi didn't name its session file"));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -1949,6 +2036,24 @@ impl Daemon {
     }
 
     async fn first_command(
+        handle: &SessionHandle,
+        command: ViewCommand,
+    ) -> std::result::Result<serde_json::Value, StepError> {
+        Self::command_answer(handle, command)
+            .await
+            .map_err(|e| Self::unless_stopped(handle, e))
+    }
+
+    /// What a step fails with when it failed with `error`: a session a client is stopping was stopped, whatever its step
+    /// saw of it first (`pi_ended` may come later).
+    fn unless_stopped(handle: &SessionHandle, error: StepError) -> StepError {
+        match handle.snapshot().stopping {
+            Some(StopReason::Requested) => StepError::Stopped,
+            Some(StopReason::Restart | StopReason::DaemonShutdown) | None => error,
+        }
+    }
+
+    async fn command_answer(
         handle: &SessionHandle,
         command: ViewCommand,
     ) -> std::result::Result<serde_json::Value, StepError> {
@@ -2002,7 +2107,8 @@ enum CheckoutAtStart {
 
 /// A saved session's placement when the daemon starts, `None` when it's removed: an active worker that's gone
 /// takes `CheckoutDeleted` first (archived, so a live one isn't resumed in a missing folder; removed without a
-/// conversation), and one in deletion stops, so it isn't resumed there; then `Placement::at_start`.
+/// conversation), and one in deletion stops as the user's stop does, so it isn't resumed there nor reported as a failed
+/// start; then `Placement::at_start`.
 fn at_start(placement: &Placement, checkout: CheckoutAtStart) -> Option<Placement> {
     let event = match (placement, checkout) {
         (Placement::Source { .. }, _)
@@ -2013,7 +2119,9 @@ fn at_start(placement: &Placement, checkout: CheckoutAtStart) -> Option<Placemen
             _,
         )
         | (Placement::Worker { .. }, CheckoutAtStart::There) => None,
-        (Placement::Worker { .. }, CheckoutAtStart::InDeletion) => Some(Event::PiEnded),
+        (Placement::Worker { .. }, CheckoutAtStart::InDeletion) => {
+            Some(Event::PiEnded(session::PiEnd::Stopped(StopReason::Requested)))
+        }
         (Placement::Worker { .. }, CheckoutAtStart::Gone) => Some(Event::CheckoutDeleted),
     };
     let placement = match event.map(|event| placement.next(event)) {
@@ -2042,6 +2150,36 @@ enum Done {
     CheckoutGone,
 }
 
+/// Runs a worker's creation until it's done, or until its work on this Mac took `limit` (`None`): waiting for its turn and
+/// reading the remote don't count. `shown` gets each phase.
+async fn within_local_time<T>(
+    limit: Duration,
+    work: impl Future<Output = T>,
+    mut phases: tokio::sync::watch::Receiver<WorkerPhase>,
+    shown: impl Fn(&WorkerPhase),
+) -> Option<T> {
+    tokio::pin!(work);
+    let mut left = limit;
+    loop {
+        let phase = phases.borrow_and_update().clone();
+        shown(&phase);
+        let counts = match phase {
+            WorkerPhase::Local => true,
+            WorkerPhase::Waiting | WorkerPhase::Remote { .. } => false,
+        };
+        let since = tokio::time::Instant::now();
+        tokio::select! {
+            done = &mut work => return Some(done),
+            () = tokio::time::sleep(left), if counts => return None,
+            // The creation keeps its sender until it's done; after that, only the result is left to wait for.
+            Ok(()) = phases.changed() => {}
+        }
+        if counts {
+            left = left.saturating_sub(since.elapsed());
+        }
+    }
+}
+
 /// Removes pi's session file; one that's already gone is fine.
 fn remove_pi_file(file: &Path) -> Result<()> {
     match std::fs::remove_file(file) {
@@ -2056,6 +2194,31 @@ fn remove_pi_file(file: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Waiting for another worker and reading the remote may take any time; work on this Mac adds up to the limit.
+    #[tokio::test(start_paused = true)]
+    async fn only_local_work_counts_for_the_worker_step() {
+        let local = WorkerPhase::Local;
+        let remote = WorkerPhase::Remote { retry: None };
+        let run = |phases: Vec<(WorkerPhase, u64)>| async move {
+            let (sender, receiver) = tokio::sync::watch::channel(WorkerPhase::Waiting);
+            let work = async move {
+                for (phase, secs) in phases {
+                    sender.send_replace(phase);
+                    tokio::time::sleep(Duration::from_secs(secs)).await;
+                }
+            };
+            within_local_time(Duration::from_secs(300), work, receiver, |_| {}).await
+        };
+        let slow = vec![
+            (WorkerPhase::Waiting, 1000),
+            (local.clone(), 140),
+            (remote.clone(), 1000),
+            (local.clone(), 140),
+        ];
+        assert_eq!(run(slow).await, Some(()));
+        assert_eq!(run(vec![(local.clone(), 200), (remote, 10), (local, 200)]).await, None);
+    }
 
     #[test]
     fn a_start_archives_what_lost_its_clone_and_resumes_the_rest() {
@@ -2094,6 +2257,13 @@ mod tests {
                 Some(active(Lifecycle::Stopped { file: file() }))
             );
         }
+        // A start the deletion cut off ended by the user's choice: a failure no one is told about.
+        let starting = active(Lifecycle::Creating {
+            run: Run::Resume { file: file() },
+            step: Step::Launch,
+        });
+        let cut_off = at_start(&starting, CheckoutAtStart::InDeletion).unwrap();
+        assert_eq!(cut_off.failure(), Some(&StepError::Stopped));
         // With its worker there, it resumes.
         assert_eq!(
             at_start(&active(Lifecycle::Live { file: file() }), CheckoutAtStart::There),
@@ -2107,7 +2277,7 @@ mod tests {
             worker: WorkerPlacement::Pending {
                 status: PendingWorkerStatus::Failed {
                     step: Step::Worker,
-                    error: StepError::Launch { message: "x".into() },
+                    error: StepError::launch("x"),
                 },
                 choice: Default::default(),
             },

@@ -11,8 +11,8 @@ import SwiftUI
 /// A diagram in the Inspector: at its natural size, the message's, centered while it fits and panned by dragging or
 /// scrolling when it doesn't; a pinch (trackpad or touch) zooms it out to the whole diagram or in to 4×. Or its Mermaid
 /// source as code. Its page is the Inspector's
-/// (a `MarkdownDiagram.Page` in its subject), so the switch in the bar's middle and the Toggle Inspector View key (⇥) change the
-/// same thing; the copy at the bar's end is Copy Inspected's (⌘C).
+/// (a `MarkdownDiagram.Page` in its subject), so the switch in the bar's middle and the Toggle Diagram and Source key (⇥) change the
+/// same thing; the copy at the bar's end is Copy Diagram Source's (⌘C).
 struct DiagramInspector: View {
     let diagram: MarkdownDiagram
     let page: MarkdownDiagram.Page
@@ -21,14 +21,16 @@ struct DiagramInspector: View {
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
-        InspectorFrame {
+        InspectorFrame(actions: .diagram) {
+            EmptyView()
+        } center: {
             PitonSegmented(
                 selection: Binding(get: { page }, set: { actions.inspector = actions.inspector?.showing($0) }),
                 options: [(.drawing, "Diagram"), (.source, "Source")]
             )
             .frame(width: 200)
-            .help(help("Switch view", actions.keymap.menuChord(for: .toggleInspectorView, on: actions.path)))
-        } actions: {
+            .help(help("Switch view", actions.keymap.menuChord(for: .toggleDiagramView, on: actions.path)))
+        } trailing: {
             // ⌘C is the Edit menu's, not a binding: the Inspector answers it (`pressInInspector`), and the button shows
             // its check then too.
             PitonCopyButton(

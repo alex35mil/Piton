@@ -27,10 +27,7 @@ use crate::{
     daemon::{ControlRequest, ControlResponse, DraftTargetRequest, SessionCreate},
     launch::Env,
     pi::models::{ModelChoice, ModelRef, SessionModel, ThinkingLevel},
-    project::{
-        self, git,
-        update::{GitFailure, GitLimit, GitRunner},
-    },
+    project::{self, git, remote::CommandFailure, update::GitRunner},
     relations::WorkerRow,
     session::{Lifecycle, NewCheckout, Owner, Placement, Record, StartedBy, WorkerPlacement, now_ms},
 };
@@ -226,7 +223,8 @@ async fn start_daemon(instance: &Instance) -> Result<Child, DevError> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // Outlives this command, and whatever ends its process group.
+        // Outlives this command: a host run that exits by itself leaves what it started running
+        // (`processes::AfterExit::Release`).
         .process_group(0)
         .spawn()
         .map_err(DevError::Spawn)?;
@@ -257,9 +255,13 @@ async fn start_daemon(instance: &Instance) -> Result<Child, DevError> {
 struct ScratchGit;
 
 impl GitRunner for ScratchGit {
-    /// Its remote is a folder on this Mac: nothing needs a limit.
-    fn sandboxed(&self, checkout: &Path, args: &[&str], _limit: GitLimit) -> Result<String, GitFailure> {
-        git::read(checkout, args).map_err(GitFailure::Failed)
+    fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+        git::read(checkout, args)
+    }
+
+    /// A scratch project's remote is a folder on this Mac: it doesn't stall.
+    fn remote(&self, checkout: &Path, args: &[&str], _silence: Duration) -> Result<String, CommandFailure> {
+        git::read(checkout, args).map_err(|stderr| CommandFailure::Failed { stderr })
     }
 }
 
@@ -289,7 +291,7 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                     };
                     if workers.insert(name) {
                         let worker = project::clone_worker(&request, None, None, &instance.paths(), &GrantFilter::None)
-                            .and_then(|cloned| cloned.reset(&ScratchGit))
+                            .and_then(|cloned| cloned.reset(&ScratchGit, &|_| {}))
                             .map_err(|e| failed(format!("worker {name}: {e}")))?;
                         state.put_worker(&WorkerRow {
                             path: worker.path,

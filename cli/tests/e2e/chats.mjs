@@ -11,10 +11,9 @@ import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { configHome, liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { configHome, liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
@@ -566,6 +565,52 @@ const tests = {
         assert.deepEqual(followed.models.chosen, { kind: "default" });
         assert.equal(followed.session.choice.model, "gateway/team/model", "the retry launches with the default");
         assert.equal(followed.session.choice.thinking, "off");
+        c.close();
+    },
+
+    async "an Epic its agent hasn't recorded is listed from its start, stays when its worker fails, and keeps its place"(ctx, d) {
+        const c = viewClient(ctx);
+        const recorder = await liveSession(c, ctx.source, { prompt: "env", title: "recorder" });
+        const pi = await sessionChannel(c, recorder.key);
+        const item = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        const record = async () => {
+            const reply = await agentRequest(pi.relay, pi.token, {
+                type: "workflow_entity_started",
+                directory: join(ctx.source, ".piton/.local/epics/10-e"),
+                owner: { kind: "tracked", item },
+                shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+                workflow: { kind: "epic" },
+            });
+            assert.equal(reply.type, "relations", JSON.stringify(reply));
+        };
+        // No tracker here can say #10 is an Epic, so its record does while its chat is opened, and then goes: what's left
+        // is what a start from the tracker leaves, a chat with its kind and no record.
+        await record();
+        const { chat } = await c.req("chat.open", { scope: { kind: "parent", source: ctx.source, item } });
+        execFileSync("sqlite3", [
+            "-cmd",
+            ".timeout 5000",
+            join(ctx.dir, "state/piton.db"),
+            "DELETE FROM workflow_entities",
+        ]);
+        const groupsOf = (l) => l.groups.filter((g) => g.parent.id === item.id);
+        const [opened, ...others] = groupsOf(await list(c));
+        assert.deepEqual(others, []);
+        assert.deepEqual(opened.parent, { id: item.id, reference: "#10", title: "Epic 10", kind: "epic" });
+        assert.equal(opened.chat, chat);
+        // The new worker can't fetch its base: the agent never runs, so it never records the Epic.
+        renameSync(join(ctx.dir, "origin.git"), join(ctx.dir, "gone.git"));
+        await c.req("chat.send", { chat, message_id: "a", text: "one" });
+        const failed = await until(
+            () => list(c),
+            (l) => l.chats.find((entry) => entry.chat === chat)?.session?.state === "failed",
+            "the worker was created",
+        );
+        assert.deepEqual(groupsOf(failed), [opened], "still listed, in its place");
+        assert.equal(failed.chats.find((entry) => entry.chat === chat).parent, "epic");
+        // Recorded: the same group, once.
+        await record();
+        assert.deepEqual(groupsOf(await list(c)), [opened]);
         c.close();
     },
 
@@ -1171,6 +1216,7 @@ let failed = 0;
 for (const [name, test] of Object.entries(tests)) {
     const ctx = setup();
     const d = { current: await startDaemon(ctx) };
+    console.log(`run  ${name}`);
     try {
         await test(ctx, d);
         console.log(`ok    ${name}`);

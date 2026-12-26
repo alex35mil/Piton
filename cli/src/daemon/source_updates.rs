@@ -130,8 +130,9 @@ fn bring_up(
         // The user's own rule, not a failure.
         Err(e @ UpdateError::Denied { .. }) => return Ok(SourceUpdated::Left { reason: e.to_string() }),
         Err(
-            e @ (UpdateError::Fetch { .. }
-            | UpdateError::RemoteTimedOut { .. }
+            e @ (UpdateError::Connection { .. }
+            | UpdateError::Authentication { .. }
+            | UpdateError::Fetch { .. }
             | UpdateError::NoBranch { .. }
             | UpdateError::Apply { .. }
             | UpdateError::Merge { .. }

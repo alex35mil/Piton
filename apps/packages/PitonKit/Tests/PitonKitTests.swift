@@ -497,6 +497,12 @@ private let decoder = JSONDecoder()
     #expect(width.location == .devices(sections: [:], section: nil))
     #expect(LayoutPreferences.columnMaxWidth(in: state) == LayoutPreferences.defaultColumnMaxWidth)
     #expect(LayoutPreferences.sessionCards(in: state) == LayoutPreferences.defaultSessionCards)
+    #expect(LayoutPreferences.diffLayout(in: state) == LayoutPreferences.defaultDiffLayout)
+    guard case .choice(let layouts)? = state.setting(.client, LayoutPreferences.diffLayoutKey)?.valueType else {
+        Issue.record("a choice of layouts")
+        return
+    }
+    #expect(layouts.map(\.name) == DiffLayoutPreference.allCases.map(\.rawValue), "every one the app knows")
     // Client settings are per device section: every section the file sets, and the one in effect here.
     #expect(
         state.setting(.client, ThemeFont.text.key)?.location
@@ -763,6 +769,14 @@ private let decoder = JSONDecoder()
     #expect(chatOnly[0].rows.map(\.id) == ["session:5", "group:github:me/app#10"])
     #expect(chatOnly[1].rows.isEmpty)
     #expect(chatOnly[1].chat?.chat == 3)
+    // An Epic's chat with a session lists its project though nothing else does; one never started doesn't.
+    let startedChat = ChatEntry(
+        chat: 7, scope: epicChat.scope, name: "Rollout", parentKind: .epic,
+        session: try session(9, "/p/app", nil, live("working")))
+    let started = Store.group([], groups: [epic], chats: [startedChat])
+    #expect(started.map(\.name) == ["app"])
+    #expect(started[0].rows.map(\.id) == ["group:github:me/app#10"])
+    #expect(Store.group([], groups: [epic], chats: [epicChat]).isEmpty)
 
     let later = Store.group([
         try session(1, "/p/app", nil, live("needs_input")),
@@ -863,6 +877,33 @@ private let decoder = JSONDecoder()
             "session:4", "session:9", "draft:d2", "draft:d1", "session:2", "session:0", "session:1",
         ])
     #expect(picked[2].project == "/p/new", "a draft's project is its new session's")
+
+    // Unread sessions and chats come before everything seen, a session needing input too, in the same order among
+    // themselves; a chat is one of them, running or not.
+    let missed = { (fields: [String: JSON]) in fields.merging(["unread": .bool(true)]) { $1 } }
+    let unreadFirst = Store.switchable(
+        [
+            try session(1, "/p/app", nil, active("needs_input", 90)),
+            try session(2, "/p/app", nil, missed(active("idle", 10))),
+            try session(3, "/p/app", nil, missed(active("idle", 20))),
+            try session(4, "/p/app", nil, missed(active("needs_input", 5))),
+            try session(5, "/p/app", nil, active("working", 80)),
+            try session(6, "/p/app", nil, missed(["state": .string("stopped")])),
+        ],
+        drafts: [try draft("d1", 7)],
+        chats: [
+            ChatEntry(
+                chat: 1, scope: .app, name: "Assistant",
+                session: try session(7, "/p/app", nil, missed(["state": .string("stopped")])), messageAt: 95),
+            projectChat,
+            ChatEntry(
+                chat: 3, scope: .project(source: "/p/site"), name: "site's Agent",
+                session: try session(8, "/p/site", nil, missed(active("working", 1)))),
+        ])
+    #expect(
+        unreadFirst.map(\.id) == [
+            "session:4", "chat:3", "session:3", "session:2", "chat:1", "session:1", "draft:d1", "session:5", "chat:2",
+        ])
 }
 
 /// A project's groups and loose sessions share one order, newest first by creation, and a group's place is its own: its

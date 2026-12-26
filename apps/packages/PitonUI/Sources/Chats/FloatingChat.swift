@@ -146,7 +146,7 @@ struct FloatingChatPicker: View {
     }
 
     var body: some View {
-        PickerOverlay(model: model) { handler.switchingFloatingChat = false }
+        PickerOverlay(model: model, limit: .shared) { handler.switchingFloatingChat = false }
     }
 
     @MainActor

@@ -86,7 +86,7 @@ pub fn leftovers(path: &Path) -> Leftovers {
         Some(PrReview::Changed { .. }) | None => (None, false),
     };
     // NUL-separated, so a path is read as it is, never quoted.
-    let changes = git::output(path, &["status", "--porcelain", "-z"]).map(|out| match pristine {
+    let changes = git::bytes(path, &["status", "--porcelain", "-z"]).map(|out| match pristine {
         true => Vec::new(),
         false => changed_files(&out),
     });

@@ -4,14 +4,6 @@ import Testing
 @testable import PitonKit
 @testable import PitonUI
 
-@MainActor
-private func handler() -> ActionHandler {
-    ActionHandler(
-        store: Store(
-            endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .mac,
-            unsent: .memory))
-}
-
 private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "graph TD\n A --> B"), .drawing)
 
 /// While the Inspector is open its context is the window's path, wherever keyboard focus was left (the hidden prompt
@@ -23,8 +15,9 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     actions.focused = .prompt
     #expect(actions.path == KeymapContext.prompt.path)
     actions.inspect(diagram)
-    #expect(actions.path == KeymapContext.inspector.path, "the box's context gives way")
-    #expect(actions.press(KeyChord(.escape)) == .run(.closeInspector))
+    #expect(actions.path == KeymapContext.diagram.path, "the box's context gives way")
+    #expect(!actions.canRun(.closeFile) && !actions.canRun(.copyFile), "a file's")
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeDiagram))
     #expect(actions.inspector == nil)
     #expect(actions.path == KeymapContext.prompt.path, "focus's context again")
     actions.inspect(diagram)
@@ -41,9 +34,9 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     let actions = handler()
     actions.select(7)
     actions.inspect(diagram)
-    #expect(actions.press(KeyChord(.tab)) == .run(.toggleInspectorView))
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleDiagramView))
     #expect(actions.inspector?.subject == .diagram(MarkdownDiagram(source: "graph TD\n A --> B"), .source))
-    #expect(actions.press(KeyChord(.tab)) == .run(.toggleInspectorView))
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleDiagramView))
     #expect(actions.inspector?.subject == diagram)
     // A local pasteboard: the test never replaces what the user copied.
     var copied: [String] = []
@@ -162,28 +155,6 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(actions.shownProject == nil)
 }
 
-/// A stopped session in a worker, as the host lists it.
-private func stoppedSession() throws -> SessionEntry { try sessionEntry(["state": .string("stopped")]) }
-
-private func liveSession(_ status: SessionStatus) throws -> SessionEntry {
-    try sessionEntry([
-        "state": .string("live"), "status": .string(status.rawValue), "active_at": .integer(7), "clients": .integer(0),
-    ])
-}
-
-private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
-    let session: [String: JSON] = [
-        "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
-        "reviewer": .object(["kind": .string("follow")]),
-        "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
-        "created_at": .integer(7), "updated_at": .integer(7),
-        "title": .string("Fix login"),
-        "workspace": .string("/p/app.workers/fix"),
-        "checkout": .object(["kind": .string("worker"), "name": .string("fix")]),
-    ]
-    return try JSON.object(session.merging(state) { $1 }).decode(SessionEntry.self)
-}
-
 /// Each question about a session opens in the window's dialog, and closing it leaves none: stop, rename, delete, the
 /// worker's deletion, and Refresh Credentials.
 @MainActor
@@ -208,45 +179,6 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     }
 }
 
-/// A parent's chat whose session runs in a worker offers Delete Worker, which opens the worker's deletion; a project's
-/// chat at the source and a chat that never ran don't.
-@MainActor
-@Test func aParentsChatOffersDeleteWorker() throws {
-    let actions = handler()
-    let item = SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic")
-    let epic = ChatEntry(
-        chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic,
-        session: try stoppedSession())
-    let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's agent")
-    let unused = ChatEntry(chat: 4, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
-    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
-    #expect(ids(epic).contains("delete-worker"))
-    #expect(!ids(project).contains("delete-worker"))
-    #expect(!ids(unused).contains("delete-worker"))
-    let entry = try #require(
-        ChatMenu.entries(store: actions.store, chat: epic, actions: actions).first { $0.id == "delete-worker" })
-    entry.run()
-    #expect(actions.dialog != nil, "it opens the worker's deletion")
-}
-
-/// While its worker is being deleted, a chat offers nothing that acts on its session; after a failure, keeping the worker
-/// or deleting it again.
-@MainActor
-@Test func aChatInDeletionOffersNothingToDoToIt() throws {
-    let actions = handler()
-    let item = SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic")
-    let ids = { (state: [String: JSON]) in
-        let chat = ChatEntry(
-            chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic,
-            session: try sessionEntry(state))
-        return ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id)
-    }
-    #expect(try ids(["state": .string("deleting")]) == ["memory", "floating"])
-    let failed = try ids(["state": .string("delete_failed"), "message": .string("no")])
-    #expect(failed.contains("keep-worker") && failed.contains("delete-worker"))
-    #expect(!(try ids(["state": .string("stopped")])).contains("keep-worker"))
-}
-
 /// Stop Session's key asks only about the active session: with none, no dialog opens.
 @MainActor
 @Test func stopSessionNeedsAnActiveSession() {
@@ -254,21 +186,6 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     #expect(!actions.canRun(.stopSession))
     actions.perform(.stopSession, on: actions.path)
     #expect(actions.dialog == nil)
-}
-
-/// A live chat offers Restart, and Compact Context only while it's idle: pi's compaction would abort its turn. A stopped
-/// one offers neither.
-@MainActor
-@Test func aLiveChatOffersRestartAndCompactsWhenIdle() throws {
-    let actions = handler()
-    let ids = { (session: SessionEntry) in
-        let chat = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app", session: session)
-        return Set(ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id))
-    }
-    #expect(ids(try liveSession(.idle)).isSuperset(of: ["restart", "compact"]))
-    #expect(ids(try liveSession(.working)).contains("restart"))
-    #expect(!ids(try liveSession(.working)).contains("compact"))
-    #expect(ids(try stoppedSession()).isDisjoint(with: ["restart", "compact"]))
 }
 
 /// The question before a restart names only what it loses.
@@ -313,14 +230,200 @@ private func sessionEntry(_ state: [String: JSON]) throws -> SessionEntry {
     #expect(actions.floating == nil, "it closes")
 }
 
-/// A chat that ran and is read offers Mark as Unread; one that never ran doesn't.
+/// The session action picker opens on what's in front: the floating chat, else the selected session or chat; a new
+/// session's prompt and no selection have none. ↩ closes it and runs the row's action.
 @MainActor
-@Test func aChatOffersMarkAsUnread() throws {
+@Test func theSessionActionPickerActsOnWhatIsInFront() throws {
     let actions = handler()
-    let ids = { (chat: ChatEntry) in ChatMenu.entries(store: actions.store, chat: chat, actions: actions).map(\.id) }
-    let project = ChatScope.project(source: "/p/app")
-    #expect(ids(ChatEntry(chat: 2, scope: project, name: "app", session: try stoppedSession())).contains("unread"))
-    #expect(!ids(ChatEntry(chat: 2, scope: project, name: "app")).contains("unread"))
+    let session = try stoppedSession()
+    actions.store.sessions = [session]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/site"), name: "site")]
+    #expect(!actions.canRun(.showSessionActions), "nothing selected")
+    actions.selected = .newSession(NewPrompt(session: NewSession(project: "/p/app", checkout: .source)))
+    #expect(!actions.canRun(.showSessionActions), "not created yet")
+    actions.select(session.key)
+    actions.floating = 3
+    #expect(actions.sessionMenuTarget == .chat(3))
+    actions.floating = nil
+    actions.perform(.showSessionActions, on: actions.path)
+    #expect(actions.choosingSessionAction == .session(session.key))
+    #expect(!actions.canRun(.showSessionActions), "open already")
+
+    let page = SessionActionPicker.page(handler: actions, target: .session(session.key))
+    let menu = SessionMenu.entries(for: .session(session.key), actions: actions)
+    #expect(page.sections.flatMap(\.items).map(\.title) == menu.map(\.title), "the menu's entries")
+    let model = PickerModel(page, keymap: actions.keymap)
+    let id = UUID()
+    actions.modals.push(id) {}
+    actions.register(picker: model, id: id, close: {})
+    #expect(actions.pressInPicker(KeyChord(.return)))
+    #expect(actions.choosingSessionAction == nil)
+    #expect(actions.dialog != nil, "Rename asks for the title")
+}
+
+/// The explorer of session 7, open in `actions` as the panel puts it in the window's modals.
+@MainActor
+private func openExplorer(in actions: ActionHandler) async -> ExplorerPanelModel {
+    let file = ChangedFile(path: "src/a.rs", status: .modified)
+    let explorer = Explorer(
+        mode: .files,
+        source: Explorer.Source(
+            files: { CheckoutFiles(root: "/w", files: ["src/a.rs", "b.rs"]) },
+            changes: { CheckoutChanges(root: "/w", unstaged: [], staged: [file]) }))
+    await explorer.load()
+    actions.show(explorer, of: 7)
+    let model = actions.explorerShown!
+    actions.modals.push(model.modal) { [weak actions] in actions?.closeExplorer() }
+    return model
+}
+
+/// Over an open file the explorer comes back on that file, in either mode; Esc returns to it, and another file takes its
+/// place, a diff in the layout last used.
+@MainActor
+@Test func theExplorerGoesToAnotherFileOverTheInspector() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    model.explorer.show(.changes)
+    await model.explorer.load()
+    model.activate(model.explorer.selected!)
+    #expect(actions.press(KeyChord(.tab, [.shift])) != .run(.toggleDiffLayout), "the panel is still over it")
+    actions.modals.remove(model.modal)
+    #expect(actions.press(KeyChord(.tab, [.shift])) == .run(.toggleDiffLayout))
+    let diff = actions.inspector
+    #expect(diff?.file?.page == .diff && actions.diffLayout == .sideBySide)
+    actions.explore(.files)
+    #expect(actions.explorerShown === model && actions.inspector == diff)
+    #expect(model.explorer.selected?.target == .file(path: "src/a.rs"), "the open file")
+    actions.closeExplorer()
+    #expect(actions.explorerShown == nil && actions.inspector == diff, "back to the file")
+
+    actions.inspectedText = "old"
+    actions.explore(.files)
+    model.explorer.move(by: 1)
+    model.activate(model.explorer.selected!)
+    #expect(actions.inspector?.file == InspectedFile(path: "b.rs", scope: .uncommitted, page: .text))
+    #expect(actions.explorerShown == nil)
+    #expect(actions.inspectedText == nil, "the last file's")
+    actions.inspector = diff
+    actions.explore(.changes)
+    model.activate(model.explorer.selected!)
+    #expect(actions.inspector == diff && actions.diffLayout == .sideBySide, "still side by side")
+    // The file and its diff, without going through the layouts; the file has no layout to switch.
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleFileView))
+    #expect(actions.inspector?.file?.page == .text && !actions.canRun(.toggleDiffLayout))
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleFileView))
+    #expect(actions.inspector == diff && actions.diffLayout == .sideBySide)
+}
+
+/// + (⇧ or not) and - show more and fewer lines around a diff's changes, each diff by itself, once it's read; the file's
+/// text has none.
+@MainActor
+@Test func plusAndMinusChangeADiffsContext() throws {
+    let actions = handler()
+    actions.select(7)
+    let file = InspectedFile(path: "a.rs", scope: .unstaged, page: .diff)
+    actions.inspect(.file(file))
+    #expect(actions.path == KeymapContext.explorer.path)
+    #expect(!actions.canRun(.showMoreContext), "not read yet")
+    let side = { (count: Int) in
+        CodeDiff.Side(code: HighlightedCode(lines: Array(repeating: [CodeRun(text: "a")], count: count)))
+    }
+    actions.inspectedDiff = try #require(
+        CodeDiff(
+            blocks: [.same(old: 1, new: 1, lines: 12), .changed(old: 13, removed: 1, new: 13, added: 0)],
+            old: side(1), new: side(12)))
+    #expect(!actions.canRun(.showLessContext), "as it opened")
+    #expect(actions.press(KeyChord(.equal, [.shift])) == .run(.showMoreContext))
+    #expect(actions.press(KeyChord(.equal)) == .run(.showMoreContext))
+    #expect(actions.diffFoldings[file.request]?.context == 13 && !actions.canRun(.showMoreContext), "all of it")
+    #expect(actions.press(KeyChord(.minus)) == .run(.showLessContext))
+    #expect(actions.diffFoldings[file.request]?.context == 8)
+    actions.inspector = actions.inspector?.toggled()
+    #expect(!actions.canRun(.showMoreContext) && !actions.canRun(.showLessContext), "its text")
+    actions.inspector = nil
+    #expect(actions.diffFoldings.isEmpty, "the next one opens as usual")
+}
+
+/// Unset, a diff opens side by side where that fits; switching it holds whatever the window's width becomes. A phone's is
+/// inline.
+@MainActor
+@Test func aDiffsLayoutFollowsTheWindowUntilSwitched() {
+    let actions = handler()
+    #expect(actions.diffLayout == .inline)
+    actions.sidesFit = true
+    #expect(actions.diffLayout == .sideBySide)
+    actions.diffLayout = .inline
+    #expect(actions.diffLayout == .inline)
+    actions.diffLayout = .sideBySide
+    actions.sidesFit = false
+    #expect(actions.diffLayout == .sideBySide)
+
+    let phone = ActionHandler(
+        store: Store(
+            endpoint: .remote(url: URL(string: "ws://127.0.0.1:1")!), client: "tests", device: .iphone,
+            unsent: .memory))
+    phone.sidesFit = true
+    #expect(phone.diffLayout == .inline)
+}
+
+/// The explorer takes its keys while it's on top; ↩ opens a file in the Inspector and closes it: out of the Inspector is
+/// back to the session.
+@MainActor
+@Test func theExplorerOpensFilesInTheInspectorAndIsGone() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    #expect(actions.activeOverlayKeys === model)
+    #expect(!model.press(KeyChord(.escape)), "the modal stack's")
+    #expect(model.press(KeyChord(.return)))
+    let whole = InspectedFile(path: "b.rs", scope: .uncommitted, page: .text)
+    #expect(actions.inspector?.file == whole)
+    #expect(actions.explorerShown == nil)
+    actions.modals.remove(model.modal)
+    #expect(actions.activeOverlayKeys == nil)
+    #expect(actions.press(KeyChord(.tab)) == .run(.toggleFileView))
+    #expect(actions.inspector?.file?.request == .diff(path: "b.rs", .uncommitted))
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeFile))
+    #expect(actions.inspector == nil && actions.explorer == nil)
+
+    let next = await openExplorer(in: actions)
+    #expect(next.press(KeyChord(.tab)))
+    await next.explorer.load()
+    #expect(next.press(KeyChord(.return)))
+    actions.modals.remove(next.modal)
+    #expect(actions.inspector?.file == InspectedFile(path: "src/a.rs", scope: .staged, page: .diff))
+}
+
+/// Esc clears a search before it closes the explorer, and ← and → are the field's while there's one. Brought over an open
+/// file, the explorer is on that file, not on the last search.
+@MainActor
+@Test func aSearchTakesTheExplorersKeys() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    model.explorer.query = "src"
+    await model.explorer.searching?.value
+    #expect(!model.press(KeyChord(.left)) && !model.press(KeyChord(.right)))
+    #expect(model.press(KeyChord(.escape)) && model.explorer.query.isEmpty)
+    #expect(!model.press(KeyChord(.escape)), "now the modal's")
+    model.explorer.query = "a.rs"
+    await model.explorer.searching?.value
+    #expect(model.press(KeyChord(.return)))
+    #expect(actions.inspector?.file?.path == "src/a.rs")
+    actions.explore(.files)
+    #expect(model.explorer.query.isEmpty && model.explorer.selected?.target == .file(path: "src/a.rs"))
+}
+
+/// Another session closes the explorer and the Inspector opened from it.
+@MainActor
+@Test func anotherSessionClosesTheExplorer() async {
+    let actions = handler()
+    actions.select(7)
+    let model = await openExplorer(in: actions)
+    model.activate(model.explorer.selected!)
+    actions.select(8)
+    #expect(actions.inspector == nil && actions.explorerShown == nil && actions.explorer == nil)
 }
 
 /// Showing another session closes the Inspector; showing the same one keeps it.

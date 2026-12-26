@@ -35,10 +35,46 @@ function harness(answers: { next?: QueueHandover; addFails?: boolean } = {}) {
                 calls.push(`next ${boundary} ${ended}`)
                 return answers.next
             },
+            stopped: async () => void calls.push("stopped"),
         },
     )
     return { handoff, calls, sent, custom, releaseAdd }
 }
+
+/** A turn's end the daemon doesn't answer yet, as while a steer is edited; `onStop` is what it does when told of an abort. */
+function waiting(onStop: (answer: (handover?: QueueHandover) => void) => Promise<void>) {
+    const sent: unknown[] = []
+    const run = new AbortController()
+    let answer: (handover?: QueueHandover) => void = () => {}
+    let stops = 0
+    let returned = false
+    const handoff = new Handoff(
+        { sendUserMessage: (content) => void sent.push(content), sendMessage: () => {} },
+        session,
+        {
+            add: async () => {},
+            next: () => new Promise((resolve) => (answer = resolve)),
+            stopped: () => {
+                stops += 1
+                return onStop(answer)
+            },
+        },
+    )
+    const boundary = handoff
+        .boundary("turn_end", "normally", { isIdle: () => false, signal: run.signal })
+        .then(() => void (returned = true))
+    return {
+        run,
+        boundary,
+        sent,
+        settle: () => new Promise((resolve) => setTimeout(resolve, 10)),
+        answer: (handover?: QueueHandover) => answer(handover),
+        returned: () => returned,
+        stops: () => stops,
+    }
+}
+
+const edited: QueueHandover = { kind: "user", deliver_as: "steer", text: "edited", images: [] }
 
 const working = { isIdle: () => false, signal: new AbortController().signal }
 const idle = { isIdle: () => true, signal: undefined }
@@ -92,6 +128,62 @@ describe("queue extension", () => {
         h.releaseAdd()
         await boundary
         assert.deepEqual(h.calls, ["add steer s", "next turn_end aborted"])
+    })
+
+    it("holds pi at a turn's end until the daemon answers, then hands over the edited steer", async () => {
+        const h = waiting(async () => {})
+        await h.settle()
+        assert.equal(h.returned(), false)
+        h.answer(edited)
+        await h.boundary
+        assert.deepEqual(h.sent, ["edited"])
+        h.run.abort()
+        assert.equal(h.stops(), 0, "the wait is over: the abort is the next boundary's")
+    })
+
+    it("ends the wait when the run is aborted", async () => {
+        const h = waiting(async (answer) => answer())
+        await h.settle()
+        h.run.abort()
+        await h.boundary
+        assert.deepEqual([h.stops(), h.sent], [1, []])
+    })
+
+    it("keeps a message handed over just before the abort", async () => {
+        const h = waiting(async (answer) => answer(edited))
+        await h.settle()
+        h.run.abort()
+        await h.boundary
+        assert.deepEqual(h.sent, ["edited"], "the daemon counts it as pi's")
+    })
+
+    it("lets the run go on when the connection drops during the wait", async () => {
+        const sent: unknown[] = []
+        let drop: () => void = () => {}
+        const handoff = new Handoff(
+            { sendUserMessage: (content) => void sent.push(content), sendMessage: () => {} },
+            session,
+            {
+                add: async () => {},
+                next: () => new Promise((_, reject) => (drop = () => reject(new Error("closed")))),
+                stopped: async () => {},
+            },
+        )
+        const boundary = handoff.boundary("turn_end", "normally", working)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        drop()
+        await boundary
+        assert.deepEqual(sent, [])
+    })
+
+    it("never waits for a daemon it can't tell about the abort", async () => {
+        const h = waiting(async () => {
+            throw new Error("daemon gone")
+        })
+        await h.settle()
+        h.run.abort()
+        await h.boundary
+        assert.deepEqual(h.sent, [])
     })
 
     it("starts a run with it once pi settled", async () => {

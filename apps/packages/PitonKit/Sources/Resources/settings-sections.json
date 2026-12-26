@@ -63,6 +63,10 @@
           "caption": "config.client.toml › [workspace.conversation]"
         },
         {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
+        },
+        {
           "title": "Run Verbs",
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
@@ -208,6 +212,10 @@
         {
           "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
+        },
+        {
+          "title": "Commands",
+          "caption": "config.host.toml › [pi.commands]"
         }
       ]
     },
@@ -308,6 +316,10 @@
           "caption": "config.client.toml › [workspace.conversation]"
         },
         {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
+        },
+        {
           "title": "Run Verbs",
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
@@ -446,6 +458,10 @@
         {
           "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
+        },
+        {
+          "title": "Commands",
+          "caption": "config.host.toml › [pi.commands]"
         }
       ]
     },
@@ -544,6 +560,10 @@
         {
           "title": "Conversation",
           "caption": "config.client.toml › [workspace.conversation]"
+        },
+        {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
         },
         {
           "title": "Run Verbs",
@@ -691,6 +711,10 @@
         {
           "title": "Stop",
           "caption": "config.host.toml › [pi.stop]"
+        },
+        {
+          "title": "Commands",
+          "caption": "config.host.toml › [pi.commands]"
         }
       ]
     },

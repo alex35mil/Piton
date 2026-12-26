@@ -130,6 +130,12 @@ queued message's images are on pi's agent queue, and an extension's queued custo
   boundary, and a follow-up handed over at `agent_end` continues the same run (one `agent_settled`). The `input`
   handler must leave `source: "extension"` alone, or it takes its own hand-off. An `input` handler that waits lets the
   run pass its boundaries meanwhile (a follow-up then starts a second run), so taking input answers at once.
+- **A `turn_end` handler may wait for minutes** (`hold-turn`, pi 1.11.0, 2026-12-26): one that waited 300 s kept
+  `isStreaming` true and pi answering commands, and the steer it then handed over was delivered at that boundary, in
+  the same run. What ends the run ends the wait only through the handler: `abort`, a closed stdin, and SIGTERM each abort
+  `ctx.signal` at once, but pi answers the `abort`, or exits, only when the handler returns (3 to 8 ms when it ends on
+  the signal; as long as it waits when it ignores it). After an abort, pi ends the run with an empty `aborted` reply. So a
+  handler that waits must end on the signal.
 - pi drains its own queue by its `steeringMode`/`followUpMode` (`one-at-a-time` by default), which only
   `set_steering_mode`/`set_follow_up_mode` change, and those save to pi's settings. Handing over one message per
   boundary works whatever the mode.
@@ -265,6 +271,12 @@ workspace and agent dir). They aren't part of `probe.mjs`; the research report o
   `agent_end`, `agent_settled`), and only then comes the `switch_session` response (`cancelled: false`). The
   aborted run's events precede the response, so Piton's rebuild after the response starts from a settled pi.
 
+## Aborting with a dialog open (`view.mjs`, "an abort closes the run's questions")
+
+- `abort` answers only once the run is idle. A dialog resolves with it only when the extension passed `signal`;
+  otherwise the run, and the `abort` response, wait for its answer. An `extension_ui_response` with `cancelled: true`
+  after the `abort` ends both.
+
 ## Stopping (`stop`, `killed`)
 
 - Closing stdin exits pi with code 0: idle within ~5 ms; mid-stream within ~10 ms on 1.3.0, ~200–270 ms on 1.5.2, and
@@ -379,6 +391,8 @@ Verified on the host, macOS 27.0.1, with `piton sandbox-exec` (#241's spike):
   within ~5 ms: `Sandbox: <process>(<pid>) deny(1) <operation> <path or service>`. Seen: `file-write-create`,
   `file-write-data`, `file-read-data`, `mach-lookup com.apple.SecurityServer` (the keychain),
   `user-preference-write <domain>` (`defaults write`). `log` refuses to run inside a sandbox.
+- Only the live stream has them: `log show` with the same predicate returned none of five tagged refusals that
+  `log stream` had just reported, right after them and 25 s later (#938, 2026-12-26).
 - A deny with `(with message "<text>")` appends `\n<text>` to its event. nono's own `(deny default)` has none.
 - A profile has one default action, and a later `(deny default (with message "<text>"))` replaces nono's untagged one:
   every refusal no rule decides then carries the message, and allows still win (verified with `/usr/bin/sandbox-exec`
@@ -719,6 +733,22 @@ by the model tests in `cli/tests/e2e/attach.mjs` (#789):
 Piton keeps each session's model and thinking level in its record as its pi last reported them (`get_state`, read
 after every command that can change them and after each settled run) and passes them at every launch. After a
 replacement, the session task sets them on pi again.
+
+## Stopping a command and what it started
+
+Verified on macOS 27.0, pi 1.11.0, mise 2026.12.12, Swift 6.4 (#813, 2026-12-25):
+
+- pi's local bash starts the shell with Node's `detached`, which is `setsid`: a process group and a session of its own.
+  On the timeout and on an abort it kills the group (`killProcessTree`), so a child that left the group stays.
+- `swift test` starts `swiftpm-testing-helper` in a process group of its own; it outlives a kill of `swift-test`. `mise
+  run` starts a task's command in a group of its own too, so a kill of the caller's group reaches only `mise`.
+- Both stay in the session they started in: `getsid` names it, also after their parent ended.
+- `proc_pidinfo(PROC_PIDTBSDINFO)` answers only about the user's own processes; `sysctl kern.proc` about every one, with
+  the same start time to the microsecond.
+- `swift test` prints nothing of its tests into a pipe until its buffer is full. With `NSUnbufferedIO=YES` each line comes
+  at once.
+- Node's `--test-timeout` fails a test that hangs, but the run goes on while that test holds a timer or a server open;
+  `--test-force-exit` ends it.
 
 ## Not yet verified
 

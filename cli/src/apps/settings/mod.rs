@@ -786,6 +786,18 @@ pub static CATALOG: &[CatalogEntry] = &[
         |_| json!(crate::config::ColumnWidth::DEFAULT),
     )
     .described("The widest the conversation and prompt box get"),
+    catalog_entry_of(
+        Scope::Client,
+        DIFF_LAYOUT,
+        at(Workspace, "Explorer"),
+        "Diff Layout",
+        ValueType::Choice {
+            options: &crate::config::DiffLayout::CHOICES,
+        },
+        Live,
+        |_| json!(crate::config::DiffLayout::default()),
+    )
+    .described("How a diff opens on the Mac and iPad; on iPhone it's always inline"),
     host(
         "workspace.runs.verbs.built_in",
         at(Workspace, "Run Verbs"),
@@ -1317,6 +1329,15 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.stop.kill_after),
     )
     .described("Time to exit after SIGTERM, before SIGKILL"),
+    host(
+        "pi.commands.memory_percent",
+        at(Pi, "Commands"),
+        "Memory Limit",
+        PERCENT,
+        Live,
+        |c| json!(c.command_memory_percent),
+    )
+    .described("Of this Mac's memory, for one command and everything it starts. Over it, the command is stopped"),
     // Integrations
     host(
         "integrations.mise.enabled",
@@ -1409,6 +1430,8 @@ pub const CORNER_CHAMFER_L: &str = "appearance.tokens.\"corner.chamfer.l\"";
 
 /// The conversation column's maximum width.
 pub const COLUMN_MAX_WIDTH: &str = "workspace.conversation.max_width";
+/// How the explorer opens a diff.
+pub const DIFF_LAYOUT: &str = "workspace.explorer.diff_layout";
 /// The session list's card density.
 pub const SESSION_CARDS: &str = "workspace.session_list.cards";
 /// The session's widgets, in order, with their options.
@@ -3421,6 +3444,7 @@ mod tests {
         assert_eq!(seen("appearance.mode"), (json!("system"), 0, None));
         assert_eq!(seen(SESSION_CARDS), (json!("normal"), 0, None));
         assert_eq!(seen(COLUMN_MAX_WIDTH), (json!(860), 0, None));
+        assert_eq!(seen(DIFF_LAYOUT), (json!("auto"), 0, None));
         assert_eq!(
             seen(SESSION_WIDGETS),
             (Value::Null, 0, None),

@@ -135,7 +135,10 @@ public struct RootView: View {
                         InspectorView(inspector: inspector)
                             .canvasBars()
                             .toolbar(.hidden, for: .automatic)
-                            #if os(iOS)
+                            #if os(macOS)
+                                // Its bar is the window's top row, level with the traffic lights, as the detail's is.
+                                .ignoresSafeArea(.container, edges: .top)
+                            #else
                                 .toolbar(.hidden, for: .tabBar)
                             #endif
                     }
@@ -195,6 +198,26 @@ public struct RootView: View {
                     .modalKeys()
             }
         }
+        // The explorer: a panel over the window (the Inspector too), a sheet on the iPhone. A file opened from it closes
+        // it.
+        .sheet(
+            isPresented: Binding(
+                get: { actions.explorerShown != nil && PanelPresentation.current == .sheet },
+                // Dismissed by the user; hidden by an opened file, it's off screen already.
+                set: { if !$0, actions.explorerShown != nil { actions.closeExplorer() } })
+        ) {
+            if let explorer = actions.explorer?.model {
+                ExplorerPanel(model: explorer, presentation: .sheet) { actions.closeExplorer() }
+                    .modalKeys()
+            }
+        }
+        .overlay {
+            if let explorer = actions.explorerShown, PanelPresentation.current == .floating {
+                ExplorerPanel(model: explorer, presentation: .floating) { actions.closeExplorer() }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.explorerShown?.modal)
         // The floating chat (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
         .overlay {
             if let chat = actions.floating, PanelPresentation.current == .floating {
@@ -225,6 +248,12 @@ public struct RootView: View {
             // The session picker (⌘T), a picker like the palette: it joins the modal stack itself.
             if actions.switchingSession {
                 SessionPicker(handler: actions)
+            }
+        }
+        .overlay {
+            // The session action picker (⌘K), over the floating chat when it acts on it.
+            if let target = actions.choosingSessionAction {
+                SessionActionPicker(handler: actions, target: target)
             }
         }
         .overlay {

@@ -16,7 +16,7 @@ struct CommandPalette: View {
     }
 
     var body: some View {
-        PickerOverlay(model: model, close: close)
+        PickerOverlay(model: model, limit: .rows, close: close)
     }
 
     private func close() {

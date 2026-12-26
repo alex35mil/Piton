@@ -18,7 +18,7 @@ private func setting(_ key: String, _ value: JSON, type: JSON) -> JSON {
     ])
 }
 
-private func state(width: JSON, cards: JSON = .null) throws -> DaemonState {
+private func state(width: JSON, cards: JSON = .null, diff: JSON = .null) throws -> DaemonState {
     let json: JSON = .object([
         "version": .string("0.1.0 (abc)"),
         "host_id": .string("h"),
@@ -44,6 +44,7 @@ private func state(width: JSON, cards: JSON = .null) throws -> DaemonState {
                     "unit": .string("pt"),
                 ])),
             setting(LayoutPreferences.sessionCardsKey, cards, type: .object(["kind": .string("text")])),
+            setting(LayoutPreferences.diffLayoutKey, diff, type: .object(["kind": .string("text")])),
         ]),
     ])
     return try json.decode(DaemonState.self)
@@ -78,6 +79,26 @@ private func state(width: JSON, cards: JSON = .null) throws -> DaemonState {
     defer { defaults.removePersistentDomain(forName: suite) }
     ClientPreferences(defaults: defaults).cache(try state(width: .integer(960)))
     #expect(LayoutPreferences(defaults: defaults).columnMaxWidth(nil) == 960)
+}
+
+@Test func aDiffOpensAsTheHostSaysThenTheCacheThenByWidth() throws {
+    let suite = "piton.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let layout = LayoutPreferences(defaults: defaults)
+
+    #expect(layout.diffLayout(nil) == .auto)
+    let sides = try state(width: .null, diff: .string("side_by_side"))
+    #expect(layout.diffLayout(sides) == .sideBySide)
+    layout.cache(sides)
+    #expect(layout.diffLayout(nil) == .sideBySide)
+    layout.cache(try state(width: .null))
+    #expect(layout.diffLayout(nil) == .auto)
+
+    #expect(DiffLayoutPreference.auto.layout(fits: true) == .sideBySide)
+    #expect(DiffLayoutPreference.auto.layout(fits: false) == .inline)
+    #expect(DiffLayoutPreference.sideBySide.layout(fits: false) == .sideBySide)
+    #expect(DiffLayoutPreference.inline.layout(fits: true) == .inline)
 }
 
 @Test func theSessionCardsAreTheHostsThenTheCacheThenNormal() throws {

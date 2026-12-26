@@ -5,6 +5,7 @@
 //   "tool"       call the built-in bash tool with `sleep 2; echo done`, then answer
 //   "bash <cmd>" call the bash tool with <cmd>; "rerun <reason>|<cmd>" with <cmd> and a sandbox rerun;
 //                "rerun-host <reason>|<cmd>" with a host rerun
+//   "bash-for <seconds> <cmd>" call the bash tool with <cmd> and that timeout
 //   "codemode <script>" call pi's `codemode` tool with <script> (pi must run with `--tools` naming `codemode`)
 //   "edit <path>|<old>|<new>" call pi's `edit` tool on <path>, replacing <old> with <new>
 //   "write <path>" call the `faux_write` tool: pi's own process writes <path> (a block that isn't a bash call), once a
@@ -13,7 +14,8 @@
 //   "lift <path>" call the `faux_lift` tool: asks the daemon to widen pi's sandbox for writing <path>, writes it, and
 //                releases (piton's `lift`), then checks the write is refused again
 //   "flaky"      fail once with a retryable error ("overloaded"), then answer: pi retries the run
-//   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once
+//   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once, "ask again" a
+//                second one after the first closes. It ignores the run's abort signal, as an extension may
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
@@ -98,6 +100,11 @@ export default async function (pi: ExtensionAPI) {
         if (bash) {
             return fauxAssistantMessage([fauxToolCall("bash", { command: bash[1] })], { stopReason: "toolUse" });
         }
+        const bashFor = /^bash-for (\d+) (.+)$/s.exec(text);
+        if (bashFor) {
+            const call = { command: bashFor[2], timeout: Number(bashFor[1]) };
+            return fauxAssistantMessage([fauxToolCall("bash", call)], { stopReason: "toolUse" });
+        }
         const edit = /^edit ([^|]+)\|([^|]*)\|(.*)$/s.exec(text);
         if (edit) {
             const edits = [{ oldText: edit[2], newText: edit[3] }];
@@ -131,6 +138,10 @@ export default async function (pi: ExtensionAPI) {
             return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2; echo done" })], {
                 stopReason: "toolUse",
             });
+        }
+        if (text.startsWith("ask again")) {
+            const asks = [fauxToolCall("faux_ask", { question: "First", again: "Second" })];
+            return fauxAssistantMessage(asks, { stopReason: "toolUse" });
         }
         if (text.startsWith("ask twice")) {
             const asks = ["First", "Second"].map((question) => fauxToolCall("faux_ask", { question }))
@@ -183,6 +194,31 @@ export default async function (pi: ExtensionAPI) {
         });
     }
 
+    // Each run's first turn held at its end, then a steer handed over, as the queue extension does while a queued steer is
+    // edited; `PITON_FAUX_HOLD_ENDS_ON_ABORT` ends the wait when the run is aborted (docs/pi-findings.md, "Editing the
+    // queue").
+    const hold = Number(process.env.PITON_FAUX_HOLD_TURN_MS ?? 0);
+    if (hold > 0) {
+        let held = false;
+        pi.on("agent_start", () => {
+            held = false;
+        });
+        pi.on("turn_end", async (_event, ctx) => {
+            if (held) return;
+            held = true;
+            ctx.ui.notify("held");
+            await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, hold);
+                if (!process.env.PITON_FAUX_HOLD_ENDS_ON_ABORT) return;
+                ctx.signal?.addEventListener("abort", () => {
+                    clearTimeout(timer);
+                    resolve();
+                });
+            });
+            if (!ctx.signal?.aborted) pi.sendUserMessage("edited steer", { deliverAs: "steer" });
+        });
+    }
+
     // A custom message sent as a steer when each run's first turn ends, as the queue extension hands over other agents'
     // messages between turns, with what the handler can tell of the run (docs/pi-findings.md, "Custom messages").
     if (process.env.PITON_FAUX_CUSTOM_STEER) {
@@ -208,9 +244,14 @@ export default async function (pi: ExtensionAPI) {
         name: "faux_ask",
         label: "Faux ask",
         description: "Ask the user to pick an option (test tool).",
-        parameters: { type: "object", properties: { question: { type: "string" } }, required: ["question"] },
+        parameters: {
+            type: "object",
+            properties: { question: { type: "string" }, again: { type: "string" } },
+            required: ["question"],
+        },
         async execute(_id, params, _signal, _onUpdate, ctx) {
-            const choice = await ctx.ui.select(String(params.question), ["alpha", "beta"]);
+            let choice = await ctx.ui.select(String(params.question), ["alpha", "beta"]);
+            if (params.again) choice = await ctx.ui.select(String(params.again), ["alpha", "beta"]);
             return { content: [{ type: "text", text: `picked ${choice ?? "nothing"}` }], details: {} };
         },
     });
@@ -317,12 +358,15 @@ export default async function (pi: ExtensionAPI) {
 
     // The daemon's command for an MCP server, where the pi package's extension isn't loaded to have the real one (it is
     // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a question it
-    // doesn't wait for, as a sign-in's.
+    // doesn't wait for, as a sign-in's; `reconnect` waits for its answer, as most commands do.
     pi.on("session_start", () => {
         if (pi.getCommands().some((command) => command.name === "piton-mcp")) return;
         pi.registerCommand("piton-mcp", {
             description: "faux",
-            handler: async (args, ctx) => void ctx.ui.input(`Waiting: ${args}\nhttps://example.invalid/start`),
+            handler: async (args, ctx) => {
+                const answer = ctx.ui.input(`Waiting: ${args}\nhttps://example.invalid/start`);
+                if (args.startsWith("reconnect")) await answer;
+            },
         });
     });
 }

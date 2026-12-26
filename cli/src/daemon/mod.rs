@@ -14,10 +14,12 @@ mod credentials;
 mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
+mod failed_starts;
 mod limits;
 mod messages;
 mod models;
 mod notifications;
+mod processes;
 mod projects;
 mod protocol;
 mod refusals;
@@ -52,6 +54,7 @@ pub use self::{
     chats::{ChatEntry, ChatRequestError, ChatState},
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
+    failed_starts::RetryRefusal,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
     projects::PROJECT_HISTORY_PAGE,
@@ -153,6 +156,8 @@ pub struct Daemon {
     notifier: Mutex<notifications::Notifier>,
     /// The connections to the relay notifications go to.
     relay: reqwest::Client,
+    /// What every session's pi and commands started (`processes`).
+    processes: Arc<crate::processes::Registry>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -285,13 +290,16 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         mailbox: Mutex::new(messages::Mailbox::default()),
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
+        processes: Arc::default(),
     });
+    daemon.follow_processes();
     daemon.load_deletions()?;
-    daemon.load_sessions()?;
+    let interrupted = daemon.load_sessions()?;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
     daemon.ensure_listed_chats();
+    daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
@@ -903,6 +911,7 @@ impl Daemon {
             name,
             settles,
             numbering,
+            processes: self.processes.clone(),
             context_runtime: match runtime {
                 SessionRuntime::Host => session::context::RuntimeDetails::Host,
                 SessionRuntime::Sandbox => session::context::RuntimeDetails::Sandbox {
@@ -946,6 +955,7 @@ impl Daemon {
         );
         lock(&self.limits).launched(key, limits_scopes);
         lock(&self.sessions).insert(key, handle.clone());
+        self.tell_survivors(key);
         let _ = self.list_changed.send(());
         // Keep-awake follows live sessions, not only working ones.
         self.status_changed.notify_one();

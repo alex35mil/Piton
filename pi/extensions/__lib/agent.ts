@@ -160,7 +160,7 @@ export type ChatScope =
 /** An Epic or a parent Task (`relations::ParentKind`). */
 export type ParentKind = "epic" | "task"
 
-/** A chat's scope as the facts name it: a parent's with its kind, absent before the relations record it. */
+/** A chat's scope as the facts name it: a parent's with its kind, absent when nothing has said it. */
 export type FactScope =
     | { kind: "app" }
     | { kind: "project"; source: string }
@@ -294,6 +294,31 @@ export function openUserRequest(session: SessionChannel, request: UserRequest, s
 /** The run goes on: it no longer needs the user. */
 export function withdrawUserRequest(session: SessionChannel, signal?: AbortSignal): Promise<void> {
     return userRequest(session, { kind: "withdraw" }, signal)
+}
+
+/** What became of a request to stop a process. */
+export type ProcessStopOutcome =
+    /** `stopped` names what ran. */
+    { kind: "stopped"; stopped: string } | { kind: "refused"; message: string }
+
+/** Stops the command of this session that started process `pid`, with everything it started. */
+export function stopProcess(session: SessionChannel, pid: number, signal?: AbortSignal): Promise<ProcessStopOutcome> {
+    return send<
+        { type: "process_stopped"; stopped: string } | { type: "process_stop_refused"; message: string },
+        ProcessStopOutcome
+    >(
+        session,
+        { type: "process_stop", pid },
+        (line) => {
+            switch (line.type) {
+                case "process_stopped":
+                    return { done: { kind: "stopped", stopped: line.stopped } }
+                case "process_stop_refused":
+                    return { done: { kind: "refused", message: line.message } }
+            }
+        },
+        signal,
+    )
 }
 
 /** What tries a failed MCP server next: Piton on its own, the next prompt, or only the user's `/mcp reconnect`. */
@@ -550,6 +575,10 @@ export type RunLine =
     | { type: "output"; data: string }
     | { type: "exit"; code: number }
     | { type: "timed_out" }
+    /** Its processes used too much memory and were stopped: what the agent is told. */
+    | { type: "over_memory"; message: string }
+    /** What the agent is told about processes of the run that still run, before how it ended. */
+    | { type: "note"; text: string }
     | { type: "not_run"; reason: string }
     | { type: "error"; message: string }
     /** The blocks the daemon recorded for a failed run (`operation target`, with why one isn't asked about). */
@@ -821,6 +850,32 @@ export function requestStartPermission(
         session,
         { type: "session_start_permission", reason },
         (line) => (line.type === "start_allowed" ? true : undefined),
+        signal,
+    )
+}
+
+// An agent retries the failed start of a session it started or manages (`cli/src/agent/failed_starts.rs`).
+
+/** Why the daemon didn't retry it: its `kind`, and what it carries. */
+export type RetryRefusal = { kind: string } & Record<string, unknown>
+
+export type RetryOutcome = { kind: "retried" } | { kind: "refused"; refusal: RetryRefusal; message: string }
+
+type RetryLine = { type: "session_retried" } | { type: "retry_refused"; refusal: RetryRefusal; message: string }
+
+/** Retries the start of session `failed`, in place. */
+export function retrySession(session: SessionChannel, failed: number, signal?: AbortSignal): Promise<RetryOutcome> {
+    return send<RetryLine, RetryOutcome>(
+        session,
+        { type: "session_retry", session: failed },
+        (line) => {
+            switch (line.type) {
+                case "session_retried":
+                    return { done: { kind: "retried" } }
+                case "retry_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
         signal,
     )
 }
@@ -1160,7 +1215,15 @@ export function relations(source: string, who = "workflow tools"): Relations {
 }
 
 /** How a run ended, for the caller. */
-export type RunEnd = { kind: "exited"; code: number } | { kind: "timedOut" } | { kind: "notRun"; reason: string }
+export type RunEnd =
+    | { kind: "exited"; code: number }
+    | { kind: "timedOut" }
+    /** Stopped over the memory limit: `message` says what used how much. */
+    | { kind: "overMemory"; message: string }
+    | { kind: "notRun"; reason: string }
+
+/** The exit code of a run stopped over the memory limit: a process ended by SIGKILL. */
+export const OVER_MEMORY_EXIT = 137
 
 /**
  * Sends a run request and streams the daemon's answer: every line but the last to `onLine`. Resolves with how it ended:
@@ -1170,7 +1233,7 @@ export type RunEnd = { kind: "exited"; code: number } | { kind: "timedOut" } | {
 export function run(
     session: SessionChannel,
     request: RunRequest,
-    onLine: (line: Extract<RunLine, { type: "ran" | "output" | "blocks" | "blocked" | "not_rerun" }>) => void,
+    onLine: (line: Extract<RunLine, { type: "ran" | "output" | "note" | "blocks" | "blocked" | "not_rerun" }>) => void,
     signal?: AbortSignal,
 ): Promise<RunEnd> {
     return send<RunLine, RunEnd>(
@@ -1182,12 +1245,15 @@ export function run(
                     return { done: { kind: "exited", code: line.code } }
                 case "timed_out":
                     return { done: { kind: "timedOut" } }
+                case "over_memory":
+                    return { done: { kind: "overMemory", message: line.message } }
                 case "not_run":
                     return { done: { kind: "notRun", reason: line.reason } }
                 case "error":
                     throw new Error(`piton's daemon couldn't run it: ${line.message}`)
                 case "ran":
                 case "output":
+                case "note":
                 case "blocks":
                 case "blocked":
                 case "not_rerun":
@@ -1243,7 +1309,11 @@ export interface AgentMessageBatch {
     }>
 }
 
-type QueueLine = { type: "added" } | { type: "next"; handover: QueueHandover | null } | { type: "ended" }
+type QueueLine =
+    | { type: "added" }
+    | { type: "next"; handover: QueueHandover | null }
+    | { type: "stopped" }
+    | { type: "ended" }
 
 /** Hands the daemon a message pi would have queued: the daemon holds it until its boundary. */
 export function queueAdd(session: SessionChannel, lane: QueueLane, text: string, images: PiImage[]): Promise<void> {
@@ -1252,14 +1322,18 @@ export function queueAdd(session: SessionChannel, lane: QueueLane, text: string,
             case "added":
                 return { done: undefined }
             case "next":
-                throw new Error("piton's daemon answered an add with a hand-off")
+            case "stopped":
+                throw new Error(`piton's daemon answered an add with ${line.type}`)
             case "ended":
                 throw new Error("the session ended")
         }
     })
 }
 
-/** Asks the daemon for the message to hand pi at `boundary`, after a turn or run that `ended` so. */
+/**
+ * Asks the daemon for the message to hand pi at `boundary`, after a turn or run that `ended` so. At a turn's end the
+ * answer comes only once no queued steer is being edited, however long that takes; `queueStopped` ends the wait.
+ */
 export function queueNext(
     session: SessionChannel,
     boundary: QueueBoundary,
@@ -1273,12 +1347,27 @@ export function queueNext(
                 case "next":
                     return { done: line.handover ?? undefined }
                 case "added":
-                    throw new Error("piton's daemon answered a boundary with an add")
+                case "stopped":
+                    throw new Error(`piton's daemon answered a boundary with ${line.type}`)
                 case "ended":
                     return { done: undefined }
             }
         },
     )
+}
+
+/** Tells the daemon the run was aborted while a boundary waits: it answers that `queueNext` at once, with nothing. */
+export function queueStopped(session: SessionChannel): Promise<void> {
+    return send<QueueLine, void>(session, { type: "queue", op: { kind: "stopped" } }, (line) => {
+        switch (line.type) {
+            case "stopped":
+            case "ended":
+                return { done: undefined }
+            case "added":
+            case "next":
+                throw new Error(`piton's daemon answered a stop with ${line.type}`)
+        }
+    })
 }
 
 // Messages between agents (`cli/src/agent/messages.rs`): a session's agent writes to its parent or a child, or answers

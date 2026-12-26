@@ -4,13 +4,10 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { configHome, pitonArgs, testEnv } from "./config.mjs";
-
-const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
+import { configHome, piton, pitonArgs, testEnv } from "./config.mjs";
 
 function setup() {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-mcp-")));
@@ -117,6 +114,7 @@ const tests = {
 
 let failed = 0;
 for (const [name, fn] of Object.entries(tests)) {
+    console.log(`run  ${name}`);
     try {
         await fn(setup());
         console.log(`ok   ${name}`);

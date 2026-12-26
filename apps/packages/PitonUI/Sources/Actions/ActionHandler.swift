@@ -10,18 +10,70 @@ import SwiftUI
 public final class ActionHandler {
     let store: Store
     /// What the detail shows: a session (the one Stop Session stops), or a new session's prompt. Changing it closes the
-    /// touch side panel of widgets and the Inspector: they were the old session's.
+    /// touch side panel of widgets, the Inspector, and the explorer: they were the old session's.
     var selected: Selected? {
         didSet {
             guard selected != oldValue else { return }
             contextShown = false
+            if let explorer, explorer.model.session != selection { self.explorer = nil }
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
         }
     }
     /// The Inspector over the whole window, while one is open: one part of the selected session, looked into on its own
     /// (`RootView` shows it and hides the sidebar).
     var inspector: SessionInspector? {
-        didSet { if inspector != oldValue { matcher.cancel() } }
+        didSet {
+            if inspector != oldValue { matcher.cancel() }
+            if inspector?.subject != oldValue?.subject {
+                inspectedText = nil
+                inspectedDiff = nil
+            }
+            if inspector == nil { diffFoldings = [:] }
+            // Out of the Inspector is back to the session: the explorer behind it goes too.
+            if inspector == nil, explorer?.place == .behind { explorer = nil }
+        }
+    }
+    /// The text of the file the Inspector shows, once it's read: what its copy gives. None on a diff's page.
+    var inspectedText: String?
+    /// The diff the Inspector shows, once it's read.
+    var inspectedDiff: CodeDiff?
+    /// How much of each diff shows, while the Inspector is open.
+    var diffFoldings: [FileRequest: DiffFolding] = [:]
+    /// How the Inspector lays out diffs: as the user last switched it here, for every file opened after it, else as the
+    /// host's setting says. A change of the setting takes over from the switch. A phone has no room for two sides.
+    var diffLayout: DiffLayout {
+        get {
+            switch store.device {
+            case .iphone: return .inline
+            case .mac, .ipad:
+                if let switchedLayout, switchedLayout.from == diffPreference { return switchedLayout.layout }
+                return diffPreference.layout(fits: sidesFit)
+            }
+        }
+        set { switchedLayout = (newValue, from: diffPreference) }
+    }
+    /// Whether the window has room for a diff's two sides, as the Inspector last measured.
+    var sidesFit = false
+    /// The layout the user switched to, and the setting it was switched from.
+    private var switchedLayout: (layout: DiffLayout, from: DiffLayoutPreference)?
+    private var diffPreference: DiffLayoutPreference { LayoutPreferences().diffLayout(store.daemon) }
+    /// Whether the Inspector shows a diff that can be laid out the other way.
+    var layoutSwitches: Bool {
+        switch (inspector?.file?.page, store.device) {
+        case (.diff?, .mac), (.diff?, .ipad): true
+        case (.diff?, .iphone), (.text?, _), (nil, _): false
+        }
+    }
+    /// Scrolls the Inspector's file for the keys.
+    let inspectorScroller = KeyScroller()
+    /// The explorer, while one is open: the selected session's checkout.
+    private(set) var explorer: OpenExplorer?
+    /// The explorer, while it's on screen.
+    var explorerShown: ExplorerPanelModel? {
+        switch explorer?.place {
+        case .front: explorer?.model
+        case .behind, nil: nil
+        }
     }
     /// On touch, the side panel of the session's widgets is slid in over the conversation (`SessionLayout`). The Mac's is always shown.
     var contextShown = false
@@ -45,13 +97,15 @@ public final class ActionHandler {
     /// The conversation's keys: the last move asked for, which the conversation on screen makes.
     private(set) var scrollRequest: ScrollRequest?
     /// Scrolls the session list for the keys.
-    let sidebar = SidebarScroller()
+    let sidebar = KeyScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
     private(set) var unfoldedProjects: Set<String> = []
     /// The palette is open, with the focus path it was opened from: it lists and runs what that path allows.
     var palette: [KeymapContext]?
     /// The session picker (⌘T) is open.
     var switchingSession = false
+    /// The session action picker (⌘K), while it's open: the session or chat it acts on.
+    var choosingSessionAction: SessionMenuTarget?
     /// The innermost context keyboard focus is in (`app` when it's in none).
     var focused: KeymapContext = .app {
         didSet { if focused != oldValue { matcher.cancel() } }
@@ -79,15 +133,13 @@ public final class ActionHandler {
     var keymap: Keymap { store.keymap }
 
     /// From `app` to the focused context. While the Inspector shows, its context is the path's whatever keyboard focus
-    /// says (a diagram has nothing to focus, and the hidden session's views mustn't take its keys); a later context
-    /// inside it (a code browser's) is kept when focus is there.
+    /// says (it has nothing to focus, and the hidden session's views mustn't take its keys).
     var path: [KeymapContext] {
         // The floating chat in front: its context under whatever has focus inside it (its conversation, its box).
         if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
             return [.app, .floatingChat] + focused.path.filter { $0 != .app }
         }
-        guard inspector != nil else { return focused.path }
-        return focused.isWithin(.inspector) ? focused.path : KeymapContext.inspector.path
+        return (inspector?.actions.context ?? focused).path
     }
 
     /// The chords of a sequence waiting for its next key.
@@ -116,6 +168,16 @@ public final class ActionHandler {
     /// the selected one.
     var sessionInFront: SessionEntry? {
         if let floating { store.chat(floating)?.session } else { selectedSession }
+    }
+
+    /// What the session action picker opens for: the floating chat while it's open, else the selected session or chat.
+    var sessionMenuTarget: SessionMenuTarget? {
+        if let floating { return .chat(floating) }
+        switch selected {
+        case .session(let key): return .session(key)
+        case .chat(let chat): return .chat(chat)
+        case .newSession, nil: return nil
+        }
     }
 
     /// The session in front, while it's live: what Restart Session and Compact Context act on.
@@ -247,8 +309,15 @@ public final class ActionHandler {
         case .switchFloatingChat: return floating != nil && screenUncovered && !switchingFloatingChat
         case .openFloatingChatInWindow: return floating != nil && screenUncovered
         case .refreshCredentials: return store.link == .connected
+        // A live session on screen: its conversation, or a file of its checkout in the Inspector.
+        case .openFiles, .openChanges:
+            return store.link == .connected && activeSession != nil && explorerShown == nil && floating == nil
+                && (inspector == nil || inspector?.file != nil)
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
+        case .showSessionActions:
+            guard choosingSessionAction == nil, let target = sessionMenuTarget else { return false }
+            return !SessionMenu.entries(for: target, actions: self).isEmpty
         case .selectNextSession, .selectPreviousSession: return !sessionOrder.isEmpty
         // The session list on screen, with nothing over it.
         case .scrollSidebarUp, .scrollSidebarDown: return modals.isEmpty && inspector == nil && sidebar.canScroll
@@ -262,7 +331,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand:
+            .runCommand, .runSessionAction:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
         // (The floating chat's box counts: it's the screen in front.)
@@ -282,7 +351,15 @@ public final class ActionHandler {
             .scrollToFirstResponse, .scrollToLastResponse:
             return modals.isEmpty && activeSession != nil
         // An Inspector is open, with no modal over it.
-        case .closeInspector, .toggleInspectorView, .copyInspected: return modals.isEmpty && inspector != nil
+        case .closeDiagram, .toggleDiagramView, .closeFile, .toggleFileView: return modals.isEmpty && inspects(action)
+        case .copyDiagram, .copyFile: return modals.isEmpty && inspects(action) && inspectedCopy != nil
+        case .showMoreContext:
+            guard modals.isEmpty, let shown = shownDiff else { return false }
+            return shown.folding.folds(shown.diff)
+        case .showLessContext: return modals.isEmpty && shownDiff?.folding.canShowLess == true
+        case .toggleDiffLayout: return modals.isEmpty && layoutSwitches
+        case .scrollFileUp, .scrollFileDown:
+            return modals.isEmpty && inspects(action) && inspectorScroller.canScroll
         }
     }
 
@@ -307,7 +384,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand:
+            .runCommand, .runSessionAction:
             activePicker?.model.run(action)
         case .renameSession: if let session = selectedStandaloneSession { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
@@ -323,8 +400,11 @@ public final class ActionHandler {
         case .switchFloatingChat: switchingFloatingChat = true
         case .openFloatingChatInWindow: openFloatingInWindow()
         case .refreshCredentials: refreshCredentials()
+        case .openFiles: explore(.files)
+        case .openChanges: explore(.changes)
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
+        case .showSessionActions: choosingSessionAction = sessionMenuTarget
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
         case .scrollSidebarUp: sidebar.scroll(lines: -AppAction.scrollStep)
@@ -349,13 +429,74 @@ public final class ActionHandler {
         case .scrollToBottom: scroll(.bottom)
         case .scrollToFirstResponse: scroll(.firstResponse)
         case .scrollToLastResponse: scroll(.lastResponse)
-        case .closeInspector: inspector = nil
-        case .toggleInspectorView: inspector = inspector?.toggled()
-        case .copyInspected:
-            guard let inspector else { return }
-            Pasteboard.copy(inspector.copyText)
+        case .closeDiagram, .closeFile: inspector = nil
+        case .toggleDiagramView, .toggleFileView: inspector = inspector?.toggled()
+        case .toggleDiffLayout: diffLayout = diffLayout.toggled
+        case .showMoreContext:
+            if let request = shownDiff?.request { diffFoldings[request, default: DiffFolding()].showMore() }
+        case .showLessContext:
+            if let request = shownDiff?.request { diffFoldings[request, default: DiffFolding()].showLess() }
+        case .scrollFileUp: inspectorScroller.scroll(lines: -AppAction.scrollStep)
+        case .scrollFileDown: inspectorScroller.scroll(lines: AppAction.scrollStep)
+        case .copyDiagram, .copyFile:
+            guard let inspectedCopy else { return }
+            Pasteboard.copy(inspectedCopy)
             copiedInspected += 1
         }
+    }
+
+    /// Whether the Inspector shows the kind `action` is for.
+    private func inspects(_ action: AppAction) -> Bool { inspector?.actions.context == action.context }
+
+    /// The diff on screen, once it's read, and how much of it shows; nil on a file's text.
+    private var shownDiff: (request: FileRequest, diff: CodeDiff, folding: DiffFolding)? {
+        guard let file = inspector?.file, file.page == .diff, let inspectedDiff else { return nil }
+        return (file.request, inspectedDiff, diffFoldings[file.request] ?? DiffFolding())
+    }
+
+    /// What the Inspector's copy gives; nil when there's nothing to.
+    private var inspectedCopy: String? { inspector?.copyText ?? inspectedText }
+
+    /// Shows the explorer on the selected session's checkout: the one behind the Inspector, on the file that's open there,
+    /// or a new one.
+    func explore(_ mode: Explorer.Mode) {
+        guard let selection else { return }
+        if let explorer {
+            explorer.model.explorer.show(mode)
+            if let file = inspector?.file { explorer.model.explorer.reveal(file) }
+            self.explorer?.place = .front
+            return
+        }
+        let source = Explorer.Source(
+            files: { [store] in try await store.files(selection) },
+            changes: { [store] in try await store.changes(selection) })
+        show(Explorer(mode: mode, source: source), of: selection)
+    }
+
+    /// Shows `explorer`, of `session`'s checkout. A file opened from it takes its place, in the Inspector.
+    func show(_ explorer: Explorer, of session: SessionKey) {
+        let model = ExplorerPanelModel(session: session, explorer: explorer) { [weak self] file in
+            guard let self else { return }
+            let open = {
+                self.explorer?.place = .behind
+                self.inspect(.file(file))
+            }
+            switch PanelPresentation.current {
+            case .floating:
+                // At once: the panel's fade, the sidebar's slide, and the Inspector's push together kept the main thread
+                // busy, and the file's layout stopped them midway.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction, open)
+            case .sheet: open()
+            }
+        }
+        self.explorer = OpenExplorer(model: model, place: .front)
+    }
+
+    /// Closes the explorer on screen: over the Inspector, back to the file, keeping its place for the next time.
+    func closeExplorer() {
+        if inspector == nil { explorer = nil } else { explorer?.place = .behind }
     }
 
     /// Opens `subject` of the selected session in the Inspector.
@@ -369,16 +510,16 @@ public final class ActionHandler {
     /// diagram's source), which the Edit menu's Copy copies. The window's key handling asks here before the menus, as it
     /// asks the modals; false lets the key go on.
     func pressInInspector(_ chord: KeyChord, textSelected: Bool) -> Bool {
-        guard modals.isEmpty, inspector != nil else { return false }
+        guard modals.isEmpty, let actions = inspector?.actions else { return false }
         switch chord {
-        case KeyChord(.w, [.command]): perform(.closeInspector, on: path)
-        case KeyChord(.c, [.command]) where !textSelected: perform(.copyInspected, on: path)
+        case KeyChord(.w, [.command]): perform(actions.close, on: path)
+        case KeyChord(.c, [.command]) where !textSelected: perform(actions.copy, on: path)
         default: return false
         }
         return true
     }
 
-    /// Bumped by each Copy Inspected (⌘C): the Inspector's copy button shows its check.
+    /// Bumped by each copy of what the Inspector shows (⌘C): the Inspector's copy button shows its check.
     private(set) var copiedInspected = 0
 
     private func scroll(_ move: ScrollRequest.Move) {
@@ -566,7 +707,9 @@ public final class ActionHandler {
         picking = PickerStart(goal: .defaults, start: .projects(selected: project))
     }
 
+    /// Opens a new session's prompt in `worker`. The floating chat closes: the flow and its prompt are under it.
     func newPrompt(in worker: String, project: String) {
+        floating = nil
         picking = PickerStart(goal: .prompt(.worker(worker)), start: .currentProject(project))
     }
 
@@ -574,10 +717,13 @@ public final class ActionHandler {
     /// over it, takes the picker's keys.
     private var pickers: [(id: UUID, model: PickerModel, close: () -> Void)] = []
 
-    /// The open menu's own keys, while it's the topmost modal: a menu underneath another never takes them.
-    var activeMenuKeys: (any MenuKeys)? {
-        guard let menu, modals.topID == menu.id, !ShortcutRecording.shared.isRecording else { return nil }
-        return menu.keys
+    /// The own keys of the open menu or the explorer, while it's the topmost modal: one underneath another never takes
+    /// them.
+    var activeOverlayKeys: (any OverlayKeys)? {
+        guard let top = modals.topID, !ShortcutRecording.shared.isRecording else { return nil }
+        if let menu, top == menu.id { return menu.keys }
+        if let explorer = explorerShown, top == explorer.modal { return explorer }
+        return nil
     }
 
     /// The picker the keys go to: the last opened, when it's the topmost modal.
@@ -702,6 +848,17 @@ public final class ActionHandler {
             selected = .newSession(prompt)
         }
     }
+}
+
+/// The window's explorer, and whether it's on screen or behind the Inspector showing a file opened from it: kept there
+/// only so it comes back over the file where it was.
+struct OpenExplorer {
+    enum Place {
+        case front, behind
+    }
+
+    let model: ExplorerPanelModel
+    var place: Place
 }
 
 /// A row the session list shows: a session, a chat, or a draft (a session not created yet).

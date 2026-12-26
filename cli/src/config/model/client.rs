@@ -271,6 +271,8 @@ pub struct ClientFile {
 /// cards = "compact"               # normal, compact; unset: normal
 /// [workspace.conversation]
 /// max_width = 860                 # points; unset: the apps' default
+/// [workspace.explorer]
+/// diff_layout = "inline"          # auto, side_by_side, inline; unset: auto
 /// [workspace.widgets]
 /// shown = [{ name = "work", extended = true }, "diff", "limits"]   # unset: all five, none extended
 /// ```
@@ -283,6 +285,9 @@ pub struct WorkspaceGroup {
     /// The conversation.
     #[serde(default, skip_serializing_if = "ConversationGroup::is_empty")]
     pub conversation: ConversationGroup,
+    /// The explorer: a session's files and changes.
+    #[serde(default, skip_serializing_if = "ExplorerGroup::is_empty")]
+    pub explorer: ExplorerGroup,
     /// The session's widgets.
     #[serde(default, skip_serializing_if = "WidgetsGroup::is_empty")]
     pub widgets: WidgetsGroup,
@@ -313,6 +318,21 @@ pub struct ConversationGroup {
 }
 
 impl ConversationGroup {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[workspace.explorer]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExplorerGroup {
+    /// How a diff opens. Switching an open one lasts until the app quits. An iPhone's diffs are always inline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_layout: Option<PerDevice<DiffLayout>>,
+}
+
+impl ExplorerGroup {
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -562,6 +582,28 @@ impl SessionCards {
     pub const CHOICES: [Choice; 2] = [
         Choice::described("normal", "Where it runs, its state, its title, and its details"),
         Choice::described("compact", "One line: its state and title"),
+    ];
+}
+
+/// How the explorer opens a diff.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLayout {
+    /// Side by side in a window wide enough for two columns of code, else inline.
+    #[default]
+    Auto,
+    /// The old version beside the new.
+    SideBySide,
+    /// One column, each change's removed lines over its added ones.
+    Inline,
+}
+
+impl DiffLayout {
+    /// Each as Settings offers it.
+    pub const CHOICES: [Choice; 3] = [
+        Choice::titled("auto", "Automatic", "Side by side when the window is wide enough"),
+        Choice::titled("side_by_side", "Side by Side", "The old version beside the new"),
+        Choice::described("inline", "Removed lines over added ones, in one column"),
     ];
 }
 
@@ -964,6 +1006,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_diff_layout_is_set_per_device() {
+        let layout = |text: &str| {
+            parse(&format!("[workspace.explorer]\ndiff_layout = {text}\n"))
+                .map(|file| file.workspace.explorer.diff_layout.unwrap())
+        };
+        let sections = layout("{ default = \"auto\", ipad = \"side_by_side\" }").unwrap();
+        assert_eq!(sections.resolve(Device::Mac).map(|(l, _)| *l), Some(DiffLayout::Auto));
+        assert_eq!(
+            sections.resolve(Device::Ipad).map(|(l, _)| *l),
+            Some(DiffLayout::SideBySide)
+        );
+        for bad in ["\"split\"", "1", "true"] {
+            assert!(layout(bad).is_err(), "{bad}");
+        }
+    }
+
     /// Written back, a plain value is the value and sections are a table: what the file holds.
     #[test]
     fn serializes_as_written() {
@@ -1110,6 +1169,10 @@ mod tests {
         for cards in SessionCards::CHOICES {
             let file = parse(&format!("[workspace.session_list]\ncards = \"{}\"\n", cards.name));
             assert!(file.is_ok(), "{}", cards.name);
+        }
+        for layout in DiffLayout::CHOICES {
+            let file = parse(&format!("[workspace.explorer]\ndiff_layout = \"{}\"\n", layout.name));
+            assert!(file.is_ok(), "{}", layout.name);
         }
     }
 

@@ -1,0 +1,65 @@
+{
+  "meanings": [
+    "keyword",
+    "type",
+    "module",
+    "function",
+    "variable",
+    "property",
+    "constant",
+    "number",
+    "string",
+    "escape",
+    "comment",
+    "operator",
+    "punctuation",
+    "tag",
+    "attribute",
+    "label",
+    "heading",
+    "link"
+  ],
+  "code": {
+    "text": "keywordtypemodulefunctionvariablepropertyconstantnumberstringescapecommentoperatorpunctuationtagattributelabelheadinglink\n\nplain é👋\n",
+    "runs": "BwABBAACBgADCAAECAAFCAAGCAAHBgAIBgAJBgAKBwALCAAMCwANAwAOCQAPBQAQBwARBAASCQAA"
+  },
+  "diff": {
+    "blocks": [
+      {
+        "kind": "gap",
+        "lines": 2
+      },
+      {
+        "kind": "same",
+        "old": 3,
+        "new": 3,
+        "lines": 1
+      },
+      {
+        "kind": "changed",
+        "old": 4,
+        "removed": 1,
+        "new": 4,
+        "added": 2
+      },
+      {
+        "kind": "same",
+        "old": 5,
+        "new": 6,
+        "lines": 1
+      }
+    ],
+    "old": {
+      "code": {
+        "text": "let x = 1;\n"
+      },
+      "marks": "AAAAAAgAAAAJAAAA"
+    },
+    "new": {
+      "code": {
+        "text": "c\nlet x = 2;\nlet y = 3;\nd\n"
+      },
+      "marks": "AQAAAAgAAAAJAAAA"
+    }
+  }
+}

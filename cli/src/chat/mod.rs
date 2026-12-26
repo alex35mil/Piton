@@ -23,7 +23,7 @@ use crate::{
         ConfigDuration,
         tables::chats::{ChatsTable, WriteMode},
     },
-    relations::TrackerItem,
+    relations::{ParentKind, TrackerItem},
     session::SessionKey,
 };
 
@@ -278,6 +278,10 @@ pub struct Chat {
     /// Its pi files, oldest first; the last one is current while it has no `ended_at`.
     pub chain: Vec<ChainLink>,
     pub place: Place,
+    /// What a parent's item was found to be when its chat was last started or opened: how the list shows a parent the
+    /// relations don't record yet, whose record decides once there is one. None for the Assistant's and a project's chat,
+    /// and for a parent's chat saved from its record. Saved apart from the rest (`State::set_chat_parent_kind`).
+    pub parent_kind: Option<ParentKind>,
     /// The gates the user set for it; none while it follows the configured defaults. Saved apart from the rest
     /// (`State::set_chat_gates`), so a save of the chain never undoes the user's change.
     pub gates: Option<crate::session::gates::Gates>,
@@ -435,6 +439,7 @@ mod tests {
             session: None,
             chain: Vec::new(),
             place: Place::Listed,
+            parent_kind: None,
             gates: None,
             models: Default::default(),
         }

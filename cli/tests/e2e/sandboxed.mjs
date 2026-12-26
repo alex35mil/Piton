@@ -8,10 +8,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { pitonArgs, requireHost, startSession, testEnv, writeConfig } from "./config.mjs";
+import { piton, pitonArgs, requireHost, startSession, testEnv, writeConfig } from "./config.mjs";
 
 export const root = resolve(import.meta.dirname, "../..");
-export const piton = join(root, "target/debug/piton");
 export const ext = join(root, "tests/fixtures/faux-extension.ts");
 export const pkg = resolve(root, "../pi");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -94,9 +93,9 @@ export function trust(ctx, decision = "allow") {
 /// A new sandboxed session in the workspace (`piton start`), joined with `piton attach`. `onRecord` sees every record as
 /// it arrives (to answer questions as they come).
 export async function attach(ctx, { onRecord } = {}) {
-    await startSession(piton, ctx, ctx.ws, { host: false });
+    const key = await startSession(piton, ctx, ctx.ws, { host: false });
     const child = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
-    const c = { child, records: [], waiters: [], stderr: "", n: 0 };
+    const c = { key, child, records: [], waiters: [], stderr: "", n: 0 };
     let buf = "";
     child.stdout.on("data", (chunk) => {
         buf += chunk;
@@ -155,6 +154,7 @@ export async function runSuite(file, tests, { prepare, cleanup = () => {}, needs
     for (const [name, test] of Object.entries(tests)) {
         const ctx = await prepare(name);
         let daemon;
+        console.log(`run  ${name}`);
         try {
             daemon = await startDaemon(ctx);
             await test(ctx);

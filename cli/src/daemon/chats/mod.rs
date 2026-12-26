@@ -15,7 +15,7 @@ use std::{
 
 pub use list::ChatEntry;
 pub(in crate::daemon) use list::chat_name;
-pub(in crate::daemon) use parents::ItemStart;
+pub(in crate::daemon) use parents::{ItemStart, ParentItem};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -32,6 +32,7 @@ use crate::{
         rotation::{self, Decision, Moment},
     },
     pi::models::{MainModel, ModelChoice},
+    relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
         gates::Gates, lock,
@@ -119,30 +120,31 @@ const ROTATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10)
 impl Daemon {
     /// Opens the chat of `scope`: checks its project (the apps' roots) and a parent's item (what starting it would
     /// start, `item_start`: the relations' kind, else the tracker's, so an Epic not recorded yet opens too), finds or
-    /// saves the chat. No pi starts.
+    /// saves the chat, with a parent's kind. No pi starts.
     pub async fn open_chat(self: &Arc<Self>, scope: ChatScope, caller: Caller) -> Result<ChatView> {
-        let scope = match scope {
-            ChatScope::App => ChatScope::App,
-            ChatScope::Project { source } => ChatScope::Project {
-                source: self.chat_source(&source, caller)?,
-            },
+        let (scope, parent_kind) = match scope {
+            ChatScope::App => (ChatScope::App, None),
+            ChatScope::Project { source } => {
+                let source = self.chat_source(&source, caller)?;
+                (ChatScope::Project { source }, None)
+            }
             ChatScope::Parent { source, item } => {
                 let source = self.chat_source(&source, caller)?;
-                match self.item_start(&source, &item).await? {
-                    ItemStart::ParentChat => {}
+                let kind = match self.item_start(&source, &item).await? {
+                    ItemStart::ParentChat { kind } => kind,
                     ItemStart::Session => {
                         return Err(ChatError::NotAParent {
                             reference: item.reference.clone().unwrap_or_else(|| item.title.clone()),
                         }
                         .into());
                     }
-                }
-                ChatScope::Parent { source, item }
+                };
+                (ChatScope::Parent { source, item }, Some(kind))
             }
         };
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || {
-            let chat = daemon.save_chat(&scope)?;
+            let chat = daemon.save_chat(&scope, parent_kind)?;
             daemon.chat_view(&chat)
         })
         .await
@@ -150,16 +152,24 @@ impl Daemon {
     }
 
     /// The chat of `scope` to use now: saved when it's new, and listed again when it was in History (opening or starting
-    /// a parent whose worker was deleted is working on it again, as Restore would). The list is sent again for either.
-    fn save_chat(&self, scope: &ChatScope) -> Result<Chat> {
-        let (chat, new) = {
+    /// a parent whose worker was deleted is working on it again, as Restore would). A parent's chat keeps `parent_kind`,
+    /// what its item was just found to be, before any list has the chat: it's how the list shows a parent the relations
+    /// don't record yet. The list is sent again for each.
+    fn save_chat(&self, scope: &ChatScope, parent_kind: Option<ParentKind>) -> Result<Chat> {
+        let (chat, changed) = {
             let state = lock(&self.state);
             let known = state.chat_known(scope)?;
-            (state.chat_for(scope, session::now_ms())?, !known)
+            let mut chat = state.chat_for(scope, session::now_ms())?;
+            let learned = parent_kind.filter(|kind| chat.parent_kind != Some(*kind));
+            if let Some(kind) = learned {
+                state.set_chat_parent_kind(chat.id, kind)?;
+                chat.parent_kind = Some(kind);
+            }
+            (chat, !known || learned.is_some())
         };
         let chat = self.in_use(chat)?;
-        if new {
-            // A chat the list didn't have.
+        if changed {
+            // A chat the list didn't have, or a parent it couldn't show.
             let _ = self.list_changed.send(());
         }
         Ok(chat)
@@ -1045,11 +1055,7 @@ impl Daemon {
             session::SessionKind::Chat => match self.chat_of_session(key) {
                 Ok(chat) => {
                     let parent = match &chat.scope {
-                        ChatScope::Parent { source, item } => self
-                            .parents(source)
-                            .into_iter()
-                            .find(|p| p.item == item.id)
-                            .map(|p| p.kind),
+                        ChatScope::Parent { source, .. } => parents::parent_kind(&chat, &self.parents(source)),
                         ChatScope::App | ChatScope::Project { .. } => None,
                     };
                     FactOwner::Chat {

@@ -2,20 +2,20 @@
 // (`relay/src/`), and a stand-in for Apple over HTTP/2. Usage (in cli/): cargo build && node tests/e2e/notifications.mjs, or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import net from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
-import { configHome, liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { configHome, liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
+const queueExt = join(root, "../pi/extensions/queue/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /// Longer than a settled run waits before it's told, and a push takes.
 const QUIET = 2500;
@@ -67,8 +67,9 @@ async function pushService() {
     return service;
 }
 
-/// `options.notifications` replaces the host file's `[notifications]`: on, with the relay. `options.hold` is how long a
-/// notification is held while the user seems to be there.
+/// `options.push` replaces the host file's `[notifications.push]`: on, with the relay. `options.hold` is how long a
+/// notification is held while the user seems to be there. `options.slowPi` is an extension's source every pi loads first:
+/// one that takes a while keeps a session at its launch.
 function setup(service, options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
     const projects = join(dir, "Projects");
@@ -87,6 +88,8 @@ function setup(service, options = {}) {
     git("-C", ws, "remote", "set-head", "origin", "main");
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
     const socket = join(dir, "state/piton.sock");
+    const slow = join(dir, "slow-extension.ts");
+    if (options.slowPi) writeFileSync(slow, options.slowPi);
     writeConfig(dir, {
         host: {
             projects: { folders: [projects] },
@@ -94,13 +97,13 @@ function setup(service, options = {}) {
             development: { socket, notification_hold: options.hold ?? "60s" },
             logging: { file: join(dir, "piton.log") },
             notifications: { push: options.push ?? { enabled: true, relay: service.relay } },
-            pi: { args: ["-e", ext, "--model", "faux/faux-1"] },
+            pi: { args: [...(options.slowPi ? ["-e", slow] : []), "-e", ext, "-e", queueExt, "--model", "faux/faux-1"] },
             integrations: { mise: { enabled: false }, fnox: { enabled: false }, tailscale: { enabled: false } },
         },
         // What an agent starts runs like the rest here: on the host, without asking.
         project: { sessions: { defaults: { runtime: "host" }, permissions: { start_session: "allow" } } },
     });
-    return { dir, ws, socket, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40" }) };
+    return { dir, ws, origin, socket, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40" }) };
 }
 
 async function startDaemon(ctx) {
@@ -192,7 +195,7 @@ function agentRequest(relay, token, request) {
 
 /// Requests as session `key`'s pi, whose first prompt was `env`.
 async function asPi(c, key) {
-    const { items } = await c.req("conversation.history", { session: key, before: 1000, limit: 50 });
+    const { items } = await c.req("conversation.history", { session: key, before: Number.MAX_SAFE_INTEGER, limit: 50 });
     const call = items.find((i) => i.type === "tool");
     const output = await c.req("session.tool_output", { session: key, call_id: call.call_id });
     const { token, relay } = JSON.parse(output.content[0].text);
@@ -209,7 +212,245 @@ async function until(check, what) {
     throw new Error(`never: ${what}`);
 }
 
+/// Session `key`'s entry in the list.
+const entryOf = async (c, key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+
+/// Waits until session `key`'s start failed, and answers its entry.
+const failedStart = (c, key) =>
+    until(async () => {
+        const entry = await entryOf(c, key);
+        return entry?.state === "failed" ? entry : undefined;
+    }, `session ${key} failed`);
+
+/// With the project's origin gone, no new worker can be created: its fetch fails.
+const originGone = (ctx) => renameSync(ctx.origin, `${ctx.origin}.gone`);
+const originBack = (ctx) => renameSync(`${ctx.origin}.gone`, ctx.origin);
+
+const sql = (ctx, query) => execFileSync("sqlite3", [join(ctx.dir, "state/piton.db"), query]).toString().trim();
+
+/// The daemon's notices about session `key` that a recipient of `kind` gets: a chat, or a session.
+const notices = (ctx, key, kind = "chat") =>
+    JSON.parse(sql(ctx, "SELECT json_group_array(json_object('sender', json(sender), 'to', json(recipient), 'text', text)) FROM messages WHERE json_extract(kind, '$.kind') = 'notice'"))
+        .filter((m) => m.sender.about === key && m.to.kind === kind)
+        .map((m) => m.text);
+
+/// Epic #40's chat, idle, and requests as its pi.
+async function epicChat(ctx, c) {
+    const recorder = await liveSession(c, ctx.ws, { title: "Recorder", prompt: "env" });
+    assert.ok(recorder.key, recorder.error);
+    const pi = await until(() => asPi(c, recorder.key).catch(() => undefined), "the recorder's channel");
+    const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
+    const recorded = await pi({
+        type: "workflow_entity_started",
+        directory: join(ctx.ws, ".piton/.local/epics/40-e"),
+        owner: { kind: "tracked", item },
+        shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+        workflow: { kind: "epic" },
+    });
+    assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+    const scope = { kind: "parent", source: ctx.ws, item };
+    const { chat } = await c.req("chat.open", { scope });
+    await c.req("chat.send", { chat, message_id: "env", text: "env" });
+    const key = await until(async () => {
+        const { session } = await c.req("chat.open", { scope });
+        return session?.state === "live" && session.status === "idle" ? session.key : undefined;
+    }, "the Epic's chat");
+    const epic = await until(() => asPi(c, key).catch(() => undefined), "the chat's channel");
+    return { recorder: { key: recorder.key, pi }, epic };
+}
+
+/// Epic #40's agent starts a session in a new worker.
+async function startChild(epic, title) {
+    const started = await epic({ type: "session_start", work: { kind: "prompt", text: "hello", title } });
+    assert.equal(started.type, "session_started", JSON.stringify(started));
+    return started.started.session.key;
+}
+
+/// Takes 4 s to load, so a session stays at its launch that long.
+const SLOW_PI = "export default async () => { await new Promise((r) => setTimeout(r, 4000)); };\n";
+
 const tests = {
+    async "a session the user started that can't start is told, and unread"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        originGone(ctx);
+        const target = newSession(ctx.ws, "new_worker");
+        const { session } = await phone.req("session.create", { target, text: "hi", title: "Doomed" });
+        const entry = await failedStart(phone, session.key);
+        assert.equal(entry.step, "worker", JSON.stringify(entry));
+        const push = await service.wait(shows(session.key));
+        assert.equal(push.body.aps.alert.title, "Doomed");
+        assert.match(push.body.aps.alert.body, /^Couldn't start: /);
+        assert.equal(push.body.aps.category, "open");
+        assert.equal((await entryOf(phone, session.key)).unread, true);
+        // Retried by the user, it's told again.
+        const from = service.pushes.length;
+        await phone.req("session.retry", { session: session.key });
+        await service.wait(shows(session.key), from);
+        originBack(ctx);
+        await phone.req("session.retry", { session: session.key });
+        await until(async () => (await entryOf(phone, session.key)).state === "live", "it starts");
+        assert.equal(sql(ctx, "SELECT COUNT(*) FROM failed_starts"), "0", "its next failure is a new one");
+        phone.close();
+    },
+    async "an Epic's agent retries its child's failed start once, then it's the user's"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { recorder, epic } = await epicChat(ctx, phone);
+        originGone(ctx);
+        const child = await startChild(epic, "Child");
+        await failedStart(phone, child);
+        const [first] = await until(() => (notices(ctx, child).length === 1 ? notices(ctx, child) : undefined), "the chat is told");
+        assert.match(first, /^Couldn't start: /);
+        assert.match(first, /retry_session/);
+        await sleep(QUIET);
+        assert.deepEqual(service.pushes.filter(shows(child)), [], "the agent has it");
+        assert.ok(!(await entryOf(phone, child)).unread);
+        // Only the agent that started it retries it, and an Epic's agent only its own children.
+        const stranger = await recorder.pi({ type: "session_retry", session: child });
+        assert.equal(stranger.refusal?.kind, "not_yours", JSON.stringify(stranger));
+        const other = await epic({ type: "session_retry", session: recorder.key });
+        assert.equal(other.refusal?.kind, "not_yours", JSON.stringify(other));
+        const count = async () => (await phone.req("sessions.list")).sessions.length;
+        const before = await count();
+        assert.deepEqual(await epic({ type: "session_retry", session: child }), { type: "session_retried" });
+        await service.wait(shows(child));
+        await until(() => notices(ctx, child).length === 2, "the chat is told again");
+        assert.doesNotMatch(notices(ctx, child)[1], /retry_session/);
+        assert.equal((await entryOf(phone, child)).unread, true);
+        assert.equal(await count(), before, "in the same session");
+        const again = await epic({ type: "session_retry", session: child });
+        assert.equal(again.refusal?.kind, "retried_already", JSON.stringify(again));
+        // One that passes the second time: nobody else hears of it.
+        const lucky = await startChild(epic, "Lucky");
+        await failedStart(phone, lucky);
+        await until(() => notices(ctx, lucky).length === 1, "told");
+        originBack(ctx);
+        assert.deepEqual(await epic({ type: "session_retry", session: lucky }), { type: "session_retried" });
+        await until(async () => (await entryOf(phone, lucky)).state === "live", "it starts");
+        const live = await epic({ type: "session_retry", session: lucky });
+        assert.equal(live.refusal?.kind, "not_failed", JSON.stringify(live));
+        assert.deepEqual(service.pushes.filter(shows(lucky)), []);
+        phone.close();
+    },
+    async "a thread hears that a session it started couldn't start, and retries it; its Epic's chat only hears"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { recorder, epic } = await epicChat(ctx, phone);
+        const thread = recorder.pi;
+        originGone(ctx);
+        const loose = await startChild(thread, "Loose");
+        await failedStart(phone, loose);
+        await until(() => notices(ctx, loose, "session").length === 1, "the thread is told");
+        assert.match(notices(ctx, loose, "session")[0], /retry_session/);
+        assert.deepEqual(notices(ctx, loose), [], "no chat manages it");
+        await sleep(QUIET);
+        assert.deepEqual(service.pushes.filter(shows(loose)), []);
+        originBack(ctx);
+        assert.deepEqual(await thread({ type: "session_retry", session: loose }), { type: "session_retried" });
+        await until(async () => (await entryOf(phone, loose)).state === "live", "it starts");
+        // Running, it's no longer the thread's.
+        const ran = await thread({ type: "session_retry", session: loose });
+        assert.equal(ran.type, "retry_refused", JSON.stringify(ran));
+        // A Task of the Epic the thread starts.
+        originGone(ctx);
+        const item = { id: "github:o/r#41", reference: "#41", title: "Task 41" };
+        const recorded = await thread({
+            type: "workflow_entity_started",
+            directory: join(ctx.ws, ".piton/.local/epics/40-e/tasks/41-t"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "task", branch: { name: "41-t", start: "main", target: "main" } },
+            parent: "github:o/r#40",
+            workflow: { kind: "task" },
+        });
+        assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+        const started = await thread({ type: "session_start", work: { kind: "item", item: "#41" } });
+        assert.equal(started.type, "session_started", JSON.stringify(started));
+        const task = started.started.session.key;
+        await failedStart(phone, task);
+        await until(() => notices(ctx, task).length === 1 && notices(ctx, task, "session").length === 1, "both are told");
+        assert.match(notices(ctx, task, "session")[0], /retry_session/);
+        assert.doesNotMatch(notices(ctx, task)[0], /retry_session/);
+        const manager = await epic({ type: "session_retry", session: task });
+        assert.equal(manager.refusal?.kind, "not_yours", JSON.stringify(manager));
+        assert.deepEqual(await thread({ type: "session_retry", session: task }), { type: "session_retried" });
+        await service.wait(shows(task));
+        phone.close();
+    },
+    async "a failed start its parent's agent leaves is told, though the daemon was down when it was due"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { epic } = await epicChat(ctx, phone);
+        originGone(ctx);
+        const child = await startChild(epic, "Left");
+        await failedStart(phone, child);
+        await until(() => notices(ctx, child).length === 1, "the chat is told");
+        phone.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        assert.deepEqual(service.pushes.filter(shows(child)), []);
+        sql(ctx, `UPDATE failed_starts SET start = json_set(start, '$.tell_at', 1) WHERE session = ${child}`);
+        ctx.daemon = await startDaemon(ctx);
+        assert.match((await service.wait(shows(child))).body.aps.alert.body, /^Couldn't start: /);
+    },
+    "a start the user stops isn't told; one the daemon's restart interrupts is, at the next start": {
+        options: { slowPi: SLOW_PI },
+        async run(ctx, service) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const create = async (title) =>
+                (await phone.req("session.create", { target: newSession(ctx.ws), text: "hi", title })).session.key;
+            const stopped = await create("Stopped");
+            await until(async () => (await phone.reqRaw("session.stop", { session: stopped })).ok, "stopped");
+            const entry = await failedStart(phone, stopped);
+            assert.equal(entry.error.kind, "stopped", JSON.stringify(entry));
+            await sleep(QUIET);
+            assert.deepEqual(service.pushes, []);
+            assert.ok(!(await entryOf(phone, stopped)).unread);
+            const cut = await create("Cut");
+            await until(async () => (await entryOf(phone, cut)).step === "launch", "launching");
+            await sleep(500);
+            phone.close();
+            ctx.daemon.kill("SIGTERM");
+            await ctx.daemon.exited;
+            assert.deepEqual(service.pushes, [], "a shutdown tells nothing");
+            ctx.daemon = await startDaemon(ctx);
+            assert.match((await service.wait(shows(cut))).body.aps.alert.body, /restarted during the launch step/);
+            assert.deepEqual(service.pushes.filter(shows(stopped)), []);
+        },
+    },
+    "a start its worker's deletion cuts off isn't told as a failed one, and no agent retries it": {
+        options: { slowPi: SLOW_PI },
+        async run(ctx, service) {
+            const phone = viewClient(ctx, "phone", "iphone");
+            await register(phone, "phone", "aa01");
+            const { epic } = await epicChat(ctx, phone);
+            const child = await startChild(epic, "Cut off");
+            const { workspace } = await until(async () => {
+                const entry = await entryOf(phone, child);
+                return entry?.step === "launch" ? entry : undefined;
+            }, "launching");
+            // Its folder can't be moved, so the deletion fails and the session stays to look at.
+            const container = dirname(workspace);
+            chmodSync(container, 0o555);
+            try {
+                const { seen } = await phone.req("worker.delete_check", { path: workspace });
+                assert.deepEqual(await phone.req("worker.delete", { path: workspace, seen }), { state: "deleting" });
+                await until(async () => (await entryOf(phone, child)).state === "delete_failed", "the deletion failed");
+            } finally {
+                chmodSync(container, 0o755);
+            }
+            const retried = await epic({ type: "session_retry", session: child });
+            assert.equal(retried.refusal?.kind, "the_users", JSON.stringify(retried));
+            await service.wait(shows(child));
+            await sleep(QUIET);
+            const said = service.pushes.filter(shows(child)).map((p) => p.body.aps.alert.body);
+            assert.equal(said.length, 1, said.join("\n"));
+            assert.match(said[0], /^Worker wasn't deleted: /);
+            assert.deepEqual(notices(ctx, child), [], "the Epic's chat hears of no failed start");
+            phone.close();
+        },
+    },
     async "what an agent starts finishes quietly, an Epic in its chat too, until the user writes to it"(ctx, service) {
         const phone = viewClient(ctx, "phone", "iphone");
         await register(phone, "phone", "aa01");
@@ -665,6 +906,7 @@ for (const [name, test] of Object.entries(tests)) {
     const service = await pushService();
     const ctx = setup(service, options);
     ctx.daemon = await startDaemon(ctx);
+    console.log(`run  ${name}`);
     let late;
     try {
         const limit = new Promise((_, reject) => {

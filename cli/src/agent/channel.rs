@@ -310,7 +310,7 @@ impl Tokens {
         match credential {
             Credential::Session { session } => match lock(&self.pi).get(&session) {
                 Some(PiProcess::Known { pid }) if *pid == peer.pid => Ok(Caller::Pi { session }),
-                Some(PiProcess::Known { pid }) if super::facts::descends_from(peer.pid, *pid) => {
+                Some(PiProcess::Known { pid }) if crate::processes::descends_from(peer.pid, *pid) => {
                     Ok(Caller::PiChild { session })
                 }
                 Some(PiProcess::Known { .. }) | None => Err(Unaccepted::WrongProcess),
@@ -574,11 +574,15 @@ pub enum Request {
     SessionStart(crate::daemon::StartRequest),
     /// An agent asks for its permission to start sessions before it needs it.
     SessionStartPermission(super::session_starts::PermissionRequest),
+    /// An agent retries the failed start of a session it started or manages, in place (`failed_starts.rs`).
+    SessionRetry(super::failed_starts::SessionRetry),
     /// The agent sends a message to its parent or a child, or answers a question it got (`messages.rs`).
     MessageSend(super::messages::MessageSend),
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
     UserRequest { op: super::user_request::UserRequestOp },
+    /// The agent stops a process one of its commands left running (`processes.rs`).
+    ProcessStop { pid: i32 },
 }
 
 impl Request {
@@ -615,8 +619,10 @@ impl Request {
             Request::Chat { .. } => "chat",
             Request::SessionStart(_) => "session_start",
             Request::SessionStartPermission(_) => "session_start_permission",
+            Request::SessionRetry(_) => "session_retry",
             Request::MessageSend(_) => "message_send",
             Request::UserRequest { .. } => "user_request",
+            Request::ProcessStop { .. } => "process_stop",
         }
     }
 
@@ -669,10 +675,14 @@ impl Request {
                 session: true,
                 always: true,
             }),
+            // The start was approved; what a retry would need from the user is refused.
+            Request::SessionRetry(_) => Asks::Never,
             // The daemon decides who receives it; the recipient's own gates and permissions decide what it does.
             Request::MessageSend(_) => Asks::Never,
             // The user hears it; it approves nothing.
             Request::UserRequest { .. } => Asks::Never,
+            // Only what the session's own commands started.
+            Request::ProcessStop { .. } => Asks::Never,
         }
     }
 }
@@ -742,6 +752,10 @@ pub enum Authorized {
         session: SessionKey,
         ask: super::session_starts::StartAsk,
     },
+    SessionRetry {
+        session: SessionKey,
+        request: super::failed_starts::SessionRetry,
+    },
     MessageSend {
         session: SessionKey,
         request: super::messages::MessageSend,
@@ -749,6 +763,10 @@ pub enum Authorized {
     UserRequest {
         session: SessionKey,
         op: super::user_request::UserRequestOp,
+    },
+    ProcessStop {
+        session: SessionKey,
+        pid: i32,
     },
 }
 
@@ -827,8 +845,10 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             ask: super::session_starts::StartAsk::Permission { reason: request.reason },
         }),
+        (Request::SessionRetry(request), Caller::Pi { session }) => Ok(Authorized::SessionRetry { session, request }),
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
+        (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (
             Request::WorkflowEntityStarted {
                 directory,
@@ -984,8 +1004,10 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Chat { .. }
             | Request::SessionStart(_)
             | Request::SessionStartPermission(_)
+            | Request::SessionRetry(_)
             | Request::MessageSend(_)
             | Request::UserRequest { .. }
+            | Request::ProcessStop { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::SourceUpdate { .. }
@@ -1223,6 +1245,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
             r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","file":"/f","state":{"kind":"connected","tools":3}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
             r#"{"token":"t","request":{"type":"dialog_closed","title":"Waiting"}}"#,
+            r#"{"token":"t","request":{"type":"session_retry","session":7}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1278,6 +1301,8 @@ mod tests {
                 [true, false, false, false],
                 // Only pi's process holds its MCP connections and shows its dialogs.
                 [true, false, false, false],
+                [true, false, false, false],
+                // Only pi's process retries a session.
                 [true, false, false, false],
             ]
         );

@@ -131,7 +131,7 @@ impl Daemon {
 
     /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
     /// clear they weren't or left a question unanswered.
-    fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
+    pub(super) fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
         if event.message().is_none() {
             return;
         }
@@ -222,6 +222,8 @@ impl Daemon {
                 .title
                 .clone()
                 .or_else(|| self.session(key).and_then(|s| s.snapshot().title))
+                // One that failed before it had a title.
+                .or_else(|| item.as_ref().map(|item| item.title.clone()))
                 .unwrap_or_else(|| "Session".into()),
         };
         let project = match scope.as_ref().map(|(_, scope)| scope) {

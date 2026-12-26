@@ -14,9 +14,11 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case prompt
     /// Only while composing a session that doesn't exist yet. A failed first run already has a session.
     case newSessionPrompt = "new_session_prompt"
-    /// The Inspector: the full-window view of one part of a session (a diagram). Active while it shows, wherever
-    /// keyboard focus is; a later kind (code, a diff) is a context inside it that binds its keys its own way.
-    case inspector
+    /// A message's diagram, open over the whole window. It and `explorer` are what the Inspector shows, one context for
+    /// each kind: active while it shows, wherever keyboard focus is.
+    case diagram
+    /// A file of the session's checkout, or its diff, opened from the explorer over the whole window.
+    case explorer
     /// The session picker (⌘T): chats, sessions, and drafts.
     case sessionPicker = "session_picker"
     /// The new-session flow's projects: its root, or Change Project over a step. Its rows are projects and folders.
@@ -27,6 +29,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case workerPicker = "worker_picker"
     /// The command palette.
     case commandPalette = "command_palette"
+    /// The session action picker (⌘K): what can be done to the session or chat in front.
+    case sessionActionPicker = "session_action_picker"
     /// The floating chat, while it's the screen in front: inside it, the conversation and the box take their own keys
     /// too (the window puts it under them on the focus path).
     case floatingChat = "floating_chat"
@@ -41,12 +45,13 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .inspector, .floatingChat: .app
+        case .sessionList, .conversation, .picker, .diagram, .explorer, .floatingChat: .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
         case .newSessionPrompt: .prompt
-        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette: .picker
+        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker:
+            .picker
         }
     }
 
@@ -69,11 +74,13 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // The composer.
         case .conversation: true
         // Its search field has focus.
-        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette: true
+        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
+            .sessionActionPicker:
+            true
         // The box's text.
         case .prompt, .newSessionPrompt: true
-        // A diagram: nothing to type in.
-        case .inspector: false
+        // Nothing to type in.
+        case .diagram, .explorer: false
         // Its prompt box.
         case .floatingChat: true
         }
@@ -104,12 +111,14 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .picker: "Pickers"
         case .prompt: "Prompt box"
         case .newSessionPrompt: "New session prompt"
-        case .inspector: "Inspector"
+        case .diagram: "Diagram"
+        case .explorer: "Explorer"
         case .sessionPicker: "Session picker"
         case .projectPicker: "Project picker"
         case .trackerPicker: "Tracker picker"
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
+        case .sessionActionPicker: "Session action picker"
         case .floatingChat: "Floating chat"
         }
     }
@@ -155,7 +164,7 @@ public enum PickerRowKind: String, CaseIterable, Sendable, Hashable {
     }
 }
 
-/// How a picker runs an action: not at all (a window, prompt, conversation, or Inspector action), one of its own
+/// How a picker runs an action: not at all (a window, prompt, conversation, diagram, or explorer action), one of its own
 /// moves, or the selected row's (or the page menu's) entry for it.
 public enum PickerUse: Sendable, Hashable {
     case none
@@ -212,9 +221,16 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// Picks up rotated credentials: the host clears the chosen secrets from its credential proxy's cache and restarts
     /// the sessions that use them, once they're idle.
     case refreshCredentials = "app.refresh_credentials"
+    /// The explorer over the window: the files of the shown session's checkout.
+    case openFiles = "app.open_files"
+    /// The explorer on the checkout's unstaged and staged changes.
+    case openChanges = "app.open_changes"
     case openCommandPalette = "app.open_command_palette"
-    /// The session picker: the live sessions, the ones needing input first, then working, then idle.
+    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`).
     case switchSession = "app.switch_session"
+    /// The session action picker: what can be done to the session or chat in front (the floating chat's, else the
+    /// selected one), as its menu lists it.
+    case showSessionActions = "app.show_session_actions"
     case selectNextSession = "app.select_next_session"
     case selectPreviousSession = "app.select_previous_session"
     /// The session list, up or down by `AppAction.scrollStep` of the conversation's lines, wherever focus is.
@@ -280,6 +296,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case openPromptInWorker = "worker_picker.open_prompt"
     /// The command palette's row: runs its action.
     case runCommand = "command_palette.run_command"
+    /// The session action picker's row: runs its action.
+    case runSessionAction = "session_action_picker.run_action"
     /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
     case openModels = "prompt.open_models"
     /// The prompt box's gates control, opened: a switch per workflow gate.
@@ -313,12 +331,26 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// The first or last agent response of the latest turn to the top of the conversation on screen.
     case scrollToFirstResponse = "conversation.scroll_to_first_response"
     case scrollToLastResponse = "conversation.scroll_to_last_response"
-    /// Back to the session from the Inspector.
-    case closeInspector = "inspector.close"
-    /// The Inspector's other view of what it shows (a diagram's drawing or source).
-    case toggleInspectorView = "inspector.toggle_view"
-    /// Copies what the Inspector shows (a diagram's source).
-    case copyInspected = "inspector.copy"
+    /// Back to the session from an open diagram.
+    case closeDiagram = "diagram.close"
+    /// The diagram's drawing or its source.
+    case toggleDiagramView = "diagram.toggle_view"
+    /// Copies the diagram's source.
+    case copyDiagram = "diagram.copy"
+    /// Back to the session from an open file.
+    case closeFile = "explorer.close"
+    /// The file or its diff.
+    case toggleFileView = "explorer.toggle_view"
+    /// A diff's other layout: inline or side by side. Not on a phone, whose diffs are inline.
+    case toggleDiffLayout = "explorer.toggle_diff_layout"
+    /// `DiffFolding.step` more or fewer unchanged lines around a diff's changes.
+    case showMoreContext = "explorer.show_more_context"
+    case showLessContext = "explorer.show_less_context"
+    /// The file or its diff, up or down by `AppAction.scrollStep` lines.
+    case scrollFileUp = "explorer.scroll_lines_up"
+    case scrollFileDown = "explorer.scroll_lines_down"
+    /// Copies the file's text.
+    case copyFile = "explorer.copy"
     /// Inside the floating chat: a picker of the chats, nearest first, to switch it to another.
     case switchFloatingChat = "floating_chat.switch_chat"
     /// Inside the floating chat: the chat it shows, in the window instead.
@@ -350,8 +382,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .switchFloatingChat: "Switch Chat…"
         case .openFloatingChatInWindow: "Open in Window"
         case .refreshCredentials: "Refresh Credentials…"
+        case .openFiles: "Files"
+        case .openChanges: "Changes"
         case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
+        case .showSessionActions: "Session Actions…"
         case .selectNextSession: "Next Session"
         case .selectPreviousSession: "Previous Session"
         case .scrollSidebarUp: "Scroll Sidebar Up"
@@ -385,6 +420,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectPreviousTab: "Previous Tab"
         case .openPromptInWorker: "Empty Prompt Here"
         case .runCommand: "Run Command"
+        case .runSessionAction: "Run Action"
         case .openGates: "Gates…"
         case .openModels: "Models…"
         case .changeModel: "Change Model…"
@@ -404,9 +440,17 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .scrollToBottom: "Scroll to Bottom"
         case .scrollToFirstResponse: "Scroll to First Response"
         case .scrollToLastResponse: "Scroll to Last Response"
-        case .closeInspector: "Close Inspector"
-        case .toggleInspectorView: "Toggle Inspector View"
-        case .copyInspected: "Copy Inspected"
+        case .closeDiagram: "Close Diagram"
+        case .toggleDiagramView: "Toggle Diagram and Source"
+        case .copyDiagram: "Copy Diagram Source"
+        case .closeFile: "Close File"
+        case .toggleFileView: "Toggle File and Diff"
+        case .toggleDiffLayout: "Toggle Diff Layout"
+        case .showMoreContext: "Show More Context"
+        case .showLessContext: "Show Less Context"
+        case .scrollFileUp: "Scroll File Up \(Self.scrollStep) Lines"
+        case .scrollFileDown: "Scroll File Down \(Self.scrollStep) Lines"
+        case .copyFile: "Copy File"
         }
     }
 
@@ -448,8 +492,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
+            .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
+            .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction:
             Set(ClientDevice.allCases)
+        case .toggleDiffLayout: [.mac, .ipad]
         }
     }
 
@@ -483,8 +530,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
-            .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeInspector,
-            .toggleInspectorView, .copyInspected:
+            .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram,
+            .toggleDiagramView, .copyDiagram, .closeFile,
+            .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
+            .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction:
             []
         }
     }
@@ -505,7 +554,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .copyHomeRelativePath,
             .copyFolderName, .startItemSession,
             .editItemPrompt, .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink,
-            .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand:
+            .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand,
+            .runSessionAction:
             .entry
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
@@ -521,7 +571,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .sendOrSteer,
             .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
+            .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
+            .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions:
             .none
         }
     }
@@ -554,7 +606,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout,
             .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeInspector, .toggleInspectorView, .copyInspected:
+            .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
+            .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
+            .runSessionAction:
             false
         }
     }

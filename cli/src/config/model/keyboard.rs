@@ -163,12 +163,14 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("picker", None),
     ("prompt", Some("conversation")),
     ("new_session_prompt", Some("prompt")),
-    ("inspector", None),
+    ("diagram", None),
+    ("explorer", None),
     ("session_picker", Some("picker")),
     ("project_picker", Some("picker")),
     ("tracker_picker", Some("picker")),
     ("worker_picker", Some("picker")),
     ("command_palette", Some("picker")),
+    ("session_action_picker", Some("picker")),
     ("floating_chat", None),
 ];
 
@@ -179,12 +181,14 @@ pub const CONTEXTS: &[&str] = &[
     "picker",
     "prompt",
     "new_session_prompt",
-    "inspector",
+    "diagram",
+    "explorer",
     "session_picker",
     "project_picker",
     "tracker_picker",
     "worker_picker",
     "command_palette",
+    "session_action_picker",
     "floating_chat",
 ];
 
@@ -263,10 +267,22 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "app.refresh_credentials",
         "Clears rotated secrets from the credential proxy and restarts the sessions that use them.",
     ),
+    (
+        "app.open_files",
+        "Opens the explorer on the files of the shown session's checkout.",
+    ),
+    (
+        "app.open_changes",
+        "Opens the explorer on the unstaged and staged changes in the shown session's checkout.",
+    ),
     ("app.open_command_palette", "Opens the command palette."),
     (
         "app.switch_session",
         "Opens the session picker: chats, sessions, and drafts.",
+    ),
+    (
+        "app.show_session_actions",
+        "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu.",
     ),
     ("app.select_next_session", "Selects the next row in the sidebar."),
     (
@@ -369,6 +385,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     ("command_palette.run_command", "Runs the selected command."),
     (
+        "session_action_picker.run_action",
+        "Runs the selected action on the session or chat.",
+    ),
+    (
         "prompt.open_models",
         "Opens the prompt box's model control: each agent's model and thinking level, and the profiles.",
     ),
@@ -435,12 +455,32 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "conversation.scroll_to_last_response",
         "Scrolls the latest turn's last response to the top.",
     ),
-    ("inspector.close", "Closes the Inspector."),
+    ("diagram.close", "Closes the open diagram."),
     (
-        "inspector.toggle_view",
-        "Switches the Inspector between its views (a diagram's drawing and source).",
+        "diagram.toggle_view",
+        "Switches the open diagram between its drawing and its source.",
     ),
-    ("inspector.copy", "Copies what the Inspector shows."),
+    ("diagram.copy", "Copies the open diagram's source."),
+    ("explorer.close", "Closes the open file."),
+    (
+        "explorer.toggle_view",
+        "Switches the open file between its text and its diff.",
+    ),
+    (
+        "explorer.toggle_diff_layout",
+        "Switches the open diff between inline and side by side (Mac and iPad).",
+    ),
+    (
+        "explorer.show_more_context",
+        "Shows 5 more unchanged lines on each side of the open diff's changes.",
+    ),
+    (
+        "explorer.show_less_context",
+        "Shows 5 fewer unchanged lines on each side of the open diff's changes, down to the 3 it opens with.",
+    ),
+    ("explorer.scroll_lines_up", "Scrolls the open file up 15 lines."),
+    ("explorer.scroll_lines_down", "Scrolls the open file down 15 lines."),
+    ("explorer.copy", "Copies the open file's text."),
     (
         "floating_chat.switch_chat",
         "In the floating chat: picks another chat to show, nearest first.",

@@ -13,10 +13,9 @@ import net from "node:net";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
-import { liveSession, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const queueExt = join(root, "../pi/extensions/queue/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -610,6 +609,7 @@ for (const [name, run] of Object.entries(tests)) {
     const ctx = setup();
     const daemon = await startDaemon(ctx);
     const t = Date.now();
+    console.log(`run  ${name}`);
     try {
         await run(ctx);
         console.log(`ok   ${name} (${Date.now() - t} ms)`);

@@ -9,10 +9,9 @@ import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const fakeFnox = join(root, "tests/fixtures/fake-fnox.sh");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -422,6 +421,7 @@ for (const [suite, options] of suites) {
         const ctx = setup(options);
         const daemon = await startDaemon(ctx);
         const t = Date.now();
+        console.log(`run  ${name}`);
         try {
             await fn(ctx, daemon);
             console.log(`ok   ${name} (${Date.now() - t} ms)`);

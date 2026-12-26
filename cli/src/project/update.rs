@@ -24,6 +24,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use super::remote::{self, CommandFailure};
 use crate::agent::{FileMode, ProtectedRoots, Removable, Removed, remove_entry, write_file};
 
 /// A full commit SHA, validated where it enters (a request, Git's output).
@@ -107,51 +108,34 @@ pub struct Blocked {
     pub files: Vec<String>,
 }
 
-/// How long reading the remote's refs may take: one round trip once connected.
-const REMOTE_REFS_LIMIT: GitLimit = GitLimit::Within(Duration::from_secs(30));
-/// How long one fetch may take: the commits since the checkout's last one.
-const FETCH_LIMIT: GitLimit = GitLimit::Within(Duration::from_secs(120));
-
-/// How long a Git command may run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GitLimit {
-    /// It talks to the remote, which may never answer: past this, it's killed.
-    Within(Duration),
-    /// It works on the checkout and runs the user's hooks, which take as long as they take.
-    None,
-}
-
-/// Why a Git command didn't succeed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum GitFailure {
-    /// What Git said, or why it couldn't run.
-    #[error("{0}")]
-    Failed(String),
-    #[error("git didn't finish within {}s", after.as_secs())]
-    TimedOut { after: Duration },
-}
-
 /// How Git runs on a checkout for an update: contained by the sandbox a launch there gets, hooks on.
 pub trait GitRunner {
-    fn sandboxed(&self, checkout: &Path, args: &[&str], limit: GitLimit) -> Result<String, GitFailure>;
+    fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String>;
+
+    /// The same for a command that talks to the remote: ended once it printed nothing for `silence`.
+    fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure>;
 }
 
 /// Why a checkout couldn't be fetched, checked out, or fast-forwarded.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UpdateError {
+    /// Every attempt failed because of the connection (`remote::branch_tip`).
+    #[error("can't fetch {checkout}: the connection to {host} failed, tried {attempts} times: {reason}")]
+    Connection {
+        checkout: PathBuf,
+        host: String,
+        attempts: u32,
+        reason: String,
+    },
+    #[error("can't fetch {checkout} inside the sandbox: {stderr}")]
+    Fetch { checkout: PathBuf, stderr: String },
     #[error(
         "can't fetch {checkout} inside the sandbox: {stderr}. Sandboxed Git authenticates the way an agent's does: over \
          SSH, through the SSH agent (`\"$SSH_AUTH_SOCK\" = \"allow\"` in [sandbox.network.unix_socket_connections]), \
          with `~/.ssh/config`, `~/.ssh/known_hosts`, and the public keys readable, which the standard profile grants; \
          over HTTPS through the keychain, `\"~/Library/Keychains\" = \"read\"` in [sandbox.filesystem]"
     )]
-    Fetch { checkout: PathBuf, stderr: String },
-    /// Not `Fetch`: nothing says the authentication is wrong.
-    #[error(
-        "can't fetch {checkout}: origin didn't answer within {}s. Check the network, then try again",
-        after.as_secs()
-    )]
-    RemoteTimedOut { checkout: PathBuf, after: Duration },
+    Authentication { checkout: PathBuf, stderr: String },
     #[error("origin has no branch {branch} for {checkout}")]
     NoBranch { checkout: PathBuf, branch: String },
     /// Waits for the user, also when an approval names a commit the remote has since moved past.
@@ -179,17 +163,6 @@ pub enum UpdateError {
         branch: String,
         stderr: String,
     },
-}
-
-impl UpdateError {
-    /// A command that talks to `checkout`'s remote failed.
-    fn remote(checkout: &Path, failure: GitFailure) -> Self {
-        let checkout = checkout.to_path_buf();
-        match failure {
-            GitFailure::Failed(stderr) => UpdateError::Fetch { checkout, stderr },
-            GitFailure::TimedOut { after } => UpdateError::RemoteTimedOut { checkout, after },
-        }
-    }
 }
 
 /// What a shipped pull request does to the branch it merged into in the source, checked and decided: what [`apply`] does.
@@ -240,32 +213,6 @@ fn decide(
     }
 }
 
-/// Fetches `branch` into `checkout` inside the sandbox and returns the commit the remote has for it, never what an agent
-/// may have written in `refs/remotes/`.
-fn fetch_tip(runner: &dyn GitRunner, checkout: &Path, branch: &str) -> Result<Sha, UpdateError> {
-    let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-    let remote_ref = format!("refs/heads/{branch}");
-    let fetch = || {
-        runner
-            .sandboxed(checkout, &["fetch", "origin", &refspec], FETCH_LIMIT)
-            .map_err(|failure| UpdateError::remote(checkout, failure))
-    };
-    // The remote's commit first: a branch it doesn't have is `NoBranch`, not a failed fetch.
-    let target = remote_tip(runner, checkout, &remote_ref, branch)?;
-    fetch()?;
-    if !has_commit(checkout, &target) {
-        // The remote moved between the fetch and the read: fetch once more.
-        fetch()?;
-        if !has_commit(checkout, &target) {
-            return Err(UpdateError::Fetch {
-                checkout: checkout.to_path_buf(),
-                stderr: format!("the fetch didn't bring {target}"),
-            });
-        }
-    }
-    Ok(target)
-}
-
 /// Fetches `branch` (what a shipped pull request merged into) inside the sandbox and decides how the source's branch gets to the
 /// remote's commit, whatever the source has checked out. Changes nothing but the fetched objects and refs.
 pub fn plan_source(
@@ -280,7 +227,8 @@ pub fn plan_source(
         ProtectedFilesAnswer::Ask => None,
         ProtectedFilesAnswer::Approve { target } => Some(target),
     };
-    let target = match fetch_tip(runner, checkout, branch) {
+    // Nobody watches this read, so its retries are only logged.
+    let target = match remote::branch_tip(runner, checkout, branch, &|_| {}) {
         Ok(target) => target,
         Err(UpdateError::NoBranch { .. }) => return Ok(SourcePlan::Gone { branch: branch.into() }),
         Err(e) => return Err(e),
@@ -368,9 +316,9 @@ fn checked_out_elsewhere(checkout: &Path, local_ref: &str) -> bool {
     })
 }
 
-/// Brings a new worker, cloned from `source`'s working tree as it is, to the remote's `branch`: fetches inside the
-/// worker's sandbox, writes the protected files the target has differently (asking first, as `rule` and `requested`
-/// say), checks out the branch at the remote's commit, keeps no other local branch, and removes untracked files.
+/// Brings a new worker, cloned from `source`'s working tree as it is, to `target`, the commit the remote has for `branch`
+/// (fetched by `remote::branch_tip`): writes the protected files the target has differently (asking first, as `rule` and
+/// `requested` say), checks out the branch at that commit inside the worker's sandbox, keeps no other local branch, and removes untracked files.
 /// Ignored files and the shared `.piton/.local` link stay. The source isn't touched. On an error the worker is left as
 /// it is, for the caller to remove.
 pub fn reset_worker(
@@ -378,6 +326,7 @@ pub fn reset_worker(
     source: &Path,
     worker: &Path,
     branch: &str,
+    target: &Sha,
     requested: &ProtectedFilesAnswer,
     rule: PermissionMode,
 ) -> Result<(), UpdateError> {
@@ -385,7 +334,6 @@ pub fn reset_worker(
         checkout: worker.to_path_buf(),
         stderr,
     };
-    let target = fetch_tip(runner, worker, branch)?;
     // The sandbox can't write these, so the daemon makes each one what the target has, after asking: what differs in
     // the files on disk or in the index (the checkout rewrites a file whose index entry differs), and what's untracked
     // (which the clean would remove). Ignored files stay, as everywhere else.
@@ -413,7 +361,7 @@ pub fn reset_worker(
         ProtectedFilesAnswer::Ask => None,
         ProtectedFilesAnswer::Approve { target } => Some(target),
     };
-    let approved = decide(approved, rule, into, branch, &target, files)?;
+    let approved = decide(approved, rule, into, branch, target, files)?;
     let apply_failed = |reason: String| UpdateError::Apply {
         checkout: worker.to_path_buf(),
         reason,
@@ -425,12 +373,8 @@ pub fn reset_worker(
     // It exits 1 when other files still differ (edits, a conflict), which the checkout then replaces: not a failure.
     let _ = host_read(worker, &["update-index", "-q", "--refresh"]);
     runner
-        .sandboxed(
-            worker,
-            &["checkout", "--force", "-B", branch, target.as_str()],
-            GitLimit::None,
-        )
-        .map_err(|e| failed(e.to_string()))?;
+        .sandboxed(worker, &["checkout", "--force", "-B", branch, target.as_str()])
+        .map_err(failed)?;
     // The source's other branches stay in the source: in the worker, they'd count as its unpushed work.
     let branches = read(&["for-each-ref", "--format=%(refname)", "refs/heads/"])?;
     let own = format!("refs/heads/{branch}");
@@ -447,8 +391,8 @@ pub fn reset_worker(
     }
     let keep = format!("/{}", super::SHARED_PATH);
     runner
-        .sandboxed(worker, &["clean", "-fd", "-e", &keep], GitLimit::None)
-        .map_err(|e| failed(e.to_string()))?;
+        .sandboxed(worker, &["clean", "-fd", "-e", &keep])
+        .map_err(failed)?;
     Ok(())
 }
 
@@ -499,13 +443,13 @@ pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Resu
         let _ = set_entries(checkout, &root, &back);
         return Err(apply_failed(reason));
     }
-    match runner.sandboxed(checkout, &["merge", "--ff-only", target.as_str()], GitLimit::None) {
+    match runner.sandboxed(checkout, &["merge", "--ff-only", target.as_str()]) {
         Ok(_) => Ok(()),
-        Err(failure) => {
+        Err(stderr) => {
             let _ = set_entries(checkout, &root, &back);
             Err(UpdateError::Merge {
                 checkout: checkout.to_path_buf(),
-                stderr: failure.to_string(),
+                stderr,
             })
         }
     }
@@ -582,27 +526,6 @@ fn set_entries(checkout: &Path, root: &Path, entries: &[Entry]) -> Result<(), St
     Ok(())
 }
 
-fn remote_tip(runner: &dyn GitRunner, checkout: &Path, remote_ref: &str, branch: &str) -> Result<Sha, UpdateError> {
-    let listed = runner
-        .sandboxed(checkout, &["ls-remote", "origin", remote_ref], REMOTE_REFS_LIMIT)
-        .map_err(|failure| UpdateError::remote(checkout, failure))?;
-    let sha = listed
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find(|(_, name)| *name == remote_ref)
-        .map(|(sha, _)| sha.to_string());
-    match sha {
-        Some(sha) => Sha::try_from(sha).map_err(|stderr| UpdateError::Fetch {
-            checkout: checkout.to_path_buf(),
-            stderr,
-        }),
-        None => Err(UpdateError::NoBranch {
-            checkout: checkout.to_path_buf(),
-            branch: branch.to_string(),
-        }),
-    }
-}
-
 /// The protected roots of a launch in `checkout`, a worker of `source` or the source itself: the same definition the
 /// sandbox enforces, so this check and the sandbox never disagree.
 fn roots(source: &Path, checkout: &Path) -> ProtectedRoots {
@@ -622,10 +545,6 @@ fn protected<'a>(roots: &ProtectedRoots, lists: impl IntoIterator<Item = &'a str
         .filter(|name| roots.protected_root(&roots.checkout.join(name)).is_some())
         .collect();
     names.into_iter().map(str::to_string).collect()
-}
-
-fn has_commit(checkout: &Path, sha: &Sha) -> bool {
-    host_read(checkout, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_ok()
 }
 
 fn is_ancestor(checkout: &Path, ancestor: &Sha, of: &str) -> bool {
@@ -702,16 +621,40 @@ pub mod tests {
     }
 
     impl GitRunner for Recorder {
-        fn sandboxed(&self, checkout: &Path, args: &[&str], _limit: GitLimit) -> Result<String, GitFailure> {
+        fn remote(&self, checkout: &Path, args: &[&str], _silence: Duration) -> Result<String, CommandFailure> {
+            // Recorded by its subcommand, without the settings before it.
+            let settings = args.iter().take_while(|arg| **arg == "-c" || arg.contains('=')).count();
+            self.calls.lock().unwrap().push(args[settings..].join(" "));
+            let out = Command::new("git").arg("-C").arg(checkout).args(args).output().unwrap();
+            match out.status.success() {
+                true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+                false => Err(CommandFailure::Failed {
+                    stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                }),
+            }
+        }
+
+        fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
             self.calls.lock().unwrap().push(args.join(" "));
             let out = Command::new("git").arg("-C").arg(checkout).args(args).output().unwrap();
             match out.status.success() {
                 true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
-                false => Err(GitFailure::Failed(
-                    String::from_utf8_lossy(&out.stderr).trim().to_string(),
-                )),
+                false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
             }
         }
+    }
+
+    /// Brings `worker` to the remote's `branch`, as `Cloned::reset` does.
+    fn reset_worker(
+        runner: &dyn GitRunner,
+        source: &Path,
+        worker: &Path,
+        branch: &str,
+        requested: &ProtectedFilesAnswer,
+        rule: PermissionMode,
+    ) -> Result<(), UpdateError> {
+        let tip = remote::branch_tip(runner, worker, branch, &|_| {})?;
+        super::reset_worker(runner, source, worker, branch, &tip, requested, rule)
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -941,11 +884,15 @@ pub mod tests {
         // A merge that fails (a hook refusing it in the sandbox): the approved file goes back to HEAD.
         struct FailingMerge(Recorder);
         impl GitRunner for FailingMerge {
-            fn sandboxed(&self, checkout: &Path, args: &[&str], limit: GitLimit) -> Result<String, GitFailure> {
+            fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
                 match args.first() {
-                    Some(&"merge") => Err(GitFailure::Failed("refused".into())),
-                    _ => self.0.sandboxed(checkout, args, limit),
+                    Some(&"merge") => Err("refused".into()),
+                    _ => self.0.sandboxed(checkout, args),
                 }
+            }
+
+            fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
+                self.0.remote(checkout, args, silence)
             }
         }
         let (_dir, source, upstream) = repos();
@@ -1178,61 +1125,33 @@ pub mod tests {
         );
     }
 
-    /// What talks to the remote has a limit, what may run hooks has none, and a remote that never answers isn't blamed on
-    /// authentication.
+    /// The shipping update reads the remote as a new worker does: a connection that stays silent is reported as that,
+    /// after its retries.
     #[test]
-    fn a_remote_that_never_answers_is_typed() {
-        struct Silent(&'static str, Recorder);
+    fn a_source_whose_remote_never_answers_is_typed() {
+        struct Silent;
         impl GitRunner for Silent {
-            fn sandboxed(&self, checkout: &Path, args: &[&str], limit: GitLimit) -> Result<String, GitFailure> {
-                match (args[0], limit) {
-                    ("ls-remote" | "fetch", GitLimit::Within(after)) if args[0] == self.0 => {
-                        Err(GitFailure::TimedOut { after })
-                    }
-                    ("ls-remote" | "fetch", GitLimit::Within(_)) | (_, GitLimit::None) => {
-                        self.1.sandboxed(checkout, args, limit)
-                    }
-                    (command, GitLimit::Within(_)) => panic!("{command} may run hooks: it has no limit"),
-                }
+            fn sandboxed(&self, _checkout: &Path, args: &[&str]) -> Result<String, String> {
+                panic!("nothing to apply: {args:?}")
+            }
+
+            fn remote(&self, _checkout: &Path, _args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
+                Err(CommandFailure::Silent { after: silence })
             }
         }
-        for silent in ["ls-remote", "fetch"] {
-            let (_dir, source, upstream) = repos();
-            push(&upstream, &[("src/lib.rs", Some("x"))]);
-            let runner = Silent(silent, Recorder::default());
-            let failed = plan_source(
-                &runner,
-                &source,
-                "main",
-                &ProtectedFilesAnswer::Ask,
-                PermissionMode::Ask,
-            )
-            .unwrap_err();
-            assert!(matches!(failed, UpdateError::RemoteTimedOut { .. }), "{failed}");
-            assert!(!failed.to_string().contains("ssh"), "{failed}");
-        }
-        let (_dir, source, upstream) = repos();
-        push(&upstream, &[("src/lib.rs", Some("x"))]);
-        let runner = Silent("none", Recorder::default());
-        let worker = clone_of(&source);
-        reset_worker(
-            &runner,
-            &source,
-            &worker,
-            "main",
-            &ProtectedFilesAnswer::Ask,
-            PermissionMode::Ask,
-        )
-        .unwrap();
-        let planned = plan_source(
-            &runner,
+        let (_dir, source, _upstream) = repos();
+        let failed = plan_source(
+            &Silent,
             &source,
             "main",
             &ProtectedFilesAnswer::Ask,
             PermissionMode::Ask,
         )
-        .unwrap();
-        apply(&runner, &source, &planned).unwrap();
+        .unwrap_err();
+        assert!(
+            matches!(failed, UpdateError::Connection { attempts: 3, .. }),
+            "{failed}"
+        );
     }
 
     #[test]
@@ -1254,13 +1173,120 @@ pub mod tests {
         )
         .unwrap_err();
         assert!(matches!(failed, UpdateError::Fetch { .. }));
-        assert!(failed.to_string().contains("~/.ssh/known_hosts"), "{failed}");
+        assert!(!failed.to_string().contains("known_hosts"), "no login failed: {failed}");
+        let refused = UpdateError::Authentication {
+            checkout: source,
+            stderr: "Permission denied (publickey).".into(),
+        }
+        .to_string();
+        assert!(refused.contains("~/.ssh/known_hosts"), "{refused}");
         assert!(
-            failed
-                .to_string()
-                .contains("`\"$SSH_AUTH_SOCK\" = \"allow\"` in [sandbox.network.unix_socket_connections]"),
-            "names the socket entry: {failed}"
+            refused.contains("`\"$SSH_AUTH_SOCK\" = \"allow\"` in [sandbox.network.unix_socket_connections]"),
+            "names the socket entry: {refused}"
         );
+    }
+
+    /// [`repos`] with a submodule, `library`, whose newer commit only the remote has: that commit too.
+    fn submodule_repos() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
+        let (dir, source, upstream) = repos();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let library = root.join("library");
+        let commit = |text: &str| {
+            std::fs::write(library.join("lib.rs"), text).unwrap();
+            git(&library, &["add", "."]);
+            git(
+                &library,
+                &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", text],
+            );
+            head(&library)
+        };
+        git(&root, &["init", "-q", "-b", "main", "library"]);
+        commit("one");
+        let file = "protocol.file.allow=always";
+        git(
+            &upstream,
+            &[
+                "-c",
+                file,
+                "submodule",
+                "--quiet",
+                "add",
+                library.to_str().unwrap(),
+                "library",
+            ],
+        );
+        git(&upstream, &["commit", "-q", "-m", "submodule"]);
+        git(&upstream, &["push", "-q", "origin", "HEAD:main"]);
+        git(&source, &["pull", "-q", "origin", "main"]);
+        git(&source, &["-c", file, "submodule", "--quiet", "update", "--init"]);
+
+        let newer = commit("two");
+        git(&upstream.join("library"), &["pull", "-q", "origin", "main"]);
+        git(&upstream, &["commit", "-q", "-am", "newer submodule"]);
+        git(&upstream, &["push", "-q", "origin", "HEAD:main"]);
+        (dir, source, upstream, newer)
+    }
+
+    /// With `submodule.recurse`, the checkout needs the submodule's commit, which only the remote has.
+    #[test]
+    fn a_worker_gets_its_submodules_commits() {
+        let (_dir, source, upstream, newer) = submodule_repos();
+        git(&source, &["config", "submodule.recurse", "true"]);
+        let worker = clone_of(&source);
+        let runner = Recorder::default();
+        reset_worker(
+            &runner,
+            &source,
+            &worker,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
+        assert_eq!(head(&worker), head(&upstream));
+        assert_eq!(head(&worker.join("library")), newer);
+    }
+
+    /// A connection that drops while Git fetches the submodules: the next attempt still fetches them.
+    #[test]
+    fn a_retry_fetches_the_submodules_again() {
+        struct Drops {
+            git: Recorder,
+            library: PathBuf,
+            dropped: std::sync::atomic::AtomicBool,
+        }
+        impl GitRunner for Drops {
+            fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+                self.git.sandboxed(checkout, args)
+            }
+
+            fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
+                let submodules = args[0] == "fetch";
+                if !submodules || self.dropped.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    return self.git.remote(checkout, args, silence);
+                }
+                let away = self.library.with_extension("away");
+                std::fs::rename(&self.library, &away).unwrap();
+                self.git.remote(checkout, args, silence).unwrap_err();
+                std::fs::rename(&away, &self.library).unwrap();
+                Err(CommandFailure::Silent { after: silence })
+            }
+        }
+        let (_dir, source, upstream, newer) = submodule_repos();
+        let worker = clone_of(&source);
+        let runner = Drops {
+            git: Recorder::default(),
+            library: source.parent().unwrap().join("library"),
+            dropped: false.into(),
+        };
+        let tip = remote::branch_tip(&runner, &worker, "main", &|_| {}).unwrap();
+        assert_eq!(tip.as_str(), head(&upstream));
+        assert!(runner.dropped.into_inner());
+        git(
+            &worker.join("library"),
+            &["cat-file", "-e", &format!("{newer}^{{commit}}")],
+        );
+        assert_eq!(git(&worker, &["rev-parse", "origin/main"]), tip.as_str());
     }
 
     /// A worker as `create` makes it: an APFS clone of `source` as it is, next to it.

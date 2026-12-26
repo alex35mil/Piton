@@ -40,6 +40,10 @@ Each area's code structure (where a new module, file, or type goes, and how it's
 - Clients hold no logic. Branches, names, and every other decision live in the piton core (`cli/`); the apps, the
   Neovim plugin, and the pi package's tools send intent and show results. Design for the native apps first; the
   Neovim plugin adapts to the core afterwards.
+- The Inspector is internal: the full-window view that features such as the explorer (files and diffs) and Mermaid
+  diagrams are built on. Its name never reaches the user: not in configuration keys, settings, action names, labels,
+  tooltips, or `docs/daemon.md`. Name what the user sees there by its feature (Explorer, a diagram). Code and
+  `docs/design.md` may say Inspector.
 - Piton is a product: design for every user's setup. This machine's configuration, Git settings, and checkout state
   are one example, never the basis for a design decision. Use them only to reproduce or verify behavior.
 - Run project tasks through mise from the repository root: `mise run <task>` (`pi:test`, `pi:typecheck`,
@@ -47,6 +51,9 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   `mise tasks` lists them. Tests are grouped by what they need (`pi:test:unit`, `pi:test:sockets`, `cli:test:unit`,
   `cli:test:sockets`, `cli:test:host`, `apps:test:unit`, `apps:test:e2e`): the aggregates run what the environment
   allows and list the groups they skipped (`docs/development.md`).
+- Run tests only through those tasks, also a few of them or a temporary probe (`mise run apps:test:unit --filter <pattern>`):
+  they end a hung run and name the test that hung. Never run a bare `swift test`. When a run times out, find out why that
+  test hung before running it again.
 - `apps:bench` (`piton-bench`) takes over the user's screen while it runs: its window stays in front and receives the
   scroll and key events it sends. Run it only for a reason you can name: a Task's before and after measurements, a
   regression it showed that needs finding or a fix that needs confirming (bisecting commits, checking a fix), or the

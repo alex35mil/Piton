@@ -3,12 +3,9 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
-import { pitonArgs, testEnv, writeConfig } from "./config.mjs";
-
-export const root = resolve(import.meta.dirname, "../..");
-export const piton = join(root, "target/debug/piton");
+import { piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 export function setup() {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-env-")));
@@ -39,6 +36,7 @@ export async function runTests(tests) {
     let failed = 0;
     for (const [name, fn] of Object.entries(tests)) {
         const ctx = setup();
+        console.log(`run  ${name}`);
         try {
             await fn(ctx);
             console.log(`ok   ${name}`);

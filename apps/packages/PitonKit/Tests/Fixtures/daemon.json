@@ -687,6 +687,45 @@
         "description": "The widest the conversation and prompt box get"
       },
       {
+        "key": "workspace.explorer.diff_layout",
+        "scope": "client",
+        "value": "auto",
+        "location": {
+          "kind": "devices",
+          "sections": {},
+          "section": null
+        },
+        "value_type": {
+          "kind": "choice",
+          "options": [
+            {
+              "name": "auto",
+              "title": "Automatic",
+              "description": "Side by side when the window is wide enough"
+            },
+            {
+              "name": "side_by_side",
+              "title": "Side by Side",
+              "description": "The old version beside the new"
+            },
+            {
+              "name": "inline",
+              "description": "Removed lines over added ones, in one column"
+            }
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "workspace",
+          "subsection": "Explorer",
+          "advanced": false
+        },
+        "title": "Diff Layout",
+        "description": "How a diff opens on the Mac and iPad; on iPhone it's always inline"
+      },
+      {
         "key": "workspace.runs.verbs.built_in",
         "scope": "host",
         "value": true,
@@ -1065,6 +1104,10 @@
             "caption": "config.client.toml › [workspace.conversation]"
           },
           {
+            "title": "Explorer",
+            "caption": "config.client.toml › [workspace.explorer]"
+          },
+          {
             "title": "Run Verbs",
             "caption": "config.host.toml › [workspace.runs.verbs]"
           },
@@ -1210,6 +1253,10 @@
           {
             "title": "Stop",
             "caption": "config.host.toml › [pi.stop]"
+          },
+          {
+            "title": "Commands",
+            "caption": "config.host.toml › [pi.commands]"
           }
         ]
       },
@@ -1335,6 +1382,8 @@
           "overlay.width": 576.0,
           "panel.padding": 20.0,
           "picker.height": 0.9,
+          "picker.max.height": 900.0,
+          "picker.rows.max": 10.0,
           "picker.rows.min": 3.0,
           "prompt.control.height": 28.0,
           "prompt.gap": 14.0,
@@ -2459,18 +2508,47 @@
           }
         },
         {
+          "key": "picker.rows.max",
+          "title": "Picker Maximum Rows",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "The command palette's list grows up to this many rows, within the height any picker may take; past it, it scrolls.",
+          "advanced": true,
+          "token_type": {
+            "kind": "number",
+            "min": 1.0,
+            "step": 1.0
+          }
+        },
+        {
           "key": "picker.height",
           "title": "Picker Height",
           "group": "overlays_and_menus",
           "group_title": "Overlays and Menus",
           "group_colors": false,
-          "summary": "A picker grows with its rows up to this share of the window's height, its offset from the top included; past it, its list scrolls.",
+          "summary": "A picker grows with its rows up to this share of the window's height, or Picker Maximum Height when that's less, its offset from the top included; past it, its list scrolls.",
           "advanced": true,
           "token_type": {
             "kind": "number",
             "min": 0.1,
             "max": 1.0,
             "step": 0.05
+          }
+        },
+        {
+          "key": "picker.max.height",
+          "title": "Picker Maximum Height",
+          "group": "overlays_and_menus",
+          "group_title": "Overlays and Menus",
+          "group_colors": false,
+          "summary": "The tallest a picker gets in a tall window, its offset from the top included.",
+          "advanced": true,
+          "token_type": {
+            "kind": "length",
+            "min": 0.0,
+            "step": 10.0,
+            "unit": "pt"
           }
         },
         {

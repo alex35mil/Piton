@@ -4,6 +4,12 @@
 rust = { version = "1.99.0", components = "clippy,rustfmt,rust-analyzer,rust-src" }
 xcodegen = "2.46.0"
 
+[env]
+# Each Xcode build compiles its assets in its own process. By default `actool` hands them to `ibtoold`, which stays running
+# after a build and serves every build of the user: one that a sandboxed build started is sandboxed too, so a build
+# elsewhere that picks it up can't write its own build folder (#916).
+IBToolNeverDeque = "1"
+
 # Whether a task runs inside a sandbox (a sandboxed agent session) is asked of the kernel by this checkout's own build,
 # `cli/target/debug/piton sandbox inside` (each such task depends on `cli:build`), never the installed piton. In a
 # sandbox, SwiftPM and the Swift compiler can't start their own (macOS doesn't nest them), so the Swift tasks turn
@@ -14,6 +20,11 @@ xcodegen = "2.46.0"
 # unless a grant opens them), or the host. `scripts/tests.mjs` holds the groups: each group task asks it first and
 # fails at once when its need isn't met; the aggregates (`pi:test`, `cli:test`, `apps:test`, `test`) run what can run
 # here and end by listing what they skipped and how to run it.
+#
+# No test run can hang forever: each runs through `scripts/bounded.mjs`, which ends it after a time limit, or once it
+# prints nothing for 5 minutes, and names the tests that didn't finish. Node's test runner has a limit per test too
+# (`--test-timeout`), but a test that hangs on something it holds open (a timer, a server) would keep the run going after
+# it: `--test-force-exit` ends it.
 
 # pi package (pi/)
 
@@ -34,7 +45,7 @@ run = "node scripts/tests.mjs run pi:test:unit pi:test:sockets"
 description = "pi package tests that need nothing but the debug piton (pi/tests/*.test.ts)"
 dir = "pi"
 depends = ["cli:build"]
-run = "npx tsx --test --test-timeout=180000 --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/*.test.ts'"
+run = "node ../scripts/bounded.mjs 20 --idle 20 -- npx tsx --test --test-timeout=180000 --test-force-exit --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/*.test.ts'"
 
 [tasks."pi:test:sockets"]
 description = "pi package tests against a fake daemon on a local Unix socket (pi/tests/sockets/)"
@@ -42,7 +53,7 @@ dir = "pi"
 depends = ["cli:build"]
 run = [
   "node ../scripts/tests.mjs need pi:test:sockets",
-  "npx tsx --test --test-timeout=180000 --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/sockets/*.test.ts'",
+  "node ../scripts/bounded.mjs 20 --idle 20 -- npx tsx --test --test-timeout=180000 --test-force-exit --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/sockets/*.test.ts'",
 ]
 
 [tasks."pi:typecheck"]
@@ -63,7 +74,8 @@ run = "npx --prefix {{config_root}}/pi tsx {{config_root}}/pi/workflows/metrics/
 # The piton binary (Rust): daemon and CLI
 
 # On the host the debug binary is signed: one code identity across builds and workers, so a firewall (Little Snitch)
-# doesn't take every build for a new program.
+# doesn't take every build for a new program. The signature lasts until the next `cargo build` here, which puts Cargo's own
+# binary back: a host run that relies on it takes a copy of its own (scripts/signed-copy.sh).
 [tasks."cli:build"]
 description = "Build the piton daemon and CLI (debug), signed on the host when this Mac can sign"
 dir = "cli"
@@ -84,10 +96,10 @@ set -eu
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-cargo test --quiet
-node tests/e2e/environment.mjs
-node tests/e2e/setup.mjs
-node tests/e2e/mcp.mjs
+node ../scripts/bounded.mjs 30 -- cargo test
+for suite in environment setup mcp; do
+  node ../scripts/bounded.mjs 10 -- node "tests/e2e/$suite.mjs"
+done
 '''
 
 [tasks."cli:test:sockets"]
@@ -100,34 +112,27 @@ node ../scripts/tests.mjs need cli:test:sockets
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-node tests/e2e/attach.mjs
-node tests/e2e/worker.mjs
-node tests/e2e/view.mjs
-node tests/e2e/notifications.mjs
-node tests/e2e/websocket.mjs
-node tests/e2e/logging.mjs
-node tests/e2e/fnox.mjs
+for suite in attach worker view notifications websocket logging fnox; do
+  node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
+done
 '''
 
 [tasks."cli:test:host"]
-description = "CLI e2e suites that run pi in the real sandbox (host only: sandboxes don't nest)"
+description = "CLI e2e suites that run pi in the real sandbox, on a signed copy of the build (host only: sandboxes don't nest)"
 dir = "cli"
 depends = ["cli:build"]
 run = '''
 set -eu
 node ../scripts/tests.mjs need cli:test:host
+PITON_TEST_BINARY=$(bash ../scripts/signed-copy.sh)
+trap 'rm -rf "$(dirname "$PITON_TEST_BINARY")"' EXIT
+export PITON_TEST_BINARY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
-trap 'rm -rf "$logs"' EXIT
+trap 'rm -rf "$logs" "$(dirname "$PITON_TEST_BINARY")"' EXIT
 export PITON_LOGS_DIR="$logs"
-node tests/e2e/environment-host.mjs
-node tests/e2e/worker-host.mjs
-node tests/e2e/blocks.mjs
-node tests/e2e/network.mjs
-node tests/e2e/sandbox.mjs
-node tests/e2e/fnox-sandbox.mjs
-node tests/e2e/chats.mjs
-node tests/e2e/messages.mjs
-node tests/e2e/dev.mjs
+for suite in environment-host worker-host blocks network sandbox fnox-sandbox chats messages dev; do
+  node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
+done
 '''
 
 # Formatting uses a pinned nightly rustfmt: the import rules in cli/rustfmt.toml are unstable options. Builds, tests,
@@ -206,6 +211,10 @@ run = '''
 set -euo pipefail
 piton="{{config_root}}/cli/target/debug/piton"
 [ "$("$piton" sandbox inside)" != true ] || { echo "error: the dev instance is host-only (\`piton dev check <seed>\` works here)" >&2; exit 1; }
+# Its own copy: the app takes minutes to build, and another build here meanwhile would replace the binary the instance
+# is started from.
+piton=$(bash scripts/signed-copy.sh)
+trap 'rm -rf "$(dirname "$piton")"' EXIT
 seed=()
 if [ -n "${usage_seed:-}" ]; then
   seed=(--seed "$usage_seed")
@@ -290,9 +299,12 @@ depends = ["cli:build"]
 run = "node scripts/tests.mjs run apps:test:unit apps:test:e2e"
 
 [tasks."apps:test:unit"]
-description = "Run the Swift package unit tests (no daemon or pi)"
+description = "Run the Swift package unit tests (no daemon or pi); `--filter <pattern>` for some of them"
 dir = "apps"
 depends = ["cli:build"]
+usage = '''
+flag "--filter <pattern>" help="Only the tests whose name matches this regular expression, as `swift test --filter` takes it"
+'''
 run = """
 set -eu
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-app-test-logs.XXXXXX")
@@ -300,13 +312,16 @@ trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
 flag=
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flag=--disable-sandbox
-swift test --quiet --skip IntegrationTests $flag
+node ../scripts/bounded.mjs 30 -- swift test --skip IntegrationTests ${usage_filter:+--filter "$usage_filter"} $flag
 """
 
 [tasks."apps:test:e2e"]
-description = "PitonKit against the debug piton daemon over its socket and real pi (faux model, host mode)"
+description = "PitonKit against the debug piton daemon over its socket and real pi (faux model, host mode); `--filter <pattern>` for some of them"
 dir = "apps"
 depends = ["cli:build"]
+usage = '''
+flag "--filter <pattern>" help="Only the integration tests whose name matches this regular expression"
+'''
 run = """
 set -eu
 node ../scripts/tests.mjs need apps:test:e2e
@@ -315,7 +330,7 @@ trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
 flag=
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flag=--disable-sandbox
-swift test --quiet --filter IntegrationTests $flag
+node ../scripts/bounded.mjs 30 -- swift test --filter "IntegrationTests${usage_filter:+.*$usage_filter}" $flag
 """
 
 [tasks."apps:bench"]
@@ -480,7 +495,7 @@ set -eu
 # Neovim otherwise falls back to ./nvim.log when the sandbox blocks its default state directory.
 log=$(mktemp "${TMPDIR:-/tmp}/piton-nvim-test.XXXXXX")
 trap 'rm -f "$log"' EXIT
-NVIM_LOG_FILE="$log" nvim --headless -u NONE -i NONE -n -l nvim/tests/run.lua
+NVIM_LOG_FILE="$log" node scripts/bounded.mjs 5 --idle 2 -- nvim --headless -u NONE -i NONE -n -l nvim/tests/run.lua
 '''
 
 # Everything
@@ -522,7 +537,7 @@ run = "bash scripts/relay-service.sh status"
 
 [tasks."relay:test"]
 description = "The relay's tests, against a stand-in for Apple"
-run = "node --test relay/tests/*.test.ts"
+run = "node scripts/bounded.mjs 5 -- node --test --test-timeout=60000 --test-force-exit relay/tests/*.test.ts"
 
 [tasks."relay:typecheck"]
 description = "Typecheck the relay, with the pi package's TypeScript"

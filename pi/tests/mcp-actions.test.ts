@@ -224,6 +224,11 @@ describe("MCP actions from the apps", () => {
         const asked: string[] = []
         const notices: string[] = []
         const closed: string[] = []
+        const named: string[] = []
+        const questions = {
+            asking: (title: string) => void named.push(title),
+            closed: (title: string) => void closed.push(title),
+        }
         let answer: (value: string | undefined) => void = () => {}
         const context = {
             mode: "tui",
@@ -238,7 +243,7 @@ describe("MCP actions from the apps", () => {
         const wrapped = mcpCommandContext(
             context as never,
             (text) => void notices.push(text),
-            (title) => void closed.push(title),
+            questions,
         ) as unknown as typeof context & {
             ui: { notify(text: string): void; input(title: string, hint: string, o: object): Promise<unknown> }
         }
@@ -264,7 +269,7 @@ describe("MCP actions from the apps", () => {
         const ended = mcpCommandContext(
             context as never,
             () => {},
-            (title) => void closed.push(title),
+            questions,
             cancel.signal,
         ) as unknown as typeof wrapped
         const third = ended.ui.input("Waiting", "", {})
@@ -272,5 +277,6 @@ describe("MCP actions from the apps", () => {
         answer(undefined)
         await third
         assert.equal(closed.length, 2)
+        assert.deepEqual(named, asked, "each is named before it's asked")
     })
 })

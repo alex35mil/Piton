@@ -20,6 +20,7 @@ use crate::{
     launch::Env,
     project::{
         self, ProjectError, Relation, SHARED_PATH,
+        remote::{self, RemoteRetry},
         update::{self, Blocked, GitRunner, ProtectedFilesAnswer, UpdateError, UpdateTarget},
     },
     relations::{WorkBase, WorkerRow},
@@ -267,6 +268,17 @@ pub enum WorkerRefusal {
     Failed { message: String },
 }
 
+/// What a worker's creation is doing, as it reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerPhase {
+    /// Waiting for the source's other worker operations.
+    Waiting,
+    /// Working on this Mac: cloning, checking out.
+    Local,
+    /// Reading the remote; `retry` once the connection failed and the read is tried again.
+    Remote { retry: Option<RemoteRetry> },
+}
+
 /// Why an existing `<repo>.workers` can't hold workers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -319,8 +331,9 @@ impl From<UpdateError> for WorkerRefusal {
         match e {
             UpdateError::Blocked(blocked) => Self::ProtectedFilesUpdate(*blocked),
             UpdateError::Denied { into, files } => Self::UpdateDenied { into, files },
-            UpdateError::Fetch { ref checkout, .. }
-            | UpdateError::RemoteTimedOut { ref checkout, .. }
+            UpdateError::Connection { ref checkout, .. }
+            | UpdateError::Authentication { ref checkout, .. }
+            | UpdateError::Fetch { ref checkout, .. }
             | UpdateError::NoBranch { ref checkout, .. } => Self::Fetch {
                 checkout: checkout.clone(),
                 message: e.to_string(),
@@ -507,12 +520,19 @@ impl Cloned {
         &self.worker
     }
 
-    /// Brings the clone to its base branch at the remote's commit (`update::reset_worker`); a refusal or failure
-    /// discards it.
-    pub fn reset(self, git: &dyn GitRunner) -> Result<WorkerInfo> {
+    /// Brings the clone to its base branch at the remote's commit (`remote::branch_tip`, `update::reset_worker`), telling
+    /// `phase` what it does; a refusal or failure discards it.
+    pub fn reset(self, git: &dyn GitRunner, phase: &dyn Fn(WorkerPhase)) -> Result<WorkerInfo> {
         let worker = &self.worker;
         let branch = worker.base.branch();
-        match update::reset_worker(git, &worker.source, &worker.path, branch, &self.update, self.rule) {
+        phase(WorkerPhase::Remote { retry: None });
+        let retrying = |retry| phase(WorkerPhase::Remote { retry: Some(retry) });
+        let tip = remote::branch_tip(git, &worker.path, branch, &retrying);
+        phase(WorkerPhase::Local);
+        let reset = tip.and_then(|tip| {
+            update::reset_worker(git, &worker.source, &worker.path, branch, &tip, &self.update, self.rule)
+        });
+        match reset {
             Ok(()) => {
                 crate::log!(
                     "worker created: {} (from {}, on {})",
@@ -557,7 +577,7 @@ pub fn create(
     filter: &crate::config::GrantFilter,
     git: &dyn GitRunner,
 ) -> Result<WorkerInfo> {
-    clone(request, found, mise, paths, filter)?.reset(git)
+    clone(request, found, mise, paths, filter)?.reset(git, &|_| {})
 }
 
 /// Where a worker of `source` named `slug` lives: `<parent>/<repo>.workers/<slug>`. A source with no parent (the file

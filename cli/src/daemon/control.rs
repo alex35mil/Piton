@@ -55,7 +55,14 @@ impl Daemon {
                     .is_some_and(|outcome| outcome.forced);
                 ControlResponse::Stopped { forced }
             }
-            ControlRequest::WorkerCreate(request) => match self.create_worker(request).await {
+            // The CLI waits for the worker, however long its remote takes: nobody follows the phases.
+            ControlRequest::WorkerCreate(request) => match self
+                .create_worker(
+                    request,
+                    tokio::sync::watch::Sender::new(crate::project::WorkerPhase::Waiting),
+                )
+                .await
+            {
                 Ok(worker) => ControlResponse::Worker { worker },
                 Err(refusal) => ControlResponse::WorkerRefused { refusal },
             },

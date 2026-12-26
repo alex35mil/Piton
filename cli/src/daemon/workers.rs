@@ -4,9 +4,11 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use tokio::sync::watch;
+
 use super::{Daemon, protocol::WorkerEntry};
 use crate::{
-    project::{CreateRequest, WorkerInfo, WorkerRefusal, Workspace},
+    project::{CreateRequest, WorkerInfo, WorkerPhase, WorkerRefusal, Workspace},
     session::lock,
 };
 
@@ -66,14 +68,15 @@ impl Daemon {
 
     /// Creates a worker of `request.source`'s source: clones its working tree as it is, then brings the clone to its
     /// base branch (the work item's, else the default branch) with Git in the worker's own sandbox. The source isn't
-    /// changed.
-    pub async fn create_worker(&self, request: CreateRequest) -> Result<WorkerInfo> {
+    /// changed. `phase` gets what it's doing.
+    pub async fn create_worker(&self, request: CreateRequest, phase: watch::Sender<WorkerPhase>) -> Result<WorkerInfo> {
         let source = blocking({
             let from = request.source.clone();
             move || crate::project::source_of(&from)
         })
         .await?;
         let _held = self.source_lock(&source).await;
+        phase.send_replace(WorkerPhase::Local);
         let mise = self.worker_mise()?;
         let paths = self.config().paths.clone();
         let filter = self.source_filter(&source);
@@ -101,7 +104,12 @@ impl Daemon {
                 return Err(refusal);
             }
         };
-        let worker = blocking(move || cloned.reset(&git)).await?;
+        let worker = blocking(move || {
+            cloned.reset(&git, &|now| {
+                phase.send_replace(now);
+            })
+        })
+        .await?;
         self.worker_created(&worker);
         Ok(worker)
     }

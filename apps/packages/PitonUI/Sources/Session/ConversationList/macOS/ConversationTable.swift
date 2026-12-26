@@ -92,6 +92,11 @@
 
         func reload(_ rows: IndexSet) { table.reloadData(forRowIndexes: rows, columnIndexes: [0]) }
 
+        func update(removed: IndexSet, inserted: IndexSet, changed: IndexSet, take: () -> Void) {
+            take()
+            table.reloadData()
+        }
+
         func settle() { table.tile() }
 
         func scroll(to y: CGFloat) {

@@ -88,7 +88,8 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         args.len() + 1
     );
     let program = &program;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(&args)
         .current_dir(&spec.workspace.path)
         .env_clear()
@@ -96,14 +97,17 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    let mut child = crate::processes::own_session(&mut command)
         .spawn()
         .map_err(|source| LaunchError::Spawn {
             program: program.clone(),
             source,
         })?;
 
+    if let Some(pid) = child.id() {
+        spec.processes.pi_started(spec.key, pid as i32, spec.runtime);
+    }
     let shared = Arc::new(Mutex::new(Shared {
         key: spec.key,
         relation: spec.workspace.relation.clone(),
@@ -115,6 +119,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             SessionArg::Resume(file, _) => Some(file.to_string_lossy().into_owned()),
         },
         status: SessionStatus::Idle,
+        stopping: None,
         dialogs: Vec::new(),
         active_at: super::now_ms(),
         clients: 0,
@@ -193,6 +198,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         stderr_tail: Vec::new(),
         writer: None,
         stopping: None,
+        command_dialog: None,
         stop_waiters: Vec::new(),
         pgid: child.id().map(|pid| Pid::from_raw(pid as i32)),
         view,
@@ -221,9 +227,11 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         },
         context_sent: None,
         queue_sent: None,
+        waiting_turn_end: None,
         settles: spec.settles,
         restoring: None,
         runs: attention::Runs::default(),
+        processes: spec.processes,
     };
     tokio::spawn(task.run(
         child,
@@ -324,6 +332,8 @@ struct SessionTask {
     stderr_tail: Vec<String>,
     writer: Option<ClientId>,
     stopping: Option<Stopping>,
+    /// The title of the dialog pi asks next for a command (`pi_io.rs`).
+    command_dialog: Option<String>,
     stop_waiters: Vec<oneshot::Sender<StopOutcome>>,
     pgid: Option<Pid>,
     view: View,
@@ -349,6 +359,8 @@ struct SessionTask {
     window_zones: crate::config::Zones,
     /// The queue as attached clients last got it (pi's `queue_update`, made from the daemon's queue).
     queue_sent: Option<Value>,
+    /// pi's request at a turn's end, unanswered while a steer is edited: the agent waits there (`handover.rs`).
+    waiting_turn_end: Option<oneshot::Sender<crate::agent::queue::QueueResponse>>,
     /// Whether each settled run's context is reported (`Hooks::settled`): a chat's session.
     settles: bool,
     /// The model pi is being set to after it replaced its conversation (`Internal::SetModel`, then
@@ -356,6 +368,8 @@ struct SessionTask {
     restoring: Option<Restoring>,
     /// The runs since the user last heard how one ended (`attention.rs`).
     runs: attention::Runs,
+    /// What pi and the session's commands started: it ends when pi does.
+    processes: Arc<crate::processes::Registry>,
 }
 
 struct Watcher {
@@ -523,6 +537,9 @@ impl SessionTask {
         }
         let keep = self.stderr_tail.len().saturating_sub(STDERR_TAIL);
         self.stderr_tail.drain(..keep);
+        let key = lock(&self.shared).key;
+        // Before anyone hears the session ended: a worker deleted right after has nothing running in it.
+        self.processes.end_session(key).await;
 
         let forced = matches!(
             self.stopping,
@@ -552,7 +569,6 @@ impl SessionTask {
         for waiter in self.stop_waiters.drain(..) {
             let _ = waiter.send(StopOutcome { forced });
         }
-        let key = lock(&self.shared).key;
         let exit = match child.try_wait() {
             Ok(Some(status)) => status.to_string(),
             Ok(None) | Err(_) => "unknown status".into(),
@@ -587,6 +603,7 @@ impl SessionTask {
                 if let Some(notify) = Some(&self.startup).filter(|s| s.announced).and_then(startup_notify) {
                     let _ = tx.send(Frame::Record(notify));
                 }
+                self.warn_of_survivors(&tx);
                 self.clients.insert(client, tx);
                 self.sync_shared();
                 self.publish_context();
@@ -640,6 +657,7 @@ impl SessionTask {
                 self.context.facts = *facts;
                 self.publish_context();
             }
+            SessionCmd::Processes(news) => self.process_news(news),
             SessionCmd::UserRequest(request) => self.runs.request = request,
             SessionCmd::McpServers(servers) => {
                 let changes = self.view.set_mcp_servers(&servers);
@@ -727,9 +745,7 @@ impl SessionTask {
             SessionCmd::NetworkEntrySaved { target, file } => self.network_entry_saved(target, file),
             SessionCmd::Lift { request, reply } => self.lift(request, reply),
             SessionCmd::Lifts(event) => self.lifts_event(event),
-            SessionCmd::Queue { op, reply } => {
-                let _ = reply.send(self.queue_request(op));
-            }
+            SessionCmd::Queue { op, reply } => self.queue_request(op, reply),
             SessionCmd::QueueChange { command, reply } => {
                 let _ = reply.send(self.queue_change(command));
             }
@@ -757,8 +773,8 @@ impl SessionTask {
         self.send_to_pi(&rpc);
     }
 
-    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>) {
-        self.replay.track(kind, record, line);
+    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>, owner: replay::Owner) {
+        self.replay.track_as(kind, record, line, owner);
         // Not `agent_end`: retries, compaction, steering, and follow-ups continue after it.
         if kind == "agent_settled" {
             self.lifts_settled();
@@ -801,6 +817,7 @@ impl SessionTask {
                 shared.active_at = super::now_ms();
             }
             shared.status = status;
+            shared.stopping = self.stopping.as_ref().map(|s| s.reason);
             shared.dialogs = self.replay.pending_dialog_ids();
             shared.clients = clients;
             (status_changed, list_changed)

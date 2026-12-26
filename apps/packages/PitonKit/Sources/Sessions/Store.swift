@@ -56,7 +56,7 @@ public final class Store {
     /// The connection to the daemon: set only through `transition` (see `Link`).
     public private(set) var link: Link = .connecting(attempt: 1)
     /// Every session the host keeps, in any state but archived.
-    public private(set) var sessions: [SessionEntry] = []
+    public internal(set) var sessions: [SessionEntry] = []
     /// The drafts of sessions not created yet, newest first.
     public private(set) var drafts: [Draft] = []
     /// Sessions under their Epic or parent Task, as the daemon groups them.
@@ -1665,6 +1665,28 @@ public final class Store {
         try await read { try await $0.toolDiff(session, callID: callID) }
     }
 
+    /// The files of the session's checkout.
+    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
+        try await read { try await $0.files(session) }
+    }
+
+    /// The unstaged and staged changes in the session's checkout.
+    public func changes(_ session: SessionKey) async throws -> CheckoutChanges {
+        try await read { try await $0.changes(session) }
+    }
+
+    /// One of the checkout's files; `preview`: only its first lines.
+    public func file(_ session: SessionKey, path: String, preview: Bool) async throws -> FileContent<HighlightedCode> {
+        try await read { try await $0.file(session, path: path, preview: preview) }
+    }
+
+    /// One changed file's diff; `preview`: only its first lines.
+    public func changeDiff(
+        _ session: SessionKey, path: String, scope: DiffScope, preview: Bool
+    ) async throws -> FileContent<CodeDiff> {
+        try await read { try await $0.changeDiff(session, path: path, scope: scope, preview: preview) }
+    }
+
     // MARK: Connection
 
     /// The connection, when the link is connected; a request made otherwise was never sent.
@@ -1879,11 +1901,12 @@ public final class Store {
         (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
-    /// The session picker's rows (⌘T): the live sessions and chats needing input, the drafts of sessions not created yet,
-    /// then the working and the idle ones, then the chats that aren't running, then those never used; within each
-    /// group, the latest activity first (a live session's last status change, a draft's last edit, a chat's last
-    /// message). Sessions on their way out (stopping) or not running (creating, failed, stopped) aren't offered: the
-    /// sidebar has them. Every chat is: it's always there.
+    /// The session picker's rows (⌘T): the unread sessions and chats first, then the rest. Both in the same order: the
+    /// live sessions and chats needing input, the drafts of sessions not created yet, then the working and the idle
+    /// ones, then the chats that aren't running, then those never used; within each group, the latest activity first (a
+    /// live session's last status change, a draft's last edit, a chat's last message). Sessions on their way out
+    /// (stopping) or not running (creating, failed, stopped) aren't offered: the sidebar has them. Every chat is: it's
+    /// always there.
     public var switchable: [Switchable] {
         Self.switchable(sessions, drafts: drafts, chats: chats)
     }
@@ -1906,7 +1929,8 @@ public final class Store {
         }
         let chatted = chats.map(Switchable.chat)
         return (live + drafted + chatted).sorted { a, b in
-            a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
+            if a.unread != b.unread { return a.unread }
+            return a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
         }
     }
 
@@ -1917,7 +1941,7 @@ public final class Store {
 
     /// The sidebar lists projects by name. Each shows its chat with its threads, then drafts, then other sessions.
     /// Threads and other sessions each run newest first by creation, regardless of state or checkout.
-    /// A project is listed while it has sessions or drafts, or when it's a favorite.
+    /// A project is listed while it has sessions (a parent's chat's too) or drafts, or when it's a favorite.
     public var projects: [ProjectGroup] {
         Self.group(sessions, drafts: drafts, groups: sessionGroups, chats: chats)
     }
@@ -1940,7 +1964,14 @@ public final class Store {
         let favorites = projectChats.filter { $0.value.favorite }.keys
         // An unread chat shows its project, so what the app's icon counts can be found.
         let unread = chats.filter(\.unread).compactMap(\.scope.project)
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread)
+        // A parent's chat's session isn't among `sessions`: an Epic started where nothing else runs lists its project.
+        let parents = chats.compactMap { chat -> String? in
+            switch chat.scope {
+            case .parent(let source, _): chat.session == nil ? nil : source
+            case .app, .project: nil
+            }
+        }
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread).union(parents)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
@@ -2013,8 +2044,17 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Its group in the picker: needing input, drafts (waiting on the user to send them), working, idle, then chats that
-    /// aren't running, then chats never used.
+    /// Whether something happened in it the user hasn't seen: listed before everything seen. A draft is the user's own.
+    var unread: Bool {
+        switch self {
+        case .session(let session, _): session.unread
+        case .draft: false
+        case .chat(let chat): chat.unread
+        }
+    }
+
+    /// Its group in the picker, among the unread or the rest: needing input, drafts (waiting on the user to send them),
+    /// working, idle, then chats that aren't running, then chats never used.
     var group: Int {
         func of(_ status: SessionStatus) -> Int {
             switch status {

@@ -10,20 +10,25 @@
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
 //! - [`devices`]: the user's devices that take notifications.
+//! - [`processes`]: the processes a session's command started that wouldn't end.
+//! - [`failed_starts`]: the sessions whose start failed: whether the user was told, or it was retried.
 //! - [`unread`]: the sessions where something happened the user hasn't seen.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
-//! each repository's grants, `crate::trust`), `sessions`, `drafts`, and `projects` (`crate::session`), and the
-//! relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
+//! each repository's grants, `crate::trust`), `sessions`, `drafts`, `projects`, and `failed_starts`
+//! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
 //! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
-//! (`crate::messages`), `devices`, and `unread_sessions` (`crate::notifications`).
+//! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), and `surviving_processes`
+//! (`crate::processes`).
 
 mod chats;
 mod db;
 mod devices;
+mod failed_starts;
 mod messages;
+mod processes;
 mod relations;
 mod sessions;
 mod transfer;

@@ -96,6 +96,14 @@ public enum Request: Sendable, Hashable {
     case sessionFileReview(SessionKey, dialog: String)
     /// An `edit` or `write` call's diff, highlighted, by its call id.
     case sessionToolDiff(SessionKey, callID: String)
+    /// The files of the session's checkout.
+    case sessionFiles(SessionKey)
+    /// One of them, highlighted; `preview`: only its first lines.
+    case sessionFile(SessionKey, path: String, preview: Bool)
+    /// The checkout's unstaged and staged changes.
+    case sessionChanges(SessionKey)
+    /// One changed file's diff, highlighted.
+    case sessionChangeDiff(SessionKey, path: String, scope: DiffScope, preview: Bool)
     /// `code` highlighted as `language` (a fence's name); plain without one the core knows.
     case codeHighlight(language: String?, code: String)
     /// `messageID` is this client's id for the message: the daemon passes a message to pi once however often it's sent
@@ -143,11 +151,11 @@ public enum Request: Sendable, Hashable {
     /// Sends this device no more notifications.
     case devicesUnregister(device: String)
 
-    /// Whether the reply can be large (an image's data): such a reply holds the connection's probe back while it
+    /// Whether the reply can be large (an image's data, a file): such a reply holds the connection's probe back while it
     /// arrives (`Liveness.largeReply`).
     var hasLargeReply: Bool {
         switch self {
-        case .sessionImage, .draftImage: true
+        case .sessionImage, .draftImage, .sessionFiles, .sessionFile, .sessionChangeDiff: true
         case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
@@ -161,7 +169,8 @@ public enum Request: Sendable, Hashable {
             .workerDelete, .workerKeep, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch,
             .sessionUnwatch,
             .conversationHistory,
-            .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .codeHighlight, .sessionSend, .sessionAbort,
+            .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight, .sessionSend,
+            .sessionAbort,
             .queue,
             .sessionAnswer, .sessionDecide, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
             .chatSend, .chatStop, .chatClear, .chatSetGates, .chatChoose, .chatMemory, .chatMemoryChange,
@@ -418,6 +427,23 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.tool_diff")
             session(key)
             fields["call_id"] = .string(callID)
+        case .sessionFiles(let key):
+            fields["type"] = .string("session.files")
+            session(key)
+        case .sessionFile(let key, let path, let preview):
+            fields["type"] = .string("session.file")
+            session(key)
+            fields["path"] = .string(path)
+            fields["preview"] = .bool(preview)
+        case .sessionChanges(let key):
+            fields["type"] = .string("session.changes")
+            session(key)
+        case .sessionChangeDiff(let key, let path, let scope, let preview):
+            fields["type"] = .string("session.change_diff")
+            session(key)
+            fields["path"] = .string(path)
+            fields["scope"] = .string(scope.rawValue)
+            fields["preview"] = .bool(preview)
         case .codeHighlight(let language, let code):
             fields["type"] = .string("code.highlight")
             if let language { fields["language"] = .string(language) }

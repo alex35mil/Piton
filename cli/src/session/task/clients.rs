@@ -99,6 +99,7 @@ impl SessionTask {
             StateInput {
                 status: shared.status,
                 working: self.replay.working(),
+                paused_for_edit: self.paused_for_edit(),
                 workspace: shared.workspace.clone(),
                 runtime: shared.runtime,
                 session_id: shared.id.clone(),
@@ -413,8 +414,43 @@ impl SessionTask {
     pub(super) fn show_notice(&mut self, text: String) {
         let changes = self.view.add_notice(text.clone());
         self.broadcast(changes);
+        self.notify_attached(&text);
+    }
+
+    /// What became of processes the session's commands started.
+    pub(super) fn process_news(&mut self, news: super::ProcessNews) {
+        match news {
+            super::ProcessNews::Stopped { text } => self.show_notice(text),
+            super::ProcessNews::Survivors { survivors } => {
+                let (changes, new) = self.view.set_survivors(&survivors);
+                self.broadcast(changes);
+                for text in new {
+                    self.notify_attached(&text);
+                }
+            }
+        }
+    }
+
+    /// A warning as a notification to attached clients (pi.nvim).
+    fn notify_attached(&mut self, text: &str) {
+        let record = self.warning_record(text);
+        for tx in self.clients.values() {
+            let _ = tx.send(Frame::Record(record.clone()));
+        }
+    }
+
+    /// Tells a client that attaches about the processes that wouldn't end.
+    pub(super) fn warn_of_survivors(&mut self, tx: &ClientTx) {
+        let warnings: Vec<String> = self.view.survivor_warnings().map(str::to_string).collect();
+        for text in warnings {
+            let _ = tx.send(Frame::Record(self.warning_record(&text)));
+        }
+    }
+
+    /// A warning as pi's `notify`.
+    fn warning_record(&mut self, text: &str) -> Arc<str> {
         self.next_internal += 1;
-        let record: Arc<str> = json!({
+        json!({
             "type": "extension_ui_request",
             "id": format!("piton:notice:{}", self.next_internal),
             "method": "notify",
@@ -422,10 +458,7 @@ impl SessionTask {
             "message": text,
         })
         .to_string()
-        .into();
-        for tx in self.clients.values() {
-            let _ = tx.send(Frame::Record(record.clone()));
-        }
+        .into()
     }
 }
 

@@ -22,6 +22,25 @@ struct MenuEntry: Identifiable {
     var searched: String { [title, subtitle, description].compactMap { $0 }.joined(separator: " ") }
 }
 
+/// Neighboring entries of a menu under one title; nil: its untitled ones.
+struct MenuSection: Identifiable {
+    let title: String?
+    var entries: [MenuEntry]
+
+    var id: String? { title }
+
+    /// `entries` by section, in their order.
+    static func sections(_ entries: [MenuEntry]) -> [MenuSection] {
+        entries.reduce(into: []) { sections, entry in
+            if let last = sections.indices.last, sections[last].title == entry.section {
+                sections[last].entries.append(entry)
+            } else {
+                sections.append(MenuSection(title: entry.section, entries: [entry]))
+            }
+        }
+    }
+}
+
 extension EnvironmentValues {
     /// Height available beside a menu's anchor, including its header and search. A change resizes the list in place.
     @Entry var windowMenuRoom: CGFloat = .infinity
@@ -31,11 +50,11 @@ extension EnvironmentValues {
     @Entry var windowMenuSide: AnchorSide = .above
 }
 
-/// The keys an open menu takes before the window's (its keymap, Esc and ⌘W closing it): a menu with keys of its own,
-/// such as one that steps between its pages. The Mac's key monitor asks it first; iOS registers `chords` as hidden
-/// shortcuts while it's the topmost modal.
+/// The keys something open over the window takes before the window's (its keymap, Esc and ⌘W closing it): a menu with
+/// keys of its own, such as one that steps between its pages, or the explorer. The Mac's key monitor asks it first; iOS
+/// registers `chords` as hidden shortcuts while it's the topmost modal.
 @MainActor
-protocol MenuKeys: AnyObject {
+protocol OverlayKeys: AnyObject {
     /// The chords it takes now.
     var chords: [KeyChord] { get }
     /// Runs a chord: true when it took it.

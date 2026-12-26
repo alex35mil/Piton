@@ -25,12 +25,13 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
     public let state: QueuedState
     /// Whether Send Now applies (the core decides: the agent is idle, and it's waiting or kept after an abort).
     public let sendable: Bool
-    /// The client's id of the send it came from (`session.send`'s `message_id`), when the core saw it land here.
-    public let messageID: String?
+    /// The clients' ids of the sends it holds (`session.send`'s `message_id`), those the core saw land here: several
+    /// once steers merged.
+    public let messageIDs: [String]
 
     public init(
         id: QueuedMessageID, lane: Delivery, text: String, images: [QueuedImage] = [], state: QueuedState,
-        sendable: Bool = false, messageID: String? = nil
+        sendable: Bool = false, messageIDs: [String] = []
     ) {
         self.id = id
         self.lane = lane
@@ -38,12 +39,24 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
         self.images = images
         self.state = state
         self.sendable = sendable
-        self.messageID = messageID
+        self.messageIDs = messageIDs
     }
 
     enum CodingKeys: String, CodingKey {
         case id, lane, text, images, state, sendable
-        case messageID = "message_id"
+        case messageIDs = "message_ids"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(QueuedMessageID.self, forKey: .id)
+        lane = try c.decode(Delivery.self, forKey: .lane)
+        text = try c.decode(String.self, forKey: .text)
+        images = try c.decode([QueuedImage].self, forKey: .images)
+        state = try c.decode(QueuedState.self, forKey: .state)
+        sendable = try c.decode(Bool.self, forKey: .sendable)
+        // The daemon leaves it out when it knows none.
+        messageIDs = try c.decodeIfPresent([String].self, forKey: .messageIDs) ?? []
     }
 
     /// Whether the user can change it: waiting or kept after an abort.
@@ -229,6 +242,8 @@ public enum RunActivity: Sendable, Hashable {
     case writing
     /// A tool call, by the tool's name.
     case tool(String)
+    /// Nothing: its turn ended while a queued steer is edited, and it waits for the edit.
+    case pausedForEdit
 }
 
 extension RunActivity: Codable {
@@ -238,6 +253,7 @@ extension RunActivity: Codable {
 
     private enum Kind: String, Codable {
         case thinking, writing, tool
+        case pausedForEdit = "paused_for_edit"
     }
 
     public init(from decoder: Decoder) throws {
@@ -246,6 +262,7 @@ extension RunActivity: Codable {
         case .thinking: self = .thinking
         case .writing: self = .writing
         case .tool: self = .tool(try container.decode(String.self, forKey: .name))
+        case .pausedForEdit: self = .pausedForEdit
         }
     }
 
@@ -257,6 +274,7 @@ extension RunActivity: Codable {
         case .tool(let name):
             try container.encode(Kind.tool, forKey: .type)
             try container.encode(name, forKey: .name)
+        case .pausedForEdit: try container.encode(Kind.pausedForEdit, forKey: .type)
         }
     }
 }

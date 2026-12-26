@@ -15,7 +15,15 @@
 import * as cp from "node:child_process"
 import * as os from "node:os"
 
-import { channel, run, sessionFacts, type Program, type RunWhere, type SessionChannel } from "./agent.js"
+import {
+    channel,
+    OVER_MEMORY_EXIT,
+    run,
+    sessionFacts,
+    type Program,
+    type RunWhere,
+    type SessionChannel,
+} from "./agent.js"
 
 export type { Program, RunWhere } from "./agent.js"
 
@@ -70,8 +78,10 @@ export async function runProgram(program: Program, options: RunOptions): Promise
                 case "output":
                     chunks.push(Buffer.from(line.data, "base64"))
                     return
-                // Where it ran, and a bash call's block lines, which a pi run never gets.
+                // Where it ran, a note for an agent (the output is the program's alone), and a bash call's block lines,
+                // which a pi run never gets.
                 case "ran":
+                case "note":
                 case "blocks":
                 case "blocked":
                 case "not_rerun":
@@ -85,6 +95,12 @@ export async function runProgram(program: Program, options: RunOptions): Promise
             return { kind: "exited", code: end.code, output: Buffer.concat(chunks).toString("utf-8") }
         case "timedOut":
             return { kind: "timedOut" }
+        case "overMemory":
+            return {
+                kind: "exited",
+                code: OVER_MEMORY_EXIT,
+                output: `${Buffer.concat(chunks).toString("utf-8")}\n${end.message}\n`,
+            }
         case "notRun":
             return { kind: "notRun", reason: end.reason }
     }

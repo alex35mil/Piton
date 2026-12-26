@@ -47,10 +47,14 @@ pub enum Trigger {
     Asked(Dialog),
     /// A run settled with nothing queued to start the next.
     Settled(RunEnd),
+    /// The session couldn't start, and it's the user's to handle (`session::failed_start`).
+    StartFailed { why: String },
     /// pi exited by itself.
     Exited,
     /// The deletion of the worker it runs in failed.
     DeleteFailed { message: String },
+    /// A process one of its commands started wouldn't end: the warning the session shows.
+    ProcessLeft { text: String },
 }
 
 /// A dialog, as far as a notification cares.
@@ -152,12 +156,20 @@ impl Trigger {
                 },
             }),
             Trigger::Settled(end) => end.message(),
+            Trigger::StartFailed { why } => Some(Message {
+                body: cut(&format!("Couldn't start: {why}")),
+                action: Action::Open,
+            }),
             Trigger::Exited => Some(Message {
                 body: "pi exited".into(),
                 action: Action::Open,
             }),
             Trigger::DeleteFailed { message } => Some(Message {
                 body: cut(&format!("Worker wasn't deleted: {message}")),
+                action: Action::Open,
+            }),
+            Trigger::ProcessLeft { text } => Some(Message {
+                body: cut(&plain(text)),
                 action: Action::Open,
             }),
         }
@@ -437,6 +449,14 @@ mod tests {
         assert_eq!(
             (failed.body.as_str(), failed.action),
             ("Failed: overloaded", Action::Reply)
+        );
+        let start = Trigger::StartFailed {
+            why: "can't fetch origin".into(),
+        };
+        let start = start.message().unwrap();
+        assert_eq!(
+            (start.body.as_str(), start.action),
+            ("Couldn't start: can't fetch origin", Action::Open)
         );
         let exited = Trigger::Exited.message().unwrap();
         assert_eq!((exited.body.as_str(), exited.action), ("pi exited", Action::Open));

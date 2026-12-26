@@ -5,12 +5,15 @@
 //! the worker's local git config (`agent.source`), which lives in `.git/` and is checked against the folder layout
 //! (`<parent>/<repo>.workers/<name>` next to `<parent>/<repo>`).
 
+pub mod changes;
 pub mod deletion;
 pub mod diff;
+pub mod files;
 pub mod git;
 mod leftovers;
 pub mod name;
 mod pr_review;
+pub mod remote;
 pub mod tools;
 pub mod update;
 mod worker;
@@ -25,9 +28,9 @@ pub use self::leftovers::{ChangedFile, FileChange, Found, UnpublishedReview, Unp
 pub use self::{
     leftovers::{Leftovers, leftovers as worker_leftovers},
     worker::{
-        Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerRefusal, check_removable, clone as clone_worker,
-        containing as worker_containing, default_branch, info as worker_info, items as worker_items,
-        list as list_workers, protected_files_rule, refuse_leftovers, source_of,
+        Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerPhase, WorkerRefusal, check_removable,
+        clone as clone_worker, containing as worker_containing, default_branch, info as worker_info,
+        items as worker_items, list as list_workers, protected_files_rule, refuse_leftovers, source_of,
     },
 };
 

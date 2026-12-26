@@ -8,10 +8,9 @@ import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-export const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
@@ -191,6 +190,7 @@ export async function runTests(tests) {
             meanwhile?.();
             daemon = await startDaemon(ctx);
         };
+        console.log(`run  ${name}`);
         try {
             await fn(ctx);
             console.log(`ok   ${name}`);

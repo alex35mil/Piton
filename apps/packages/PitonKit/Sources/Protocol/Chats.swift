@@ -136,7 +136,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let scope: ChatScope
     /// What the apps call it, as the daemon names it ("Assistant", "kiddo's agent", a parent's title).
     public let name: String
-    /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent not recorded yet.
+    /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent nothing has said the kind of.
     public let parentKind: SessionGroup.Kind?
     /// The session running it; nil before its first message.
     public let session: SessionEntry?

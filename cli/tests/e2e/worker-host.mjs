@@ -9,8 +9,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { requireHost } from "./config.mjs";
-import { agentRequest, cli, git, piSession, piton, runTests, sleep, viewClient } from "./worker-fixture.mjs";
+import { piton, requireHost } from "./config.mjs";
+import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
 
 requireHost(piton, "worker-host.mjs", "it launches pi in the real sandbox, and sandboxes don't nest");
 

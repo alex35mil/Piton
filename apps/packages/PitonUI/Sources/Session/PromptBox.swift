@@ -281,8 +281,9 @@ struct PromptBox<Leading: View>: View {
             .onChange(of: actions.focused) { _, context in
                 switch context {
                 case .sessionList: takeFocus()
-                case .app, .conversation, .prompt, .newSessionPrompt, .picker, .inspector, .sessionPicker,
-                    .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .floatingChat:
+                case .app, .conversation, .prompt, .newSessionPrompt, .picker, .diagram, .explorer, .sessionPicker,
+                    .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
+                    .floatingChat:
                     break
                 }
             }
