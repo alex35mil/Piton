@@ -17,6 +17,8 @@ import SwiftUI
 struct PitonPicker: View {
     @Bindable var model: PickerModel
     let close: () -> Void
+    /// How tall it may get within `room`.
+    let limit: PickerHeight
     /// The height the whole picker may take: its list grows with its rows into it, then scrolls.
     let room: CGFloat
     /// The field's and the footer's heights together, measured: what a tall page's list leaves room for.
@@ -152,11 +154,9 @@ struct PitonPicker: View {
 
     @ViewBuilder private var content: some View {
         let sections = model.shown
-        let metrics = RowMetrics(theme: theme)
-        let inset = 2 * theme.length("row.inset")
-        let rowsMin = metrics.height(rows: theme.number("picker.rows.min")) + inset
+        let list = limit.list(room: room - chrome, theme: theme)
         ScrollViewReader { proxy in
-            FittedScroll(min: rowsMin, max: listMax(min: rowsMin), indicators: false) {
+            FittedScroll(min: list.lowerBound, max: list.upperBound, indicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if case .failed(let message) = model.page.status {
                         PitonBanner(message, role: .danger)
@@ -184,11 +184,6 @@ struct PitonPicker: View {
                 if let id { proxy.scrollTo(id) }
             }
         }
-    }
-
-    /// The list's maximum: what the room leaves after the field and the footer, never less than its minimum.
-    private func listMax(min: CGFloat) -> CGFloat {
-        Swift.max(min, room - chrome)
     }
 
     private func row(_ item: PickerItem) -> some View {
@@ -357,10 +352,41 @@ struct PitonPicker: View {
 
 }
 
+/// How tall a picker may get: every picker shares one limit, and one may cap its rows under it.
+enum PickerHeight {
+    /// The limit every picker shares (`room(window:theme:)`).
+    case shared
+    /// At most the theme's `picker.rows.max` rows, within the shared limit.
+    case rows
+
+    /// The shared limit: the theme's share of the window's height or its maximum, whichever is less, without the
+    /// offset from the window's top.
+    static func room(window: CGFloat, theme: Theme) -> CGFloat {
+        min(window * theme.number("picker.height"), theme.length("picker.max.height"))
+            - theme.length("overlay.offset")
+    }
+
+    /// The list's minimum and maximum, in the room the field and the footer leave it. The minimum wins in a window too
+    /// short for it.
+    func list(room: CGFloat, theme: Theme) -> ClosedRange<CGFloat> {
+        func height(_ rows: String) -> CGFloat {
+            RowMetrics(theme: theme).height(rows: theme.number(rows)) + 2 * theme.length("row.inset")
+        }
+        let least = height("picker.rows.min")
+        let most =
+            switch self {
+            case .shared: room
+            case .rows: min(room, height("picker.rows.max"))
+            }
+        return least...max(least, most)
+    }
+}
+
 /// A picker over the window (`PitonOverlay`): a click on the scrim closes the picker's open menu first, like Esc,
 /// and the picker once none is open.
 struct PickerOverlay: View {
     let model: PickerModel
+    let limit: PickerHeight
     let close: () -> Void
 
     @Environment(\.theme) private var theme
@@ -373,10 +399,9 @@ struct PickerOverlay: View {
                 case nil: close()
                 }
             } content: {
-                // Up to the theme's share of the window, its offset from the top included.
                 PitonPicker(
-                    model: model, close: close,
-                    room: window.size.height * theme.number("picker.height") - theme.length("overlay.offset"))
+                    model: model, close: close, limit: limit,
+                    room: PickerHeight.room(window: window.size.height, theme: theme))
             }
         }
     }

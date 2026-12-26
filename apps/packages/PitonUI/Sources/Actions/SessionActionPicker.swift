@@ -15,7 +15,7 @@ struct SessionActionPicker: View {
     }
 
     var body: some View {
-        PickerOverlay(model: model) { handler.choosingSessionAction = nil }
+        PickerOverlay(model: model, limit: .shared) { handler.choosingSessionAction = nil }
     }
 
     @MainActor
