@@ -42,7 +42,7 @@ private func offered(_ kind: QuestionAnswer.Kind, in question: Question) throws 
 }
 
 @Test func aChangeNamesItsFileAndWarns() throws {
-    let write = try question("Write config.toml?")
+    let write = try question("Write `config.toml`?")
     guard case .changes(let files)? = write.subject else { throw UnknownVariant(kind: "subject", value: "") }
     #expect(files.map(\.path) == ["/w/.piton/config.toml"] && files.map(\.language) == ["toml"])
     #expect(files[0].notes.map(\.tone) == [.warning])

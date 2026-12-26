@@ -88,7 +88,7 @@ struct QuestionCard: View {
             .onChange(of: keyboard.isUp) { moreShown = false }
         #endif
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Question: \(model.open.title)")
+        .accessibilityLabel("Question: \(PitonInlineText.plain(model.open.title))")
     }
 
     // MARK: Title
@@ -111,8 +111,7 @@ struct QuestionCard: View {
                         .glyphEdge([.leading, .trailing, .vertical])
                         .focusable(false)
                 }
-                Text(model.open.title)
-                    .font(typography.content(.headline).weight(.semibold))
+                PitonInlineText(model.open.title, size: .headline, weight: .semibold)
                     .foregroundStyle(theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)

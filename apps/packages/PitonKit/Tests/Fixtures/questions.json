@@ -101,7 +101,7 @@
   {
     "id": "q3",
     "class": "approval",
-    "title": "Write config.toml?",
+    "title": "Write `config.toml`?",
     "asker": {
       "kind": "agent"
     },

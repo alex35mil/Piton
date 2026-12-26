@@ -1079,7 +1079,7 @@ const tests = {
         await c.req("session.send", { session: key, message_id: "m-aside", text: "ask" });
         await shows("Pick one");
         const writing = agentRequest(relay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
-        await shows("Write config.toml?");
+        await shows("Write `config.toml`?");
         const settledRun = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle", 5000);
         await c.req("session.abort", { session: key });
         await settledRun;
@@ -1137,7 +1137,7 @@ const tests = {
         assert.match(dialog.title, /Parser \(recommended\): The rest needs it\./);
         // An approval goes ahead of it, and it comes back as it was.
         const writing = agentRequest(relay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
-        await shows("Write config.toml?");
+        await shows("Write `config.toml`?");
         await answer("deny", { reason: "not now" });
         assert.equal((await writing).outcome, "rejected");
         await shows("Which first?");

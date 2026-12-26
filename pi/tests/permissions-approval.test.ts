@@ -99,7 +99,7 @@ describe("the question for a call", () => {
     it("shows a file's change", () => {
         const edits = [{ oldText: "a", newText: "b" }]
         const edit = permissionApproval({ tool: "edit", input: { path: "s/a.ts", edits }, cause: { kind: "default" } })
-        assert.equal(edit.title, "Edit a.ts?")
+        assert.equal(edit.title, "Edit `a.ts`?")
         assert.deepEqual(edit.subject, { kind: "change", toolName: "edit", toolInput: { path: "s/a.ts", edits } })
     })
 

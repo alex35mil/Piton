@@ -933,7 +933,8 @@ private let decoder = JSONDecoder()
 
 /// What the host leaves to a Mac app to show: its text, and what a tap acts on, as a push carries it.
 @Test func decodesALocalNotification() throws {
-    guard case .notification(let local) = try decoder.decode(Incoming.self, from: fixture("notification.json")) else {
+    guard case .notification(.show(let local)) = try decoder.decode(Incoming.self, from: fixture("notification.json"))
+    else {
         Issue.record("not a notification")
         return
     }
@@ -946,6 +947,10 @@ private let decoder = JSONDecoder()
     #expect(shown.session == 7 && shown.chat == 3 && shown.at == 5)
     #expect(shown.action == .open && shown.action.category == "open")
     #expect(NotificationReply(shown, .tapped, host: shown.host) == .open(.chat(3, session: 7)))
+    let handled = #"{"type": "notification", "notification": {"kind": "handled", "host": "h", "session": 7, "at": 5}}"#
+    #expect(
+        try decoder.decode(Incoming.self, from: Data(handled.utf8))
+            == .notification(.handled(host: "h", session: 7, at: 5)))
 }
 
 @Test func decodesSessionsAndReplies() throws {

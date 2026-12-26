@@ -292,7 +292,7 @@ fn change_question(verb: &str, path: &Path, subject: Subject, notes: Vec<Note>) 
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
     Question {
         class: Class::Approval,
-        title: format!("{verb} {name}?"),
+        title: format!("{verb} `{name}`?"),
         asker: Asker::Agent { reason: None },
         subject: Some(subject),
         notes,
@@ -886,7 +886,7 @@ mod tests {
             &write_review(Path::new("/g/config.toml"), Controls::Sandbox, None, ""),
             Controls::Sandbox,
         );
-        assert_eq!(question.title, "Write config.toml?");
+        assert_eq!(question.title, "Write `config.toml`?");
         let Some(Subject::Changes { files }) = question.subject else {
             panic!("a change")
         };
@@ -1074,7 +1074,7 @@ mod tests {
             Controls::Code,
             Some(&Entry::File { bytes: 12 }),
         );
-        assert_eq!(delete.title, "Delete settings.json?");
+        assert_eq!(delete.title, "Delete `settings.json`?");
         assert_eq!(delete.notes, [Note::warning(code), Note::plain("A file of 12 bytes.")]);
         let renamed = |from, to| rename_question(Path::new("/w/.pi/a"), from, Path::new("/w/.pi/b"), to);
         let subject = renamed(Controls::Other, Controls::Other).subject.unwrap();

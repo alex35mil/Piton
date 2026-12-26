@@ -135,7 +135,7 @@ function viewClient(ctx, name, device) {
             const msg = JSON.parse(buf.slice(0, nl));
             buf = buf.slice(nl + 1);
             if (msg.type === "reply") replies.get(msg.id)?.(msg);
-            if (msg.type === "notification") c.shown.push(msg.notification);
+            if (msg.type === "notification") (msg.notification.kind === "show" ? c.shown : c.handled).push(msg.notification);
             const state = msg.type === "snapshot" ? msg.state : msg.change?.op === "state" ? msg.change.state : undefined;
             if (state) c.questions.set(msg.session, state.question);
         }
@@ -146,6 +146,8 @@ function viewClient(ctx, name, device) {
         questions: new Map(),
         /// What the daemon left to the app to show itself.
         shown: [],
+        /// What it left the app to take back.
+        handled: [],
         reqRaw: (type, args = {}) =>
             new Promise((res, rej) => {
                 const id = `${name}-${++n}`;
@@ -976,6 +978,29 @@ const tests = {
             await service.wait(shows(key), service.pushes.length);
             assert.deepEqual((await register(phone, "phone", "aa01")).open, [key], "the next one stands");
             phone.close();
+        },
+    },
+    "a Mac takes back an approval nobody answered from what it showed itself": {
+        options: { push: {}, approvals: "2s" },
+        async run(ctx) {
+            const mac = viewClient(ctx, "mac", "mac");
+            await mac.req("sessions.subscribe");
+            const { key, error } = await liveSession(mac, ctx.ws, { title: "Approves", prompt: "env" });
+            assert.ok(key, error);
+            await until(() => mac.shown[0], "the run's end shown");
+            const pi = await asPi(mac, key);
+            const outcome = pi({
+                type: "approve", title: "Push it?", asker: { kind: "agent" }, subject: { kind: "command", command: "git push" },
+            });
+            const shown = await until(() => mac.shown.find((n) => n.payload.action.kind === "approve"), "the approval shown");
+            assert.deepEqual(mac.handled, []);
+            assert.equal((await outcome).outcome, "not_answered");
+            const taken = await until(() => mac.handled[0], "taken back");
+            const { host, at } = shown.payload;
+            assert.deepEqual(taken, { kind: "handled", host, session: key, at });
+            const { sessions } = await mac.req("sessions.list");
+            assert.equal(sessions.find((s) => s.key === key).unread, true);
+            mac.close();
         },
     },
     async "pi exiting by itself is told"(ctx, service) {

@@ -309,7 +309,7 @@ pub fn network_question(who: &Connecting, to: &crate::launch::sandbox::Destinati
     };
     Question {
         class: Class::Approval,
-        title: format!("Let {} connect to {}?", who.name(), to.host),
+        title: format!("Let {} connect to `{}`?", who.name(), to.host),
         asker: Asker::Piton,
         subject: Some(Subject::Host { host: to.to_string() }),
         notes: vec![Note::plain(
@@ -395,7 +395,7 @@ mod tests {
     fn a_connection_names_who_asks_and_the_entry_each_place_gets() {
         let to = Destination::parse("api.example.com:443").unwrap();
         let question = network_question(&Connecting::Command(Some("curl a\ncurl b".into())), &to, &files());
-        assert_eq!(question.title, "Let a command connect to api.example.com?");
+        assert_eq!(question.title, "Let a command connect to `api.example.com`?");
         let (text, options) = dialog(&question);
         for part in [
             "api.example.com:443",

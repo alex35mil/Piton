@@ -23,7 +23,7 @@ export type ApprovalSubject =
     | { kind: "text"; text: string }
 
 export interface ApprovalRequest {
-    /** What's asked, in one line. */
+    /** What's asked, in one line; a name in backticks shows as code, as in every label. */
     title: string
     /** Who asks, with why. */
     asker: { kind: "agent" | "extension"; reason?: string }

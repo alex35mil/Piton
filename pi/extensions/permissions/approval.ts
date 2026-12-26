@@ -114,16 +114,16 @@ export function permissionApproval(call: AskedCall): ApprovalRequest {
     if (changed) {
         return {
             ...common,
-            title: `${changed.toolName === "edit" ? "Edit" : "Write"} ${path.basename(changed.toolInput.path)}?`,
+            title: `${changed.toolName === "edit" ? "Edit" : "Write"} \`${path.basename(changed.toolInput.path)}\`?`,
             subject: changed,
             session: { key, label: `Allow ${changed.toolName}s of this file for this session` },
         }
     }
     const name = call.metadata?.serverToolName ?? tool
-    const covered = value ? `${name} here` : name
+    const covered = value ? `\`${name}\` here` : `\`${name}\``
     return {
         ...common,
-        title: `Let the agent use ${name}?`,
+        title: `Let the agent use \`${name}\`?`,
         subject: {
             kind: "tool_call",
             tool: name,

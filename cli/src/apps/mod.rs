@@ -136,7 +136,7 @@ pub async fn serve(
     }
 }
 
-/// The next notification for a Mac app to show; never for another device.
+/// The next notification for a Mac app to show or take back; never for another device.
 async fn next_notification(
     from: &mut Option<tokio::sync::broadcast::Receiver<Arc<crate::notifications::LocalNotification>>>,
 ) -> Option<Arc<crate::notifications::LocalNotification>> {

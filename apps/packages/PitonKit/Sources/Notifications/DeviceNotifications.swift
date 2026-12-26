@@ -104,7 +104,8 @@ public final class DeviceNotifications: NSObject {
             }
         }
         guard app.showsItself else { return }
-        // A push is taken back by another one; what the app showed itself, by the session list.
+        // A push is taken back by another one; what the app showed itself, by the session list, and by the host when only
+        // its question closed.
         reading = Task { [app] in
             for await unread in Observations({ app.store()?.unreadSessions }) {
                 if let unread { await self.removeOwn { !unread.contains($0) } }
@@ -123,7 +124,15 @@ public final class DeviceNotifications: NSObject {
     public func reached(_ reached: Reached, over store: Store) async {
         self.store = store
         guard reached.push || app.showsItself, let host = reached.host else { return }
-        if app.showsItself { store.show = { [weak self] in self?.show($0) } }
+        if app.showsItself {
+            store.notify = { [weak self] notification in
+                switch notification {
+                case .show(let shown): self?.show(shown)
+                case .handled(let host, let session, let at):
+                    Task { await self?.remove { $0.host == host && $0.session == session && $0.at <= at } }
+                }
+            }
+        }
         let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard self.store === store else { return }
         guard allowed else {
@@ -138,7 +147,7 @@ public final class DeviceNotifications: NSObject {
     }
 
     /// Shows what the host left to this app. A session's newest replaces its last.
-    private func show(_ notification: LocalNotification) {
+    private func show(_ notification: LocalNotification.Shown) {
         guard let data = try? JSONEncoder().encode(notification.payload),
             let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             case .show(let shown)? = PushPayload(userInfo: ["piton": payload])
@@ -169,7 +178,7 @@ public final class DeviceNotifications: NSObject {
     /// The app connects to another host from now on: `store`'s sends no more here.
     public func left(_ store: Store) async {
         host = nil
-        store.show = nil
+        store.notify = nil
         await removeOwn { _ in true }
         await count(0)
         await store.dropNotifications(device: device)

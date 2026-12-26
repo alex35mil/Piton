@@ -1571,8 +1571,9 @@ One JSON object per line after the hello `{"protocol":"view","version":1,"client
 Pushed lines have no id: `sessions {sessions}` (after `sessions.subscribe`, then on every change),
 `snapshot {session, view, seq, items, has_more, state}`, `catch_up {session, view, seq, items, state}` (see
 "Resume" above), `change {session, seq, change}`, `context {session, context}` (what a watched live session's widgets
-show, see "Session widgets"), `notification {notification: {title, subtitle, body, payload}}` (to a Mac app that
-subscribed, while push isn't in use; `payload` is what a push carries, see "Notifications").
+show, see "Session widgets"), `notification {notification}` (to a Mac app that subscribed: `{kind: "show", title, subtitle,
+body, payload}` while push isn't in use, `payload` as a push carries it, or `{kind: "handled", host, session, at}` when a
+question it was told of closed; see "Notifications").
 
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
 before the next is read, so a client's messages reach pi in the order it sent them. Replies come when each request's
@@ -1917,6 +1918,8 @@ work as if they were pressed in the box.
 **The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
 the conversation and the prompt box, the same for every kind:
 
+- **Names are code:** what a title or a label has in backticks (a tool, a file, a host) shows as inline code
+  (`PitonInlineText`); a notification drops the marks.
 - **What it shows:** how many wait and the time left; the question; the agent's words ("From agent"), a block set apart and never folded; the subject; notes (before
   a diff, which can be long) and lists, folded unless a yes approves them; then the answers. The title and the answers stay
   in place and the rest scrolls. The card is never taller than the room above the box; when the title and the answers
@@ -2499,7 +2502,7 @@ what only its delegate hears):
   gone).
 - **On a Mac,** a push shows while Piton is closed too, and a click opens it, with a window when none is open. A
   silent push reaches only a running app; the rest go at its next connection. What the app shows itself needs it running,
-  offers the same actions, and goes once the session list no longer marks its session unread.
+  offers the same actions, and goes once the session list no longer marks its session unread, or its question closed.
 - **Actions:** every approval has Yes and Go to Chat, whatever its length; any other question only Go to Chat, which opens
   the session; a run that settled has Reply. There's no No: a denial takes a reason, given in the chat. All need the device
   unlocked: a yes runs a command, and a reply such as "ship it" approves a merge.

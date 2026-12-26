@@ -117,6 +117,12 @@ impl Daemon {
             asked.open = false;
             asked.at
         };
+        // Whichever way it was told: push may have been turned on or off since. No receiver: no Mac app is open.
+        let _ = self.local_notifications.send(Arc::new(LocalNotification::Handled {
+            host: self.host_id.clone(),
+            session: key,
+            at,
+        }));
         let push = Push::Handled {
             host: self.host_id.clone(),
             session: key,
@@ -268,7 +274,7 @@ impl Daemon {
         }
     }
 
-    /// What the open Mac apps show themselves, from now on.
+    /// What the open Mac apps show and take back themselves, from now on.
     pub fn local_notifications(&self) -> tokio::sync::broadcast::Receiver<Arc<LocalNotification>> {
         self.local_notifications.subscribe()
     }

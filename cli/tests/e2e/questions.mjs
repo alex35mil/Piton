@@ -84,10 +84,10 @@ export const seeded = {
     "Your rule asks about a command": { class: "approval", asks: /Run this command/ },
     "No rule allows these commands": { class: "approval", asks: /Run this command/ },
     "Tool call": { class: "approval", asks: /deploy_preview/ },
-    "File review": { class: "approval", asks: /Edit README\.md/ },
+    "File review": { class: "approval", asks: /Edit `README\.md`/ },
     "Protected file, long diff": { class: "approval", asks: /config\.toml/ },
     "Save several files": { class: "approval", asks: /Save this setup/ },
-    "Delete protected file": { class: "approval", asks: /Delete old\.toml/ },
+    "Delete protected file": { class: "approval", asks: /Delete `old\.toml`/ },
     "Delete worker, losing its work": { class: "approval", asks: /Delete this worker/ },
     "Start session": { class: "approval", asks: /session/ },
     "Blocked process": { class: "notice", asks: /The sandbox blocked/, sandbox: true },
@@ -97,7 +97,7 @@ export const seeded = {
     "One line of text": { class: "input", asks: /branch/ },
     "Several lines of text": { class: "input", asks: /rules/ },
     "Sign in": { class: "input", asks: /Sign in to Linear/ },
-    "Several at once": { class: "approval", asks: /Delete old\.toml/, waiting: 2 },
+    "Several at once": { class: "approval", asks: /Delete `old\.toml`/, waiting: 2 },
     Connection: { class: "approval", asks: /www\.iana\.org/, sandbox: true },
 };
 

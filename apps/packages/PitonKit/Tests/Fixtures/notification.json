@@ -1,6 +1,7 @@
 {
   "type": "notification",
   "notification": {
+    "kind": "show",
     "title": "Fix login",
     "subtitle": "app · #12",
     "body": "Worker wasn't deleted: no",

@@ -165,8 +165,7 @@ struct QuestionRow: View {
 
     private var label: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(row.label)
-                .font(typography.content(.callout).weight(isPrimary ? .semibold : .regular))
+            PitonInlineText(row.label, size: .callout, weight: isPrimary ? .semibold : .regular)
                 .foregroundStyle(losesWork ? theme.danger.fg : theme.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let description {

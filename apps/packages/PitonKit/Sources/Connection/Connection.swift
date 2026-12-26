@@ -16,7 +16,7 @@ public actor Connection {
         case resyncing(SessionKey)
         /// What a watched session's widgets show changed.
         case context(ContextLine)
-        /// The host asks this Mac app to show a notification itself.
+        /// The host asks this Mac app to show a notification itself, or to take one back.
         case notification(LocalNotification)
         /// A probe is out on a silent connection and hasn't answered within `Liveness.unresponsiveAfter`.
         case unresponsive

@@ -107,8 +107,8 @@ public final class Store {
     }
     /// A session to show, asked from outside the window (a tapped notification): the window shows it and clears it.
     public var requested: NotificationReply.ShownSession?
-    /// Shows a notification the host leaves to this Mac app, while push isn't in use.
-    @ObservationIgnored public var show: (@MainActor (LocalNotification) -> Void)?
+    /// Shows a notification the host leaves to this Mac app, or takes one back.
+    @ObservationIgnored public var notify: (@MainActor (LocalNotification) -> Void)?
     /// This device's registration for push, repeated on every connection; nil when it takes none.
     @ObservationIgnored private var registration: PushRegistration?
     /// Why a session's watch failed, by key: its conversation shows it instead of waiting for a snapshot. Cleared when
@@ -1890,7 +1890,7 @@ public final class Store {
                 diagnostics.record("outbox.landed session=\(model.session)", detail: .info)
             }
         case .notification(let notification):
-            show?(notification)
+            notify?(notification)
         case .daemon(let state):
             daemon = state
             // The host's shared client preferences, for starting offline.

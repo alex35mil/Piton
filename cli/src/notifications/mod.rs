@@ -123,7 +123,8 @@ fn text_of(question: &Question) -> String {
     // Of a question that loses work, what a yes approves is what's lost.
     let (lost_lists, lists): (Vec<&Detail>, Vec<&Detail>) = approved.partition(|_| loses_work);
     let texts = |notes: Vec<&Note>| notes.into_iter().map(|note| note.text.clone()).collect::<Vec<_>>();
-    let mut parts = vec![question.title.clone()];
+    // Plain text: a name's code marks would read as noise.
+    let mut parts = vec![question.title.replace('`', "")];
     parts.extend(texts(lost));
     parts.extend(lost_lists.into_iter().map(|detail| shortened(detail, LOST_MAX)));
     parts.extend(question.asker.reason().map(|reason| cut(reason, REASON_MAX)));
@@ -303,14 +304,19 @@ pub struct Notification {
     pub message: Message,
 }
 
-/// A notification a Mac app shows itself: nothing of it leaves the connection. Its text apart from what a tap or a reply
-/// acts on, as a push has them.
+/// What a Mac app does with notifications itself: nothing of it leaves the connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct LocalNotification {
-    pub title: String,
-    pub subtitle: String,
-    pub body: String,
-    pub payload: LocalPayload,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalNotification {
+    /// Shows one: its text apart from what a tap or a reply acts on, as a push has them.
+    Show {
+        title: String,
+        subtitle: String,
+        body: String,
+        payload: LocalPayload,
+    },
+    /// Takes back `session`'s, shown up to `at`: its question closed, though the session is still unread.
+    Handled { host: String, session: SessionKey, at: u64 },
 }
 
 /// What the app acts on, in the shape of a push's own data (`relay/src/apns.ts`).
@@ -329,7 +335,7 @@ pub enum LocalPayload {
 
 impl From<Notification> for LocalNotification {
     fn from(n: Notification) -> Self {
-        Self {
+        Self::Show {
             title: n.title,
             subtitle: n.subtitle,
             body: n.message.body,

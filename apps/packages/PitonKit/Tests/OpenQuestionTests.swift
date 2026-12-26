@@ -48,7 +48,7 @@ extension OpenQuestion {
     #expect(open.highlightedRow?.label == "Allow once")
     #expect(open.numbered.first?.label == "Allow once", "a field has no number")
     #expect(open.submit() == .answer(QuestionAnswer(.once, fields: ["runtime": .picked(.option("sandbox"))])))
-    #expect(try OpenQuestion(question("Write config.toml?")).highlightedRow?.label == "Write")
+    #expect(try OpenQuestion(question("Write `config.toml`?")).highlightedRow?.label == "Write")
 }
 
 @Test func theKeysMoveAroundTheRows() throws {
@@ -131,7 +131,7 @@ extension OpenQuestion {
 }
 
 @Test func aChangeOpensInFull() throws {
-    var write = OpenQuestion(try question("Write config.toml?"))
+    var write = OpenQuestion(try question("Write `config.toml`?"))
     #expect(write.labels.first == "Write" && write.labels.last == "Open full diff")
     #expect(try write.choose("Open full diff") == .showChange)
 }

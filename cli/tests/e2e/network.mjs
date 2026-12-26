@@ -44,7 +44,7 @@ const tests = {
         const dialog = a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
         const done = a.bash(curl("www.iana.org"));
         const q = await dialog;
-        assert.match(q.title, /^Let a command connect to www\.iana\.org\?\n\nwww\.iana\.org:80\n/, q.title);
+        assert.match(q.title, /^Let a command connect to `www\.iana\.org`\?\n\nwww\.iana\.org:80\n/, q.title);
         assert.match(q.title, /The command:\n- curl /, q.title);
         assert.equal(q.options[0], "Choose an answer below");
         a.send({ type: "extension_ui_response", id: q.id, value: "Allow for this session" });

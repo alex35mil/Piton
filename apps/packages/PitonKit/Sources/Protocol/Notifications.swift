@@ -52,13 +52,41 @@ public struct Registered: Decodable, Sendable, Hashable {
     public let badge: Int
 }
 
-/// A notification the host asks this Mac app to show itself, while push isn't in use: nothing of it left the connection.
-public struct LocalNotification: Decodable, Sendable, Hashable {
-    public let title: String
-    public let subtitle: String
-    public let body: String
-    /// What a tap or a reply acts on, as a push carries it (`PushPayload`).
-    public let payload: JSON
+/// What the host asks this Mac app to do with notifications itself: nothing of it left the connection.
+public enum LocalNotification: Decodable, Sendable, Hashable {
+    /// Show one, while push isn't in use.
+    case show(Shown)
+    /// Take back `session`'s, shown up to `at` (Unix ms): its question closed.
+    case handled(host: String, session: SessionKey, at: UInt64)
+
+    public struct Shown: Decodable, Sendable, Hashable {
+        public let title: String
+        public let subtitle: String
+        public let body: String
+        /// What a tap or a reply acts on, as a push carries it (`PushPayload`).
+        public let payload: JSON
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, host, session, at
+    }
+
+    private enum Kind: String, Decodable {
+        case show, handled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self =
+            switch try container.decode(Kind.self, forKey: .kind) {
+            case .show: .show(try Shown(from: decoder))
+            case .handled:
+                .handled(
+                    host: try container.decode(String.self, forKey: .host),
+                    session: try container.decode(SessionKey.self, forKey: .session),
+                    at: try container.decode(UInt64.self, forKey: .at))
+            }
+    }
 }
 
 /// What Piton put in a push, beside what iOS shows.
