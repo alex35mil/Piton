@@ -99,6 +99,7 @@ impl SessionTask {
             StateInput {
                 status: shared.status,
                 working: self.replay.working(),
+                paused_for_edit: self.paused_for_edit(),
                 workspace: shared.workspace.clone(),
                 runtime: shared.runtime,
                 session_id: shared.id.clone(),

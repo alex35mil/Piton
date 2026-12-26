@@ -3,13 +3,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { insideSandbox, pitonArgs, testEnv, writeConfig as writeConfigFiles } from "./config.mjs";
+import { insideSandbox, piton, pitonArgs, testEnv, writeConfig as writeConfigFiles } from "./config.mjs";
 
-const binary = resolve(import.meta.dirname, "../../target/debug/piton");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-logging-")));
 const logs = join(dir, "logs");
@@ -30,7 +29,7 @@ function writeConfig(mode) {
 }
 
 async function startDaemon() {
-    const d = spawn(binary, pitonArgs(dir, ["daemon"]), { env, stdio: ["ignore", "ignore", "pipe"] });
+    const d = spawn(piton, pitonArgs(dir, ["daemon"]), { env, stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
     d.stderr.on("data", (c) => (err += c));
     for (let i = 0; i < 100 && !err.includes("listening on"); i++) await sleep(50);
@@ -45,7 +44,7 @@ async function stop(d) {
 }
 
 function cli(...args) {
-    const result = spawnSync(binary, pitonArgs(dir, ["logging", ...args]), { env, encoding: "utf8" });
+    const result = spawnSync(piton, pitonArgs(dir, ["logging", ...args]), { env, encoding: "utf8" });
     return { code: result.status, out: result.stdout, err: result.stderr };
 }
 
@@ -141,13 +140,13 @@ try {
 
     // Device tooling is host-only: refused inside a sandbox, as the kernel says (a sandbox this test applies, or the one
     // it already runs in).
-    const nested = insideSandbox(binary);
-    const policy = spawnSync(binary, pitonArgs(dir, ["sandbox", "show", "--workspace", dir]), { env, encoding: "utf8" });
+    const nested = insideSandbox(piton);
+    const policy = spawnSync(piton, pitonArgs(dir, ["sandbox", "show", "--workspace", dir]), { env, encoding: "utf8" });
     assert.equal(policy.status, 0, policy.stderr);
     for (const args of [["collect", "--device", "fake"], ["install", "--device", "fake"], ["uninstall"]]) {
         const result = nested
             ? cli(...args)
-            : spawnSync(binary, ["sandbox-exec", "--", binary, ...pitonArgs(dir, ["logging", ...args])], {
+            : spawnSync(piton, ["sandbox-exec", "--", piton, ...pitonArgs(dir, ["logging", ...args])], {
                   env: { ...env, PITON_SANDBOX_POLICY: JSON.stringify(JSON.parse(policy.stdout).policy) },
                   encoding: "utf8",
               });

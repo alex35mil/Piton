@@ -21,8 +21,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { pitonArgs } from "./config.mjs";
-import { attach, away, piton, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
+import { piton, pitonArgs } from "./config.mjs";
+import { attach, away, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 /// Paths outside every grant: in the run's folder, made on first use (after the suite's sandboxed-session skip).
 const outside = () => join(away(), "sandbox");

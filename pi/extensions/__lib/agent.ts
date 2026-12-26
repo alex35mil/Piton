@@ -1270,7 +1270,11 @@ export interface AgentMessageBatch {
     }>
 }
 
-type QueueLine = { type: "added" } | { type: "next"; handover: QueueHandover | null } | { type: "ended" }
+type QueueLine =
+    | { type: "added" }
+    | { type: "next"; handover: QueueHandover | null }
+    | { type: "stopped" }
+    | { type: "ended" }
 
 /** Hands the daemon a message pi would have queued: the daemon holds it until its boundary. */
 export function queueAdd(session: SessionChannel, lane: QueueLane, text: string, images: PiImage[]): Promise<void> {
@@ -1279,14 +1283,18 @@ export function queueAdd(session: SessionChannel, lane: QueueLane, text: string,
             case "added":
                 return { done: undefined }
             case "next":
-                throw new Error("piton's daemon answered an add with a hand-off")
+            case "stopped":
+                throw new Error(`piton's daemon answered an add with ${line.type}`)
             case "ended":
                 throw new Error("the session ended")
         }
     })
 }
 
-/** Asks the daemon for the message to hand pi at `boundary`, after a turn or run that `ended` so. */
+/**
+ * Asks the daemon for the message to hand pi at `boundary`, after a turn or run that `ended` so. At a turn's end the
+ * answer comes only once no queued steer is being edited, however long that takes; `queueStopped` ends the wait.
+ */
 export function queueNext(
     session: SessionChannel,
     boundary: QueueBoundary,
@@ -1300,12 +1308,27 @@ export function queueNext(
                 case "next":
                     return { done: line.handover ?? undefined }
                 case "added":
-                    throw new Error("piton's daemon answered a boundary with an add")
+                case "stopped":
+                    throw new Error(`piton's daemon answered a boundary with ${line.type}`)
                 case "ended":
                     return { done: undefined }
             }
         },
     )
+}
+
+/** Tells the daemon the run was aborted while a boundary waits: it answers that `queueNext` at once, with nothing. */
+export function queueStopped(session: SessionChannel): Promise<void> {
+    return send<QueueLine, void>(session, { type: "queue", op: { kind: "stopped" } }, (line) => {
+        switch (line.type) {
+            case "stopped":
+            case "ended":
+                return { done: undefined }
+            case "added":
+            case "next":
+                throw new Error(`piton's daemon answered a stop with ${line.type}`)
+        }
+    })
 }
 
 // Messages between agents (`cli/src/agent/messages.rs`): a session's agent writes to its parent or a child, or answers

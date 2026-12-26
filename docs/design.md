@@ -427,6 +427,14 @@ says "worker".
   creation is refused naming that (`fetch`). The target is the commit `git ls-remote` reports, never a
   remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host
   with hooks and fsmonitor off.
+  - **A connection that stalls or drops** (`project/remote.rs`): a Git command that talks to the remote and prints
+    nothing for 30 s is ended with everything it started, over SSH and HTTPS alike. The fetch goes through `index-pack`
+    with `--progress`, so it prints as data arrives (in blocks of about 64 KB: from about 2 KB/s up), and one that's
+    still receiving has no time limit. The read (`ls-remote`, then `fetch`) is tried up to three times, 2 s apart, only
+    when the connection failed: Git, ssh, and curl's messages say so. A refused login, a missing branch, a host the
+    sandbox refuses, or anything else fails at once, and only a refused login gets the setup advice.
+  - **Submodules** are fetched by a second `git fetch`, with 5 minutes of silence instead: Git doesn't show their
+    progress. The tracking ref moves only after them, so a retry still sees which ones changed.
   - An update that changes protected files needs the user, since the sandbox can't write them. For a new worker those
     are its `.pi/` and fnox files that differ from the target on disk or in the index, or are untracked: the worker
     would get files the user didn't run in the source, and pi loads them there. For the source they're its `.piton/`,
@@ -697,6 +705,10 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   `active`), `launch` (pi in the checkout, named with the title through `--name`, so naming can't half-fail apart from
   the launch; done once pi names its session file, which the state keeps), `prompt` (the draft through the session's
   prompt queue; pi's answer decides it). Then `live`, and the draft is gone.
+- **The worker step's limit** counts only its work on this Mac: waiting for the project's other worker operations and
+  reading the remote don't count (`WorkerPhase`). While the remote is tried again, the list's state carries
+  `retrying {host, attempt, attempts}` next to `step: "worker"`, and the apps say "github.com isn't responding, trying
+  again (2 of 3)". It's never saved.
 - **Failing:** a step that fails or times out (worker 5 min, launch 60 s, prompt 30 s; the title has its own 30 s)
   leaves the session `failed` at that step with a typed error (`title`, `worker` with the worker refusal, `trust_needed`,
   `launch`, `prompt`, `timed_out`, `stopped`, `interrupted`, `file_in_use`) and the message, keeping a first run's prompt (its
@@ -1410,9 +1422,9 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
 - **State:** `status` (`idle`, `working`, `needs_input`, `stopping`), workspace, runtime, session id/file/name, `title`
   (name, else the first line of the first user message), `model` (`{provider, id, name, thinking}`: the levels it
   supports), `thinking_level`, `queue` (`{messages: [{id, lane: steer|follow_up, text, images: [{image, mime_type}],
-  state: waiting|paused|editing|sending, sendable, message_id?}]}`, `sendable` when Send Now applies (the agent idle, the message waiting or paused), `message_id` the `session.send` it came from, see "The queue"; images come by `session.image`), `arriving` (the `message_id`s of sends pi has or is preparing that the view doesn't show yet; left out when none, see "Sent messages"), `run` (`{verb, doing?}`, the active verb while a run works,
+  state: waiting|paused|editing|sending, sendable, message_ids?}]}`, `sendable` when Send Now applies (the agent idle, the message waiting or paused), `message_ids` the `session.send`s it holds, see "The queue"; images come by `session.image`), `arriving` (the `message_id`s of sends pi has or is preparing that the view doesn't show yet; left out when none, see "Sent messages"), `run` (`{verb, doing?}`, the active verb while a run works,
   the same on every client, and what it's doing now: `{type: thinking}`, `{type: writing}`, or `{type: tool, name}`,
-  from the newest running call, else the streaming message's newest block), `compaction` (`{reason: manual|threshold|overflow}`, from pi's `compaction_start` until
+  from the newest running call, else the streaming message's newest block; or `{type: paused_for_edit}` while the agent waits for a steer's edit, see "The queue"), `compaction` (`{reason: manual|threshold|overflow}`, from pi's `compaction_start` until
   its `compaction_end`: the apps show it at the history's end, over the run's verb, since pi refuses a manual
   compaction's prompts), pending dialogs (pi's `extension_ui_request` records; a file review also carries `review {path, language?}`, see
   "Code highlighting"), and pending Piton questions (`questions`, typed; today the block question for a command,
@@ -1446,10 +1458,14 @@ hand-off: it takes each message pi would have queued (an `input` with a `streami
 gives it to pi with `sendUserMessage`, which pi delivers at that boundary. So a message is in one place at a time: the
 daemon's until it's handed over, pi's after. The model is `cli/src/session/queue.rs`.
 
-- **What's handed over:** at a turn's end, the steers waiting, merged into one message (texts joined by a blank line,
-  images in order); a steer starting with `/` (a skill or prompt template, which pi expands only at a message's start)
-  goes alone. When the run would stop, the steers, else one follow-up; when it settled, the same, starting a run. One
-  message per hand-off, so pi's own queue modes never apply and Piton never writes pi's settings.
+- **Waiting steers are one message.** A new steer joins the steer already waiting: texts joined by a blank line, images in
+  order. So a card shows what will be sent, and it's edited, removed, and switched as one. A steer starting with `/` (a
+  skill or prompt template, which pi expands only at a message's start) stays separate, and nothing joins it. Neither does
+  anything join one being edited or handed over: a steer that arrives meanwhile waits separately, and joins when the edit
+  ends. A follow-up switched to a steer joins too; follow-ups stay separate.
+- **What's handed over:** at a turn's end, the first waiting steer. When the run would stop, that, else the first
+  follow-up; when it settled, the same, starting a run. One message per hand-off, so pi's own queue modes never apply and
+  Piton never writes pi's settings.
 - **After an error pi may retry, or a cut-off reply,** nothing until the run settles: pi's retry or compaction first.
 - **After an abort,** nothing: every waiting message is kept, `paused`, until the user sends something (`queue.send`
   or a new message), which resumes them all. A run stopped during a tool ends that turn as any other (`toolUse`), so the
@@ -1457,14 +1473,23 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   (an abort right after it) runs with pi's next run.
 - **Editing** (as pi-queue-steer does): `queue.edit` loads a message into the session's prompt box (its draft, so every
   device's box shows it), keeping what the box had. It stays in its place, and its lane is held from it on: the messages
-  before it in its lane still go, it and those after it wait, so nothing overtakes it. A steer being edited holds the
-  follow-ups too (steers go first); a follow-up being edited doesn't hold steers. Sending the box (`session.send`, ↩
+  before it in its lane still go (steers: but for the pause below), it and those after it wait, so nothing overtakes it.
+  A steer being edited holds the follow-ups too (steers go first); a follow-up being edited doesn't hold steers. Sending the box (`session.send`, ↩
   or ⌥↩ alike) saves it as edited in its place and lane (`queue.switch` changes the lane); `queue.cancel_edit` leaves
   it as it was. Either way the box gets back what it had, and when the agent is idle what's next goes at once, as it
   would have when the run ended. One message at a time per session.
+- **The agent waits for a steer's edit.** When a turn ends normally while a steer is being edited, the daemon leaves the
+  extension's `next` unanswered. pi awaits that handler, so the next turn doesn't start, however long the edit takes; the
+  reply and its tool calls have finished. Every steer waits with it, since handing one over would start a turn. When the
+  edit ends, the daemon answers with what's next (the edited steer, the original, or nothing when it was saved empty) and
+  the run goes on. The state's `run.doing` is `paused_for_edit` meanwhile, and the apps show the run as paused. A steer an
+  abort kept pauses nothing, since its edit's end sends nothing. pi aborts the run's signal on a stop and when it's told
+  to exit, but does neither until the handler returns, so the extension then sends `queue` `stopped`: the daemon keeps the
+  queue as after any abort and answers `next` with nothing. A lost connection ends the wait on both sides: the extension
+  goes on without a message, and the daemon keeps the steer for the next boundary.
 - **Each message's state:** `waiting`, `paused`, `editing`, or `sending` (handed over, until its user message starts;
-  that message's item says how it was queued, `delivery`). A message a native client sent carries that send's
-  `message_id` ("Sent messages"). A change to one that's gone or with pi is refused with a
+  that message's item says how it was queued, `delivery`). It carries the `message_id` of every send from a native client
+  it holds, as `message_ids` ("Sent messages"). A change to one that's gone or with pi is refused with a
   code: `already_sent`, `sending`, `being_edited`, `other_editing`.
 - **Attached clients (pi.nvim)** get the queue as pi's `queue_update` records, made by the daemon whenever it changes
   and kept in the replay; pi's own `queue_update`s are dropped. Their `clear_queue` is answered by the daemon with
@@ -1483,8 +1508,8 @@ whether the view shows the message yet. The session tracks each send from the mo
 (`cli/src/session/arrivals.rs`):
 
 - It **lands** at the first live user message, or the first queue `add`, whose text matches it (the same text, the text
-  with pi's image hints after a blank line, or any text for a `/` command, which pi expands). That user item or queue
-  entry carries its `message_id`.
+  with pi's image hints after a blank line, or any text for a `/` command, which pi expands). That user item carries its
+  `message_id`; that queue entry lists it in `message_ids`, with those of the steers merged into it.
 - Until then the state lists it in `arriving`. It leaves without landing when pi refuses it, when pi answers `handled`
   while no run may be active (an extension command ran), when the run it started settles without it, or, answered
   `handled` during a run (taken by the queue extension, or a command), at the queue's second turn or run-end boundary
@@ -2243,10 +2268,11 @@ client's name. `cli/src/apps/tailnet.rs`,
   `~/.cargo/bin/piton` with the team's Apple Development certificate (identifier `com.alex35mil.piton.daemon`), so its
   code identity stays the same across rebuilds and a rule for that path keeps matching. Allow incoming TCP on port
   7357 from the tailnet ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`); the identity check (Tailscale `whois`) is
-  Piton's own, the firewall rule only lets the connection reach it. Debug builds (`cli/target/debug/piton`: the
-  tests, the dev instance) are signed by `mise run cli:build` on the host as `com.alex35mil.piton.daemon.dev`, their own
-  identity, so a rule for them holds across builds and one for the installed daemon never covers code under development.
-  In a sandbox, or without the certificate, they stay ad hoc signed.
+  Piton's own, the firewall rule only lets the connection reach it. Debug builds are signed on the host as
+  `com.alex35mil.piton.daemon.dev`, their own identity, so a rule for them holds across builds and one for the installed
+  daemon never covers code under development. `mise run cli:build` signs `cli/target/debug/piton`, until the next `cargo
+  build` there replaces it; the host tests and the dev instance start from a signed copy of their own
+  (`scripts/signed-copy.sh`). In a sandbox, or without the certificate, debug builds stay ad hoc signed.
 
 ### Protocols
 

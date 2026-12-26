@@ -8,10 +8,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { pitonArgs, requireHost, startSession, testEnv, writeConfig } from "./config.mjs";
+import { piton, pitonArgs, requireHost, startSession, testEnv, writeConfig } from "./config.mjs";
 
 export const root = resolve(import.meta.dirname, "../..");
-export const piton = join(root, "target/debug/piton");
 export const ext = join(root, "tests/fixtures/faux-extension.ts");
 export const pkg = resolve(root, "../pi");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

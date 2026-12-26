@@ -7,7 +7,9 @@
 //!
 //! - [`table`]: the process table and each process's memory.
 //! - [`registry`]: the trees the daemon watches, by session, and the processes it couldn't stop.
+//! - [`quiet`]: running a command that's ended when it goes silent.
 
+pub mod quiet;
 pub mod registry;
 pub mod table;
 

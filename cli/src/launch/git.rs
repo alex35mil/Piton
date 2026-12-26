@@ -1,7 +1,7 @@
 //! The daemon's Git on a checkout (a new worker's reset, a source's fast-forward): inside the sandbox a launch there
 //! gets, hooks on. See `project/update.rs`.
 
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, time::Duration};
 
 use super::{
     ClaudeSockets, Env, LaunchError, helper, prepare_sandbox, resolve_config, resolve_program,
@@ -9,7 +9,8 @@ use super::{
 };
 use crate::{
     config::DaemonConfig,
-    project::{Workspace, update::GitRunner},
+    processes::quiet::{self, RunError},
+    project::{Workspace, remote::CommandFailure, update::GitRunner},
 };
 
 /// Git for one checkout: the policy and environment a sandboxed launch there gets, resolved once.
@@ -106,8 +107,9 @@ fn gate_for(
     Ok(Some(gate))
 }
 
-impl GitRunner for CheckoutGit {
-    fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+impl CheckoutGit {
+    /// `git <args>` in `checkout`, inside the sandbox.
+    fn command(&self, checkout: &Path, args: &[&str]) -> Result<Command, String> {
         let program = resolve_program("git", &self.env);
         let mut git_args: Vec<std::ffi::OsString> = vec!["-C".into(), checkout.as_os_str().to_os_string()];
         git_args.extend(args.iter().map(std::ffi::OsString::from));
@@ -119,24 +121,57 @@ impl GitRunner for CheckoutGit {
             git_args,
             &self.env,
         )?;
-        let out = Command::new(&call.program)
+        let mut command = Command::new(&call.program);
+        command
             .args(&call.args)
             .env_clear()
             .envs(&call.env)
             // Never wait on a prompt nobody sees: a credential request fails instead.
             .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(std::process::Stdio::null())
+            .stdin(std::process::Stdio::null());
+        Ok(command)
+    }
+}
+
+impl GitRunner for CheckoutGit {
+    fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
+        let out = self
+            .command(checkout, args)?
             .output()
             .map_err(|e| format!("can't run git: {e}"))?;
-        match out.status.success() {
-            true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
-            false => {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                Err(match stderr.is_empty() {
-                    true => format!("git exited with {}", out.status),
-                    false => stderr,
-                })
-            }
-        }
+        result(out.status, &out.stdout, &out.stderr)
+    }
+
+    fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
+        let command = self
+            .command(checkout, args)
+            .map_err(|stderr| CommandFailure::Failed { stderr })?;
+        run_remote(&mut command.into(), silence)
+    }
+}
+
+/// Runs a Git command that talks to the remote, ended once it printed nothing for `silence`. Blocks its thread, one of the
+/// daemon's blocking ones.
+pub(crate) fn run_remote(command: &mut tokio::process::Command, silence: Duration) -> Result<String, CommandFailure> {
+    // Git's own messages untranslated: what failed is told from them (`project/remote.rs`).
+    command.env("LC_ALL", "C");
+    match tokio::runtime::Handle::current().block_on(quiet::run(command, silence)) {
+        Ok(out) => result(out.status, &out.stdout, &out.stderr).map_err(|stderr| CommandFailure::Failed { stderr }),
+        Err(RunError::Silent { after }) => Err(CommandFailure::Silent { after }),
+        Err(RunError::Io(e)) => Err(CommandFailure::Failed {
+            stderr: format!("can't run git: {e}"),
+        }),
+    }
+}
+
+/// A finished Git's trimmed stdout, or what it said when it failed.
+fn result(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+    match status.success() {
+        true => Ok(text(stdout)),
+        false => Err(match text(stderr) {
+            stderr if stderr.is_empty() => format!("git exited with {status}"),
+            stderr => stderr,
+        }),
     }
 }

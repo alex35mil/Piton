@@ -2,15 +2,17 @@
 # Host-only check of the sandbox a launch gets (docs/design.md, "Agent access"): resolves a scratch checkout's policy
 # the way the daemon does (`piton sandbox show`), runs a shell through `piton sandbox-exec` with it, and reports what
 # each attempt did. Run from a host shell (not a sandboxed session: sandboxes don't nest), after `mise run cli:build`:
-# `sh cli/tests/probe/protected.sh`. Prints one line per attempt and exits 1 when any result differs from the
-# expectation. It reads and connects to real paths of this user (credentials, the daemon's sockets). Outside its scratch
+# `sh cli/tests/probe/protected.sh`. It runs a signed copy of that build (scripts/signed-copy.sh), since its network gate
+# connects to github.com and example.com itself, which a firewall asks about. Prints one line per attempt and exits 1
+# when any result differs from the expectation. It reads and connects to real paths of this user (credentials, the daemon's sockets). Outside its scratch
 # folder it only tries writes that change nothing: it opens real files for appending without writing, and creates
 # uniquely named entries that it removes afterwards, from the host, if the sandbox let them through.
 set -eu
 
-piton=$(cd "$(dirname "$0")/../.." && pwd)/target/debug/piton
+piton=$(bash "$(dirname "$0")/../../../scripts/signed-copy.sh")
+trap 'rm -rf "$(dirname "$piton")"' EXIT
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/piton-protected.XXXXXX")
-trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
+trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch" "$(dirname "$piton")"' EXIT
 # Replaced below, once the probe names exist, by one that also removes them.
 # Seatbelt compares canonical paths (/private/var/..., not /var/...).
 scratch=$(cd "$scratch" && pwd -P)
@@ -49,7 +51,7 @@ listener=
 # The listener is waited for after it's killed, so the shell doesn't report its end ("Terminated: 15").
 # The script's exit status is kept: the killed listener's wait (143) would replace it, and under `set -e` end the trap
 # early.
-trap 'code=$?; test -z "$listener" || { kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null || true; }; cleanup_real; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"; exit $code' EXIT
+trap 'code=$?; test -z "$listener" || { kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null || true; }; cleanup_real; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch" "$(dirname "$piton")"; exit $code' EXIT
 mkdir "$linked"
 ln -s "$linked" "$src/cache"
 marker="# piton protected-file probe

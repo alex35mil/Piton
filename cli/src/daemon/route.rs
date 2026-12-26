@@ -18,8 +18,9 @@ use super::Daemon;
 use crate::{
     launch::{LaunchError, SessionRuntime},
     project::{
-        WorkerRefusal,
+        WorkerPhase, WorkerRefusal,
         name::Naming,
+        remote::RemoteRetry,
         update::{CreateUpdate, Sha},
     },
     relations::TrackerItem,
@@ -30,7 +31,8 @@ use crate::{
     },
 };
 
-/// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter.
+/// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter. The worker step's counts only
+/// its work on this Mac: reading the remote has limits of its own (`project::remote`).
 const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -45,6 +47,8 @@ const SHUTDOWN_WINDOW: Duration = Duration::from_secs(10);
 pub struct Records {
     records: std::sync::Mutex<BTreeMap<SessionKey, Record>>,
     locks: std::sync::Mutex<BTreeMap<SessionKey, Arc<tokio::sync::Mutex<()>>>>,
+    /// The sessions whose worker step tries its remote again. Never saved: a restart ends the step.
+    retrying: std::sync::Mutex<BTreeMap<SessionKey, RemoteRetry>>,
 }
 
 /// A session to create, whoever asks: from a saved new-session draft (the apps' submit), or from a target and the first
@@ -627,8 +631,18 @@ impl Daemon {
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
-                if let session::ListedState::Live { live } = &mut entry.state {
-                    live.status = waiting.listed_status(live.status);
+                match &mut entry.state {
+                    session::ListedState::Live { live } => live.status = waiting.listed_status(live.status),
+                    session::ListedState::Creating {
+                        step: session::RunningStep::Worker { retrying },
+                        ..
+                    } => *retrying = lock(&self.records.retrying).get(&r.key).cloned(),
+                    session::ListedState::Creating {
+                        step: session::RunningStep::Title | session::RunningStep::Launch | session::RunningStep::Prompt,
+                        ..
+                    }
+                    | session::ListedState::Failed { .. }
+                    | session::ListedState::Stopped => {}
                 }
                 Some(entry)
             })
@@ -1789,9 +1803,18 @@ impl Daemon {
             // Renamed while it waited (a failed title fixed by hand): nothing to make.
             Step::Title if record.title.is_some() => Ok(Done::Step),
             Step::Title => self.title_step(record).await.map(|()| Done::Step),
-            Step::Worker => tokio::time::timeout(WORKER_TIMEOUT, self.worker_step(record, approve))
-                .await
-                .unwrap_or(Err(timed(WORKER_TIMEOUT))),
+            Step::Worker => {
+                let (phase, phases) = tokio::sync::watch::channel(WorkerPhase::Waiting);
+                let done = within_local_time(
+                    WORKER_TIMEOUT,
+                    self.worker_step(record, approve, phase),
+                    phases,
+                    |phase| self.show_retry(record.key, phase),
+                )
+                .await;
+                self.set_retry(record.key, None);
+                done.unwrap_or(Err(timed(WORKER_TIMEOUT)))
+            }
             Step::Launch => tokio::time::timeout(LAUNCH_TIMEOUT, self.launch_step(record))
                 .await
                 .unwrap_or(Err(timed(LAUNCH_TIMEOUT))),
@@ -1799,6 +1822,29 @@ impl Daemon {
                 .await
                 .unwrap_or(Err(timed(PROMPT_TIMEOUT)))
                 .map(|()| Done::Step),
+        }
+    }
+
+    /// Shows a worker's creation trying its remote again, for as long as it does.
+    fn show_retry(&self, key: SessionKey, phase: &WorkerPhase) {
+        self.set_retry(
+            key,
+            match phase {
+                WorkerPhase::Waiting | WorkerPhase::Local => None,
+                WorkerPhase::Remote { retry } => retry.clone(),
+            },
+        );
+    }
+
+    fn set_retry(&self, key: SessionKey, retry: Option<RemoteRetry>) {
+        let mut retrying = lock(&self.records.retrying);
+        let before = match retry.clone() {
+            Some(retry) => retrying.insert(key, retry),
+            None => retrying.remove(&key),
+        };
+        drop(retrying);
+        if before != retry {
+            let _ = self.list_changed.send(());
         }
     }
 
@@ -1830,8 +1876,13 @@ impl Daemon {
         .map_err(|e| StepError::title(e.to_string()))
     }
 
-    /// A new worker, named from the tracker item or the title.
-    async fn worker_step(&self, record: &Record, approve: Option<Sha>) -> std::result::Result<Done, StepError> {
+    /// A new worker, named from the tracker item or the title. `phase` gets what its creation is doing.
+    async fn worker_step(
+        &self,
+        record: &Record,
+        approve: Option<Sha>,
+        phase: tokio::sync::watch::Sender<WorkerPhase>,
+    ) -> std::result::Result<Done, StepError> {
         let failed = |message: String| StepError::Worker {
             refusal: WorkerRefusal::Failed { message },
         };
@@ -1867,7 +1918,7 @@ impl Daemon {
             },
         };
         let worker = self
-            .create_worker(request)
+            .create_worker(request, phase)
             .await
             .map_err(|refusal| StepError::Worker { refusal })?;
         let name = worker
@@ -2060,6 +2111,36 @@ enum Done {
     CheckoutGone,
 }
 
+/// Runs a worker's creation until it's done, or until its work on this Mac took `limit` (`None`): waiting for its turn and
+/// reading the remote don't count. `shown` gets each phase.
+async fn within_local_time<T>(
+    limit: Duration,
+    work: impl Future<Output = T>,
+    mut phases: tokio::sync::watch::Receiver<WorkerPhase>,
+    shown: impl Fn(&WorkerPhase),
+) -> Option<T> {
+    tokio::pin!(work);
+    let mut left = limit;
+    loop {
+        let phase = phases.borrow_and_update().clone();
+        shown(&phase);
+        let counts = match phase {
+            WorkerPhase::Local => true,
+            WorkerPhase::Waiting | WorkerPhase::Remote { .. } => false,
+        };
+        let since = tokio::time::Instant::now();
+        tokio::select! {
+            done = &mut work => return Some(done),
+            () = tokio::time::sleep(left), if counts => return None,
+            // The creation keeps its sender until it's done; after that, only the result is left to wait for.
+            Ok(()) = phases.changed() => {}
+        }
+        if counts {
+            left = left.saturating_sub(since.elapsed());
+        }
+    }
+}
+
 /// Removes pi's session file; one that's already gone is fine.
 fn remove_pi_file(file: &Path) -> Result<()> {
     match std::fs::remove_file(file) {
@@ -2074,6 +2155,31 @@ fn remove_pi_file(file: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Waiting for another worker and reading the remote may take any time; work on this Mac adds up to the limit.
+    #[tokio::test(start_paused = true)]
+    async fn only_local_work_counts_for_the_worker_step() {
+        let local = WorkerPhase::Local;
+        let remote = WorkerPhase::Remote { retry: None };
+        let run = |phases: Vec<(WorkerPhase, u64)>| async move {
+            let (sender, receiver) = tokio::sync::watch::channel(WorkerPhase::Waiting);
+            let work = async move {
+                for (phase, secs) in phases {
+                    sender.send_replace(phase);
+                    tokio::time::sleep(Duration::from_secs(secs)).await;
+                }
+            };
+            within_local_time(Duration::from_secs(300), work, receiver, |_| {}).await
+        };
+        let slow = vec![
+            (WorkerPhase::Waiting, 1000),
+            (local.clone(), 140),
+            (remote.clone(), 1000),
+            (local.clone(), 140),
+        ];
+        assert_eq!(run(slow).await, Some(()));
+        assert_eq!(run(vec![(local.clone(), 200), (remote, 10), (local, 200)]).await, None);
+    }
 
     #[test]
     fn a_start_archives_what_lost_its_clone_and_resumes_the_rest() {

@@ -317,7 +317,7 @@ public struct SessionItem: Codable, Sendable, Hashable {
 /// a `Draft`.
 public enum SessionState: Sendable, Hashable, Decodable {
     /// Running its steps.
-    case creating(run: SessionRun, step: SessionStep)
+    case creating(run: SessionRun, step: RunningStep)
     case live(LiveSession)
     /// A step failed or timed out. A first run's prompt is its `draft`, to edit before a retry.
     case failed(run: SessionRun, step: SessionStep, error: StepError, message: String)
@@ -330,8 +330,7 @@ public enum SessionState: Sendable, Hashable, Decodable {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .state) {
         case "creating":
-            self = .creating(
-                run: try c.decode(SessionRun.self, forKey: .run), step: try c.decode(SessionStep.self, forKey: .step))
+            self = .creating(run: try c.decode(SessionRun.self, forKey: .run), step: try RunningStep(from: decoder))
         case "live": self = .live(try LiveSession(from: decoder))
         case "failed":
             self = .failed(
@@ -418,16 +417,48 @@ public enum SessionStep: String, Decodable, Sendable, CaseIterable {
     case worker
     case launch
     case prompt
+}
+
+/// The step a creating session runs, with what it says about itself.
+public enum RunningStep: Sendable, Hashable, Decodable {
+    case title
+    /// `retrying`: the connection to the remote failed, and it's being tried again.
+    case worker(retrying: RemoteRetry?)
+    case launch
+    case prompt
+
+    private enum Keys: String, CodingKey { case step, retrying }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(SessionStep.self, forKey: .step) {
+        case .title: self = .title
+        case .worker: self = .worker(retrying: try c.decodeIfPresent(RemoteRetry.self, forKey: .retrying))
+        case .launch: self = .launch
+        case .prompt: self = .prompt
+        }
+    }
 
     /// What the step is doing, as the creation screen and the session list say it. Starting the agent and sending it
     /// the first prompt read as one.
     public var status: String {
         switch self {
         case .title: "Generating title\u{2026}"
-        case .worker: "Preparing the worker\u{2026}"
+        case .worker(nil): "Preparing the worker\u{2026}"
+        case .worker(.some(let retry)):
+            "\(retry.host) isn't responding, trying again (\(retry.attempt) of \(retry.attempts))\u{2026}"
         case .launch, .prompt: "Starting the agent\u{2026}"
         }
     }
+}
+
+/// A read of the project's remote being tried again after its connection failed.
+public struct RemoteRetry: Decodable, Sendable, Hashable {
+    /// The remote's host, as the daemon names it.
+    public let host: String
+    /// The attempt that runs, out of `attempts`.
+    public let attempt: Int
+    public let attempts: Int
 }
 
 /// Why a step failed, with what a retry needs to answer.

@@ -63,8 +63,8 @@ pub use self::{
     },
     live::{LiveInfo, LiveState, SessionStatus},
     record::{
-        CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, SessionEntry, SessionKind, checkout_of,
-        now_ms,
+        CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, RunningStep, SessionEntry, SessionKind,
+        checkout_of, now_ms,
     },
     started_by::{StartedBy, Starter},
     task::spawn,
