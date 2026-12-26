@@ -544,7 +544,8 @@ public final class ActionHandler {
                 fetch: { try await store.workerDeleteCheck(workspace) },
                 send: { try await store.deleteWorker($0, deleteSessions: $1) }, close: close,
                 report: { [weak self] title, message in self?.reportFailure(title, message: message) })
-            return DeleteWorkerDialog(path: workspace, current: current, flow: flow, close: close)
+            return DeleteWorkerDialog(
+                path: workspace, asking: session.key, current: current, flow: flow, close: close)
         }
     }
 

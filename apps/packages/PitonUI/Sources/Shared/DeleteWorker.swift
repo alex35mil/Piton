@@ -8,6 +8,8 @@ import SwiftUI
 struct DeleteWorkerDialog: View {
     /// The worker's folder.
     let path: String
+    /// The session it was opened for, on screen or a list's row: deleting it alone, idle, is a plain deletion.
+    let asking: SessionKey
     /// The session on screen: its row says so.
     let current: SessionKey?
     let close: () -> Void
@@ -22,8 +24,11 @@ struct DeleteWorkerDialog: View {
     /// How many files, and commits, show before the rest is behind a button.
     private static let folded = 5
 
-    init(path: String, current: SessionKey?, flow: DeleteWorkerFlow, close: @escaping () -> Void) {
+    init(
+        path: String, asking: SessionKey, current: SessionKey?, flow: DeleteWorkerFlow, close: @escaping () -> Void
+    ) {
         self.path = path
+        self.asking = asking
         self.current = current
         self.close = close
         _flow = State(initialValue: flow)
@@ -72,7 +77,7 @@ struct DeleteWorkerDialog: View {
         case .checking: DialogAction(title: "Delete", role: .danger, primary: true, disabled: true) {}
         case .confirm(let check, _):
             DialogAction(
-                title: check.needsAttention(asking: current) ? "Delete Anyway" : "Delete", role: .danger, primary: true
+                title: check.needsAttention(asking: asking) ? "Delete Anyway" : "Delete", role: .danger, primary: true
             ) { Task { await flow.delete() } }
         case .sending: DialogAction(title: "Deleting\u{2026}", role: .danger, primary: true, disabled: true) {}
         case .uncheckable, .refused: DialogAction(title: "Try Again", primary: true) { Task { await flow.again() } }
@@ -163,9 +168,7 @@ struct DeleteWorkerDialog: View {
             PitonDialogRow(title: .name("And \(list.total - shown.count) more"))
         } else if !whole {
             Button("Show \(list.total - shown.count) More \(noun)") { unfolded.insert(kind) }
-                .buttonStyle(.plain)
-                .font(theme.typography.content(.footnote))
-                .foregroundStyle(theme.accent.fg)
+                .buttonStyle(PitonButton(.ghost, size: .s))
         }
     }
 

@@ -1898,7 +1898,14 @@ const tests = {
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === race.key)?.state !== "stopped"; i++) await sleep(50);
         const raceCheck = await c.req("worker.delete_check", { path: racePath });
         await c.req("session.resume", { session: race.key });
-        const raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
+        // The session was stopped when the user looked. Still launching, it's busy, so they're asked again; a launch that
+        // was over by then left it idle, which is no surprise.
+        let raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
+        if (raced.refused) {
+            assert.equal(raced.refused.kind, "changed", JSON.stringify(raced));
+            const launching = await c.req("worker.delete_check", { path: racePath });
+            raced = await c.req("worker.delete", { path: racePath, seen: launching.seen });
+        }
         assert.deepEqual(raced, { state: "deleting" });
         await gonePath(racePath);
         assert.ok(!existsSync(racePath));

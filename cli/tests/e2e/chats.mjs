@@ -799,7 +799,8 @@ const tests = {
         // Deleting the Epic's worker: its work is done, so its chat goes to the project's History, named in the
         // confirmation, out of the list; the confirmation lists the child's worker, deleted with it.
         const check = await c.req("worker.delete_check", { path: worker });
-        assert.deepEqual(check.chat, { chat: opened.chat, name: "Epic 20" }, JSON.stringify(check));
+        assert.deepEqual([check.chat?.chat, check.chat?.name], [opened.chat, "Epic 20"], JSON.stringify(check));
+        assert.equal(typeof check.chat.now, "string", "what its session is doing");
         assert.deepEqual(check.children.map((child) => [child.reference, child.worker.path, child.unfinished]), [["#21", childWorker, true]]);
         assert.deepEqual(check.seen.children.map((child) => child.path), [childWorker]);
         await c.req("worker.delete", { path: worker, seen: check.seen });
