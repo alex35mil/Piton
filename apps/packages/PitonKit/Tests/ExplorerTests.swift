@@ -191,8 +191,8 @@ private func explorer(
     }
     let changes = try decode(
         CheckoutChanges.self,
-        #"{"root": "/w", "unstaged": [{"path": "a", "status": "untracked"}], "staged": []}"#)
-    #expect(changes.unstaged == [ChangedFile(path: "a", status: .untracked)])
+        #"{"root": "/w", "unstaged": [{"path": "a", "status": "untracked"}], "staged": [], "truncated": true}"#)
+    #expect(changes.unstaged == [ChangedFile(path: "a", status: .untracked)] && changes.truncated)
     let file = try decode(
         FileContentReply<HighlightedCode>.self,
         #"{"path": "a.rs", "content": {"kind": "text", "language": "rust", "shown": {"text": "x\n\n"}, "more": 3}}"#

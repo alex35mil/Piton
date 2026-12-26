@@ -1,7 +1,7 @@
 import Foundation
 
 /// Which of a diff's unchanged lines show: `context` lines on each side of a change, and the folds the user opened. The
-/// rest is folded (`CodeRow.folded`).
+/// rest is folded (`CodeRow.change`).
 public struct DiffFolding: Sendable, Hashable {
     /// The lines a step shows more or fewer.
     public static let step = 5

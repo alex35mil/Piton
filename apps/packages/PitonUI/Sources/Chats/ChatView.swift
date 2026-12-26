@@ -10,7 +10,6 @@ import SwiftUI
 struct ChatView: View {
     let store: Store
     let chat: ChatEntry
-    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
         #if os(macOS)

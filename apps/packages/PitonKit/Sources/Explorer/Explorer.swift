@@ -222,7 +222,7 @@ public final class Explorer {
                 let changes = try await source.changes()
                 read[.changes(.unstaged)] = await Self.tree(changes.unstaged.map { ($0.path, $0) })
                 read[.changes(.staged)] = await Self.tree(changes.staged.map { ($0.path, $0) })
-                listing = .listed(root: changes.root, truncated: false)
+                listing = .listed(root: changes.root, truncated: changes.truncated)
             }
         } catch {
             guard !Task.isCancelled else { return }

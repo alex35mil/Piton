@@ -14,8 +14,8 @@ use serde::Serialize;
 use super::git;
 use crate::code::{self, Highlighted, Language};
 
-/// The most files a listing has.
-const MAX_FILES: usize = 50_000;
+/// The most files a listing has, of a checkout's files or of its changes.
+pub(super) const MAX_FILES: usize = 50_000;
 
 /// A preview's most lines, and bytes of text.
 const PREVIEW_LINES: usize = 1_000;

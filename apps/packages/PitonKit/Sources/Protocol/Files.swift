@@ -22,11 +22,14 @@ public struct CheckoutChanges: Decodable, Sendable, Hashable {
     public let root: String
     public let unstaged: [ChangedFile]
     public let staged: [ChangedFile]
+    /// There were more than the core lists.
+    public let truncated: Bool
 
-    public init(root: String, unstaged: [ChangedFile], staged: [ChangedFile]) {
+    public init(root: String, unstaged: [ChangedFile], staged: [ChangedFile], truncated: Bool = false) {
         self.root = root
         self.unstaged = unstaged
         self.staged = staged
+        self.truncated = truncated
     }
 }
 

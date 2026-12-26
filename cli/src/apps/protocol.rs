@@ -294,7 +294,7 @@ pub enum ViewRequest {
         #[serde(default)]
         preview: bool,
     },
-    /// `code` highlighted as `language` (a Markdown fence's name, say): `{language?, lines}`, plain when there is no
+    /// `code` highlighted as `language` (a Markdown fence's name, say): `{language?, text, runs?}`, plain when there is no
     /// language or no grammar for it. `language` in the reply is the one it resolved to.
     #[serde(rename = "code.highlight")]
     CodeHighlight {

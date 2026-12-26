@@ -17,6 +17,8 @@ pub struct Changes {
     pub root: PathBuf,
     pub unstaged: Vec<Change>,
     pub staged: Vec<Change>,
+    /// There were more than a listing holds.
+    pub truncated: bool,
 }
 
 /// One changed file, relative to the checkout's top folder. A rename is a deletion and an addition.
@@ -63,8 +65,20 @@ pub fn list(workspace: &Path) -> Result<Changes, CheckoutError> {
         ],
     )
     .map_err(CheckoutError::Git)?;
+    let (unstaged, staged, truncated) = parse(&output, files::MAX_FILES);
+    Ok(Changes {
+        root,
+        unstaged,
+        staged,
+        truncated,
+    })
+}
+
+/// `git status`'s entries as the unstaged and the staged changes, at most `most` in all, and whether there were more: a
+/// large untracked folder would make a reply no client's connection takes.
+fn parse(output: &[u8], most: usize) -> (Vec<Change>, Vec<Change>, bool) {
     let (mut unstaged, mut staged) = (Vec::new(), Vec::new());
-    for entry in files::entries(&output) {
+    for entry in files::entries(output) {
         // `XY <path>`: the index's letter, the working tree's.
         let (Some(codes), Some(path)) = (entry.get(..2), entry.get(3..)) else {
             continue;
@@ -72,6 +86,9 @@ pub fn list(workspace: &Path) -> Result<Changes, CheckoutError> {
         // A nested repository is listed as its folder.
         if path.ends_with('/') {
             continue;
+        }
+        if unstaged.len() + staged.len() >= most {
+            return (unstaged, staged, true);
         }
         let change = |status| Change {
             path: path.to_string(),
@@ -86,7 +103,7 @@ pub fn list(workspace: &Path) -> Result<Changes, CheckoutError> {
             }
         }
     }
-    Ok(Changes { root, unstaged, staged })
+    (unstaged, staged, false)
 }
 
 /// One side's letter; `None` when that side is unchanged.
@@ -345,6 +362,15 @@ mod tests {
             patch(dir.path(), "a.txt", Scope::Uncommitted).is_empty(),
             "as committed"
         );
+    }
+
+    #[test]
+    fn a_listing_stops_at_its_most_and_says_so() {
+        let output = b"?? a\0 M b\0?? c\0";
+        let (unstaged, staged, truncated) = parse(output, 2);
+        assert_eq!(names(&unstaged), [("a", Status::Untracked), ("b", Status::Modified)]);
+        assert!(staged.is_empty() && truncated);
+        assert!(!parse(output, 3).2, "all of them");
     }
 
     #[test]
