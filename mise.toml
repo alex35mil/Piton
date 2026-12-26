@@ -205,6 +205,7 @@ description = "Run this checkout's daemon and Piton Dev beside the installed Pit
 depends = ["cli:build", "apps:generate"]
 usage = '''
 flag "--seed <seed>" help="What it starts with: a name in cli/seeds, or a seed file's path from the repository root"
+flag "--onboarding" help="Open Piton Dev as on a Mac that was never set up"
 '''
 run = '''
 #!/usr/bin/env bash
@@ -239,7 +240,7 @@ app="apps/.build/xcode/Build/Products/Debug/Piton Dev.app"
 # An incremental build leaves the bundle's date as it was, so macOS would keep showing an icon that has changed.
 touch "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
-open "$app"
+if [ "${usage_onboarding:-false}" = true ]; then open "$app" --args --onboarding; else open "$app"; fi
 '''
 
 [tasks."dev:stop"]

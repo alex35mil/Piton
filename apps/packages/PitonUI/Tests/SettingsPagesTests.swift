@@ -126,13 +126,73 @@
             #expect(places.without(title).subsections.isEmpty)
         }
 
-        /// Only another address, with a host in it, can be saved.
-        @Test func aHostAddressIsSavedOnceItChanges() {
-            func changes(_ host: String, _ port: Int) -> Bool {
-                HostAddressDraft(host: host, port: port).changes(host: "mac.ts.net", port: 7357)
+        /// What's typed is an address or says why it can't be; an empty field only waits.
+        @Test func aTypedHostAddressSaysWhatsWrong() throws {
+            let inUse = try #require(HostAddress(host: "mac.ts.net", port: 7357))
+            var draft = HostAddressDraft(inUse)
+            #expect(draft.address == inUse && draft.problem == nil)
+            draft.host = " mac.ts.net "
+            #expect(draft.address == inUse)
+            draft.port = 7000
+            #expect(draft.address != nil && draft.address != inUse)
+            draft.host = "my mac"
+            #expect(draft.address == nil && draft.problem != nil)
+            draft.host = " "
+            #expect(draft.address == nil && draft.problem == nil)
+        }
+
+        @Observable final class Shown {
+            var store: Store
+            init(_ store: Store) { self.store = store }
+        }
+
+        /// Another connection keeps the Settings window on its section, and its dialogs and actions are the new store's.
+        @Test func anotherConnectionKeepsTheSection() async throws {
+            /// What the window last drew. Read as it's drawn: a window that's never on screen runs no `onAppear` for a
+            /// view made again.
+            final class Drawn {
+                var section: SettingsSection?
+                var store: Store?
+
+                func draws(_ section: SettingsSection, _ store: Store) {
+                    self.section = section
+                    self.store = store
+                }
             }
-            #expect(!changes("mac.ts.net", 7357) && !changes(" mac.ts.net ", 7357) && !changes(" ", 7000))
-            #expect(changes("mac.ts.net", 7000) && changes("other.ts.net", 7357))
+            struct Probe: View {
+                let section: SettingsSection
+                let drawn: Drawn
+                @Environment(ActionHandler.self) private var actions
+                var body: some View {
+                    let _ = drawn.draws(section, actions.store)
+                    Color.clear
+                }
+            }
+            struct Window: View {
+                let shown: Shown
+                let drawn: Drawn
+                @State var selection: SettingsSelection
+                var body: some View {
+                    SettingsSplit(sections: settingsSections(shown.store), sidebarWidth: 215, selection: $selection) {
+                        Probe(section: $0, drawn: drawn)
+                    }
+                    .settingsWindow(shown.store)
+                }
+            }
+            let first = try store()
+            let second = try store()
+            let shown = Shown(first)
+            let drawn = Drawn()
+            var selection = SettingsSelection()
+            selection.choose(.connection)
+            let host = await show(
+                Window(shown: shown, drawn: drawn, selection: selection), first, width: .regular,
+                size: CGSize(width: 860, height: 800))
+            #expect(drawn.section == .connection && drawn.store === first)
+            drawn.section = nil
+            shown.store = second
+            await settle(host)
+            #expect(drawn.section == .connection && drawn.store === second)
         }
 
         /// A widget's zones are whole subsections of its own, so a phone can move them to the widget's page.
@@ -154,14 +214,20 @@
             func area(_ title: String) -> some View {
                 NavigationStack { TokenAreaPage(store: store, area: title, shown: .constant(nil)).pushedPage() }
             }
-            let window = SettingsSplit(sections: settingsSections(store), sidebarWidth: 215) { _ in
+            let window = SettingsSplit(
+                sections: settingsSections(store), sidebarWidth: 215, selection: .constant(SettingsSelection())
+            ) { _ in
                 ThemeSettings(store: store)
             }
-            func page(_ section: SettingsSection) -> some View {
+            let address = try #require(HostAddress(host: "alex-mac.tail1234.ts.net", port: 7357))
+            let setting = HostAddressSetting(address, save: { _ in })
+            func connection(_ setup: MacSetup) -> MacConnection {
+                MacConnection(
+                    setup: setup, lastAddress: address, hostSetup: HostSetup(runner: SetupRunner()), apply: { _ in })
+            }
+            func page(_ section: SettingsSection, _ setup: MacSetup = .host) -> some View {
                 NavigationStack {
-                    SettingsPage(
-                        section: section, store: store,
-                        connection: .mac(role: .host, hostAddress: "", change: {}))
+                    SettingsPage(section: section, store: store, connection: .mac(connection(setup)))
                 }
             }
             let verbs = try #require(store.daemon?.setting(.host, "workspace.runs.verbs.custom"))
@@ -222,7 +288,7 @@
                     "address-phone",
                     AnyView(
                         NavigationStack {
-                            HostAddressPage(host: .constant("alex-mac.tail1234.ts.net"), port: .constant(7357))
+                            HostAddressPage(setting: setting)
                         }), .compact,
                     CGSize(width: 390, height: 500)
                 ),
@@ -230,21 +296,14 @@
                     "connection-phone",
                     AnyView(
                         NavigationStack {
-                            ConnectionSettings(
-                                store: store,
-                                place: .device(host: .constant("alex-mac.tail1234.ts.net"), port: .constant(7357)))
+                            ConnectionSettings(store: store, place: .device(setting))
                         }), .compact,
                     CGSize(width: 390, height: 700)
                 ),
+                ("connection-host", AnyView(page(.connection)), .regular, CGSize(width: 645, height: 560)),
                 (
-                    "address-regular",
-                    AnyView(
-                        NavigationStack {
-                            PitonPage("Connection") {
-                                HostAddressSection(host: .constant("alex-mac.tail1234.ts.net"), port: .constant(7357))
-                            }
-                        }), .regular,
-                    CGSize(width: 645, height: 320)
+                    "connection-client", AnyView(page(.connection, .client(address))), .regular,
+                    CGSize(width: 645, height: 700)
                 ),
                 ("command-mac", AnyView(NavigationStack { commands }), .regular, CGSize(width: 645, height: 200)),
                 ("command-phone", AnyView(NavigationStack { commands }), .compact, CGSize(width: 390, height: 200)),
@@ -262,21 +321,13 @@
                 (
                     "sessions-phone",
                     AnyView(
-                        NavigationStack {
-                            SettingsPage(
-                                section: .sessions, store: store,
-                                connection: .mac(role: .host, hostAddress: "", change: {}))
-                        }),
+                        page(.sessions)),
                     .compact, phone
                 ),
                 (
                     "sessions-mac",
                     AnyView(
-                        NavigationStack {
-                            SettingsPage(
-                                section: .sessions, store: store,
-                                connection: .mac(role: .host, hostAddress: "", change: {}))
-                        }),
+                        page(.sessions)),
                     .regular, CGSize(width: 645, height: 1500)
                 ),
                 ("text-mac", AnyView(area("Text")), .regular, CGSize(width: 645, height: 700)),

@@ -18,13 +18,13 @@ struct PitonApp: App {
         WindowGroup {
             Group {
                 if let store = connection.store {
-                    RemoteRoot(store: store, host: connection.hostBinding, port: connection.portBinding)
+                    RemoteRoot(store: store, address: connection.setting)
                         .id(ObjectIdentifier(store))
                 } else {
                     // First run: nothing to connect to until the Mac's address is set. No store yet: this device's
                     // cached theme. `RemoteRoot` applies its store's, the only theme above the session UI.
                     NavigationStack {
-                        ConnectionSettings(host: connection.hostBinding, port: connection.portBinding)
+                        ConnectionSettings(address: connection.setting)
                     }
                     .pitonTheme(ThemeCache().theme())
                 }
@@ -44,43 +44,40 @@ final class Connection {
     static let shared = Connection()
 
     private(set) var store: Store?
-    private var host: String { didSet { save() } }
-    private var port: Int { didSet { save() } }
+    private var address: HostAddress?
     private let defaults = UserDefaults.standard
 
     private init() {
-        host = defaults.string(forKey: "macHost") ?? ""
-        port = defaults.object(forKey: "macPort") as? Int ?? Instance.current.port
-        connect()
+        address = HostAddress(
+            host: defaults.string(forKey: "macHost") ?? "",
+            port: defaults.object(forKey: "macPort") as? Int ?? Instance.current.port)
+        if let address { connect(to: address) }
     }
 
-    var hostBinding: Binding<String> {
-        Binding(get: { self.host }, set: { self.host = $0 })
+    /// The address in use, for the settings that change it.
+    var setting: HostAddressSetting {
+        HostAddressSetting(address) { self.use($0) }
     }
 
-    var portBinding: Binding<Int> {
-        Binding(get: { self.port }, set: { self.port = $0 })
+    private func use(_ address: HostAddress) {
+        self.address = address
+        defaults.set(address.host, forKey: "macHost")
+        defaults.set(address.port, forKey: "macPort")
+        connect(to: address)
     }
 
-    private func save() {
-        defaults.set(host, forKey: "macHost")
-        defaults.set(port, forKey: "macPort")
-        connect()
-    }
-
-    private func connect() {
-        let endpoint: Endpoint? =
-            host.isEmpty ? nil : URL(string: "ws://\(host):\(port)").map { .remote(url: $0) }
-        guard store?.endpoint != endpoint else { return }
+    private func connect(to address: HostAddress) {
+        guard store?.endpoint != address.endpoint else { return }
         if let old = store {
             Task {
+                // What it hasn't sent waits on the device for its own host.
+                await old.flushUnsent()
                 await DeviceNotifications.shared.left(old)
                 old.stop()
             }
         }
-        store = endpoint.map {
-            Store(endpoint: $0, client: UIDevice.current.name, device: .current, unsent: .device)
-        }
+        store = Store(
+            endpoint: address.endpoint, client: UIDevice.current.name, device: .current, unsent: .device)
     }
 }
 
@@ -93,8 +90,7 @@ struct RemoteRoot: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var width
     let store: Store
-    @Binding var host: String
-    @Binding var port: Int
+    let address: HostAddressSetting
     @State private var tab = PhoneTab.sessions
 
     private enum PhoneTab: Hashable {
@@ -155,7 +151,7 @@ struct RemoteRoot: View {
     @ViewBuilder private var layout: some View {
         switch width {
         case .regular?:
-            RootView(store: store, settings: .init(host: $host, port: $port))
+            RootView(store: store, address: address)
         case .compact?, nil:
             tabs
         @unknown default:
@@ -169,7 +165,7 @@ struct RemoteRoot: View {
                 RootView(store: store)
             }
             Tab("Settings", systemImage: "gearshape", value: PhoneTab.settings) {
-                PhoneSettings(store: store, host: $host, port: $port)
+                PhoneSettings(store: store, address: address)
             }
         }
     }

@@ -4,11 +4,11 @@ import SwiftUI
 import SystemConfiguration
 
 /// The macOS app: a window with the session list and conversations, a Settings window (⌘,), and a menu bar item with
-/// keep-awake. On first launch it asks what this Mac does (`Onboarding`): a host's app connects to its own daemon's
-/// socket; a client's connects to another host over the tailnet, like the phone.
+/// keep-awake. On first launch, and only then, a small window asks what this Mac does before any of them (`Onboarding`): a
+/// host's app connects to its own daemon's socket; a client's connects to another host over the tailnet, like the phone.
 @main
 struct PitonApp: App {
-    /// The role and the host's address, and the one connection that follows them. Owned by the app, not a window:
+    /// What this Mac is set up as, and the one connection that follows it. Owned by the app, not a window:
     /// changing the role from Settings with the main window closed reconnects too.
     @State private var connection: Connection
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -22,12 +22,15 @@ struct PitonApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: "main") {
+        WindowGroup(id: Self.main) {
             Group {
                 if let store = connection.store {
-                    RootView(store: store).linkNotice(store)
+                    // Another store starts the window over: what it keeps (the selection, its actions) is the old
+                    // host's.
+                    RootView(store: store).id(ObjectIdentifier(store)).linkNotice(store)
                 } else {
-                    Onboarding(role: connection.roleBinding, hostAddress: connection.hostAddressBinding)
+                    // Opened before there's anything to show in it: a window macOS restored, a click in the Dock.
+                    InPlaceOf(Self.main, opens: Self.welcome)
                 }
             }
             .frame(minWidth: 720, minHeight: 480)
@@ -36,14 +39,35 @@ struct PitonApp: App {
         // No title bar: each column draws its own top row (`WindowHeader`), the sidebar's with New Session and its
         // toggle, a session's with its heading on the conversation column. The traffic lights float over the corner.
         .windowStyle(.hiddenTitleBar)
+        .defaultLaunchBehavior(connection.store == nil ? .suppressed : .automatic)
         // The app's actions with their shortcuts; New Session replaces New Window.
         .commands { AppCommands() }
+        Window("Welcome to Piton", id: Self.welcome) {
+            Group {
+                if connection.store == nil {
+                    Onboarding(setup: connection.hostSetup, lastAddress: connection.lastAddress) {
+                        connection.use($0)
+                    }
+                } else {
+                    // Set up: Piton's own window takes its place.
+                    InPlaceOf(Self.welcome, opens: Self.main)
+                }
+            }
+            .pitonTheme(ThemeCache().theme())
+        }
+        .windowStyle(.hiddenTitleBar)
+        // As tall as what onboarding shows, and it follows as that changes.
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .defaultLaunchBehavior(connection.store == nil ? .presented : .suppressed)
+        .restorationBehavior(.disabled)
+        // Not in the Window menu: it's only for a Mac that isn't set up.
+        .commandsRemoved()
         Settings {
-            if let store = connection.store {
-                MacSettings(store: store, role: connection.roleBinding, hostAddress: connection.hostAddressBinding)
-                    .linkNotice(store)
+            if let store = connection.store, let mac = connection.mac {
+                MacSettings(store: store, connection: mac).linkNotice(store)
             } else {
-                Onboarding(role: connection.roleBinding, hostAddress: connection.hostAddressBinding)
+                NotSetUp()
             }
         }
         // No title bar, as the main window: the sidebar's and the page's top rows sit under the traffic lights.
@@ -54,7 +78,7 @@ struct PitonApp: App {
             if let store = connection.store {
                 MenuBarContent(store: store)
             } else {
-                SetUpPrompt()
+                NotSetUp()
             }
         } label: {
             // Piton Dev's differs, so the two apps' items can be told apart.
@@ -67,23 +91,44 @@ struct PitonApp: App {
         }
         .menuBarExtraStyle(.window)
     }
+
+    /// The windows' ids.
+    private static let main = "main"
+    static let welcome = "welcome"
 }
 
-/// What this Mac does and where the app connects. The role and the host's address are kept in `UserDefaults`
-/// (`MacRole.defaultsKey`, `hostAddress`, `hostPort`); setting either replaces the store: the old one is stopped
-/// (it would otherwise keep reconnecting to the old host) and one for the new endpoint starts.
+/// A window that isn't the one to show now: opens the one that is and closes itself.
+private struct InPlaceOf: View {
+    let id: String
+    let other: String
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    init(_ id: String, opens other: String) {
+        self.id = id
+        self.other = other
+    }
+
+    var body: some View {
+        Color.clear.onAppear {
+            openWindow(id: other)
+            dismissWindow(id: id)
+        }
+    }
+}
+
+/// What this Mac is set up as (`MacSetup`, kept in `UserDefaults`), and the store that follows it. Another setup
+/// replaces the store: the old one is stopped (it would otherwise keep reconnecting to the old host) and one for the new
+/// endpoint starts. Once there's a setup there always is one, and a store with it.
 @MainActor
 @Observable
 final class Connection {
     private(set) var store: Store?
-    private(set) var role: MacRole? {
-        didSet { save() }
-    }
-    private(set) var hostAddress: String {
-        didSet { save() }
-    }
-    private let hostPort: Int
-    private let defaults = UserDefaults.standard
+    /// Nil until this Mac is first set up.
+    private var setup: MacSetup?
+    /// This Mac's setup as a host, checked once for every window.
+    let hostSetup = SetupSource.hostSetup()
+    private let defaults = MacSetupDefaults()
     /// Watches whether the user is at this Mac and what the host says, for as long as the app runs: with no window too.
     @ObservationIgnored private var watching: Task<Void, Never>?
     /// What notifications were last told.
@@ -91,15 +136,8 @@ final class Connection {
     @ObservationIgnored private var looking: SessionKey?
 
     init() {
-        // Piton Dev is only ever its own daemon's app: nothing to ask.
-        role =
-            switch Instance.current {
-            case .installed: defaults.string(forKey: MacRole.defaultsKey).flatMap(MacRole.init(rawValue:))
-            case .dev: .host
-            }
-        hostAddress = defaults.string(forKey: "hostAddress") ?? ""
-        hostPort = defaults.object(forKey: "hostPort") as? Int ?? Instance.installed.port
-        connect()
+        setup = SetupSource.load()
+        if let setup { connect(to: setup.endpoint()) }
         watching = Task { [weak self] in
             while !Task.isCancelled {
                 self?.look()
@@ -147,37 +185,31 @@ final class Connection {
             timeIntervalSinceNow: -CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any))
     }
 
-    var roleBinding: Binding<MacRole?> {
-        Binding(get: { self.role }, set: { self.role = $0 })
+    /// The last host this Mac was a client of.
+    var lastAddress: HostAddress? { defaults.lastAddress }
+
+    /// The setup as Settings shows and changes it; nil until there's one.
+    var mac: MacConnection? {
+        guard let setup else { return nil }
+        return MacConnection(setup: setup, lastAddress: lastAddress, hostSetup: hostSetup) { self.use($0) }
     }
 
-    var hostAddressBinding: Binding<String> {
-        Binding(get: { self.hostAddress }, set: { self.hostAddress = $0 })
+    /// Sets this Mac up, or changes what it's set up as.
+    func use(_ setup: MacSetup) {
+        guard setup != self.setup else { return }
+        defaults.save(setup)
+        self.setup = setup
+        connect(to: setup.endpoint())
     }
 
-    private func save() {
-        defaults.set(role?.rawValue, forKey: MacRole.defaultsKey)
-        defaults.set(hostAddress, forKey: "hostAddress")
-        connect()
-    }
-
-    /// Where the app connects: this Mac's daemon (host), another host (client), or nowhere yet.
-    private var endpoint: Endpoint? {
-        switch role {
-        case .host: Instance.current.endpoint()
-        case .client:
-            hostAddress.isEmpty ? nil : URL(string: "ws://\(hostAddress):\(hostPort)").map { .remote(url: $0) }
-        case nil: nil
-        }
-    }
-
-    private func connect() {
-        let endpoint = endpoint
+    private func connect(to endpoint: Endpoint) {
         guard store?.endpoint != endpoint else { return }
         // Registered again even when the new address reaches the same host.
         reached = nil
         if let old = store {
             Task {
+                // What it hasn't sent waits on this Mac for its own host.
+                await old.flushUnsent()
                 await DeviceNotifications.shared.left(old)
                 old.stop()
             }
@@ -185,27 +217,23 @@ final class Connection {
         // The Mac's own name (System Settings > General > About), so the host can tell two Macs apart. From the system
         // configuration store: no network lookups, unlike `Host.current()`.
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
-        store = endpoint.map {
-            Store(endpoint: $0, client: name, device: .mac, unsent: .device)
-        }
-        store?.start()
+        let store = Store(endpoint: endpoint, client: name, device: .mac, unsent: .device)
+        self.store = store
+        store.start()
     }
 }
 
-/// The menu bar before setup: a way to the window that sets it up.
-struct SetUpPrompt: View {
+/// The menu bar and Settings before this Mac is set up: the way to the window that does it.
+struct NotSetUp: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Piton isn't set up yet.")
-            Button("Open Piton") {
-                openWindow(id: "main")
-                NSApp.activate()
-            }
+        SetUpPrompt {
+            // The app has one of it: an open one comes to the front.
+            openWindow(id: PitonApp.welcome)
+            NSApp.activate()
         }
-        .padding()
-        .frame(width: 280, alignment: .leading)
+        .pitonTheme(ThemeCache().theme())
     }
 }
 

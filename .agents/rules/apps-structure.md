@@ -5,7 +5,11 @@ paths:
 
 # Apps code structure
 
-All app code lives in two Swift packages: PitonKit (models, the daemon connection, no UI frameworks) and PitonUI
+The app targets (`apps/ios/`, `apps/macos/`) stay thin. What only Piton Dev does on the Mac, beyond what `Instance` picks,
+is in `apps/macos/Dev/`, with Piton's own in a file of the same name in `apps/macos/Installed/`: each app is built with one
+folder, so Piton never carries Piton Dev's.
+
+All other app code lives in two Swift packages: PitonKit (models, the daemon connection, no UI frameworks) and PitonUI
 (SwiftUI). Both group their sources by the same feature folders, so one feature's model and its views sit under the
 same folder name in each package. Swift packages pick up subfolders, so `apps/Package.swift` doesn't list them.
 

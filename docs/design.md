@@ -97,14 +97,19 @@ One signed `Piton.app`, distributed outside the App Store (a sandboxed app can't
 ```
 Piton.app/Contents/
   MacOS/Piton                          SwiftUI app
-  MacOS/piton                          Rust daemon + CLI
+  Helpers/piton                        Rust daemon + CLI
   MacOS/piton-sleepd                   privileged helper
   Resources/pi/                        the pi package, with its dependencies
   Library/LaunchAgents/…piton.plist    daemon, user login agent
   Library/LaunchDaemons/…sleepd.plist
 ```
 
-The pi package ships beside the binary that runs the daemon, so every install loads the package matching its daemon
+`piton` isn't beside the app's executable: on a volume that ignores case (the Mac's default), `MacOS/piton` is
+`MacOS/Piton`, and running it as the CLI would open the app again. The app looks for `piton` in `Helpers/`, then at the
+installed ones (`~/.local/bin/piton`, `~/.cargo/bin/piton`), and passes over any that is its own executable, whatever
+links lead to it (`PitonBinary`).
+
+The pi package ships with the binary that runs the daemon, so every install loads the package matching its daemon
 ("Launching pi"). Bundling it, its Node dependencies included, goes with the DMG packaging below. A development
 install points `[pi] package` in `config.host.toml` at its checkout's `pi/` instead.
 
@@ -116,14 +121,26 @@ LaunchAgent for development without the app. Over a running daemon, `install` ha
 with is built into `piton` and written out by the daemon ("Lifts for pi's live sandbox"), so no install ships it
 separately.
 
-**Onboarding.** On first launch the Mac app asks what this Mac does: host (runs the daemon; the app connects to its
-socket) or client (connects to another host over the tailnet, like the phone). The choice is kept on the Mac and can
-be changed in Settings > Connection. A host's onboarding lists the steps from `piton setup check --json`, run with
-the bundled binary: tools (pi, required; mise, fnox, and tailscale, optional, with their state), the global configuration, the CLI link
+**Onboarding.** On first launch the Mac app opens a small window, as tall as what it shows, before its own, that asks what this Mac does: host (runs the daemon; the app connects to
+its socket) or client (connects to another host over the tailnet, like the phone). The answer, a client's host address
+included, is kept on the Mac (`MacSetup`), and onboarding shows only while there's none: Settings and the menu bar then
+only point to that window, and Piton's own opens in its place once it's answered. An address is checked before it's kept, so there's always somewhere to connect.
+
+The role is changed in Settings > Connection (`ChangeRoleDialog`), from one role to the other, never through none. The
+dialog is the confirmation: it says which connection ends, and that sessions there keep running. Becoming a client
+switches at once. Becoming a host checks this Mac first, over the connection it still has: nothing left, it switches;
+else it lists what is. Only a daemon that isn't running (or a check that can't run) keeps it from switching, as there'd
+be nothing to connect to; the rest can be done after. The app has one check for all its windows (`HostSetup`), so opening
+one never starts `piton` again.
+
+A host's setup lists the steps from `piton setup check --json`, run with
+the app's `piton`: tools (pi, required; mise, fnox, and tailscale, optional, with their state), the global configuration, the CLI link
 (`~/.local/bin/piton` to the bundled `piton`), start at login, the state database, and remote access (this host's
-tailnet name and port). Each is ok, missing with its fix, or failed: `piton setup apply <step>` does the steps
+tailnet name and port). Each is ok, off (remote access without Tailscale, which is the user's choice and no problem), missing with its fix, or failed: `piton setup apply <step>` does the steps
 Piton can (create the global folder, link the CLI, create the database), the app registers the daemon, and the rest
-are instructions. A development build has no bundled binary and uses the linked CLI; its daemon comes from `piton
+are instructions. A terminal shows every step with its details. The app, which everyone sees on first launch, shows less:
+a done step is only its name (remote access also says the address other devices use), paths show only in what's wrong,
+with `~`, and the state database, which the daemon creates itself, only when it can't be used. A development build has no bundled binary and uses the linked CLI; its daemon comes from `piton
 service install`. DMG packaging, signing, and notarization are tracked separately.
 
 ### Launching pi
@@ -2479,8 +2496,8 @@ and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; 
 Sandbox; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
 leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
 bundles each device's list for before a host answers), and any client can change the
-host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role or a
-device's host address; Logging's live level and log files), and a section with no view of its own (Workspace, Workflows, Sandbox,
+host's settings. The apps add only the device's own rows (General's About; Connection's status, the Mac's role, and
+a client's or a device's host address; Logging's live level and log files), and a section with no view of its own (Workspace, Workflows, Sandbox,
 Workers, Pi, Integrations) is the shared rows and editors by subsection. While a configuration file can't be used, a
 page with the host's settings says why first. A client setting no file sets has its default and no section, so there's
 nothing to move or reset.
@@ -4162,7 +4179,11 @@ the user's sessions run on (`mise run dev`, `cli/src/dev/`; use in [development.
 - **On the phone and the iPad** the dev daemon is reached over the tailnet like the installed one, on port 7358. A device
   can't tell when the instance is recreated, so Piton Dev keeps no unsent work there.
 - **Piton Dev** is each platform's second app target, from the same sources. Its Info.plist names the instance (`PitonInstance`), which picks its
-  socket, logs, and unsent work (PitonKit's `Instance`); its bundle ID keeps its preferences and windows apart.
+  socket, logs, and unsent work (PitonKit's `Instance`); its bundle ID keeps its preferences and windows apart. The Mac's
+  starts as its daemon's host every time, or as a Mac never set up (`--onboarding`); its role can be changed until it
+  quits. The host setup it checks and fixes is the instance's, with the instance's `piton`, configuration, and a CLI link
+  inside its folder. That code is `apps/macos/Dev/`, which only Piton Dev is built with; Piton has `apps/macos/Installed/`
+  in its place.
 
 ## Scope
 

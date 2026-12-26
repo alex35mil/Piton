@@ -54,7 +54,7 @@ load when they read the area's files.
 | `mise run cli:lint` | Formatting (pinned nightly rustfmt), then clippy with warnings as errors |
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
-| `mise run dev [--seed <seed>]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
+| `mise run dev [--seed <seed>] [--onboarding]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
 | `mise run relay:dev`, `relay:local` | A notification relay on this Mac: Piton Dev's, or an installed Piton's, each with its own key from fnox (host only; `relay/README.md`) |
 | `mise run relay:install`, `relay:status`, `relay:uninstall` | The local relay as a launchd agent, running from login on (host only; ends no session) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
@@ -168,6 +168,12 @@ daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits 
   daemons' state folders.
 - **It never starts by itself:** the daemon is a plain process, not a login item. It runs until `mise run dev:stop`, a
   logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad.
+- **The Mac's role:** Piton Dev opens as its daemon's host. `--onboarding` opens it as on a Mac never set up. Settings ›
+  Connection changes the role until it quits. As a client it needs another Mac's Piton (port 7357, set under Host
+  Address): a daemon refuses connections from its own Mac, so with this Mac's address it only keeps reconnecting, which
+  is enough to try the switch and back. The host setup it checks and fixes is the dev instance's, never this Mac's.
+  Its Command line step always has something left, as the instance's link isn't on your `PATH`: ignore its advice to add
+  it, and expect Switch Anyway where Piton would switch at once.
 - **A changed icon still looks old?** `killall Dock Finder` makes both read it again.
 - Logs: `~/.local/state/piton-dev/logs/` (`daemon/`, `macos/`), readable from a sandbox started by the dev daemon and
   by your own.

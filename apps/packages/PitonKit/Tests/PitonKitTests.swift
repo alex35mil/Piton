@@ -429,7 +429,7 @@ private let decoder = JSONDecoder()
         report.steps[3].status
             == .missing(problems: ["tailscale isn't running"], fix: .manual(instructions: ["Start Tailscale"])))
     #expect(report.steps[4].status == .failed(message: "disk full"))
-    #expect(!report.isComplete)
+    #expect(!report.left.isEmpty)
 }
 
 /// The look before the host has ever sent a theme is the daemon's built-in theme, token for token.

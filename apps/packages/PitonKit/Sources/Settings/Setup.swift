@@ -1,15 +1,8 @@
 import Foundation
 
-/// What a Mac does for piton, chosen on first launch and changeable in Settings.
-public enum MacRole: String, Codable, Sendable, CaseIterable {
-    /// Runs the daemon: pi, the projects, and the state; this app is its client through the Unix socket.
-    case host
-    /// Only a client of another host, over the tailnet like the phone.
-    case client
-
-    /// Where the app stores the choice (`UserDefaults`).
-    public static let defaultsKey = "macRole"
-}
+#if os(macOS)
+    import ServiceManagement
+#endif
 
 /// `piton setup check --json`: each step a host needs, written by the daemon's tests as the `setup.json` fixture.
 public struct SetupReport: Decodable, Sendable, Hashable {
@@ -18,15 +11,6 @@ public struct SetupReport: Decodable, Sendable, Hashable {
 
     /// The output version this app understands.
     public static let format = 1
-
-    public var isComplete: Bool {
-        steps.allSatisfy { step in
-            switch step.status {
-            case .ok: true
-            case .missing, .failed: false
-            }
-        }
-    }
 }
 
 public enum SetupStep: String, Codable, Sendable, Hashable {
@@ -43,7 +27,7 @@ public enum SetupStep: String, Codable, Sendable, Hashable {
         case .configuration: "Configuration"
         case .cli: "Command line"
         case .daemon: "Start at login"
-        case .state: "Host state"
+        case .state: "Piton's data"
         case .remoteAccess: "Remote access"
         }
     }
@@ -65,6 +49,8 @@ public struct SetupStepReport: Decodable, Sendable, Hashable, Identifiable {
 
 public enum SetupStatus: Decodable, Sendable, Hashable {
     case ok(detail: String)
+    /// Not used on this host, which is fine.
+    case off(detail: String)
     case missing(problems: [String], fix: SetupFix)
     case failed(message: String)
 
@@ -74,6 +60,7 @@ public enum SetupStatus: Decodable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .status) {
         case "ok": self = .ok(detail: try c.decode(String.self, forKey: .detail))
+        case "off": self = .off(detail: try c.decode(String.self, forKey: .detail))
         case "missing":
             self = .missing(
                 problems: try c.decode([String].self, forKey: .problems),
@@ -110,8 +97,8 @@ public enum SetupFix: Decodable, Sendable, Hashable {
 }
 
 #if os(macOS)
-    /// Runs the `piton` inside this app's bundle for onboarding: `setup check` and `setup apply`.
-    public struct SetupRunner: Sendable {
+    /// Runs `piton` for a host's setup, `setup check` and `setup apply`, and registers the daemon this app carries.
+    public struct SetupRunner: HostSetupRunning {
         public enum Failure: Error, CustomStringConvertible {
             /// No `piton` to run: not in the bundle, and none installed for a development build.
             case missingBinary(looked: [String])
@@ -136,33 +123,42 @@ public enum SetupFix: Decodable, Sendable, Hashable {
             }
         }
 
-        /// The binary onboarding runs and links: the one inside this app's bundle (`Contents/MacOS/piton`), or, in a
-        /// development build without it, an installed one; nil when there's none.
-        public let binary: URL?
+        /// The daemon's LaunchAgent inside a packaged app.
+        private static let agent = "com.alex35mil.piton.plist"
 
-        public init(binary: URL? = nil) {
-            self.binary = binary ?? Self.defaultBinary
+        /// The `piton` to run and link, looked for each time: a missing one may have been installed since.
+        private let find: @Sendable () -> PitonBinary?
+        /// More of `piton setup`'s options: which host's setup it is, when it isn't this Mac's own.
+        private let options: [String]
+        /// What starts a daemon this app doesn't carry.
+        private let startCommand: String
+
+        public init(
+            find: @escaping @Sendable () -> PitonBinary? = { .current }, options: [String] = [],
+            startCommand: String = "piton service install"
+        ) {
+            self.find = find
+            self.options = options
+            self.startCommand = startCommand
         }
 
-        /// Where a development build looks for `piton`: the CLI link, then `mise run cli:install`'s.
-        static let installed = [".local/bin/piton", ".cargo/bin/piton"]
-
-        public static var defaultBinary: URL? {
-            let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/piton")
-            if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }
-            let home = URL(fileURLWithPath: NSHomeDirectory())
-            return installed.lazy
-                .map { home.appendingPathComponent($0).resolvingSymlinksInPath() }
-                .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        /// Only an app that carries the daemon can start it at login.
+        public var daemonStart: DaemonStart {
+            switch find() {
+            case .bundled: .app
+            case .installed, nil: .command(startCommand)
+            }
         }
 
-        /// Whether this app carries its own `piton` (a packaged build) and so can register the daemon itself.
-        public static var isBundled: Bool {
-            FileManager.default.isExecutableFile(
-                atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/piton").path)
+        public func registerDaemon() throws {
+            switch daemonStart {
+            case .app: try SMAppService.agent(plistName: Self.agent).register()
+            case .command(let command):
+                throw Failure.app("This build doesn't include the daemon; run `\(command)` in a terminal.")
+            }
         }
 
-        /// Every step. `piton setup check` exits 0 when all are ok and 3 when some aren't; both are a report.
+        /// Every step. `piton setup check` exits 0 when all are ok or off, and 3 otherwise; both are a report.
         public func check() async throws -> SetupReport {
             let output = try await run(["setup", "check", "--json"])
             switch output.status {
@@ -201,30 +197,44 @@ public enum SetupFix: Decodable, Sendable, Hashable {
         }
 
         private func run(_ arguments: [String]) async throws -> Output {
-            guard let binary else {
-                throw Failure.missingBinary(looked: ["the app"] + Self.installed.map { "~/" + $0 })
+            guard let binary = find()?.url else {
+                throw Failure.missingBinary(looked: ["the app"] + PitonBinary.installedPaths.map { "~/" + $0 })
             }
             // The link points at the binary that ran the check: the bundled one in a packaged build.
-            let arguments = arguments + ["--binary", binary.path]
-            return try await Task.detached {
-                let process = Process()
-                process.executableURL = binary
-                process.arguments = arguments
-                let stdout = Pipe()
-                let stderr = Pipe()
-                process.standardOutput = stdout
-                process.standardError = stderr
-                try process.run()
-                // Both pipes at once: a full stderr pipe would otherwise block the process before stdout ends.
-                async let err = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }.value
-                let out = stdout.fileHandleForReading.readDataToEndOfFile()
-                let errData = await err
-                process.waitUntilExit()
-                return Output(
-                    status: process.terminationStatus,
-                    stdout: out,
-                    stderr: String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
-            }.value
+            let arguments = arguments + options + ["--binary", binary.path]
+            let process = Process()
+            process.executableURL = binary
+            process.arguments = arguments
+            let stdout = Pipe()
+            let stderr = Pipe()
+            process.standardOutput = stdout
+            process.standardError = stderr
+            // Told of the exit, never `waitUntilExit`: that one waits on the thread that started the process, and after an
+            // `await` this may be another, where it can wait forever.
+            let (exits, exit) = AsyncStream.makeStream(of: Int32.self)
+            process.terminationHandler = {
+                exit.yield($0.terminationStatus)
+                exit.finish()
+            }
+            try process.run()
+            // Both pipes at once: a full stderr pipe would otherwise block the process before stdout ends.
+            async let out = Self.contents(of: stdout)
+            async let err = Self.contents(of: stderr)
+            let (outData, errData) = await (out, err)
+            var status: Int32 = -1
+            for await exited in exits { status = exited }
+            return Output(
+                status: status, stdout: outData,
+                stderr: String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        /// Everything written to `pipe`, read on a thread that may block.
+        private static func contents(of pipe: Pipe) async -> Data {
+            await withCheckedContinuation { done in
+                DispatchQueue.global().async {
+                    done.resume(returning: pipe.fileHandleForReading.readDataToEndOfFile())
+                }
+            }
         }
     }
 #endif

@@ -190,7 +190,8 @@ enum DevAction {
 
 #[derive(Subcommands)]
 enum SetupAction {
-    /// Report every step: ok, missing (with its fix), or failed. Exits 0 when every step is ok, 3 otherwise.
+    /// Report every step: ok, off (not used on this host, which is fine), missing (with its fix), or failed. Exits 0 when
+    /// every step is ok or off, 3 otherwise.
     Check {
         /// The `piton` the CLI link points to (default: this binary; the Mac app passes the bundled one).
         #[usage(long)]
@@ -709,10 +710,10 @@ async fn setup(action: SetupAction, json: bool, config: &crate::config::DaemonCo
                 true => println!("{}", serde_json::to_string(&report).unwrap_or_default()),
                 false => print!("{report}"),
             }
-            let all_ok = report
-                .steps
-                .iter()
-                .all(|step| matches!(step.status, crate::setup::Status::Ok { .. }));
+            let all_ok = report.steps.iter().all(|step| match step.status {
+                crate::setup::Status::Ok { .. } | crate::setup::Status::Off { .. } => true,
+                crate::setup::Status::Missing { .. } | crate::setup::Status::Failed { .. } => false,
+            });
             if all_ok { ExitCode::SUCCESS } else { ExitCode::from(3) }
         }
         SetupAction::Apply { step, .. } => match crate::setup::apply(&host, &step) {

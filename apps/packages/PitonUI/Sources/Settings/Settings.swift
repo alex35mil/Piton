@@ -106,6 +106,12 @@ extension View {
         modifier(SettingsOverlays(store: store))
             .settingsProblems(store)
     }
+
+    /// The Mac's Settings window over `store`. Its overlays and pages act on the store they were made for, so another
+    /// store makes them again; what the window keeps through that (the section) is its own.
+    func settingsWindow(_ store: Store) -> some View {
+        settingsOverlays(store).id(ObjectIdentifier(store))
+    }
 }
 
 /// The section the Settings window and the iPad show. Each choice is a new visit, the section shown now included: the
@@ -197,8 +203,8 @@ struct SettingsSidebar: View {
 struct SettingsSplit<Content: View>: View {
     let sections: [SettingsSectionInfo]
     let sidebarWidth: CGFloat
+    @Binding var selection: SettingsSelection
     @ViewBuilder let content: (SettingsSection) -> Content
-    @State private var selection = SettingsSelection()
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -368,11 +374,73 @@ public struct GeneralSettings: View {
 
 /// Where this device stands with its host: what Connection shows above the host's own settings.
 enum ConnectionPlace {
-    /// The Mac: its role, and the host's address when it's a client; `change` goes back to onboarding.
-    case mac(role: MacRole?, hostAddress: String, change: () -> Void)
-    /// An iPhone or iPad: the host's address and port, edited here.
-    case device(host: Binding<String>, port: Binding<Int>)
+    #if os(macOS)
+        /// The Mac: its role, and the host's address when it's a client.
+        case mac(MacConnection)
+    #endif
+    /// An iPhone or iPad: the host's address, edited here.
+    case device(HostAddressSetting)
 }
+
+/// The host address in use (none before a device's first), and what puts another in use.
+public struct HostAddressSetting {
+    let current: HostAddress?
+    let save: (HostAddress) -> Void
+
+    public init(_ current: HostAddress?, save: @escaping (HostAddress) -> Void) {
+        self.current = current
+        self.save = save
+    }
+}
+
+#if os(macOS)
+    /// What the Mac app is set up as, for its Settings.
+    public struct MacConnection {
+        let setup: MacSetup
+        /// The last host this Mac was a client of.
+        let lastAddress: HostAddress?
+        let hostSetup: HostSetup
+        /// Puts another setup in use.
+        let apply: (MacSetup) -> Void
+
+        public init(
+            setup: MacSetup, lastAddress: HostAddress?, hostSetup: HostSetup, apply: @escaping (MacSetup) -> Void
+        ) {
+            self.setup = setup
+            self.lastAddress = lastAddress
+            self.hostSetup = hostSetup
+            self.apply = apply
+        }
+    }
+
+    /// What this Mac does, and for a client, the host it reaches.
+    private struct MacConnectionSections: View {
+        let mac: MacConnection
+        @Environment(ActionHandler.self) private var actions
+        @Environment(\.theme) private var theme
+
+        var body: some View {
+            PitonSection("This Mac") {
+                PitonSettingRow(
+                    "Role", description: mac.setup.role.explanation,
+                    trailing: .control(
+                        HStack(spacing: theme.space.m) {
+                            Text(mac.setup.role.title)
+                                .font(theme.typography.data(.settings(.detail)))
+                                .foregroundStyle(theme.secondary)
+                            Button("Change…") { ChangeRoleDialog.open(in: actions, from: mac) }
+                                .buttonStyle(PitonButton(.outline, size: .s))
+                        }))
+            }
+            switch mac.setup {
+            case .client(let address):
+                HostAddressSection(setting: HostAddressSetting(address) { mac.apply(.client($0)) })
+            case .host:
+                EmptyView()
+            }
+        }
+    }
+#endif
 
 /// How this device reaches Piton (its status; the Mac's role, or a device's host address), and how others reach the
 /// host (Tailscale, from the host's settings).
@@ -382,9 +450,9 @@ public struct ConnectionSettings: View {
 
     #if os(iOS)
         /// The first run on a device: no host yet, only its address.
-        public init(host: Binding<String>, port: Binding<Int>) {
+        public init(address: HostAddressSetting) {
             store = nil
-            place = .device(host: host, port: port)
+            place = .device(address)
         }
     #endif
 
@@ -401,19 +469,12 @@ public struct ConnectionSettings: View {
                 PitonSettingRow("Connected To", value: status)
             }
             switch place {
-            case .mac(let role, let hostAddress, let change):
-                PitonSection(
-                    "This Mac",
-                    description: "A host runs your agents; a client connects to another host over Tailscale."
-                ) {
-                    PitonSettingRow("Role", value: Self.describe(role, hostAddress))
-                    PitonSettingRow(
-                        "Change Role",
-                        trailing: .control(
-                            Button("Change…", action: change).buttonStyle(PitonButton(.outline, size: .s))))
-                }
-            case .device(let host, let port):
-                HostAddressSection(host: host, port: port)
+            #if os(macOS)
+                case .mac(let mac):
+                    MacConnectionSections(mac: mac)
+            #endif
+            case .device(let address):
+                HostAddressSection(setting: address)
             }
             if let store {
                 GenericSubsections(store: store, section: .connection, places: places)
@@ -431,50 +492,40 @@ public struct ConnectionSettings: View {
         case .retrying(let error, _, _): return "Reconnecting: \(error)"
         }
     }
-
-    static func describe(_ role: MacRole?, _ hostAddress: String) -> String {
-        switch role {
-        case .host: "Host"
-        case .client: "Client of \(hostAddress)"
-        case nil: "Not set up"
-        }
-    }
 }
 
-/// A device's host address: where it reaches the daemon over the tailnet. The address and port are saved together, with
-/// Connect (or Save), so a half-typed address never replaces the one in use. A compact page shows the one in use, and
-/// opens a page to change it.
+/// A client's host address: where it reaches the daemon over the tailnet. The address and port are saved together, with
+/// Connect (or Save), so a half-typed address never replaces the one in use, and one that can't be an address says so
+/// and isn't saved. A compact page shows the one in use, and opens a page to change it.
 struct HostAddressSection: View {
-    @Binding var host: String
-    @Binding var port: Int
+    let setting: HostAddressSetting
     @State private var draft: HostAddressDraft
     @Environment(\.settingRowLayout) private var layout
 
-    init(host: Binding<String>, port: Binding<Int>) {
-        _host = host
-        _port = port
-        _draft = State(initialValue: HostAddressDraft(host: host.wrappedValue, port: port.wrappedValue))
+    init(setting: HostAddressSetting) {
+        self.setting = setting
+        _draft = State(initialValue: HostAddressDraft(setting.current))
     }
 
     var body: some View {
         PitonSection(
             "Host Address",
             description:
-                "Your Mac's MagicDNS name or 100.x address. Piton on the Mac accepts only devices on your Tailscale account."
+                "The host Mac's MagicDNS name or 100.x address. It accepts only devices on your Tailscale account."
         ) {
             switch layout {
             case .regular:
                 PitonSettingRow(
-                    "Address",
-                    trailing: .wide(HostAddressField(text: $draft.host), value: .text(draft.trimmedHost)))
+                    "Address", notes: draft.problem.map { [.warning($0)] } ?? [],
+                    trailing: .wide(HostAddressField(text: $draft.host), value: .text(draft.host)))
                 PitonSettingRow(
                     "Port", trailing: .wide(HostPortStepper(port: $draft.port), value: .text("\(draft.port)")))
-                HostAddressSave(host: $host, port: $port, draft: draft, done: {})
+                HostAddressSave(setting: setting, draft: draft, done: {})
             case .compact:
                 PitonSettingRow(
                     "Address",
-                    trailing: .page(host.isEmpty ? "Not Set" : "\(host):\(port)") {
-                        AnyView(HostAddressPage(host: $host, port: $port))
+                    trailing: .page(setting.current.map { "\($0.host):\($0.port)" } ?? "Not Set") {
+                        AnyView(HostAddressPage(setting: setting))
                     })
             }
         }
@@ -485,57 +536,98 @@ struct HostAddressSection: View {
 struct HostAddressDraft {
     var host: String
     var port: Int
+    private let start: HostAddress?
 
-    var trimmedHost: String { host.trimmingCharacters(in: .whitespaces) }
+    /// Starting from `address`, or empty with a host's own port.
+    init(_ address: HostAddress?) {
+        start = address
+        host = address?.host ?? ""
+        port = address?.port ?? Instance.current.port
+    }
 
-    /// Whether it's an address other than the one in use.
-    func changes(host: String, port: Int) -> Bool {
-        !trimmedHost.isEmpty && (trimmedHost != host || self.port != port)
+    /// What's typed as an address; nil while it isn't one.
+    var address: HostAddress? { HostAddress(host: host, port: port) }
+
+    /// The address where only a host is asked for (`HostAddressEntry`): the port it started with goes with that host
+    /// alone, and any other host has a host's own, as nothing there shows a port.
+    var addressByHost: HostAddress? {
+        guard let address else { return nil }
+        return address.host == start?.host ? start : HostAddress(host: host, port: Instance.current.port)
+    }
+
+    /// Why what's typed can't be an address; nil while nothing is.
+    var problem: String? {
+        guard address == nil, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "Use a name or a 100.x address, without spaces or a port."
+    }
+}
+
+/// The host address where a client is set up (onboarding, the role dialog): the field alone, with what it takes under it.
+/// Another port is set in Settings.
+struct HostAddressEntry: View {
+    @Binding var draft: HostAddressDraft
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            Text("Host Address")
+                .font(theme.typography.content(.settings(.header)).weight(.semibold))
+                .foregroundStyle(theme.secondary)
+            HostAddressField(text: $draft.host)
+                .environment(\.settingControlPlace, .page)
+            SettingNoteView(
+                note: draft.problem.map(SettingNote.warning)
+                    ?? .note("The other Mac's MagicDNS name or 100.x address.", nil))
+        }
     }
 }
 
 /// The host address on a compact page of its own: both fields, saved together; going back drops what wasn't saved.
 struct HostAddressPage: View {
-    @Binding var host: String
-    @Binding var port: Int
+    let setting: HostAddressSetting
     @State private var draft: HostAddressDraft
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
 
-    init(host: Binding<String>, port: Binding<Int>) {
-        _host = host
-        _port = port
-        _draft = State(initialValue: HostAddressDraft(host: host.wrappedValue, port: port.wrappedValue))
+    init(setting: HostAddressSetting) {
+        self.setting = setting
+        _draft = State(initialValue: HostAddressDraft(setting.current))
     }
 
     var body: some View {
         PitonPage("Host Address") {
             Group {
-                PitonSection("Address") { HostAddressField(text: $draft.host).settingRowFrame() }
+                PitonSection("Address") {
+                    VStack(alignment: .leading, spacing: theme.space.xs) {
+                        HostAddressField(text: $draft.host)
+                        if let problem = draft.problem { SettingNoteView(note: .warning(problem)) }
+                    }
+                    .settingRowFrame()
+                }
                 PitonSection("Port") { HostPortStepper(port: $draft.port).settingRowFrame() }
             }
             .environment(\.settingControlPlace, .page)
-            PitonSection { HostAddressSave(host: $host, port: $port, draft: draft, done: { dismiss() }) }
+            PitonSection { HostAddressSave(setting: setting, draft: draft, done: { dismiss() }) }
         }
     }
 }
 
-/// Puts the draft in use: Connect for a device's first address, else Save, once there's a change to save.
+/// Puts the draft in use: Connect for a device's first address, else Save, once it's another address.
 private struct HostAddressSave: View {
-    @Binding var host: String
-    @Binding var port: Int
+    let setting: HostAddressSetting
     let draft: HostAddressDraft
     let done: () -> Void
 
     var body: some View {
         PitonSettingRow(
-            host.isEmpty ? "Connect" : "Save",
+            setting.current == nil ? "Connect" : "Save",
             trailing: .action(.accent) {
-                host = draft.trimmedHost
-                port = draft.port
+                guard let address = draft.address else { return }
+                setting.save(address)
                 done()
             }
         )
-        .disabled(!draft.changes(host: host, port: port))
+        .disabled(draft.address == nil || draft.address == setting.current)
     }
 }
 
@@ -570,19 +662,21 @@ private struct HostAddressField: View {
     /// The Mac's Settings window (⌘,): a sidebar of sections, in System Settings' geometry.
     public struct MacSettings: View {
         let store: Store
-        @Binding var role: MacRole?
-        @Binding var hostAddress: String
+        let connection: MacConnection
+        /// The window's, not the store's: another connection (a changed role or address) keeps the section shown.
+        @State private var selection = SettingsSelection()
         @Environment(\.dismiss) private var dismiss
 
-        public init(store: Store, role: Binding<MacRole?>, hostAddress: Binding<String>) {
+        public init(store: Store, connection: MacConnection) {
             self.store = store
-            _role = role
-            _hostAddress = hostAddress
+            self.connection = connection
         }
 
         public var body: some View {
-            SettingsSplit(sections: settingsSections(store), sidebarWidth: Self.sidebarWidth) { section in
-                SettingsPage(section: section, store: store, connection: connection)
+            SettingsSplit(
+                sections: settingsSections(store), sidebarWidth: Self.sidebarWidth, selection: $selection
+            ) { section in
+                SettingsPage(section: section, store: store, connection: .mac(connection))
             }
             // A fixed width (taller is fine), as System Settings has; the scene sizes the window to it. A window sized to
             // its content opens at its minimum height, so the minimum is the height it should open at.
@@ -594,12 +688,8 @@ private struct HostAddressField: View {
             // then went away), so the window's own key monitor closes it too (`SettingsEscape`).
             .onExitCommand { dismiss() }
             .background(SettingsEscape { dismiss() })
-            .settingsOverlays(store)
+            .settingsWindow(store)
             .pitonTheme(store.theme)
-        }
-
-        private var connection: ConnectionPlace {
-            .mac(role: role, hostAddress: hostAddress, change: { role = nil })
         }
 
         /// Wider than System Settings (715): a page's rows carry controls beside their labels (Keyboard's keycap fields
@@ -667,16 +757,14 @@ private struct HostAddressField: View {
     /// section's page.
     public struct PhoneSettings: View {
         let store: Store
-        @Binding var host: String
-        @Binding var port: Int
+        let address: HostAddressSetting
         /// The pages pushed: a tap on a section's row pushes it.
         @State private var path: [SettingsSection] = []
         @Environment(\.theme) private var theme
 
-        public init(store: Store, host: Binding<String>, port: Binding<Int>) {
+        public init(store: Store, address: HostAddressSetting) {
             self.store = store
-            _host = host
-            _port = port
+            self.address = address
         }
 
         public var body: some View {
@@ -700,7 +788,7 @@ private struct HostAddressField: View {
                 }
             }
             .navigationDestination(for: SettingsSection.self) { section in
-                SettingsPage(section: section, store: store, connection: .device(host: $host, port: $port))
+                SettingsPage(section: section, store: store, connection: .device(address))
             }
         }
 
