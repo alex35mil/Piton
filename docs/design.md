@@ -1608,8 +1608,8 @@ chats that aren't running, then those never used; within each, the latest activi
 a draft's last edit, a chat's last message) (`Store.switchable`). A chat takes its session's
 status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is the title (a
 draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's reference
-(`app · #12`), with the red bell when it's unread, its kind tag (App, Project, Epic, Task, Session, Draft), and its
-status in the status's color on the right; a search matches each of its words in the title, the project, the
+(`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft), its status in the status's color, and
+last the red bell when it's unread, on the right; a search matches each of its words in the title, the project, the
 checkout, or the reference. ↩ shows the session or chat, or opens the draft. The list is taken as the picker opens, so
 rows don't move while choosing.
 
@@ -1624,7 +1624,7 @@ fields (↓ does the same); ⌥N would have taken typing ˜ and ñ. The projects
 its folders closed: ↩ or a click opens or closes a folder (`project_picker.toggle_folder`), → opens it and ← closes it (`project_picker.open_folder`,
 `project_picker.close_folder`), ← on a project selects its folder (`project_picker.select_parent_folder`), a click on a chevron toggles it. The
 arrows' actions give the keys back to the field's caret while a query is typed. A project listed above shows in the tree only inside an open folder. Every picker grows with its rows up
-to `picker.height` of the window, then scrolls. A search lists projects only, each once, wherever they are in the tree, by name and path (the path
+to `picker.height` of the window or `picker.max.height`, whichever is less, then scrolls; the command palette stops at `picker.rows.max` rows. A search lists projects only, each once, wherever they are in the tree, by name and path (the path
 under the home folder), the better match first and a name before an equally good path. Choosing a project asks its trust question first (`project.open`). On a project row (`project_picker` context), ↩
 (`project_picker.choose_project`, Choose Project) goes where the trigger goes, titled with it ("New Session", "Pick
 Tracker Issue…"); the other ways to start keep their keys, all but the one ↩ already is: ⌘↩
