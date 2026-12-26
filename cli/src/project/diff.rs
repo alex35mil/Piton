@@ -1,5 +1,6 @@
 //! A checkout's diff: the total of what its work would ship, against the merge base of `HEAD` and the remote's
-//! base branch, with the checkout's uncommitted and untracked (not ignored) files counted in; and how far its branch is
+//! base branch (and of the commit being merged in, while a merge isn't committed), with the checkout's uncommitted and
+//! untracked (not ignored) files counted in; and how far its branch is
 //! ahead of and behind that base. Read with the daemon's read-only Git ([`super::git`]), on the host, so the checkout's
 //! hooks and fsmonitor never run, and nothing in it changes.
 
@@ -51,8 +52,12 @@ pub enum DiffError {
 /// The changes in `checkout` against `origin/<base>`.
 pub fn read(checkout: &Path, base: &str) -> Result<Diff, DiffError> {
     let remote = format!("origin/{base}");
-    let merge_base = git::read(checkout, &["merge-base", "HEAD", &remote])
-        .map_err(|_| DiffError::NoBase { base: base.to_string() })?;
+    // While a merge isn't committed, its files are in the working tree but not in `HEAD`'s history: with the commit being
+    // merged in, the merge base is the one the merge commit will have, so the base's own changes aren't the branch's.
+    let merging = git::read(checkout, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
+    let mut merge_base = vec!["merge-base", &remote, "HEAD"];
+    merge_base.extend(merging.as_deref());
+    let merge_base = git::read(checkout, &merge_base).map_err(|_| DiffError::NoBase { base: base.to_string() })?;
     // The working tree (staged and unstaged together) against the merge base: what's committed and what isn't.
     let numstat = git::read(checkout, &["diff", "--numstat", "--no-renames", &merge_base]).map_err(DiffError::Git)?;
     let mut files = parse_numstat(&numstat);
@@ -241,6 +246,52 @@ mod tests {
         assert_eq!((diff.ahead, diff.behind), (1, 1));
         assert_eq!(diff.listed[0].path, "new.txt");
         assert!(!diff.listed.iter().any(|f| f.path.starts_with("build")));
+    }
+
+    /// The base merged in, with a conflict: before the merge is committed, only the branch's own changes count, as after.
+    #[test]
+    fn a_merge_in_progress_doesn_t_count_the_base_s_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path();
+        let write = |file: &str, text: &str| std::fs::write(work.join(file), text).unwrap();
+        let commit = |message: &str| {
+            run(work, &["add", "."]);
+            run(work, &["commit", "-qm", message]);
+        };
+        run(work, &["init", "-q", "-b", "main"]);
+        write("both.txt", "1\n2\n3\n");
+        commit("seed");
+        run(work, &["checkout", "-qb", "feature"]);
+        write("both.txt", "1\nmine\n3\n");
+        write("mine.txt", "m\n");
+        commit("mine");
+        run(work, &["checkout", "-q", "main"]);
+        write("both.txt", "1\ntheirs\n3\n");
+        write("theirs.txt", &"t\n".repeat(100));
+        commit("theirs");
+        run(work, &["update-ref", "refs/remotes/origin/main", "main"]);
+        run(work, &["checkout", "-q", "feature"]);
+
+        // As a list: a conflicted file counts once.
+        let files = |diff: &Diff| -> Vec<String> { diff.listed.iter().map(|f| f.path.clone()).collect() };
+        let own = ["both.txt", "mine.txt"];
+        // It stops at the conflict.
+        assert!(git::read(work, &["merge", "--no-commit", "origin/main"]).is_err());
+        let unresolved = read(work, "main").unwrap();
+        assert_eq!(files(&unresolved), own);
+        assert_eq!(unresolved.files, 2);
+        write("both.txt", "1\nmine\ntheirs\n3\n");
+        run(work, &["add", "."]);
+        let resolved = read(work, "main").unwrap();
+        assert_eq!(files(&resolved), own);
+        assert_eq!((resolved.added, resolved.removed), (2, 0));
+        run(work, &["commit", "-qm", "merge"]);
+        let merged = read(work, "main").unwrap();
+        assert_eq!(
+            (merged.added, merged.removed, merged.files),
+            (2, 0, 2),
+            "the same once committed"
+        );
     }
 
     #[test]
