@@ -1523,9 +1523,13 @@ arrive out of request order.
 | `conversation.history {session, before, limit?}` | `{items, has_more}`: items before item id `before` |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
-| `session.file_review {session, dialog}` | `{path, language?, diff}`: a pending file review's diff, highlighted. `diff` is `{kind: "files", lines}` (each `{kind: "same", old, new, runs}`, `{kind: "removed", old, runs}`, `{kind: "added", new, runs}`, or `{kind: "gap", lines}`) or `{kind: "hunks", hunks: [{removed, added}]}`, each side `{lines}`. Refused when the dialog isn't pending or isn't a file review. See "Code highlighting" |
+| `session.file_review {session, dialog}` | `{path, language?, diff}`: a pending file review's diff, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the dialog isn't pending or isn't a file review. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as `session.file_review`: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
-| `code.highlight {language?, code}` | `{language?, lines}`: `code` as lines of runs `{text, meaning?}`; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
+| `session.files {session}` | `{root, files, truncated}`: the files of the session's checkout, from its top folder `root`: tracked and untracked, never ignored, at most 50,000. Refused outside a Git checkout, as the next three are |
+| `session.file {session, path, preview?}` | `{path, content}`: one of them, highlighted. `content` is `{kind: "text", language?, shown, more}` (`shown` is highlighted code; `more` counts the lines a `preview` left out: it has at most 1,000 lines and 256 KB of text) or `{kind: "unavailable", reason}`: `binary`, `too_large` (over 2 MB, or over 8 MB as a reply even without highlighting: a client's connection drops on a message over 16 MiB), `missing`, `outside` (its symlinks lead out of the checkout), or `unreadable`. A highlighted file over 8 MB as a reply comes plain. See "Code highlighting" |
+| `session.changes {session}` | `{root, unstaged, staged}`: the checkout's uncommitted changes, each `{path, status}`: `added`, `modified`, `deleted`, `untracked`, or `conflicted` (listed once, unstaged). A rename is a deletion and an addition |
+| `session.change_diff {session, path, scope, preview?}` | `{path, content}`, as `session.file`, `shown` a diff (as `session.file_review`'s `files`). `scope` is `unstaged` (the index against the working tree; a conflicted file, `HEAD`), `staged` (`HEAD` against the index), or `uncommitted` (`HEAD` against the working tree). Without `preview` it has every unchanged line, for the client to fold; with it, those within 3 lines of a change. A file without such changes has no `changed` block |
+| `code.highlight {language?, code}` | `{language?, text, runs?}`: `code` highlighted; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
 | `session.send {session, message_id, text, mode?}` | pi's response data. Always pi's `prompt` with a `streamingBehavior`, so pi, not the daemon's view of its status, decides whether a run is active: `prompt` (default) and `follow_up` start a run when idle and queue a follow-up during one; `steer` steers a run. pi gets one prompt at a time (see "pi version"). `message_id` is the client's id for the message: a repeat with the same id reaches pi once and gets the first reply (see "Lost replies"), and what it becomes carries it (see "Sent messages"). The reply adds `view` and `seq`: the view's point whose state shows the message. `draft`: the box's draft, whose images go with the message (pi's `images`); the draft goes once pi accepts it. When the box holds a queued message (`queue.edit`), it's saved as edited instead: `{disposition: "edited", draft}`, in its place and lane whatever `mode` says (while idle, what's next goes at once), and the box gets back what it had (`draft`) |
 | `session.abort {session}` | `{}` |
 | `queue.remove {session, message}`, `queue.switch {session, message}`, `queue.send {session, message}` | `{}`, or `{refused: {code}, message}` when it can't (`already_sent`, `sending`, `being_edited`). Switch moves it to the other lane's end; send sends it now, only while the agent is idle (a run of its own, which releases what an abort kept); while it works it's refused (`agent_working`), since the message goes at its boundary anyway. See "The queue" |
@@ -1768,7 +1772,7 @@ session it's checked when the session has its model, level, and reviewer, keeps 
 chosen when it names a model the session's pi doesn't list (the row says which), so it never applies in part. A
 setting's list has a back chevron and the agent and setting as its title; a model list searches (each model with
 `provider/id` under its name), a level list offers the levels the agent's model supports (Reviewer's As Main or Pi
-Default first). Keys (`ModelDialog`, handed to the menu as its `MenuKeys`): on the overview ↑↓ move between rows, ←→
+Default first). Keys (`ModelDialog`, handed to the menu as its `OverlayKeys`): on the overview ↑↓ move between rows, ←→
 between an agent's cells, ↩ opens a cell's list or applies a profile and closes; in a list ↑↓ move, typing searches, ↩
 picks and returns to the overview where it left, ⌘↩ picks and closes, ← with nothing typed and Esc go back. Esc on the
 overview, ⌘W, and a click outside close. The pointer and touch act the same: a cell opens its list, an option picks
@@ -2005,6 +2009,7 @@ Each of them holds only which session or chat it's for (`SessionMenuTarget`) and
 shows them, so none goes stale. In order, each while it applies:
 
 - on touch, Context (the side panel), for the live session or chat on screen;
+- Files and Changes (the explorer), for the live session or chat on screen, with no chat floating over it;
 - a session's Rename…; a chat's Edit Memory… and Open Floating (not for the chat on screen or floating already);
 - Mark as Unread, when it's read;
 - Clear Context…, for the Assistant's or a project's chat that has a session;
@@ -2116,8 +2121,18 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
   `yml`, `md`, `h`, …); a file by its extension or shell startup name. Anything else comes back plain: there is no
   guessing. Markdown highlights its fenced code by the fence's name and its inline markup; HTML its scripts and styles.
   Adding a language is its grammar crate, a `Language` variant, and its queries (`cli/Cargo.toml` says where).
-- **Lines:** code comes back as lines of runs `{text, meaning?}`, split on `\n`; a comment or string spanning lines is
-  a run on each line, so every line can be drawn alone. Runs carry text, not offsets.
+- **Highlighted code** is `{text, runs?}` (`code/packed.rs`): the text whole, every line ended by `\n`, and beside it what
+  its runs are, as base64 of three bytes a run in the text's order: its length in UTF-16 units (little-endian), then its
+  meaning, 0 for plain and from 1 in `Meaning`'s order. A line's runs cover it without its `\n`: a comment or string
+  spanning lines is a run on each, so every line can be drawn alone. Without `runs`, all of it is plain. Runs as JSON
+  objects took over six times their text's room, and most of the time a large file took to open.
+- **A diff** is `{blocks, old, new}`: which lines changed, beside the lines shown of each version, never a list of rows,
+  so a client lays it out as it likes. `old` and `new` are `{code, marks?}`: `old` has the removed lines, `new` the
+  unchanged and the added ones. The blocks go through both in order: `{kind: "same", old, new, lines}`, `{kind:
+  "changed", old, removed, new, added}` (`old` and `new` are the first line's numbers in each version), and `{kind:
+  "gap", lines}` for lines left out. `marks` are the parts of changed lines that differ: base64 of three little-endian
+  32-bit numbers each, the line (from 0 in its `code`), and the start and end in UTF-16 units. A client refuses runs,
+  blocks, or marks that don't fit the text.
 - **Bounds:** code over 2 MB, or that takes over 2 s, comes back plain. A grammar is loaded on first use (Swift's takes
   about 180 ms). All of it runs on blocking threads, never a session's task, and results are cached by content
   (16 MB of code). The apps cache replies too, and ask once per finished block.
@@ -2128,8 +2143,10 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
     session's workspace (resolving symlinks; nothing outside it is read) that a write replaces or an edit applies to
     exactly (each `oldText` found once in the LF-normalized file, none overlapping, as pi's edit tool matches). Each
     line keeps the meaning it has in its whole version, so a hunk never starts inside a comment or string. Unchanged
-    lines more than 3 from a change fold into gaps. The line diff (Myers) has a 2 s deadline, past which it is coarser
-    but still correct.
+    lines more than 3 from a change are left out as gaps (`session.change_diff` without `preview` has them all: the client folds them). The line diff (Myers) has a 2 s deadline, past which it is coarser
+    but still correct. Where lines replace others, each removed line is compared with the added one in its place, from the
+    top of the block, by whole words, and the parts that differ are marked. Nothing
+    is marked when less than a third of the longer line stayed, for lines over 2,000 bytes, or past the deadline.
   - `hunks` otherwise (the file is outside the workspace or unreadable, an edit that only pi's fuzzy matching would
     apply, a file that changed since): each replacement's own text, highlighted by itself.
 - **Tool diffs:** an `edit` or `write` call in the conversation shows its change through `session.tool_diff`, in the
@@ -2138,11 +2155,18 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
   did (`done`), an edit is taken back out of the file (each `newText` found once, none overlapping, replaced by its
   `oldText`), so the diff keeps the file's own line numbers; when that fails (the text changed since, or the edit
   deleted it), `hunks`. A finished write's earlier content is gone: every line shows as added.
-- **The apps** draw every piece of code from the same text (`CodeText`): lines of runs in the code font in one native
-  text view (TextKit 2), with optional line numbers (one, or a diff's old and new), diff markers and backgrounds drawn
-  beside the text, folded gaps, and sideways scrolling. A selection spans the whole file or diff; numbers, markers, and
+- **The apps** draw every piece of code from the same rows (`CodeRow`): lines of runs in the code font, with optional line numbers (one, or a diff's old and new), diff markers and backgrounds (a changed line's stronger behind the parts that differ) drawn
+  beside the text, folded gaps (a bar across the code with how many lines it stands for), and sideways scrolling. A selection spans the whole file or diff; numbers, markers, and
   gaps are never part of it or of a copy. Tool diffs and the file review card use PitonUI's `PitonCode`; a message's
-  code block is drawn natively inside the message's text (`CodeBlockView`). PitonKit's `CodeRow` turns a `code.highlight` reply or a review's diff into its rows.
+  code block is drawn natively inside the message's text (`CodeBlockView`). PitonKit's `CodeRow` turns highlighted code or a diff into its rows.
+  - What scrolls down (a file, a diff, the explorer's preview, the file review card) lays out and draws only the rows in
+    view, so opening and scrolling cost the same at any length: `CodeRowMap` knows every row's place from its kind alone,
+    `CodeColumn` lays a line out with Core Text when it comes into view, and `CodeCanvas` is the scroll view, AppKit's or
+    UIKit's, of one column or a diff's two. It has its own selection, copy, and accessibility (`CodeSelection`; on iOS the
+    system's selection over `UITextInput`). Only the longest lines by their bytes are measured up front, so a line that
+    turns out wider widens the column when it's reached.
+  - What's as tall as its lines (a message's code block, a tool call's output and diff, a diagram's source) is one TextKit
+    2 text view (`CodeText`). Rows are as tall in both.
   The file review card shows the path at once and the diff when it arrives; Accept and Reject work while it loads or
   when it fails.
 
@@ -2444,15 +2468,49 @@ while the message's view lives), and its expand button, or a click (a tap) on th
 parse error) shows as code with a short note after its label. Neovim shows the source.
 
 The Inspector: one part of a session looked into on its own, in a view that takes the whole window: the sidebar is
-hidden and the conversation is under it, still watched (`SessionInspector`: the session and what it inspects, a
-diagram now; code at the session's checkout and diffs are later kinds). It's pushed on the detail column's navigation
+hidden and the conversation is under it, still watched (`SessionInspector`: the session and what it inspects: a
+diagram, or a file of the session's checkout, `InspectedFile`). It's pushed on the detail column's navigation
 stack, so the system's back closes it (iPhone's button and edge swipe), as do its bar's back button, Esc, and ⌘W;
-showing another session closes it too. Its bar has a quiet back button, the kind's view switch
-centered (a diagram's Diagram | Source, ⇥), and its actions at the end, drawn as the back button is (copy, ⌘C). The diagram opens at its natural size, the message's, from its top-left
+showing another session closes it too. Its bar (on the Mac the window's top row, level with the traffic lights) has a
+quiet back button, then the kind's own: a diagram has its switch in the window's middle (Diagram | Source, ⇥) and its
+copy at the end, drawn as the back button is (⌘C). The diagram opens at its natural size, the message's, from its top-left
 corner: centered while it fits, panned by dragging (on the Mac, with the mouse) or scrolling when it doesn't. A pinch
 zooms it out to the whole diagram in view or in to 4×, and a redraw keeps the zoom and the pan. The bar's
 controls never take keyboard focus: every one has its key. It isn't a modal, and has its own keymap context, so
-a later kind can give Esc its own meaning. The prompt box gives up focus while it shows.
+a later kind can give Esc its own meaning. The prompt box gives up focus while it shows. A file has its
+name in the bar's middle, over its folder and, for a diff of only one list, Staged or Unstaged; a button before it brings the explorer over
+it, and its switch is at the end: File | Diff (⇥), each a symbol with a small label (`PitonNestedSegmented`). On the Mac and
+the iPad the chosen Diff holds its layouts' switch, Side by Side | Inline (⇧⇥); the iPhone's diffs are inline. A diff
+opens as `[workspace.explorer] diff_layout` says for the device: `auto` (unset too) is side by side when the window has
+room for two columns of 72 characters, else inline; `side_by_side` and `inline` are fixed. Switching it holds for every
+file until the app quits or the setting changes (`ActionHandler.diffLayout`). ⌃↑ and
+⌃↓ scroll the file 15 lines, as ⌥⌘↑ and ⌥⌘↓ do (macOS keeps ⌃ with an arrow for Mission Control until that's turned
+off), gliding as the session list does (`KeyScroller`).
+The file shows whole, with line numbers, in a centered column at most 120 characters wide (`PitonCode`'s `.page`), a hairline
+down each side once the window is wider, as an
+inline diff does; side by side (each change's removed lines beside its added ones, hatched where one side has none) takes the whole width. The diff is of
+the list the file was opened from, or, from the files, of everything uncommitted: a file with none says it's clean. It opens
+with 3 unchanged lines around each change (`DiffFolding`): a click on a fold opens it whole, and on the Mac and the iPad the
+bar's Show More Context (+) and Show Less Context (-) change the lines around every change by 5, never below those 3, the second closing opened folds too.
+The line at the top stays there. It lasts while the Inspector is open. ⌘C
+copies the file's text; on a diff, only what's selected.
+
+The explorer: the shown session's checkout, over the window (`Explorer`, `ExplorerPanel`). It has two modes: Files
+(⌘E), every file Git tracks or would, and Changes (⌘D), an Unstaged and a Staged tree (the index against the working
+tree, `HEAD` against the index), a file changed in both listed in both. A changed file has its status letter in either
+mode (in Files, against the last commit), and in Files a closed folder with changes in it a dot; the statuses arrive after
+the files, which don't wait for them. The field over the tree searches the mode's files by name or path (`FuzzyMatch`, a
+word counting most in the name): the matches replace the tree, best first, at most 200, and clearing it (Esc) goes back to
+the tree at the selected file. On the Mac the field has the keyboard from the start. Its header is laid out as the
+Inspector's bar: the modes' switch, the previewed file's title (`FileTitle`), and close. The tree is beside a preview of the selected
+file's first lines or its inline diff; ↩ or a double click opens it in the Inspector and closes the explorer, at once on the Mac and the
+iPad (nothing slides or fades: the panel, the sidebar, and the Inspector together kept the main thread busy): closing the
+Inspector is back to the session. ⌘E, ⌘D, and the bar's button bring it over an open file, which is selected in either mode, its
+folders opened: another file opened from it takes
+that one's place in the Inspector, and Esc goes back to the file (`OpenExplorer`). The iPhone shows the tree alone, in a sheet: a tap opens the Inspector, and diffs are inline only. It needs a
+live session, belongs to it as an Inspector does (showing another session closes both), and reads the checkout when it
+opens, when its mode changes, and when it's brought over a file, never by itself. Its keys (the arrows, ↩, ⇥, and the Inspector's scrolling keys for the preview; ← and → are the search field's while it has text) are its own, as an
+open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and in the session's and the chat's "…" menu.
 
 Blocks sit apart, more around lists, quotes, tables, code, and headings than between paragraphs. Copy Response
 appears only on the run footer ("⧉ Cooked in 1m 3s") and copies the final agent reply (`SessionModel.turnCopies`).
@@ -2611,9 +2669,11 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
   control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
-  Change Runtime ⇧⌘R). Other contexts are `inspector` (the Inspector, active while it shows whatever focus says: Close Inspector on Esc, Toggle
-  Inspector View on ⇥; ⌘W closes it, and on the Mac ⌘C copies what it shows unless text is selected (then the Edit
-  menu copies the selection), both before the window and Edit menus), and `picker` (any picker) with
+  Change Runtime ⇧⌘R). Other contexts are the Inspector's, one for each kind it shows (`diagram`, and `explorer` for a file: its own name is
+  internal, so no key or label says it), active while it shows whatever focus says. Each kind has its own form of the shared
+  actions, with the same keys (`SessionInspector.Actions`: close on Esc, the other view on ⇥; ⌘W closes it, and on the Mac
+  ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
+  Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
   `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_chat`, while the floating chat is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_chat, conversation, prompt]`), so its
@@ -2621,7 +2681,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
   context or any context inside it (Stop Session on `x` in the list).
 - **Action names** say where an action runs and what it does: `<context>.<verb>_<object>` (`app.start_session`,
-  `project_picker.toggle_folder`, `inspector.close`), `app` for the window. The daemon's table (`ACTION_TABLE`) has
+  `project_picker.toggle_folder`, `explorer.close`), `app` for the window. The daemon's table (`ACTION_TABLE`) has
   each name and its one-line description, and refuses a binding in a block whose context the action doesn't run in or
   inside, naming where it runs; the apps' `AppAction` mirrors it (a test checks the names and their order against the
   daemon's fixture). The full list is in `docs/daemon.md`.
@@ -2702,7 +2762,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
   the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
   sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
-  removing it gives the key back. Open Gates' default, ⇧⌘G, takes Find Previous (Piton has no Find). The window's
+  removing it gives the key back. Two defaults do, since Piton has no Find: Open Gates' ⇧⌘G takes Find
+  Previous, and Files' ⌘E Use Selection for Find. The window's
   own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
   iOS, where the window's shortcuts are registered with the system, ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and text
   editing's keys stay the system's, so a binding on one isn't bound. System Settings' shortcuts aren't read.

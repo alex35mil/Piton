@@ -55,7 +55,7 @@
 
         /// A menu's own keys reach it only while it's the topmost modal; ⌘W still closes it.
         @Test func onlyTheTopMenuTakesItsKeysAndCommandWClosesIt() async throws {
-            final class Keys: MenuKeys {
+            final class Keys: OverlayKeys {
                 var pressed: [KeyChord] = []
                 var chords: [KeyChord] { [KeyChord(.left)] }
                 func press(_ chord: KeyChord) -> Bool {
@@ -77,12 +77,12 @@
                     .windowMenu(menu) { actions.menu = nil }
                     .environment(actions))
             await layout(host)
-            #expect(actions.activeMenuKeys?.press(KeyChord(.left)) == true && keys.pressed == [KeyChord(.left)])
+            #expect(actions.activeOverlayKeys?.press(KeyChord(.left)) == true && keys.pressed == [KeyChord(.left)])
             let over = UUID()
             actions.modals.push(over) {}
-            #expect(actions.activeMenuKeys == nil)
+            #expect(actions.activeOverlayKeys == nil)
             actions.modals.remove(over)
-            #expect(actions.activeMenuKeys === keys)
+            #expect(actions.activeOverlayKeys === keys)
             #expect(ModalStack.closes(KeyChord(.w, [.command])) && actions.modals.closeTop())
             #expect(actions.menu == nil)
         }

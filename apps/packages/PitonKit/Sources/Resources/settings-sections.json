@@ -63,6 +63,10 @@
           "caption": "config.client.toml › [workspace.conversation]"
         },
         {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
+        },
+        {
           "title": "Run Verbs",
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
@@ -312,6 +316,10 @@
           "caption": "config.client.toml › [workspace.conversation]"
         },
         {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
+        },
+        {
           "title": "Run Verbs",
           "caption": "config.host.toml › [workspace.runs.verbs]"
         },
@@ -552,6 +560,10 @@
         {
           "title": "Conversation",
           "caption": "config.client.toml › [workspace.conversation]"
+        },
+        {
+          "title": "Explorer",
+          "caption": "config.client.toml › [workspace.explorer]"
         },
         {
           "title": "Run Verbs",

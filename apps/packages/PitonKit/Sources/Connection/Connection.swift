@@ -593,6 +593,30 @@ public actor Connection {
         try decode(try await send(.sessionToolDiff(session, callID: callID)), as: FileDiff.self)
     }
 
+    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
+        try decode(try await send(.sessionFiles(session)), as: CheckoutFiles.self)
+    }
+
+    public func file(_ session: SessionKey, path: String, preview: Bool) async throws -> FileContent<HighlightedCode> {
+        try decode(
+            try await send(.sessionFile(session, path: path, preview: preview)),
+            as: FileContentReply<HighlightedCode>.self
+        ).content
+    }
+
+    public func changes(_ session: SessionKey) async throws -> CheckoutChanges {
+        try decode(try await send(.sessionChanges(session)), as: CheckoutChanges.self)
+    }
+
+    public func changeDiff(
+        _ session: SessionKey, path: String, scope: DiffScope, preview: Bool
+    ) async throws -> FileContent<CodeDiff> {
+        try decode(
+            try await send(.sessionChangeDiff(session, path: path, scope: scope, preview: preview)),
+            as: FileContentReply<CodeDiff>.self
+        ).content
+    }
+
     public func highlight(language: String?, code: String) async throws -> HighlightedCode {
         try decode(try await send(.codeHighlight(language: language, code: code)), as: HighlightedCode.self)
     }

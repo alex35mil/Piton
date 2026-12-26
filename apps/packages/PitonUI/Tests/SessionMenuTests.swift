@@ -111,6 +111,34 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     }
 }
 
+/// Files and Changes open the explorer of the live session on screen, on every device, in its mode.
+@MainActor
+@Test func filesAndChangesAreTheShownSessions() throws {
+    for device in ClientDevice.allCases {
+        let actions = handler(device: device)
+        let session = try liveSession(.working)
+        actions.store.sessions = [session]
+        let entries = {
+            SessionMenu.entries(for: .session(session.key), actions: actions).filter {
+                ["files", "changes"].contains($0.id)
+            }
+        }
+        #expect(entries().isEmpty, "not on screen")
+        actions.select(session.key)
+        #expect(entries().map(\.title) == ["Files", "Changes"])
+        entries().last?.run()
+        #expect(actions.explorerShown?.explorer.mode == .changes)
+        actions.closeExplorer()
+        actions.floating = 3
+        #expect(entries().isEmpty, "a chat floats over it")
+    }
+    let stopped = handler()
+    let session = try stoppedSession()
+    stopped.store.sessions = [session]
+    stopped.select(session.key)
+    #expect(!SessionMenu.entries(for: .session(session.key), actions: stopped).contains { $0.id == "files" })
+}
+
 /// The worker's entries: New Session Here opens the flow with the floating chat out of its way, and Delete Worker the
 /// worker's deletion.
 @MainActor

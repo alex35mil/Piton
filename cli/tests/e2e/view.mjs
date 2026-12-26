@@ -39,6 +39,20 @@ async function waitLive(c, key) {
     throw new Error(`session ${key} never went live`);
 }
 
+/// Highlighted code's runs, unpacked: each one's text and the place of its meaning (0 is plain; 1 keyword, 9 string).
+function runsOf({ text, runs }) {
+    const bytes = Buffer.from(runs ?? "", "base64");
+    const out = [];
+    let at = 0;
+    for (let i = 0; i < bytes.length; i += 3) {
+        while (text[at] === "\n") at += 1;
+        const length = bytes.readUInt16LE(i);
+        out.push([text.slice(at, at + length), bytes[i + 2]]);
+        at += length;
+    }
+    return out;
+}
+
 /// The faux model makes the project's titles, so a draft's session gets past its title step.
 async function writeTitleModel(ctx) {
     mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
@@ -273,8 +287,8 @@ const tests = {
         const review = await c.req("session.file_review", { session: key, dialog: dialog.id });
         assert.equal(review.language, "toml");
         assert.equal(review.diff.kind, "files");
-        assert.deepEqual(review.diff.lines.map((l) => l.kind), ["added"]);
-        assert.ok(review.diff.lines[0].runs.some((r) => r.meaning === "string" && r.text === '"read"'), JSON.stringify(review));
+        assert.deepEqual(review.diff.blocks, [{ kind: "changed", old: 1, removed: 0, new: 1, added: 1 }]);
+        assert.ok(runsOf(review.diff.new.code).some(([text, meaning]) => text === '"read"' && meaning === 9), JSON.stringify(review));
         // One at a time: a second write waits its turn instead of being refused, and shows once the first is answered.
         const second = write(target, "{}");
         await sleep(300);
@@ -653,9 +667,10 @@ const tests = {
         // Code is highlighted by its name, and comes back plain without one it knows.
         const code = await c.req("code.highlight", { language: "rs", code: "fn x() {}\n" });
         assert.equal(code.language, "rust");
-        assert.deepEqual(code.lines[0][0], { text: "fn", meaning: "keyword" });
+        assert.equal(code.text, "fn x() {}\n");
+        assert.deepEqual(runsOf(code)[0], ["fn", 1]);
         const plain = await c.req("code.highlight", { language: "haskell", code: "main = 1" });
-        assert.deepEqual(plain, { lines: [[{ text: "main = 1" }]] });
+        assert.deepEqual(plain, { text: "main = 1\n" });
         await c.req("session.answer", { session: key, request_id: dialog.id, answer: { value: "beta" } });
         const late = await c.reqRaw("session.answer", { session: key, request_id: dialog.id, answer: { value: "alpha" } });
         assert.equal(late.ok, false, "a second answer is refused");
@@ -737,11 +752,39 @@ const tests = {
         const diff = await c.req("session.tool_diff", { session: key, call_id: tool.call_id });
         assert.equal(diff.language, "rust");
         assert.equal(diff.diff.kind, "files");
-        const changed = diff.diff.lines.filter((l) => l.kind === "removed" || l.kind === "added");
-        assert.deepEqual(changed.map((l) => [l.kind, l.old ?? l.new]), [["removed", 2], ["added", 2]]);
+        const changed = diff.diff.blocks.filter((b) => b.kind === "changed");
+        assert.deepEqual(changed, [{ kind: "changed", old: 2, removed: 1, new: 2, added: 1 }]);
         const unknown = await c.reqRaw("session.tool_diff", { session: key, call_id: "nope" });
         assert.equal(unknown.ok, false);
         assert.match(unknown.error, /isn't an edit or a write/);
+        c.close();
+    },
+
+    async "a session's checkout is browsed: its files, one file, its changes, and a change's diff"(ctx) {
+        const c = viewClient(ctx, "phone");
+        const key = await settled(c, ctx.ws);
+        writeFileSync(join(ctx.ws, "browsed.rs"), "fn a() {}\n");
+        execFileSync("git", ["-C", ctx.ws, "add", "browsed.rs"]);
+        writeFileSync(join(ctx.ws, "browsed.rs"), "fn b() {}\n");
+        const { files, truncated } = await c.req("session.files", { session: key });
+        assert.ok(files.includes("browsed.rs"));
+        assert.equal(truncated, false);
+        const { content: file } = await c.req("session.file", { session: key, path: "browsed.rs", preview: true });
+        assert.equal(file.kind, "text");
+        assert.equal(file.more, 0);
+        assert.deepEqual(runsOf(file.shown)[0], ["fn", 1]);
+        const changes = await c.req("session.changes", { session: key });
+        const status = (list) => list.find((f) => f.path === "browsed.rs")?.status;
+        assert.deepEqual([status(changes.staged), status(changes.unstaged)], ["added", "modified"]);
+        const texts = async (scope) => {
+            const { content } = await c.req("session.change_diff", { session: key, path: "browsed.rs", scope });
+            return [content.shown.old.code.text, content.shown.new.code.text];
+        };
+        assert.deepEqual(await texts("staged"), ["", "fn a() {}\n"]);
+        assert.deepEqual(await texts("unstaged"), ["fn a() {}\n", "fn b() {}\n"]);
+        assert.deepEqual(await texts("uncommitted"), ["", "fn b() {}\n"]);
+        const outside = await c.req("session.file", { session: key, path: "../../etc/hosts" });
+        assert.equal(outside.content.kind, "unavailable");
         c.close();
     },
 

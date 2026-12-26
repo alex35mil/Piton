@@ -687,6 +687,45 @@
         "description": "The widest the conversation and prompt box get"
       },
       {
+        "key": "workspace.explorer.diff_layout",
+        "scope": "client",
+        "value": "auto",
+        "location": {
+          "kind": "devices",
+          "sections": {},
+          "section": null
+        },
+        "value_type": {
+          "kind": "choice",
+          "options": [
+            {
+              "name": "auto",
+              "title": "Automatic",
+              "description": "Side by side when the window is wide enough"
+            },
+            {
+              "name": "side_by_side",
+              "title": "Side by Side",
+              "description": "The old version beside the new"
+            },
+            {
+              "name": "inline",
+              "description": "Removed lines over added ones, in one column"
+            }
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "workspace",
+          "subsection": "Explorer",
+          "advanced": false
+        },
+        "title": "Diff Layout",
+        "description": "How a diff opens on the Mac and iPad; on iPhone it's always inline"
+      },
+      {
         "key": "workspace.runs.verbs.built_in",
         "scope": "host",
         "value": true,
@@ -1063,6 +1102,10 @@
           {
             "title": "Conversation",
             "caption": "config.client.toml › [workspace.conversation]"
+          },
+          {
+            "title": "Explorer",
+            "caption": "config.client.toml › [workspace.explorer]"
           },
           {
             "title": "Run Verbs",

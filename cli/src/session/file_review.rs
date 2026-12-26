@@ -122,10 +122,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{
-        code::DiffLine,
-        session::file_change::{Edit, FileDiffBody},
-    };
+    use crate::session::file_change::{Edit, FileDiffBody};
 
     fn dialog(title: Value) -> Value {
         json!({"type": "extension_ui_request", "id": "d1", "method": "select", "title": title.to_string(),
@@ -231,20 +228,14 @@ mod tests {
             },
             current: Current::Known("a = 1\n".into()),
         };
-        let FileDiffBody::Files { lines } = diff(&title, dir.path()).diff else {
-            panic!("files")
+        let patch = |review: &ReviewTitle, workspace: &Path| match diff(review, workspace).diff {
+            FileDiffBody::Files(diff) => diff.patch(),
+            FileDiffBody::Hunks { .. } => panic!("files"),
         };
-        assert!(matches!(
-            &lines[..],
-            [DiffLine::Removed { old: 1, .. }, DiffLine::Added { new: 1, .. }]
-        ));
+        assert_eq!(patch(&title, dir.path()), ["-a = 1", "+a = 2"]);
         let workspace = dir.path().canonicalize().unwrap();
         std::fs::write(workspace.join("a.rs"), "fn a() {}\n").unwrap();
-        let FileDiffBody::Files { lines } =
-            diff(&pi_edit(&workspace.join("a.rs"), &[("fn a", "fn b")]), &workspace).diff
-        else {
-            panic!("files")
-        };
-        assert!(matches!(&lines[..], [DiffLine::Removed { .. }, DiffLine::Added { .. }]));
+        let review = pi_edit(&workspace.join("a.rs"), &[("fn a", "fn b")]);
+        assert_eq!(patch(&review, &workspace), ["-fn a() {}", "+fn b() {}"]);
     }
 }

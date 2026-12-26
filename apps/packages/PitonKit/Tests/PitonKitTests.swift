@@ -497,6 +497,12 @@ private let decoder = JSONDecoder()
     #expect(width.location == .devices(sections: [:], section: nil))
     #expect(LayoutPreferences.columnMaxWidth(in: state) == LayoutPreferences.defaultColumnMaxWidth)
     #expect(LayoutPreferences.sessionCards(in: state) == LayoutPreferences.defaultSessionCards)
+    #expect(LayoutPreferences.diffLayout(in: state) == LayoutPreferences.defaultDiffLayout)
+    guard case .choice(let layouts)? = state.setting(.client, LayoutPreferences.diffLayoutKey)?.valueType else {
+        Issue.record("a choice of layouts")
+        return
+    }
+    #expect(layouts.map(\.name) == DiffLayoutPreference.allCases.map(\.rawValue), "every one the app knows")
     // Client settings are per device section: every section the file sets, and the one in effect here.
     #expect(
         state.setting(.client, ThemeFont.text.key)?.location

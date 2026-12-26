@@ -517,6 +517,10 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.k, [.command])), .action(.showSessionActions)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
             (KeySequence(KeyChord(.a, [.shift, .command])), .action(.openAssistant)),
+            // The explorer, on the checkout's files or its changes. ⌘E is also macOS's Use Selection for Find, which has no
+            // use without a find bar.
+            (KeySequence(KeyChord(.e, [.command])), .action(.openFiles)),
+            (KeySequence(KeyChord(.d, [.command])), .action(.openChanges)),
             // Workstream Chat has no key: the Assistant binds one for the user when asked.
             (KeySequence(KeyChord(.p, [.shift, .command])), .action(.openProjectChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
@@ -626,14 +630,30 @@ public struct Keymap: Sendable, Hashable {
         KeymapBlock(
             context: [.picker, .sessionActionPicker],
             values: [(KeySequence(KeyChord(.return)), .every(.action(.runSessionAction)))]),
-        // The Inspector's: Esc goes back to the session, ⇥ toggles its view. ⌘W closes it and ⌘C copies what it shows
-        // too, in the window's key handling before the keymap (they're the window and Edit menus', so no binding can
-        // take them). A kind inside the Inspector that wants these keys binds them in its own context.
+        // What takes the whole window, a context for each kind (`SessionInspector.Actions`): Esc goes back to the session, ⇥
+        // toggles its view. ⌘W closes it and ⌘C copies what it shows too, in the window's key handling before the keymap
+        // (they're the window and Edit menus').
         KeymapBlock(
-            context: [.inspector],
+            context: [.diagram],
             values: [
-                (KeySequence(KeyChord(.escape)), .action(.closeInspector)),
-                (KeySequence(KeyChord(.tab)), .action(.toggleInspectorView)),
+                (KeySequence(KeyChord(.escape)), .action(.closeDiagram)),
+                (KeySequence(KeyChord(.tab)), .action(.toggleDiagramView)),
+            ]),
+        KeymapBlock(
+            context: [.explorer],
+            values: [
+                (KeySequence(KeyChord(.escape)), .action(.closeFile)),
+                (KeySequence(KeyChord(.tab)), .action(.toggleFileView)),
+                (KeySequence(KeyChord(.tab, [.shift])), .action(.toggleDiffLayout)),
+                // + is ⇧= on a US layout: with ⇧ or without.
+                (KeySequence(KeyChord(.equal)), .action(.showMoreContext)),
+                (KeySequence(KeyChord(.equal, [.shift])), .action(.showMoreContext)),
+                (KeySequence(KeyChord(.minus)), .action(.showLessContext)),
+                // ⌃ with an arrow is Mission Control's until the user turns that off, so the conversation's keys do it too.
+                (KeySequence(KeyChord(.up, [.control])), .action(.scrollFileUp)),
+                (KeySequence(KeyChord(.down, [.control])), .action(.scrollFileDown)),
+                (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollFileUp)),
+                (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollFileDown)),
             ]),
     ]
 

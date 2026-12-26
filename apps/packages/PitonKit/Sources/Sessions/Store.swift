@@ -1651,6 +1651,28 @@ public final class Store {
         try await read { try await $0.toolDiff(session, callID: callID) }
     }
 
+    /// The files of the session's checkout.
+    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
+        try await read { try await $0.files(session) }
+    }
+
+    /// The unstaged and staged changes in the session's checkout.
+    public func changes(_ session: SessionKey) async throws -> CheckoutChanges {
+        try await read { try await $0.changes(session) }
+    }
+
+    /// One of the checkout's files; `preview`: only its first lines.
+    public func file(_ session: SessionKey, path: String, preview: Bool) async throws -> FileContent<HighlightedCode> {
+        try await read { try await $0.file(session, path: path, preview: preview) }
+    }
+
+    /// One changed file's diff; `preview`: only its first lines.
+    public func changeDiff(
+        _ session: SessionKey, path: String, scope: DiffScope, preview: Bool
+    ) async throws -> FileContent<CodeDiff> {
+        try await read { try await $0.changeDiff(session, path: path, scope: scope, preview: preview) }
+    }
+
     // MARK: Connection
 
     /// The connection, when the link is connected; a request made otherwise was never sent.

@@ -50,11 +50,11 @@ extension EnvironmentValues {
     @Entry var windowMenuSide: AnchorSide = .above
 }
 
-/// The keys an open menu takes before the window's (its keymap, Esc and ⌘W closing it): a menu with keys of its own,
-/// such as one that steps between its pages. The Mac's key monitor asks it first; iOS registers `chords` as hidden
-/// shortcuts while it's the topmost modal.
+/// The keys something open over the window takes before the window's (its keymap, Esc and ⌘W closing it): a menu with
+/// keys of its own, such as one that steps between its pages, or the explorer. The Mac's key monitor asks it first; iOS
+/// registers `chords` as hidden shortcuts while it's the topmost modal.
 @MainActor
-protocol MenuKeys: AnyObject {
+protocol OverlayKeys: AnyObject {
     /// The chords it takes now.
     var chords: [KeyChord] { get }
     /// Runs a chord: true when it took it.

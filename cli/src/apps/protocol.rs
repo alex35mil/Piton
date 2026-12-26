@@ -270,6 +270,30 @@ pub enum ViewRequest {
     /// An `edit` or `write` call's diff, highlighted (`session::file_change::FileDiff`), by its call id.
     #[serde(rename = "session.tool_diff")]
     SessionToolDiff { session: u64, call_id: String },
+    /// The files of the session's checkout (`project::files::Files`).
+    #[serde(rename = "session.files")]
+    SessionFiles { session: u64 },
+    /// One of its files, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
+    /// `preview`: only its first lines.
+    #[serde(rename = "session.file")]
+    SessionFile {
+        session: u64,
+        path: String,
+        #[serde(default)]
+        preview: bool,
+    },
+    /// The checkout's unstaged and staged changes (`project::changes::Changes`).
+    #[serde(rename = "session.changes")]
+    SessionChanges { session: u64 },
+    /// One file's diff, highlighted: its unstaged changes, its staged ones, or both.
+    #[serde(rename = "session.change_diff")]
+    SessionChangeDiff {
+        session: u64,
+        path: String,
+        scope: crate::project::changes::Scope,
+        #[serde(default)]
+        preview: bool,
+    },
     /// `code` highlighted as `language` (a Markdown fence's name, say): `{language?, lines}`, plain when there is no
     /// language or no grammar for it. `language` in the reply is the one it resolved to.
     #[serde(rename = "code.highlight")]
@@ -684,6 +708,25 @@ mod tests {
         let request = parse(serde_json::json!({"id": 4, "type": "session.tool_diff", "session": 4, "call_id": "c1"}));
         assert!(
             matches!(&request, ViewRequest::SessionToolDiff { session: 4, call_id } if call_id == "c1"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 5, "type": "session.file", "session": 4, "path": "a"}));
+        assert!(
+            matches!(request, ViewRequest::SessionFile { preview: false, .. }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({
+            "id": 6, "type": "session.change_diff", "session": 4, "path": "a", "scope": "staged", "preview": true
+        }));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::SessionChangeDiff {
+                    scope: crate::project::changes::Scope::Staged,
+                    preview: true,
+                    ..
+                }
+            ),
             "{request:?}"
         );
     }

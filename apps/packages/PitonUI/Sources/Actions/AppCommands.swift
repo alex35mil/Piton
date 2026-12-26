@@ -18,7 +18,7 @@ public struct AppCommands: Commands {
         .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
         .startSessionFromTrackerInCurrentProject,
         .renameSession, .markSessionUnread, .compactContext, .restartSession, .stopSession,
-        .showSessionActions, .openCommandPalette, .switchSession,
+        .showSessionActions, .openFiles, .openChanges, .openCommandPalette, .switchSession,
         .selectNextSession, .selectPreviousSession,
     ]
 
@@ -36,6 +36,8 @@ public struct AppCommands: Commands {
             item(.showSessionActions)
         }
         CommandGroup(after: .toolbar) {
+            item(.openFiles)
+            item(.openChanges)
             item(.openCommandPalette, title: "Command Palette…")
         }
         CommandMenu("Go") {

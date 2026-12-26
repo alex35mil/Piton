@@ -45,19 +45,19 @@ struct WindowMenu: Identifiable {
     var alignment: Alignment = .leading
     let content: AnyView
     /// The keys it takes before the window's, when it has its own (a dialog stepping between pages).
-    let keys: (any MenuKeys)?
+    let keys: (any OverlayKeys)?
 
     /// `id`: a menu's own, to show new content in a menu already open (a recorder's bubble as keys come); else new.
     init(
         id: UUID = UUID(), anchor: CGRect, side: AnchorSide = .above, alignment: Alignment = .leading, content: AnyView,
-        keys: (any MenuKeys)? = nil
+        keys: (any OverlayKeys)? = nil
     ) {
         self.init(id: id, anchor: anchor, placement: .side(side), alignment: alignment, content: content, keys: keys)
     }
 
     init(
         id: UUID = UUID(), anchor: CGRect, placement: Placement, alignment: Alignment = .leading, content: AnyView,
-        keys: (any MenuKeys)? = nil
+        keys: (any OverlayKeys)? = nil
     ) {
         self.id = id
         self.anchor = anchor

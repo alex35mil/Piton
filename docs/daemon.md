@@ -273,6 +273,10 @@ cards = { default = "normal", iphone = "compact" }  # normal, compact: how much 
 [workspace.conversation]
 max_width = { default = 860, mac = 960 }  # points, 480 to 2400: the widest the conversation and prompt box get; unset: 860
 
+[workspace.explorer]
+diff_layout = { default = "auto", ipad = "inline" }  # how a diff opens: auto (side by side when the window is wide enough),
+                                                     # side_by_side, inline; unset: auto; on iPhone always inline
+
 [workspace.widgets.shown] # the session's widgets, in order: a name, or a table with its name and options;
                           # unset: all five, none extended
 default = [{ name = "work", extended = true }, "diff", "context", "limits", "environment"]
@@ -321,7 +325,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `inspector`, `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, `diagram` (an open diagram), `explorer` (an open file or diff), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -351,7 +355,9 @@ defaults:
   `rename_session` (⌃⌘R), `mark_session_unread` (no key: the floating chat, else the selected session or chat; it closes), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
   `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
-  the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_command_palette` (⌘P),
+  the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
+  the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
+  `open_command_palette` (⌘P),
   `switch_session` (⌘T), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
   them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
@@ -382,9 +388,16 @@ defaults:
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
-- **`inspector.`:** `close` (Esc: back to the session; ⌘W closes it too, and can't be rebound), `toggle_view` (⇥: a
-  diagram's drawing or source), and `copy` (⌘C on the Mac, the Edit menu's, so not a binding: copies what the Inspector
-  shows unless text is selected, which ⌘C copies as usual; bind it to another key to add one).
+- **`diagram.` (an open diagram):** `close` (Esc: back to the session), `toggle_view` (⇥: its drawing or its source), and
+  `copy` (its source).
+- **`explorer.` (an open file or diff):** `close` (Esc: back to the session), `toggle_view` (⇥: the file or its diff),
+  `toggle_diff_layout` (⇧⇥: a diff inline or side by side, on the Mac and the iPad), `show_more_context` (+, with ⇧ or
+  without: the `equal` key) and `show_less_context` (-: 5 unchanged lines more or fewer around each change, never fewer
+  than the 3 a diff opens with), `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌃↑ and ⌃↓, which macOS keeps for
+  Mission Control unless that's turned off, or ⌥⌘↑ and ⌥⌘↓), and `copy` (the file's text; a diff copies only what's
+  selected).
+- In both, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
+  it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds
 (`project` and `folder`; `new` and `started`), a binding may instead be a table from kind to an action or `false`, so

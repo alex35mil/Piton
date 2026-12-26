@@ -41,8 +41,8 @@ pub use self::{
     model::{
         choice::{Choice, ListChoice},
         client::{
-            AppearanceGroup, ColumnWidth, CustomizationTarget, Device, DeviceSection, PerDevice, SessionCards,
-            SessionWidget, SessionWidgets, WidgetChoice,
+            AppearanceGroup, ColumnWidth, CustomizationTarget, Device, DeviceSection, DiffLayout, PerDevice,
+            SessionCards, SessionWidget, SessionWidgets, WidgetChoice,
         },
         daemon::{
             Build, DaemonConfig, IntegrationChoice, IntegrationConfig, TailnetConfig, Zones, ZonesConfig,
