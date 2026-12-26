@@ -102,7 +102,7 @@ struct SessionStateView: View {
             switch error {
             case .trustNeeded(let needed): askTrust(needed)
             case .worker(let files?): askApproval(files)
-            case .title, .worker(nil), .launch, .prompt, .timedOut, .interrupted, .fileInUse:
+            case .title, .worker(nil), .launch, .prompt, .timedOut, .stopped, .interrupted, .fileInUse:
                 try await store.retry(key)
             }
         }

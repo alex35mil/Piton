@@ -119,6 +119,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             SessionArg::Resume(file, _) => Some(file.to_string_lossy().into_owned()),
         },
         status: SessionStatus::Idle,
+        stopping: None,
         dialogs: Vec::new(),
         active_at: super::now_ms(),
         clients: 0,
@@ -815,6 +816,7 @@ impl SessionTask {
                 shared.active_at = super::now_ms();
             }
             shared.status = status;
+            shared.stopping = self.stopping.as_ref().map(|s| s.reason);
             shared.dialogs = self.replay.pending_dialog_ids();
             shared.clients = clients;
             (status_changed, list_changed)

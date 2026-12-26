@@ -30,7 +30,7 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 - [**queue**](extensions/queue/) — hands the session's queue to piton's daemon, so the apps show each queued steer and follow-up and can edit, remove, or switch it until it's delivered
 - [**review**](extensions/review/) — `review` tool: an independent read-only review of uncommitted work, a commit, a range, a branch, or files; its engine also runs the workflows' reviews
 - [**rules**](extensions/rules/) — rule files injected into system prompt, starting with the package's base rules (`rules/`); turn one off with `[rules] <name> = false` in `config.toml`
-- [**starts**](extensions/starts/) — `start_session` and `request_start_permission`: any session (but the Assistant) starts work the user asked for through piton's daemon, which asks the user
+- [**starts**](extensions/starts/) — `start_session` and `request_start_permission`: any session (but the Assistant) starts work the user asked for through piton's daemon, which asks the user; `retry_session` retries one that couldn't start
 - [**status**](extensions/status/) — runtime and rate-limit status entries for pi.nvim
 - [**user-request**](extensions/user-request/) — `request_user`: the agent says why it stops for the user, and piton's daemon tells the user's devices
 - [**web-search**](extensions/web-search/) — `web_search` tool via Brave Search API

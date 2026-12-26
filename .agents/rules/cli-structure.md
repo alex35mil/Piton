@@ -37,7 +37,9 @@ every new file.
   Sessions an agent (a chat or a standalone session, `session::Starter`) starts: `session/started_by.rs` (who started a
   session), `config/model/tables/sessions.rs` (`max_working` and its pool, `WorkingCap`), `daemon/session_starts.rs`
   (resolving, counting working sessions against the cap, per-starter answers, creating),
-  `agent/session_starts.rs` (the requests and the user's question). Messages between agents: `messages/` (the model;
+  `agent/session_starts.rs` (the requests and the user's question). Failed starts: `session/failed_start.rs` (who handles
+  one, and what's kept about it), `daemon/failed_starts.rs` (reporting, telling the user later, the agent's retry),
+  `agent/failed_starts.rs` (`session_retry`), `state/failed_starts.rs` (the table). Messages between agents: `messages/` (the model;
   `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
   (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),

@@ -14,6 +14,7 @@ mod credentials;
 mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
+mod failed_starts;
 mod limits;
 mod messages;
 mod models;
@@ -51,6 +52,7 @@ pub use self::{
     chats::{ChatEntry, ChatRequestError, ChatState},
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
+    failed_starts::RetryRefusal,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
     projects::PROJECT_HISTORY_PAGE,
@@ -281,11 +283,12 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         processes: Arc::default(),
     });
     daemon.follow_processes();
-    daemon.load_sessions()?;
+    let interrupted = daemon.load_sessions()?;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
     daemon.ensure_listed_chats();
+    daemon.failed_starts_at_start(interrupted);
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));

@@ -462,6 +462,13 @@ impl Daemon {
         }
     }
 
+    /// Runs `start`, an agent's, unless `project`'s pool is full: under the start lock, as `make_start` creates.
+    pub(super) async fn under_cap<T>(&self, project: &Path, start: impl FnOnce() -> T) -> Result<T, StartRefusal> {
+        let _creating = self.session_starts.creating.lock().await;
+        self.check_cap(project)?;
+        Ok(start())
+    }
+
     /// `project`'s cap: its configuration's, else the default in the global pool, so a project whose files can't be read
     /// (or gone) still counts somewhere.
     fn working_cap(&self, project: &Path) -> WorkingCap {
@@ -893,7 +900,7 @@ mod tests {
         let failed = listed(at_source(Lifecycle::Failed {
             run: Run::first(Default::default()),
             step: Step::Launch,
-            error: StepError::Launch { message: "x".into() },
+            error: StepError::launch("x"),
         }));
         for (state, counts) in [
             (creating, true),

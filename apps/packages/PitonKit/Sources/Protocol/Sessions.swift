@@ -471,6 +471,8 @@ public enum StepError: Sendable, Hashable, Decodable {
     case launch
     case prompt
     case timedOut
+    /// A client stopped the session before it was ready.
+    case stopped
     case interrupted
     case fileInUse(session: SessionKey)
 
@@ -492,6 +494,7 @@ public enum StepError: Sendable, Hashable, Decodable {
         case "launch": self = .launch
         case "prompt": self = .prompt
         case "timed_out": self = .timedOut
+        case "stopped": self = .stopped
         case "interrupted": self = .interrupted
         case "file_in_use": self = .fileInUse(session: try c.decode(SessionKey.self, forKey: .session))
         case let kind: throw UnknownVariant(kind: "step error", value: kind)

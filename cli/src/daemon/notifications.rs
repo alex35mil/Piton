@@ -205,6 +205,8 @@ impl Daemon {
                 .title
                 .clone()
                 .or_else(|| self.session(key).and_then(|s| s.snapshot().title))
+                // One that failed before it had a title.
+                .or_else(|| item.as_ref().map(|item| item.title.clone()))
                 .unwrap_or_else(|| "Session".into()),
         };
         let project = match scope.as_ref().map(|(_, scope)| scope) {

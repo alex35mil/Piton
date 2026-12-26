@@ -815,6 +815,32 @@ export function requestStartPermission(
     )
 }
 
+// An agent retries the failed start of a session it started or manages (`cli/src/agent/failed_starts.rs`).
+
+/** Why the daemon didn't retry it: its `kind`, and what it carries. */
+export type RetryRefusal = { kind: string } & Record<string, unknown>
+
+export type RetryOutcome = { kind: "retried" } | { kind: "refused"; refusal: RetryRefusal; message: string }
+
+type RetryLine = { type: "session_retried" } | { type: "retry_refused"; refusal: RetryRefusal; message: string }
+
+/** Retries the start of session `failed`, in place. */
+export function retrySession(session: SessionChannel, failed: number, signal?: AbortSignal): Promise<RetryOutcome> {
+    return send<RetryLine, RetryOutcome>(
+        session,
+        { type: "session_retry", session: failed },
+        (line) => {
+            switch (line.type) {
+                case "session_retried":
+                    return { done: { kind: "retried" } }
+                case "retry_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
 // Work relations (`cli/src/agent/relations.rs`): the workflow tools record what they make and the state they set, and
 // read an entity back. Directories are absolute on the wire; the daemon answers with them relative to the source's
 // `.piton/.local/`.
