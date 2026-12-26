@@ -162,8 +162,7 @@ struct PitonMenuList: View {
                         if let back {
                             Button("Back", systemImage: "chevron.left", action: back)
                                 .labelStyle(.iconOnly)
-                                .buttonStyle(.plain)
-                                .foregroundStyle(theme.dim)
+                                .buttonStyle(PitonButton(.bare, role: .quiet))
                         }
                         Text(title)
                     }

@@ -433,16 +433,16 @@ struct PromptBox<Leading: View>: View {
         switch send {
         case .first:
             Button("Send", systemImage: "arrow.up") { submit(.prompt) }
-                .buttonStyle(PromptControl(kind: .icon, primary: true))
+                .buttonStyle(PitonButton(prompt: .icon, tone: .send))
                 .disabled(empty)
         case .live(let working, _, let abort, _, _):
             if working {
                 Button("Abort", systemImage: "stop.fill", action: abort)
-                    .buttonStyle(PromptControl(kind: .icon, role: .danger))
+                    .buttonStyle(PitonButton(prompt: .icon, tone: .role(.danger)))
                 SteerButton(disabled: empty) { mode in submit(mode) }
             } else {
                 Button("Send", systemImage: "arrow.up") { submit(.prompt) }
-                    .buttonStyle(PromptControl(kind: .icon, primary: true))
+                    .buttonStyle(PitonButton(prompt: .icon, tone: .send))
                     .disabled(empty)
             }
         }
@@ -556,25 +556,23 @@ private struct SteerButton: View {
 
     var body: some View {
         let height = theme.length("prompt.control.height")
-        let colors = PromptControlColors(theme: theme, primary: true, role: nil, enabled: !disabled)
+        // One surface under both sides: the send button's.
+        let colors = ButtonColors(.prompt(.icon, .send), enabled: !disabled, theme: theme)
         HStack(spacing: 0) {
             Button("Steer", systemImage: "arrow.turn.up.right") { send(.steer) }
-                .labelStyle(.iconOnly)
-                .frame(width: height, height: height)
-                .contentShape(Rectangle())
+                .buttonStyle(PitonButton(prompt: .side(width: height), tone: .send))
             Rectangle()
-                .fill(colors.foreground.opacity(0.35))
+                .fill(colors.text.opacity(0.35))
                 .frame(width: theme.borderWidth, height: height * 0.55)
-            Button("More", systemImage: "chevron.down") { openMenu() }
-                .labelStyle(.iconOnly)
-                .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
-                .frame(width: height * 0.75, height: height)
-                .contentShape(Rectangle())
+            Button {
+                openMenu()
+            } label: {
+                Label("More", systemImage: "chevron.down")
+                    .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
+            }
+            .buttonStyle(PitonButton(prompt: .side(width: height * 0.75), tone: .send))
         }
-        .buttonStyle(.plain)
-        .font(theme.typography.content(.footnote))
-        .foregroundStyle(colors.foreground)
-        .background(colors.background, in: PitonShape(.s, in: theme))
+        .background(colors.fill, in: PitonShape(.s, in: theme))
         .disabled(disabled)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)

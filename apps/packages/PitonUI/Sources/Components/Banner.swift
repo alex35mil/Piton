@@ -66,7 +66,7 @@ struct PitonBanner: View {
             if let dismiss {
                 Button("Dismiss", systemImage: "xmark", action: dismiss)
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
+                    .buttonStyle(PitonButton(.bare, role: role))
             }
         }
     }

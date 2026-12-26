@@ -302,14 +302,11 @@ private struct RecorderAction: View {
     let run: () -> Void
     @Environment(\.theme) private var theme
 
-    @State private var hovered = false
-
     var body: some View {
         Button(action: run) {
             HStack(spacing: theme.space.s) {
                 Text(title)
                     .font(theme.typography.content(.settings(.detail)))
-                    .foregroundStyle(hovered ? theme.text : theme.secondary)
                     .lineLimit(1)
                 ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
                     if index > 0 {
@@ -330,16 +327,8 @@ private struct RecorderAction: View {
             .fixedSize()
             .padding(.horizontal, theme.space.s)
             .padding(.vertical, 4)
-            // A clickable control shows a fill under the pointer, as a row does.
-            .background(
-                PitonShape(.s, in: theme).fill(hovered ? theme.color("row.hover.background") : .clear)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        #if os(macOS)
-            .onHover { hovered = $0 }
-        #endif
+        .buttonStyle(PitonButton(.hover, role: .quiet))
     }
 }
 
@@ -378,23 +367,14 @@ private struct RecorderCornerButton: View {
     let symbol: String
     var on = false
     let action: () -> Void
-    @State private var hovered = false
     @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: theme.typography.points(.settings(.text))))
-                .foregroundStyle(on ? theme.accent.fg : hovered ? theme.text : theme.secondary)
                 .frame(width: 28, height: 26)
-                .background(
-                    PitonShape(.s, in: theme).fill(hovered ? theme.color("row.hover.background") : .clear)
-                )
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        #if os(macOS)
-            .onHover { hovered = $0 }
-        #endif
+        .buttonStyle(PitonButton(.hover, role: on ? .accent : .quiet))
     }
 }

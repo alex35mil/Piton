@@ -76,7 +76,7 @@ enum SelectLabel: Equatable {
 
 /// How a select's control looks, by what it's among: each caller says which.
 enum SelectLook {
-    /// In a prompt box's row, as its other controls (`PromptControl`), in a role's color or neutral.
+    /// In a prompt box's row, as its other buttons (`PitonButton(prompt:)`), in a role's color or neutral.
     case prompt(role: Role?)
     /// Among a page's fields and steppers: their surface, a stepper's height.
     case field
@@ -148,7 +148,8 @@ struct PitonSelect<Value: Hashable>: View {
     @ViewBuilder private var trigger: some View {
         let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
         switch look {
-        case .prompt(let role): button.buttonStyle(PromptControl(role: role))
+        case .prompt(let role):
+            button.buttonStyle(PitonButton(prompt: .label, tone: role.map { .role($0) } ?? .neutral))
         case .field: button.buttonStyle(SelectField(open: isShown))
         }
     }

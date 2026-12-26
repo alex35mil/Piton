@@ -95,12 +95,7 @@ struct AttachmentsRow: View {
             }
             if let remove {
                 Button("Remove", systemImage: "xmark", action: remove)
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .bold))
-                    .foregroundStyle(theme.text)
-                    .frame(width: 18, height: 18)
-                    .background(theme.raised, in: Circle())
-                    .buttonStyle(.plain)
+                    .buttonStyle(PitonButton(.round))
                     .padding(theme.space.xs)
             }
         }
@@ -131,7 +126,7 @@ struct AttachButton: View {
 
     var body: some View {
         Button("Attach images", systemImage: "plus") { start() }
-            .buttonStyle(PromptControl(kind: .icon))
+            .buttonStyle(PitonButton(prompt: .icon))
             .pitonTooltip("Attach images", tap: .containerTaps)
             .onPromptRequest(\.images) { _ in start() }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.image], allowsMultipleSelection: true) {

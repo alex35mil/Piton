@@ -72,8 +72,7 @@ struct PitonSearchField<Focus: Hashable>: View {
             if !text.isEmpty {
                 Button("Clear", systemImage: "xmark.circle.fill") { text = "" }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.dim)
+                    .buttonStyle(PitonButton(.bare, role: .quiet))
             }
         }
     }
