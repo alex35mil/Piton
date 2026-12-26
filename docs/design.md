@@ -1828,8 +1828,8 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   (a resize, a rotation) remeasures around the place first; the box growing keeps the content at its bottom edge.
 - **The ↓ button** sits above the box, as far above it as the send button is inside it (`prompt.padding`): in a
   regular-width window (the Mac, an iPad) its trailing edge in line with the send button's, in a compact one (the
-  iPhone, a narrow iPad window) centered. It's on the box's own surface and outline (`PromptControl`'s
-  `floatingIcon`), and goes back to the end and follows again, as do scrolling back to the end and sending a message.
+  iPhone, a narrow iPad window) centered. It's on the box's own surface and outline (`PitonButton`'s
+  prompt shape `floatingIcon`), and goes back to the end and follows again, as do scrolling back to the end and sending a message.
 - **Older history** is asked for once the visible top is within a screen of the content's top, by the user's scroll or
   a keyboard move, and once as a conversation shorter than its frame shows. A spinner shows over the top while it
   loads; a failed load waits for the user's next scroll.
@@ -1887,7 +1887,7 @@ New prompts also offer checkout and runtime, both `PitonSelect`s; every control'
 the label reads first. Menus draw their entries at `menu.row.text.size` (and their second lines in proportion), not
 the body size. On the right is Send, or while the agent works Abort and Steer: one solid button with two sides, the
 symbol steering now and a caret opening its menu (Steer now, Follow up after), a rule between them. Every control in
-the row is a `PromptControl`: one height (`prompt.control.height`), one padding and corner, neutral and muted
+the row is a `PitonButton` in a prompt shape: one height (`prompt.control.height`), one padding and corner, neutral and muted
 (`prompt.control.background`, `.text`); only Send and Steer are filled with the accent, Abort is in the danger color,
 and Host in the warning color. A disabled control is neutral and muted whatever it is, its symbol in the tertiary text
 color, so it reads (a faded accent didn't). The box's outline is neutral (`prompt.border.color`), focused or not; its
@@ -2720,6 +2720,11 @@ role into `Typography` once per theme (`TextSize`). Spacing `space.*`, the corne
 `corner.chamfer.*` and `corner.round.*` and the sizes in effect `corner.*` (they follow the style and are never set),
 and controls `control.<part or state>.<property>`
 (`control.disabled.opacity`). Components add `<component>.<part>.<state>.<property>`.
+
+Every button that draws itself is a `PitonButton`, and `ButtonColors` says how each look is colored, enabled and
+disabled. A disabled button with a surface (filled, outlined, a prompt box's) is neutral whatever its role: tertiary text
+on a muted (`prompt.control.background`) or raised fill, since fading it blended its text into its fill. One without a
+surface (text or a symbol alone) fades by `control.disabled.opacity`.
 
 - **A theme is the whole look:** a file in `~/.config/piton/themes/<id>.toml` that sets any tokens (fonts, sizes,
   shapes) and holds palettes, its light and dark colors. Only palettes set colors, so switching between light and dark

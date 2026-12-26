@@ -43,20 +43,23 @@ struct ProjectHistoryView: View {
                         switch session {
                         case .session, .file:
                             Button("Resume") { Task { await resume(session) } }
+                                .buttonStyle(PitonButton(.outline, size: .s))
                                 .disabled(busy)
                         case .chat:
                             Button("Restore") { Task { await resume(session) } }
+                                .buttonStyle(PitonButton(.outline, size: .s))
                                 .disabled(busy)
                         case .archived:
                             EmptyView()
                         }
                         Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete(session) }
-                            .labelStyle(.iconOnly)
+                            .buttonStyle(PitonButton(.glyph, role: .danger))
                             .disabled(busy)
                     }
                 }
                 if hasMore {
-                    Button("Load more") { Task { await load(more: true) } }
+                    Button("Load More") { Task { await load(more: true) } }
+                        .buttonStyle(PitonButton(.ghost, size: .s))
                         .disabled(busy)
                 }
             }
@@ -64,7 +67,9 @@ struct ProjectHistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { done(nil) }
+                        .buttonStyle(PitonButton(.ghost, role: .quiet))
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             .task { await load(more: false) }
         }

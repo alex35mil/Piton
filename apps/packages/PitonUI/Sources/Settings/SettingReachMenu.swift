@@ -67,7 +67,7 @@ struct SettingReachMenu: View {
         } label: {
             icon(reach.current)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PitonButton(.bare, role: .quiet))
         .pitonTooltip(Self.name(reach.current))
         .accessibilityLabel("Applies to: \(Self.name(reach.current))")
         .disabled(saving)
@@ -313,7 +313,7 @@ struct EntryReachMenu: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PitonButton(.bare, role: .quiet))
         .pitonTooltip(SettingReachMenu.name(source))
         .accessibilityLabel("\(title) applies to: \(SettingReachMenu.name(source))")
         .onGeometryChange(for: CGRect.self) {

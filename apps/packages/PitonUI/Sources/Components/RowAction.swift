@@ -12,7 +12,7 @@ struct PitonRowAction: View {
         Button(action: action) {
             RowActionIcon(symbol: systemImage)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PitonButton(.bare, role: .quiet))
         .pitonTooltip(title, tap: .containerTaps)
         .accessibilityLabel(title)
     }
@@ -27,11 +27,10 @@ struct PitonRowAction: View {
 }
 
 /// A row action's symbol alone, for a button that wraps it with more (a context menu, a swipe): sized to fill the
-/// action's square, dimmed while disabled.
+/// action's square. The button fades it (`PitonButton`'s `.bare`).
 struct RowActionIcon: View {
     let symbol: String
     @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Image(systemName: symbol)
@@ -39,9 +38,7 @@ struct RowActionIcon: View {
             .scaledToFit()
             .frame(width: PitonRowAction.glyph, height: PitonRowAction.glyph)
             .foregroundStyle(theme.dim)
-            .opacity(isEnabled ? 1 : 0.4)
             .frame(width: PitonRowAction.size, height: PitonRowAction.size)
-            .contentShape(Rectangle())
     }
 }
 

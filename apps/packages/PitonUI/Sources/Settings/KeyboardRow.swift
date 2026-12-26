@@ -177,7 +177,7 @@ struct KeyboardRow: View {
             // In the same box as the row action, so the gaps on both sides of the field match.
             RowActionIcon(symbol: PitonRowAction.addSymbol)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PitonButton(.bare, role: .quiet))
         .pitonTooltip("Add Shortcut", tap: .containerTaps)
         .pitonContextMenu(addEntries)
         .opacity(visible ? 1 : 0)
@@ -262,7 +262,7 @@ struct KeyboardRow: View {
             } label: {
                 RowActionIcon(symbol: symbol)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PitonButton(.bare, role: .quiet))
             .pitonTooltip(title, tap: .containerTaps)
             .accessibilityLabel(title)
             .pitonSwipeAction(swipe(shortcut))
