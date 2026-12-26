@@ -78,7 +78,7 @@ private struct QuestionReason: View {
 
     private var caption: String {
         switch asker {
-        case .agent: "Agent's reason"
+        case .agent: "From agent"
         case .piton, .extension: "Why"
         }
     }

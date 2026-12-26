@@ -1917,12 +1917,12 @@ work as if they were pressed in the box.
 **The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
 the conversation and the prompt box, the same for every kind:
 
-- **What it shows:** how many wait and the time left; the question; the agent's reason, a quote set apart and never folded; the subject; notes (before
+- **What it shows:** how many wait and the time left; the question; the agent's words ("From agent"), a block set apart and never folded; the subject; notes (before
   a diff, which can be long) and lists, folded unless a yes approves them; then the answers. The title and the answers stay
   in place and the rest scrolls. The card is never taller than the room above the box; when the title and the answers
   alone don't fit there, all of it scrolls. Red is only for losing work.
-- **Two arrangements** (`OpenQuestion` in PitonKit, over `QuestionForm`). A **form** (text, boxes, settings) is fields over buttons: the
-  keys move over the fields only, and ↩ sends from any of them; with something missing it goes there instead, and opens
+- **Two arrangements** (`OpenQuestion` in PitonKit, over `QuestionForm`). A **form** (text, boxes, settings) is fields over buttons, placed
+  as a dialog's (at the trailing edge, the one that says no first, the form's own last): the keys move over the fields only, and ↩ sends from any of them; with something missing it goes there instead, and opens
   its options when it's already there. A **list** (an approval, a question that's one choice, a choice's options) is rows to choose
   from, its answers numbered: ↩, a click, or the number chooses one. The first field or answer is selected as it opens, or
   the chosen or recommended option. So ↩ alone gives an approval's first answer, also one that loses work, which is red.

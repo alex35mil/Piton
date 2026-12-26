@@ -231,7 +231,8 @@ struct QuestionRow: View {
     }
 }
 
-/// A form's answers with keys: buttons, each with its key. The one \u{21A9} presses now is filled.
+/// A form's answers with keys: buttons, each with its key, placed as a dialog's (`PitonDialog`): at the trailing edge, the
+/// one that says no first and the form's own last. The one \u{21A9} presses now is filled.
 struct FormAnswers: View {
     let rows: [OpenQuestion.Row]
     let model: QuestionCardModel
@@ -239,22 +240,44 @@ struct FormAnswers: View {
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
-        PitonFlow(spacing: theme.space.s, lineSpacing: theme.space.s) {
-            ForEach(rows) { row in
-                Button {
-                    model.press(row.id)
-                } label: {
-                    HStack(spacing: theme.space.s) {
-                        Text(row.label).fixedSize()
-                        // In the button's own color: a keycap doesn't read on a filled one.
-                        if let key = key(row) { Text(key).opacity(0.65).accessibilityHidden(true) }
-                    }
-                }
-                .buttonStyle(PitonButton(submits(row) ? .filled : .outline, role: submits(row) ? .accent : .quiet))
-                .focusable(false)
+        let ordered = rows.sorted { Self.order($0) < Self.order($1) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: theme.space.s) { ForEach(ordered, content: button) }
+            // Stacked, the form's own is on top.
+            VStack(alignment: .trailing, spacing: theme.space.s) { ForEach(ordered.reversed(), content: button) }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// Its place from the leading edge; ones of the same place keep the question's order.
+    private static func order(_ row: OpenQuestion.Row) -> Int {
+        switch row.place {
+        case .answers(.refusal): 0
+        case .answers(.other), .content: 1
+        case .answers(.primary): 2
+        }
+    }
+
+    private func button(_ row: OpenQuestion.Row) -> some View {
+        Button {
+            model.press(row.id)
+        } label: {
+            HStack(spacing: theme.space.s) {
+                Text(row.label).fixedSize()
+                // In the button's own color: a keycap doesn't read on a filled one.
+                if let key = key(row) { Text(key).opacity(0.65).accessibilityHidden(true) }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(style(row))
+        .focusable(false)
+    }
+
+    private func style(_ row: OpenQuestion.Row) -> PitonButton {
+        if submits(row) { return PitonButton(.filled) }
+        switch row.place {
+        case .answers(.refusal): return PitonButton(.ghost, role: .quiet)
+        case .answers(.primary), .answers(.other), .content: return PitonButton(.outline, role: .quiet)
+        }
     }
 
     private func submits(_ row: OpenQuestion.Row) -> Bool { model.open.submitRow == row.id }
