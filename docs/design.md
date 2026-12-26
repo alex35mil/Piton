@@ -1968,7 +1968,8 @@ widget with nothing to show is left out.
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
 - **Diff:** the total diff of what would ship: against the merge base of `HEAD` and `origin/<base>` (a worker's
   recorded base, else the source's default branch), with uncommitted and untracked (not ignored) files counted in;
-  `+added −removed` and the file count. Extended adds the biggest files, how many are uncommitted, and the branch's
+  `+added −removed` and the file count. While a merge isn't committed yet, the commit being merged in counts as part of
+  the branch, so merging the base in doesn't show the base's changes as the branch's. Extended adds the biggest files, how many are uncommitted, and the branch's
   commits ahead and behind. With nothing to ship (no changed file, committed or not) the daemon sends no diff, so the
   widget is left out.
 - **Context:** the context window's use (pi's `get_session_stats`). Extended adds the session's tokens, cost, and tool
