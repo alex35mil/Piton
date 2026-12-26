@@ -26,21 +26,40 @@ private func deleteCheck(
 struct DeleteWorkerTests {
     /// What turns the button from Delete to Delete Anyway.
     @Test func anUnusualDeletionStandsOut() throws {
-        #expect(try !deleteCheck().needsAttention(asking: 7), "only the idle session asking")
-        #expect(try !deleteCheck(sessions: [session(7, now: "stopped")]).needsAttention(asking: 7))
+        #expect(try !deleteCheck().needsAttention)
+        #expect(
+            try !deleteCheck(sessions: [session(7), session(8, now: "stopped")]).needsAttention,
+            "several sessions, none busy")
         for busy in ["starting", "working", "needs_input", "stopping"] {
-            #expect(try deleteCheck(sessions: [session(7, now: busy)]).needsAttention(asking: 7), "\(busy)")
+            #expect(try deleteCheck(sessions: [session(7), session(8, now: busy)]).needsAttention, "\(busy)")
         }
-        #expect(try deleteCheck().needsAttention(asking: 8), "another session")
-        #expect(try !deleteCheck(sessions: [], chat: "idle").needsAttention(asking: 3))
-        #expect(try deleteCheck(sessions: [], chat: "working").needsAttention(asking: 3), "a busy chat")
+        #expect(try !deleteCheck(sessions: [], chat: "idle").needsAttention)
+        #expect(try deleteCheck(sessions: [], chat: "working").needsAttention, "a busy chat")
         let unreadable = nothing.replacing(
             #""changes":{"state":"listed","first":[],"total":0}"#,
             with: #""changes":{"state":"unreadable","message":"index corrupt"}"#)
-        #expect(try deleteCheck(leftovers: unreadable).needsAttention(asking: 7), "work there may be")
-        let child =
-            #"[{"worker":{"name":"a","path":"/a"},"unfinished":false,"sessions":[],"leftovers":\#(nothing)}]"#
-        #expect(try deleteCheck(children: child).needsAttention(asking: 7))
+        #expect(try deleteCheck(leftovers: unreadable).needsAttention, "work there may be")
+        let lost = nothing.replacing(
+            #""commits":{"state":"listed","first":[],"total":0}"#,
+            with: #""commits":{"state":"listed","first":[{"hash":"abc1234","subject":"Add OAuth"}],"total":1}"#)
+        #expect(try deleteCheck(leftovers: lost).needsAttention, "an unpushed commit")
+
+        // Children's workers count only for what's in them.
+        let child = { (unfinished: Bool, now: String, chat: String, leftovers: String) in
+            """
+            {"worker":{"name":"a","path":"/a"},"unfinished":\(unfinished),"sessions":[\(session(21, now: now))],
+             "chat":{"chat":9,"name":"A","now":"\(chat)"},"leftovers":\(leftovers)}
+            """
+        }
+        let finished = child(false, "idle", "stopped", nothing)
+        #expect(try !deleteCheck(children: "[\(finished),\(finished)]").needsAttention, "all finished")
+        for unusual in [
+            child(true, "idle", "stopped", nothing), child(false, "working", "stopped", nothing),
+            child(false, "idle", "needs_input", nothing), child(false, "idle", "stopped", lost),
+            child(false, "idle", "stopped", unreadable),
+        ] {
+            #expect(try deleteCheck(children: "[\(finished),\(unusual)]").needsAttention, "\(unusual)")
+        }
     }
 
     /// Color is for what needs attention: a finished worker's row has none.

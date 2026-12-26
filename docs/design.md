@@ -2147,9 +2147,9 @@ short title, then a block (`PitonDialogBlock`) for each thing the deletion touch
 be lost, a parent's children's workers, the sessions, a parent's chat. A row says what something is and becomes
 (`idle → archived`). Color is only for what needs attention: a finished worker's idle session has none, a session
 that's starting, working, stopping, or waiting for the user is a warning, and lost work and deleted conversations are red. The
-button reads Delete Anyway instead of Delete when a session isn't idle or stopped, work would be lost, or other sessions
-or children's workers go too. A "Delete Sessions Too" switch deletes the conversations instead of archiving them. A
-check that fails, a refusal, and an answer that never came each have their own title, reason, and way to try again; a
+button reads Delete Anyway instead of Delete when a session or chat isn't idle or stopped, work would be lost or can't be
+checked, or a child's item isn't done, in any of the workers; finished ones that go too don't change it. A "Delete
+Sessions Too" switch deletes the conversations instead of archiving them. A check that fails, a refusal, and an answer that never came each have their own title, reason, and way to try again; a
 worker that changed since is shown again as it is now. The dialog closes once the host accepts the deletion. Its sessions, and a
 parent's chat, show "Deleting" with nothing to do to them until they leave the list, with no message. When it fails they
 show "Delete failed", and their screen the error with Keep Worker and Retry…, which opens the confirmation again. The project's History resumes and deletes its entries; archived ones show

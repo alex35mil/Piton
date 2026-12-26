@@ -3,13 +3,11 @@ import SwiftUI
 
 /// The worker deletion's confirmation, in the window's dialog: which worker, then a block for each thing the deletion
 /// touches, the worst first (work that would be lost, a parent's children's workers, the sessions, a parent's chat).
-/// Color is only for what needs attention: a finished worker's has none. When something does, or more than the session
-/// asking goes, the button reads Delete Anyway instead of Delete. Its steps are `DeleteWorkerFlow`'s.
+/// Color is only for what needs attention: a finished worker's has none. When something does, the button reads Delete
+/// Anyway instead of Delete. Its steps are `DeleteWorkerFlow`'s.
 struct DeleteWorkerDialog: View {
     /// The worker's folder.
     let path: String
-    /// The session it was opened for, on screen or a list's row: deleting it alone, idle, is a plain deletion.
-    let asking: SessionKey
     /// The session on screen: its row says so.
     let current: SessionKey?
     let close: () -> Void
@@ -24,11 +22,8 @@ struct DeleteWorkerDialog: View {
     /// How many files, and commits, show before the rest is behind a button.
     private static let folded = 5
 
-    init(
-        path: String, asking: SessionKey, current: SessionKey?, flow: DeleteWorkerFlow, close: @escaping () -> Void
-    ) {
+    init(path: String, current: SessionKey?, flow: DeleteWorkerFlow, close: @escaping () -> Void) {
         self.path = path
-        self.asking = asking
         self.current = current
         self.close = close
         _flow = State(initialValue: flow)
@@ -77,7 +72,7 @@ struct DeleteWorkerDialog: View {
         case .checking: DialogAction(title: "Delete", role: .danger, primary: true, disabled: true) {}
         case .confirm(let check, _):
             DialogAction(
-                title: check.needsAttention(asking: asking) ? "Delete Anyway" : "Delete", role: .danger, primary: true
+                title: check.needsAttention ? "Delete Anyway" : "Delete", role: .danger, primary: true
             ) { Task { await flow.delete() } }
         case .sending: DialogAction(title: "Deleting\u{2026}", role: .danger, primary: true, disabled: true) {}
         case .uncheckable, .refused: DialogAction(title: "Try Again", primary: true) { Task { await flow.again() } }
@@ -282,10 +277,10 @@ struct Becomes: Equatable {
 }
 
 extension WorkerDeleteCheck {
-    /// Whether the deletion touches more than an idle session `asking`: other sessions, one that's busy, work that
-    /// would be lost, or children's workers.
-    func needsAttention(asking: SessionKey?) -> Bool {
-        !LostWork(self).isEmpty || !children.isEmpty || sessions.contains { $0.key != asking || $0.now.isBusy }
+    /// Whether the deletion loses or interrupts something: work that would be lost or can't be read, a busy session or
+    /// chat, or a child's worker whose item isn't done. Finished ones don't count, however many go.
+    var needsAttention: Bool {
+        !LostWork(self).isEmpty || children.contains(where: \.needsAttention) || sessions.contains { $0.now.isBusy }
             || chat?.now.isBusy == true
     }
 
