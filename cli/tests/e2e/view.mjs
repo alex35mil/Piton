@@ -7,10 +7,9 @@ import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, newSession, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");

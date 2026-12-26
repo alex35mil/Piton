@@ -50,7 +50,7 @@ load when they read the area's files.
 | `mise run cli:test` | Every CLI test group this environment can run (below) |
 | `mise run cli:test:unit` | Rust unit tests and the e2e suites that need no daemon socket |
 | `mise run cli:test:sockets` | The e2e suites against the debug daemon over its socket (pi in host mode) |
-| `mise run cli:test:host` | The e2e suites that run pi in the real sandbox (host only) |
+| `mise run cli:test:host` | The e2e suites that run pi in the real sandbox, on a signed copy of the build (host only) |
 | `mise run cli:lint` | Formatting (pinned nightly rustfmt), then clippy with warnings as errors |
 | `mise run cli:format` | Format the Rust sources (pinned nightly rustfmt) |
 | `mise run cli:install` | Install the stable binary and (re)load its launchd agent (host only; ends all sessions) |
@@ -118,6 +118,14 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   without a question, whatever an agent wrote into the suites or the task. When a change needs it (the sandbox,
   launching, workers, chats, the block, rerun, and network questions, or the host suites themselves), the agent asks you to
   approve a host run of `mise run cli:test:host` before shipping.
+- **The host tests run a copy of the build,** `cli/target/signed/<random>/piton` (`scripts/signed-copy.sh`), made and signed
+  when the run starts and removed when it ends; the suites take it from `PITON_TEST_BINARY`. Any `cargo build` in the
+  checkout, a sandboxed one included, puts an unsigned binary back at `cli/target/debug/piton`; the copy stays as it is.
+- **A firewall that asks (Little Snitch) needs one rule for the host tests:** allow the program signed as
+  `com.alex35mil.piton.daemon.dev` by your team to connect to `example.com` and `www.iana.org` (`network.mjs`). Make it
+  match the signature (Little Snitch: the Code ID), not the path, which is new in every run. Without an Apple Development
+  certificate the copy is unsigned, and the firewall may ask in each run. The sandbox probe
+  (`sh cli/tests/probe/protected.sh`) runs a signed copy too, and connects to `github.com` and `example.com`.
 - The pi test tasks print only failures and totals (`pi/tests/reporter.ts`): each failed test with its suite path,
   location, and error, the output of each file that failed, then the `ℹ` counts. `PITON_TEST_REPORTER=spec mise run
   pi:test:unit` prints every test, as Node's default reporter does.

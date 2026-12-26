@@ -15,8 +15,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { pitonArgs } from "./config.mjs";
-import { attach, away, piton, runSuite, setup, sleep } from "./sandboxed.mjs";
+import { piton, pitonArgs } from "./config.mjs";
+import { attach, away, runSuite, setup, sleep } from "./sandboxed.mjs";
 
 // The block question's title in either runtime.
 const QUESTION = /^Run (again in the sandbox|on the host, with no sandbox)\?/;

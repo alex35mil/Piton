@@ -10,10 +10,9 @@ import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { pitonArgs, startSession, testEnv, writeConfig } from "./config.mjs";
+import { piton, pitonArgs, startSession, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const piton = join(root, "target/debug/piton");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
